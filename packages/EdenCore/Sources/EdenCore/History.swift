@@ -689,6 +689,36 @@ public final class History: ObservableObject {
         return nil
     }
 
+    /// Where Return goes once the grey ending has finished the field: the
+    /// row it was finished from, at that row's own address, as a click on
+    /// the row goes. A site visited at its www is finished without it, and
+    /// Return went to the bare name, which the site then sent on, and could
+    /// draw as signed out where a click on the same row came in signed in.
+    /// Rows are looked through in the order the ending was looked for in.
+    /// Nil when no place's row reads exactly as the field does, and the
+    /// words are taken as an address as before.
+    public static func finishedPlace(_ completed: String, among options: [Suggestion]) -> URL? {
+        let text = completed.trimmingCharacters(in: .whitespaces)
+        // The field as it reads, as completion checked it: a row whose path
+        // differs only in case is another page, not this one.
+        guard !text.isEmpty, let typed = Address.url(from: text) else { return nil }
+        let wanted = identity(for: typed)
+        let places = options.filter { option in
+            guard option.tab == nil else { return false }
+            switch option.kind {
+            case .visited, .bookmark, .known: return true
+            default: return false
+            }
+        }
+        for option in places {
+            for (key, target) in endings(of: option)
+            where key.caseInsensitiveCompare(text) == .orderedSame && target == wanted {
+                return option.url
+            }
+        }
+        return nil
+    }
+
     /// What a row can be finished as, and the page that has to come of it.
     /// Its address as shown; and for a www site, the name without the www,
     /// as the field always finished it: "app" still becomes apple.com, and
