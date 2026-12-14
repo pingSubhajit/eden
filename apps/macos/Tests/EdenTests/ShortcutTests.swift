@@ -316,6 +316,31 @@ final class ShortcutTests: XCTestCase {
         XCTAssertEqual(disabled, Browser.staying(.allow))
         XCTAssertNil(browser.peekTab)
     }
+
+    /// An extension's manifest "Ctrl" is ⌘ on a Mac. When Eden has the ⌘
+    /// key (Ctrl+Shift+G is ⇧⌘G, Find Previous) the command gets ⌃ in its
+    /// place rather than no key.
+    func testExtensionKeyFallsBackToControlWhenEdenHasCommand() {
+        let store = ShortcutStore()
+        let asked = KeyCombo("g", shift: true)
+        XCTAssertEqual(store.key(for: "edit.findPrevious"), asked)
+        XCTAssertEqual(store.extensionKey(asking: asked), KeyCombo("g", command: false, shift: true, control: true))
+        // A key nobody has stays as asked.
+        let free = KeyCombo("j", command: false, shift: true, option: true)
+        XCTAssertEqual(store.extensionKey(asking: free), free)
+        // Both taken: ⌘Space is Eden's, ⌃Space the Mac's.
+        XCTAssertNil(store.extensionKey(asking: KeyCombo("space")))
+        // A ⌃ key already that the Mac has gets nothing else.
+        XCTAssertNil(store.extensionKey(asking: KeyCombo("space", command: false, control: true)))
+        // A plain Ctrl+letter (⌘A is the Mac's) never falls back to ⌃A,
+        // the text fields' line start.
+        XCTAssertNil(store.extensionKey(asking: KeyCombo("a")))
+        XCTAssertNil(store.extensionKey(asking: KeyCombo("t")))
+        // Moved off Find Previous, ⇧⌘G is the extension's as asked.
+        store.assign(KeyCombo("g", shift: true, option: true), to: "edit.findPrevious")
+        XCTAssertEqual(store.extensionKey(asking: asked), asked)
+        store.reset("edit.findPrevious")
+    }
 }
 
 private final class LinkAction: WKNavigationAction {

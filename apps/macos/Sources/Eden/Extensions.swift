@@ -150,6 +150,7 @@ final class Extensions: NSObject, ObservableObject {
     private(set) var started = false
     /// Waiting for that (see whenStarted).
     private var onStarted: [() -> Void] = []
+    private var onLoaded: [UUID: (ids: Set<String>, then: () -> Void)] = [:]
     /// The window in front's adapter.
     var window: ExtensionWindow? { browser.map(window(of:)) }
 
@@ -311,6 +312,39 @@ final class Extensions: NSObject, ObservableObject {
     /// Whether a page loaded now would miss extensions still to load.
     var starting: Bool { !started && installed.contains(where: \.enabled) }
 
+    static let externalStartupLimit: TimeInterval = 3
+
+    /// Read the installed copies of manifests WebKit hasn't loaded yet.
+    func pendingExternalIDs(for url: URL) -> Set<String> {
+        guard starting, let scheme = url.scheme?.lowercased(),
+              scheme == "https" || scheme == "http" else { return [] }
+        var listings: [String: [String]] = [:]
+        for item in installed where item.enabled && contexts[item.id] == nil {
+            let manifest = Self.folder(for: item.id).appendingPathComponent("manifest.json")
+            guard let data = try? Data(contentsOf: manifest),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+            else { continue }
+            listings[item.id] = ExtensionExternal.patterns(in: object)
+        }
+        return ExtensionExternal.pendingIDs(for: url, in: listings)
+    }
+
+    /// Let a page go as soon as its own extensions are ready.
+    func whenLoaded(ids: Set<String>, within limit: TimeInterval, _ then: @escaping () -> Void) {
+        guard !started, !ids.allSatisfy({ contexts[$0] != nil }) else { return then() }
+        let ticket = UUID()
+        onLoaded[ticket] = (ids, then)
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
+            self?.onLoaded.removeValue(forKey: ticket)?.then()
+        }
+    }
+
+    private func releaseLoaded() {
+        for (ticket, wait) in onLoaded where started || wait.ids.allSatisfy({ contexts[$0] != nil }) {
+            onLoaded.removeValue(forKey: ticket)?.then()
+        }
+    }
+
     /// Runs once every extension switched on has loaded, or after `limit`
     /// seconds, whichever comes first — for a page that should have its
     /// extensions' early scripts, and shouldn't wait forever for them.
@@ -328,6 +362,7 @@ final class Extensions: NSObject, ObservableObject {
 
     private func markStarted() {
         started = true
+        releaseLoaded()
         let waiting = onStarted
         onStarted = []
         waiting.forEach { $0() }
@@ -992,6 +1027,9 @@ final class Extensions: NSObject, ObservableObject {
                 context.setPermissionStatus(.grantedExplicitly, for: .declarativeNetRequestWithHostAccess)
             }
             Extensions.grantSites(context)
+            // And what it was given since through permissions.request, as
+            // Chrome keeps it (see ExtensionOptionalGrants).
+            ExtensionOptionalGrants.restore(context)
             // Its own sign-in address, https://<id>.chromiumapp.org, which
             // is never loaded (see ExtensionAuth.handOver). WebKit shows an
             // extension a tab's address only where it has access, where
@@ -1020,6 +1058,7 @@ final class Extensions: NSObject, ObservableObject {
             // Keys you gave its commands in Settings › Shortcuts (#189).
             ShortcutStore.shared.adopt(context, id: item.id)
             actionsChanged += 1
+            releaseLoaded()
             return true
         } catch {
             NSLog("Extensions: couldn't load %@: %@", item.id, error.localizedDescription)
@@ -1094,6 +1133,9 @@ final class Extensions: NSObject, ObservableObject {
         // Its ports read as gone only once WebKit has had a turn.
         DispatchQueue.main.async { ExtensionNative.stopOrphans() }
         contexts[id] = nil
+        // Its keys free again: one another extension's command fell back
+        // from may be that one's now (ShortcutStore.extensionKey).
+        ShortcutStore.shared.applyExtensions()
         actionsChanged += 1
         // Disable/remove must release resources even when WebKit refuses the
         // unload. Only revive uses this result to decide whether to reload.
@@ -1495,8 +1537,13 @@ final class Extensions: NSObject, ObservableObject {
     /// context, and then doesn't try again: the extension would be dead
     /// until someone noticed. It is taken up afresh as soon as that shows.
     private var errorWatchers: [String: NSObjectProtocol] = [:]
+    /// What it is given or gives back from now on, written down (see
+    /// ExtensionOptionalGrants).
+    private var grantWatchers: [String: [NSObjectProtocol]] = [:]
     private func watch(_ context: WKWebExtensionContext) {
         let id = context.uniqueIdentifier
+        grantWatchers[id]?.forEach { NotificationCenter.default.removeObserver($0) }
+        grantWatchers[id] = ExtensionOptionalGrants.observe(context)
         if let old = errorWatchers[id] { NotificationCenter.default.removeObserver(old) }
         errorWatchers[id] = NotificationCenter.default.addObserver(forName: WKWebExtensionContext.errorsDidUpdateNotification, object: context, queue: .main) { [weak self, weak context] _ in
             MainActor.assumeIsolated {
@@ -1562,6 +1609,9 @@ final class Extensions: NSObject, ObservableObject {
         Extensions.setSettings([:], for: id)
         Store.settings.removeObject(forKey: "extensions.granted.\(id)")
         sessionKept[id] = nil
+        ExtensionOptionalGrants.forget(id)
+        grantWatchers[id]?.forEach { NotificationCenter.default.removeObserver($0) }
+        grantWatchers[id] = nil
         loadsThisRun.remove(id)
         loadedBefore.remove(id)
         installing.remove(id)
@@ -2358,6 +2408,10 @@ final class Extensions: NSObject, ObservableObject {
     /// its popup, or a page of its in a tab. Real events only: a page's
     /// script can dispatch one, but it never reaches here.
     static var touched: [String: Date] = [:]
+    /// When you last clicked or typed in any web page: an extension frame
+    /// embedded in a website has no page of the extension's own to touch
+    /// (see ExtensionShims, "permissions.confirmAllHosts").
+    static var pageTouched: Date?
     /// What every extension page's view shares, by which a tab knows it
     /// shows one (see ExtensionPageDelegate).
     static weak var pages: WKUserContentController?
@@ -2371,6 +2425,7 @@ final class Extensions: NSObject, ObservableObject {
                 ? event.window?.firstResponder as? NSView
                 : event.window?.contentView?.superview?.hitTest(event.locationInWindow)
             while let found = view, !(found is WKWebView) { view = found.superview }
+            if view != nil { Extensions.pageTouched = Date() }
             if let url = (view as? WKWebView)?.url, url.scheme?.lowercased() == Extensions.scheme, let id = url.host() {
                 Extensions.touched[id] = Date()
             }
@@ -2484,6 +2539,19 @@ extension Extensions: WKWebExtensionControllerDelegate {
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration, for extensionContext: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         // In the window asked for, or the one in front.
         guard let browser = (configuration.window as? ExtensionWindow)?.browser ?? browser else { return nil }
+        // No address is Chrome's New Tab page, ⌘T's blank tab here: a
+        // keyboard extension whose new tab address is about:newtab asks
+        // this way, and got a tab of about:blank.
+        // Always a tab of its own, never an empty one of yours taken over,
+        // and an ordinary one beside a private tab too, as before. Then
+        // moved to the place asked: unlike a tab opened below, it isn't at
+        // the end to start with, but where ⌘T puts one (moveInRow takes a
+        // place past the end as the end).
+        if configuration.url == nil, configuration.shouldBeActive, !configuration.shouldBePinned, !browser.websitePopup {
+            let tab = browser.freshBlankTab()
+            try? ExtensionShims.moveInRow(tab, of: browser, to: configuration.index, context: extensionContext, owner: self)
+            return adapter(for: tab)
+        }
         let url = configuration.url ?? URL(string: "about:blank")!
         try Extensions.mayOpen(url)
         let tab = browser.open(url, foreground: configuration.shouldBeActive, atEnd: true)

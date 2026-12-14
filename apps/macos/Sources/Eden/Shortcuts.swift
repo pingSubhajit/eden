@@ -328,7 +328,46 @@ final class ShortcutStore: ObservableObject {
         // What the manifest asked for, while no key of Eden's is in the
         // way: checked each time, so moving or resetting one of Eden's
         // commands frees or takes an extension's key at once.
-        return manifest[id]?.key.flatMap { keepsFromExtensions($0) ? nil : $0 }
+        return manifest[id]?.key.flatMap { extensionKey(asking: $0, for: id) }
+    }
+
+    /// The key an extension's command gets for the one its manifest asks
+    /// for. A manifest's "Ctrl" is ⌘ on a Mac, as Chrome reads it and WebKit
+    /// with it: Ctrl+Shift+S asks for ⇧⌘S, and kept from it as one of
+    /// Eden's or the Mac's, the command had no key at all, neither ⇧⌘S nor
+    /// the ⌃⇧S its manifest spells out. Then the command gets the same key
+    /// with ⌃ instead, as the manifest wrote it, if nobody has that one
+    /// either.
+    ///
+    /// Only with ⇧ or ⌥ kept: a plain ⌃ letter (⌃A, ⌃E, ⌃K…) is how text
+    /// fields move and delete on a Mac, and an extension asking for Ctrl+A
+    /// must not take it from every field by accident. Nor when another
+    /// extension has the ⌃ key, set in Settings or asked for in its manifest,
+    /// or asks for the same ⌘ key and comes first by id: one key, one command.
+    func extensionKey(asking combo: KeyCombo, for id: String? = nil) -> KeyCombo? {
+        if !keepsFromExtensions(combo) { return combo }
+        guard combo.command, !combo.control, combo.shift || combo.option else { return nil }
+        var control = combo
+        control.command = false
+        control.control = true
+        if keepsFromExtensions(control) { return nil }
+        if let id {
+            // Only extensions loaded now: one switched off or removed holds
+            // no key.
+            if changed.contains(where: { $0.key != id && loaded($0.key) && $0.value.key == control }) { return nil }
+            // A command whose key you set in Settings holds that one only.
+            if manifest.contains(where: { $0.key != id && loaded($0.key) && changed[$0.key] == nil
+                && ($0.value.key == control || ($0.value.key == combo && $0.key < id)) }) { return nil }
+        }
+        return control
+    }
+
+    /// Whether a command id ("ext:<extension>:<command>") is of an extension
+    /// loaded now.
+    private func loaded(_ id: String) -> Bool {
+        guard #available(macOS 15.4, *) else { return false }
+        let parts = id.split(separator: ":", maxSplits: 2)
+        return parts.count == 3 && parts[0] == "ext" && Extensions.shared.contexts[String(parts[1])] != nil
     }
 
     func isChanged(_ id: String) -> Bool { changed[id] != nil }
@@ -451,7 +490,9 @@ final class ShortcutStore: ObservableObject {
 
     /// Every extension command's key as it now stands, handed to WebKit: a
     /// change to one of Eden's can free or take an extension's.
-    private func applyExtensions() {
+    /// Every loaded extension's commands handed to WebKit with the keys
+    /// they have now.
+    func applyExtensions() {
         guard #available(macOS 15.4, *) else { return }
         for command in extensionCommands() { applied(command.id) }
     }
@@ -501,17 +542,25 @@ extension ShortcutStore {
     /// An extension just loaded: the keys it came with noted, and yours
     /// put in their place. A key its manifest asks for that is the Mac's,
     /// or that one of Eden's commands has, it doesn't get — as in Chrome,
-    /// an extension never has a key the browser uses. Its command is left
-    /// without one, for you to give it one in Settings if you like.
+    /// an extension never has a key the browser uses. Its command gets the
+    /// same key with ⌃ for ⌘ if that one is free (extensionKey), else none,
+    /// for you to give it one in Settings if you like.
     func adopt(_ context: WKWebExtensionContext, id ext: String) {
+        // Every key it came with is noted before any is handed back: one
+        // command's ⌃ fallback (extensionKey) must see that another of its
+        // commands asks for that ⌃ key outright.
         for command in context.commands {
             let id = "ext:\(ext):\(command.id)"
             // What WebKit holds is the manifest's on a fresh load, or an
             // update's; once applied here, it is ours, and not taken again.
             let current = KeyCombo(activation: command.activationKey, flags: command.modifierFlags)
             if manifest[id] == nil || current != key(for: id) { manifest[id] = Override(key: current) }
-            applied(id)
         }
+        // Then every extension's commands are handed to WebKit, not only
+        // this one's: two asking for the same ⌘ key Eden has, the ⌃ form
+        // goes to the one first by id, which may be this one, so another's
+        // can change with its arrival, and no key is bound to two commands.
+        applyExtensions()
     }
 }
 
