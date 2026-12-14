@@ -227,6 +227,33 @@ final class PeekPerTabTests: XCTestCase {
         XCTAssertEqual(server.requests.filter { $0 == "/one" }.count, left, "not the page it left")
     }
 
+    /// A page that has arrived, still fetching a picture, isn't stopped and
+    /// loaded again on the way back: what is in it stays.
+    func testAnArrivedPeekStillFetchingIsNotLoadedAgain() async throws {
+        let (server, browser) = try start([
+            "/img": .init(type: "text/html", body: "<!doctype html><title>Img</title><img src=/never>"),
+            "/never": .init(type: "image/png", body: "", hangs: true),
+        ])
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/img"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        let window = hold(peek.web)
+        defer { window.close() }
+        try await until("the page arrives, its picture still coming") {
+            await self.title(peek.web) == "Img" && server.requests.contains("/never")
+        }
+        _ = try await peek.web.evaluateJavaScript("window.typed = 'kept'; 0")
+
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        browser.select(a)
+        try await Task.sleep(for: .milliseconds(500))
+        let typed = try await peek.web.evaluateJavaScript("window.typed")
+        XCTAssertEqual(typed as? String, "kept")
+        XCTAssertEqual(server.requests.filter { $0 == "/img" }.count, 1, "not loaded again")
+    }
+
     func testClosingATabClosesItsWaitingPeekAndNoOther() async throws {
         let (server, browser) = try start()
         defer { server.stop(); browser.closeAll() }

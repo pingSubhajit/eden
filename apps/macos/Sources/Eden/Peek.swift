@@ -109,23 +109,29 @@ extension Browser {
     }
 
     /// The peek up set aside, waiting on its tab: its page stays open and
-    /// scrolled where it was, held still. Still loading, not arrived yet, or
-    /// with a load or reload waiting its turn (LoadTurns), it is stopped
-    /// rather than left to load out of sight, and loads again when it is
-    /// back (bringBackPeek). A camera or microphone question up for it is
-    /// answered no: left over the tab in front, it would pass for that
-    /// tab's.
+    /// scrolled where it was, held still. A page not there yet — its first
+    /// load, a load or reload waiting its turn (LoadTurns), or on its way
+    /// to another page — is stopped rather than left to load out of sight,
+    /// and goes on when it is back (bringBackPeek). A page that has arrived
+    /// and is only still fetching its pictures is left to: stopped, the
+    /// only way to have them would be loading it again on the way back,
+    /// and that would lose whatever was typed in it. A camera or microphone
+    /// question up for it is answered no: left over the tab in front, it
+    /// would pass for that tab's.
     private func setPeekAside() {
         guard let page = peekTab, let from = peekFrom else { return }
+        // The page it is on, which a page moving its own address along
+        // (pushState) moves too, and the one it is loading, if another.
+        let leaving = page.built?.backForwardList.currentItem?.url
+        let onItsWay = page.built.map { $0.isLoading && $0.url != leaving } ?? false
+        let queued = page.built.map(LoadTurns.shared.waits) ?? false
+        let cut = page.hollow || queued || onItsWay
+        // That page is where it goes when it is back, as a reload would
+        // load the one it left. Not a form, which isn't sent again unseen
+        // as a plain visit.
+        let going = onItsWay && !page.askedForm ? page.built?.url : nil
         // Stopping moves the page's load on, so a load still waiting for
         // its turn finds it isn't wanted any more.
-        let queued = page.built.map(LoadTurns.shared.waits) ?? false
-        let cut = page.loading || page.built?.isLoading == true || page.hollow || queued
-        // On its way to another page, not there yet: that page is where it
-        // goes when it is back, as a reload would load the one it left. Not
-        // a form, which isn't sent again unseen as a plain visit.
-        let leaving = page.built?.backForwardList.currentItem?.url
-        let going = cut && !page.askedForm ? page.built?.url.flatMap { $0 == leaving ? nil : $0 } : nil
         if cut { page.stop() }
         if let web = page.built {
             web.setAllMediaPlaybackSuspended(true) {}
