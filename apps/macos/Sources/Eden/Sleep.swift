@@ -301,6 +301,7 @@ extension Browser {
             done?(reason)
             return
         }
+        let web = tab.built, document = tab.documentGeneration, touched = tab.touched
         tab.unsaved { [weak self, weak tab] typed in
             guard let self, let tab else { done?("gone"); return }
             if typed {
@@ -323,9 +324,30 @@ extension Browser {
                         done?(reason)
                         return
                     }
-                    KeptPlace.remember(place, for: tab, in: self)
-                    tab.sleep(picture: picture)
-                    done?("asleep")
+                    KeptSession.capture(tab) { [weak self, weak tab] storage in
+                        guard let self, let tab else { done?("gone"); return }
+                        // Something may have been typed, or the page moved
+                        // on, while the picture was taken and the page read.
+                        tab.unsaved { [weak self, weak tab] typed in
+                            guard let self, let tab else { done?("gone"); return }
+                            if tab.built !== web || tab.documentGeneration != document || tab.touched != touched {
+                                done?("page changed")
+                                return
+                            }
+                            if typed {
+                                done?("holding something typed")
+                                return
+                            }
+                            if let reason = self.awake(because: tab) {
+                                done?(reason)
+                                return
+                            }
+                            KeptPlace.remember(place, for: tab, in: self)
+                            KeptSession.remember(storage, for: tab, in: self)
+                            tab.sleep(picture: picture)
+                            done?("asleep")
+                        }
+                    }
                 }
             }
         }
@@ -460,6 +482,98 @@ enum KeptPlace {
 
     /// The woken page committed (Tab.didCommit): its place goes, and the
     /// answer says the tab should arm again without it.
+    static func committed(_ tab: Tab) -> Bool {
+        guard kept[tab.id] != nil, let url = tab.built?.url, url.absoluteString != "about:blank" else { return false }
+        kept[tab.id] = nil
+        return true
+    }
+}
+
+// A tab keeps its sessionStorage through sleep.
+//
+// The view made to wake a tab brings its history and scroll back, but it
+// starts a new browsing session, and sessionStorage goes with the old one.
+// Some sites keep a draft, a form half filled or a step of a checkout only
+// there, so waking lost it. WebKit has no way to hand sessionStorage from
+// one view to the next, so the page's own is read as it falls asleep and
+// written back as it wakes, before any of its scripts run.
+//
+// The page itself only: frames inside it lose theirs, as before. Not for a
+// private tab, so nothing of one is held after its view goes. Not past
+// `cap`: sleep is there to give memory back. Held in memory only, never in
+// the session file, and only until the woken page commits; a later page in
+// the same tab never gets it, so nothing the page cleared since comes back.
+// Read and written in Eden's world, where a page can't stand in for the
+// functions used, and storage is the same in every world.
+@MainActor
+enum KeptSession {
+    /// What a sleeping tab's page had, `[origin, [[key, value], …]]` as
+    /// JSON, and the store it had it in: a tab moved to a space with sign-ins
+    /// of its own wakes in another store, and what one space's page kept
+    /// never goes into another's.
+    private struct Kept {
+        let json: String
+        weak var store: WKWebsiteDataStore?
+    }
+    private static var kept: [Tab.ID: Kept] = [:]
+
+    /// Past this, a page's storage isn't kept: about half a megabyte.
+    static let cap = 512 * 1024
+
+    private static let read = """
+        (() => {
+          try {
+            const s = sessionStorage;
+            if (!s.length) return null;
+            const items = [];
+            for (let i = 0; i < s.length; i++) { const k = s.key(i); items.push([k, s.getItem(k)]); }
+            return JSON.stringify([location.origin, items]);
+          } catch (e) { return null; }
+        })()
+        """
+
+    /// Read the page before its view goes. A private tab, or a page that
+    /// doesn't answer or holds more than `cap`, keeps nothing.
+    static func capture(_ tab: Tab, then: @escaping (String?) -> Void) {
+        guard !tab.shy, let web = tab.built else { return then(nil) }
+        web.evaluateJavaScript(read, in: nil, in: Web.world) { result in
+            let json = (try? result.get()) as? String
+            then(json.flatMap { $0.utf8.count <= cap ? $0 : nil })
+        }
+    }
+
+    /// Kept for the tab once it does go to sleep, and nothing any more for
+    /// tabs no longer open in any window.
+    static func remember(_ storage: String?, for tab: Tab, in browser: Browser) {
+        let open = Set((Browsers.all + [browser]).flatMap { $0.tabs + $0.parkedTabs }.map(\.id))
+        kept = kept.filter { open.contains($0.key) }
+        kept[tab.id] = storage.map { Kept(json: $0, store: tab.store) }
+    }
+
+    /// For the woken tab's next document (Tab.arm), ahead of its scripts:
+    /// only in the same store and for the same origin, and only into a
+    /// session that's still empty.
+    static func script(for tab: Tab) -> String? {
+        guard let found = kept[tab.id] else { return nil }
+        guard let store = found.store, store === tab.store else {
+            kept[tab.id] = nil
+            return nil
+        }
+        let json = found.json
+        return """
+            (() => {
+              try {
+                const [origin, items] = \(json);
+                if (location.origin !== origin || sessionStorage.length) return;
+                for (const [k, v] of items) sessionStorage.setItem(k, v);
+              } catch (e) {}
+            })();
+            """
+    }
+
+    /// The woken page committed (Tab.didCommit): its copy goes, and the
+    /// answer says the tab should arm again without it. A blank page on the
+    /// way there doesn't count.
     static func committed(_ tab: Tab) -> Bool {
         guard kept[tab.id] != nil, let url = tab.built?.url, url.absoluteString != "about:blank" else { return false }
         kept[tab.id] = nil

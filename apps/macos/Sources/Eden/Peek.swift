@@ -44,7 +44,12 @@ extension Browser {
             if web.cameraCaptureState == from { web.setCameraCaptureState(to) {} }
             if web.microphoneCaptureState == from { web.setMicrophoneCaptureState(to) {} }
         }
-        if !shown { settleCapture(for: page) }
+        if !shown {
+            settleCapture(for: page)
+            // Its question to share the screen too: never answered for a
+            // peek out of sight.
+            if let web = page.built { cancelDisplay(for: web) }
+        }
         // Its page crashed while it was hidden (pageProcessEnded): back now.
         if shown, page.stale { page.revive() }
         if shown, heldDialogs[page.id] != nil {
@@ -130,6 +135,7 @@ extension Browser {
         }
         heldDialogs.removeValue(forKey: page.id)?.forEach { $0.dismiss() }
         settleCapture(for: page)
+        if let web = page.built { cancelDisplay(for: web) }
         page.close()
     }
 

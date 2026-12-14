@@ -1959,11 +1959,18 @@ final class Browser: NSObject, ObservableObject {
     }
 
     /// Only what was fetched to draw pages, not what identifies you.
+    ///
+    /// The copies sites' service workers keep in Cache Storage go too: a
+    /// worker answering from its own copy kept serving a site's old version
+    /// through every clear. The workers themselves stay, with the push
+    /// subscriptions and offline data they hold: one that finds its copy
+    /// gone fetches the page again.
     func clearCache() {
         let types: Set<String> = [
             WKWebsiteDataTypeDiskCache,
             WKWebsiteDataTypeMemoryCache,
             WKWebsiteDataTypeOfflineWebApplicationCache,
+            WKWebsiteDataTypeFetchCache,
         ]
         for store in Spaces.stores(of: profileID) {
             store.removeData(ofTypes: types, modifiedSince: .distantPast) {}
@@ -2024,6 +2031,8 @@ final class Browser: NSObject, ObservableObject {
         var screen = false
         /// The page also asks for the Mac's own sound with the screen.
         var sound = false
+        /// For a frame asking for its cookies: the site of the page it is in.
+        var under = ""
         /// When it came up. A page can time a click to land where Allow is
         /// about to be: the card takes none in its first half second.
         var shown = Date()
@@ -9663,7 +9672,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:)
     func askedToShareScreen(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
                             systemAudio: Bool, decisionHandler: @escaping (Int) -> Void) {
-        guard decideDisplay == nil, decide == nil, let tab = (tabs + parkedTabs).first(where: { $0.built === webView })
+        // A peek asks too, over itself, as it does for the camera: a call's
+        // link from a pin opens in one, and its sharing was refused without a
+        // word, so the call sent you looking for a setting.
+        let peek = peekTab.flatMap { $0.built === webView ? $0 : nil }
+        guard decideDisplay == nil, decide == nil,
+              let tab = (tabs + parkedTabs).first(where: { $0.built === webView }) ?? peek
         else { return decisionHandler(0) }
         let request = UUID()
         displayRequest = request
@@ -9677,7 +9691,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // refused (detach).
         displayHeld = ask(from: webView, show: { [weak self, weak webView] _ in
             guard let self, displayRequest == request else { return }
-            guard let webView, activeID == tab.id, tab.built === webView, decide == nil else { return cancelDisplay() }
+            let onScreen = activeID == tab.id || (peekTab === tab && peekInFront)
+            guard let webView, onScreen, tab.built === webView, decide == nil else { return cancelDisplay() }
             asking = CaptureAsk(host: named, wants: "screen", screen: true, sound: systemAudio)
         }, drop: { [weak self] in
             guard let self, displayRequest == request else { return }
@@ -9770,6 +9785,43 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             browser.askedRevision = revision
             browser.asking = CaptureAsk(host: origin.host, wants: "notifications")
         }, drop: { decisionHandler(false) })
+    }
+
+    /// A site framed in another asking for its own cookies and website data
+    /// there (document.requestStorageAccess, after a click in the frame).
+    /// Prevent cross-site tracking keeps a framed site's cookies from it, so
+    /// an embedded document or calendar says it can't show without its
+    /// sign-in; WebKit lets the frame have them on asking, once the site has
+    /// been visited on its own, and asks the app through a delegate method
+    /// that isn't public. Unanswered, the page's request never settled at
+    /// all. Asked over its own page as the camera is. WebKit keeps a yes for
+    /// that pair of sites itself, so nothing is kept here, and every other
+    /// site and frame is kept apart as before.
+    @objc(_webView:requestStorageAccessPanelForDomain:underCurrentDomain:completionHandler:)
+    func askedForStorageAccess(_ webView: WKWebView, domain: String, under current: String,
+                               completionHandler: @escaping (Bool) -> Void) {
+        // Only a page of a window's own: a tab, in this space or another, or
+        // its peek. A small window's page has this window as its delegate
+        // but no card of its own, and its question would come up over this
+        // window and outlive it: refused.
+        let mine = (tabs + parkedTabs + [peekTab].compactMap { $0 }).contains { $0.built === webView }
+        guard mine, !domain.isEmpty, !current.isEmpty, domain != current else { return completionHandler(false) }
+        ask(from: webView, show: { [weak webView] browser in
+            // Still a page of the window asking, and still on the site that
+            // asked: a question held for a tab behind is asked when you go to
+            // it, and the tab may have gone elsewhere meanwhile.
+            guard !browser.permissionBusy, let webView,
+                  let tab = (browser.tabs + browser.parkedTabs + [browser.peekTab].compactMap { $0 })
+                      .first(where: { $0.built === webView }),
+                  let host = webView.url?.host()?.lowercased(),
+                  host == current.lowercased() || host.hasSuffix("." + current.lowercased())
+            else { return completionHandler(false) }
+            browser.decide = { completionHandler($0 == .grant) }
+            browser.decideTab = tab
+            browser.askedAbout = ""
+            browser.askedRevision = nil
+            browser.asking = CaptureAsk(host: domain, wants: "cookies", under: current)
+        }, drop: { completionHandler(false) })
     }
 
     /// "scheme://host[:port]", the way an origin is kept for its answers.

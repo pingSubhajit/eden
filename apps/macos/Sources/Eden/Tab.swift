@@ -31,7 +31,7 @@ enum Web {
     @MainActor static func release(_ controller: WKUserContentController) {
         for name in [ScrollRelay.name, VeilRelay.name, FormRelay.name, ImageRelay.name, MediaKeys.name,
                      StoreRelay.name, PasskeyRelay.name, MiddleRelay.name, IconRelay.name, PopupGestureRelay.name, DuskRelay.name,
-                     TranslateRelay.name] {
+                     TranslateRelay.name, PageDrafts.name] {
             controller.removeScriptMessageHandler(forName: name, contentWorld: world)
             controller.removeScriptMessageHandler(forName: name, contentWorld: .page)
         }
@@ -468,11 +468,20 @@ final class Tab: ObservableObject, Identifiable {
     /// address to say.
     var restAddress: URL? { built == nil ? address : committed }
 
+    /// Counts the documents the view has had, so a step that waited on the
+    /// page can tell whether it is still the same one (Browser.sleep).
+    private(set) var documentGeneration: UInt64 = 0
+
     func didCommit() {
+        documentGeneration &+= 1
+        // The frames typed in were the old document's.
+        built?.draftFrames.removeAll()
         owesName = true
         popupGesture.clear()
         // A woken page has its place back; later ones don't get it.
-        if KeptPlace.committed(self) { arm(hiding: veils) }
+        // Its sessionStorage too (KeptSession, in Sleep.swift).
+        let placed = KeptPlace.committed(self)
+        if KeptSession.committed(self) || placed { arm(hiding: veils) }
         // What the old page was refused went with it.
         if !blockedPopups.isEmpty { blockedPopups = [] }
         // A translated page is gone; its frames with it.
@@ -1307,6 +1316,7 @@ final class Tab: ObservableObject, Identifiable {
         controller.add(shop, contentWorld: Web.world, name: StoreRelay.name)
         controller.add(iconChanges, contentWorld: Web.world, name: IconRelay.name)
         controller.add(forms, contentWorld: Web.world, name: FormRelay.name)
+        controller.add(PageDrafts.shared, contentWorld: Web.world, name: PageDrafts.name)
         controller.addScriptMessageHandler(passkeyRelay, contentWorld: Web.world, name: PasskeyRelay.name)
         hovered.tab = self
         controller.add(hovered, contentWorld: .defaultClient, name: HoveredLink.name)
@@ -1502,10 +1512,16 @@ final class Tab: ObservableObject, Identifiable {
         if let place = KeptPlace.script(for: self) {
             add(place, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
+        // A woken page's sessionStorage, back before its scripts.
+        if let kept = KeptSession.script(for: self) {
+            add(kept, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        }
         add(Veiling.picker, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         // Every frame: one that loaded while hidden takes the page's zoom
         // once shown (see FrameZoom.swift).
         add(FrameZoom.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
+        // Every frame: one typed in says so (PageDrafts.swift).
+        add(PageDrafts.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         // Every frame: one of the page's own origin offers its sign-in's
         // boxes the page's accounts; any other returns at once (see the
         // script's first lines).
@@ -2014,17 +2030,9 @@ final class Tab: ObservableObject, Identifiable {
         ready?.mediaTypesRequiringUserActionForPlayback = Web.playback
     }
 
-    /// Whether the page holds something typed and not yet sent — a draft, a
-    /// half-filled form. A page that can't answer is treated as holding
-    /// nothing: a PDF, an image, a page whose process has already gone.
-    func unsaved(_ done: @escaping (Bool) -> Void) {
-        guard let built else { return done(false) }
-        built.evaluateInSearch(
-            "!!(window.__officeForms && window.__officeForms.unsaved && window.__officeForms.unsaved())"
-        ) { value in
-            MainActor.assumeIsolated { done((value as? Bool) == true) }
-        }
-    }
+    /// Whether the page, or any frame in it, holds something typed and not
+    /// yet sent (PageDrafts).
+    func unsaved(_ done: @escaping (Bool) -> Void) { PageDrafts.unsaved(in: built, done) }
 
     /// The page as it looks right now, compressed. Drawn by the page's own
     /// process, so a view that is off screen — every tab but the one you are
@@ -2762,11 +2770,14 @@ final class Tab: ObservableObject, Identifiable {
         let controller = web.configuration.userContentController
         Web.release(controller)
         controller.removeAllUserScripts()
+        web.draftFrames.removeAll()
         // Other extension tabs still use this controller. Their existing
-        // listeners need the relay, and their next documents need its script.
+        // listeners need the relays, and their next documents their scripts.
         if #available(macOS 15.4, *), controller === Extensions.pages {
             PopupGestureRelay.install(on: controller)
             controller.addUserScript(PopupGestureRelay.userScript)
+            controller.add(PageDrafts.shared, contentWorld: Web.world, name: PageDrafts.name)
+            controller.addUserScript(Armed.script(PageDrafts.script, .atDocumentStart, mainFrameOnly: false, in: Web.world))
         }
         web.onMenuClosed = nil
         web.onPull = nil
@@ -3006,6 +3017,9 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
 
 /// A web view that reads the two-finger swipe for itself.
 final class PageView: WKWebView {
+    /// The frames that said something was typed in them (PageDrafts).
+    var draftFrames: [WKFrameInfo] = []
+
     var onMenuClosed: (() -> Void)?
 
     override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {

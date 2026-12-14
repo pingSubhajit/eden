@@ -493,6 +493,73 @@ final class ScreenPermissionTests: XCTestCase {
                                   systemAudio: false, decisionHandler: reply)
     }
 
+    /// A call's link from a pin opens in a peek: the call there asked to
+    /// share the screen and was refused without a card.
+    func testPeekAsksToShareTheScreen() async throws {
+        let (browser, tab, frame) = try await fixture()
+        defer { browser.closePeek(); browser.closeAll() }
+        let peek = Tab()
+        browser.prepare(peek)
+        browser.peekTab = peek
+        browser.peekFrom = tab.id
+        var replies: [Int] = []
+        browser.askedToShareScreen(peek.web, origin: frame.securityOrigin, frame: frame,
+                                   systemAudio: false) { replies.append($0) }
+        XCTAssertTrue(replies.isEmpty)
+        XCTAssertEqual(browser.asking?.wants, "screen")
+        try await Task.sleep(for: .milliseconds(550))
+        browser.shareWindow()
+        XCTAssertEqual(replies, [0])
+        XCTAssertEqual(Browser.displayAnswered, 2)
+
+        // Put away with its question up: refused, once, and the card goes.
+        var later: [Int] = []
+        browser.askedToShareScreen(peek.web, origin: frame.securityOrigin, frame: frame,
+                                   systemAudio: false) { later.append($0) }
+        XCTAssertEqual(browser.asking?.wants, "screen")
+        browser.closePeek()
+        XCTAssertEqual(later, [0])
+        XCTAssertNil(browser.asking)
+        browser.denyShare()
+        XCTAssertEqual(later, [0])
+    }
+
+    /// A site framed in the page asks for its own cookies there: asked over
+    /// the page, answered as you say, and nothing kept by Eden.
+    func testAFramedSiteAskingForItsCookiesIsAsked() async throws {
+        let (browser, tab, _) = try await fixture()
+        defer { browser.closeAll() }
+        var answers: [Bool] = []
+        browser.askedForStorageAccess(tab.web, domain: "files.example", under: "screen.example") { answers.append($0) }
+        XCTAssertEqual(browser.asking?.wants, "cookies")
+        XCTAssertEqual(browser.asking?.host, "files.example")
+        XCTAssertEqual(browser.asking?.under, "screen.example")
+        try await Task.sleep(for: .milliseconds(550))
+        browser.allowCapture()
+        XCTAssertEqual(answers, [true])
+        XCTAssertNil(browser.asking)
+
+        browser.askedForStorageAccess(tab.web, domain: "files.example", under: "screen.example") { answers.append($0) }
+        XCTAssertEqual(browser.asking?.wants, "cookies", "asked again: WebKit keeps a yes, Eden doesn't")
+        try await Task.sleep(for: .milliseconds(550))
+        browser.denyCapture()
+        XCTAssertEqual(answers, [true, false])
+    }
+
+    /// Asked by a page of no tab of the window, or for its own site, or for
+    /// a site other than the page's: refused without a card.
+    func testAStorageQuestionFromNowhereIsRefused() async throws {
+        let (browser, tab, _) = try await fixture()
+        defer { browser.closeAll() }
+        var answers: [Bool] = []
+        let stray = WKWebView()
+        browser.askedForStorageAccess(stray, domain: "files.example", under: "screen.example") { answers.append($0) }
+        browser.askedForStorageAccess(tab.web, domain: "screen.example", under: "screen.example") { answers.append($0) }
+        browser.askedForStorageAccess(tab.web, domain: "files.example", under: "elsewhere.example") { answers.append($0) }
+        XCTAssertEqual(answers, [false, false, false])
+        XCTAssertNil(browser.asking)
+    }
+
     private func fixture(shy: Bool = false) async throws -> (Browser, Tab, WKFrameInfo) {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)
