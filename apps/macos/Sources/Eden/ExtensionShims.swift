@@ -4332,6 +4332,27 @@ enum ExtensionShims {
 
       // Members of namespaces WebKit has.
       if (chrome.i18n && !chrome.i18n.detectLanguage) put(chrome.i18n, "detectLanguage", call("i18n.detectLanguage"));
+      // WebKit's i18n functions answer null (getMessage) when called loose, off
+      // their object: `const t = chrome.i18n.getMessage; t("key")`, how some
+      // bundles read every string, so their options pages had no text.
+      // Chrome's are plain functions, so these are bound to their object.
+      // And getMessage("") is "" in Chrome, where WebKit throws: a popup that
+      // translates every bare aria-label as it loads failed in its i18n
+      // module, and with it every module that imports it, so none of its
+      // buttons did anything.
+      for (const ns of new Set([chrome.i18n, root.browser && root.browser.i18n])) {
+        if (!ns) continue;
+        for (const key of ["getMessage", "getUILanguage", "detectLanguage", "getAcceptLanguages"]) {
+          const fn = ns[key];
+          if (typeof fn === "function" && !fn.__edenBound) {
+            const bound = key === "getMessage"
+              ? function (name) { return name === "" ? "" : fn.apply(ns, arguments); }
+              : function () { return fn.apply(ns, arguments); };
+            try { Object.defineProperty(bound, "__edenBound", { value: true }); } catch (e) {}
+            put(ns, key, bound);
+          }
+        }
+      }
       if (runtime && !runtime.getContexts) put(runtime, "getContexts", call("runtime.getContexts"));
 
       // Chrome's old FileSystem API — requestFileSystem, entries, FileWriter and
@@ -5020,10 +5041,38 @@ enum ExtensionShims {
     private static var favIcons: [ObjectIdentifier: (icon: NSImage, url: String)] = [:]
     static func forgetIcons() { favIcons.removeAll() }
 
-    private static func favIconURL(icon: NSImage?, address: URL?, shy: Bool) -> String? {
-        guard let icon = icon ?? Favicons.shared.cached(for: address, shy: shy) else { return nil }
-        if let known = favIcons[ObjectIdentifier(icon)] { return known.url }
-        let side = 32
+    /// An installed extension as chrome.management describes it (Chrome's
+    /// ExtensionInfo). One turned off in Settings has no context: it is read
+    /// from its folder, as Chrome still lists a disabled one. Its icon is a
+    /// small PNG, Eden having no chrome://extension-icon to point at.
+    private static func managementInfo(_ id: String, owner: Extensions) async -> [String: Any] {
+        let item = owner.installed.first { $0.id == id }
+        var found = owner.contexts[id]?.webExtension
+        if found == nil { found = try? await WKWebExtension(resourceBaseURL: Extensions.folder(for: id)) }
+        let manifest = found?.manifest ?? [:]
+        let strings = { (key: String) in (manifest[key] as? [Any] ?? []).compactMap { $0 as? String } }
+        let hosts = strings("host_permissions") + (manifest["manifest_version"] as? Int == 2
+            ? strings("permissions").filter { $0.contains("://") || $0 == "<all_urls>" } : [])
+        var info: [String: Any] = [
+            "id": id, "name": found?.displayName ?? item?.name ?? "", "shortName": found?.displayShortName ?? item?.name ?? "",
+            "version": found?.version ?? item?.version ?? "", "description": found?.displayDescription ?? "",
+            "enabled": item?.enabled ?? true, "type": "extension", "isApp": false,
+            "installType": item?.fromStore == false ? "development" : "normal",
+            "mayDisable": true, "mayEnable": true, "offlineEnabled": manifest["offline_enabled"] as? Bool ?? false,
+            "homepageUrl": manifest["homepage_url"] as? String ?? "",
+            "optionsUrl": owner.contexts[id]?.optionsPageURL?.absoluteString ?? "",
+            "permissions": strings("permissions").filter { !$0.contains("://") && $0 != "<all_urls>" },
+            "hostPermissions": hosts,
+        ]
+        if item?.enabled == false { info["disabledReason"] = "unknown" }
+        if let found, let versionName = found.displayVersion, versionName != found.version { info["versionName"] = versionName }
+        if let icon = found?.icon(for: CGSize(width: 48, height: 48)), let url = pngURL(icon, side: 48) {
+            info["icons"] = [["size": 48, "url": url]]
+        }
+        return info
+    }
+
+    private static func pngURL(_ icon: NSImage, side: Int) -> String? {
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                             bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
@@ -5031,8 +5080,13 @@ enum ExtensionShims {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
         NSGraphicsContext.restoreGraphicsState()
-        guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
-        let url = "data:image/png;base64," + png.base64EncodedString()
+        return bitmap.representation(using: .png, properties: [:]).map { "data:image/png;base64," + $0.base64EncodedString() }
+    }
+
+    private static func favIconURL(icon: NSImage?, address: URL?, shy: Bool) -> String? {
+        guard let icon = icon ?? Favicons.shared.cached(for: address, shy: shy) else { return nil }
+        if let known = favIcons[ObjectIdentifier(icon)] { return known.url }
+        guard let url = pngURL(icon, side: 32) else { return nil }
         if favIcons.count > 500 { favIcons.removeAll() }
         favIcons[ObjectIdentifier(icon)] = (icon, url)
         return url
@@ -5097,8 +5151,19 @@ enum ExtensionShims {
         case "bookmarks.get":
             let keys = (first as? [String]) ?? (first as? String).map { [$0] } ?? []
             let roots = browser.pinShelf.roots
-            return keys.compactMap { key in
-                find(key, in: roots).map { node($0.node, parent: $0.parent, index: $0.index, deep: false) }
+            // The root and the bar answer too: every top-level pin names "1"
+            // as its parent, and sync extensions walk parentId up with get
+            // until a node has none. An id that names nothing is an error, as
+            // in Chrome, not an empty answer: such an extension tries another
+            // browser's root id first and falls back to getTree only when
+            // that fails.
+            return try keys.map { key in
+                if key == "0" { return root(roots, deep: false) }
+                if key == "1" { return bar(roots, deep: false) }
+                guard let hit = find(key, in: roots) else {
+                    throw Unsupported(what: "Can't find bookmark for id.")
+                }
+                return node(hit.node, parent: hit.parent, index: hit.index, deep: false)
             }
         case "bookmarks.getRecent":
             let count = (first as? Int) ?? 10
@@ -5353,15 +5418,26 @@ enum ExtensionShims {
         case _ where api.hasPrefix("fontSettings.set") || api.hasPrefix("fontSettings.clear"):
             return nil
 
-        // MARK: management — only itself
-        case "management.getSelf", "management.get":
-            let found = context.webExtension
-            return ["id": id, "name": found.displayName ?? "", "shortName": found.displayShortName ?? "",
-                    "version": found.version ?? "", "description": found.displayDescription ?? "",
-                    "enabled": true, "type": "extension", "installType": owner.installed.first { $0.id == id }?.fromStore == false ? "development" : "normal",
-                    "mayDisable": true, "offlineEnabled": true, "isApp": false, "hostPermissions": [], "permissions": []]
+        // MARK: management — itself for anyone; the others, as in Chrome,
+        // only with "management"
+        case "management.getSelf":
+            return await managementInfo(id, owner: owner)
+        case "management.get":
+            let asked = first as? String ?? id
+            guard asked == id || allowed(id, context: context).contains("management") else {
+                throw Unsupported(what: "The extension never asked for \u{201C}management\u{201D}")
+            }
+            guard owner.installed.contains(where: { $0.id == asked }) else {
+                throw Unsupported(what: "Failed to find extension with id \(asked).")
+            }
+            return await managementInfo(asked, owner: owner)
         case "management.getAll":
-            return []
+            guard allowed(id, context: context).contains("management") else {
+                throw Unsupported(what: "The extension never asked for \u{201C}management\u{201D}")
+            }
+            var all: [[String: Any]] = []
+            for item in owner.installed { all.append(await managementInfo(item.id, owner: owner)) }
+            return all
         case "management.setEnabled", "management.uninstallSelf":
             throw Unsupported(what: "Extensions are turned on and off in Settings › Extensions")
 
@@ -6227,8 +6303,10 @@ enum ExtensionShims {
         return out
     }
 
-    private static func root(_ roots: [Bookmark]) -> [String: Any] {
-        ["id": "0", "title": "", "dateAdded": 0, "syncing": false, "children": [bar(roots)]]
+    private static func root(_ roots: [Bookmark], deep: Bool = true) -> [String: Any] {
+        var out: [String: Any] = ["id": "0", "title": "", "dateAdded": 0, "syncing": false]
+        if deep { out["children"] = [bar(roots)] }
+        return out
     }
 
     private static func visit(_ trace: History.Trace) -> [String: Any] {
