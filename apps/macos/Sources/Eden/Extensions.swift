@@ -1375,8 +1375,26 @@ final class Extensions: NSObject, ObservableObject {
               let context = contexts[id],
               Date().timeIntervalSince(revived[id] ?? .distantPast) > 60 else { return false }
         let popup = ExtensionPopup.shared.extensionID == id ? ExtensionPopup.shared.view?.url : nil
-        guard unload(id, replacingContext: false) else { return false }
         revived[id] = Date()
+        // chrome.storage.session lives for the browser's session, and Chrome
+        // never empties it when it restarts a worker. WebKit empties it with
+        // the unload below, so a restart Eden made itself signed out an
+        // extension that keeps its unlocked session there, in the middle of
+        // a day. What it held is read first, kept in memory only, and given
+        // back by the new worker's shim as it starts (sessionKeeper in
+        // ExtensionShims): there its writes are in order with the worker's
+        // own, so nothing the worker sets is written over.
+        Task { [weak self] in
+            let kept = await Extensions.sessionStorage(of: context)
+            guard let self, self.contexts[id] === context else { return }
+            self.reload(id, context, popup: popup, because: reason, keeping: kept)
+        }
+        return true
+    }
+
+    private func reload(_ id: String, _ context: WKWebExtensionContext, popup: URL?, because reason: String,
+                        keeping kept: [String: Any]?) {
+        guard unload(id, replacingContext: false) else { return }
         workersChanged()
         noteError("restarted the extension: \(reason)", for: id)
         // WebKit API objects held by existing pages address this context's
@@ -1386,6 +1404,16 @@ final class Extensions: NSObject, ObservableObject {
         do {
             loadedBefore.insert(id)
             installing.remove(id)
+            if let kept, !kept.isEmpty {
+                let at = Date()
+                sessionKept[id] = (kept, at)
+                // Let go after a minute, asked for or not.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+                    MainActor.assumeIsolated {
+                        if self?.sessionKept[id]?.at == at { self?.sessionKept[id] = nil }
+                    }
+                }
+            }
             try controller.load(context)
             contexts[id] = context
             openAside(in: context)
@@ -1404,7 +1432,30 @@ final class Extensions: NSObject, ObservableObject {
             }
             noteError("couldn't reload the extension: \(error.localizedDescription)", for: id)
         }
-        return true
+    }
+
+    /// What an extension holds in chrome.storage.session, read from a blank
+    /// page of its own (its pages and worker share that area), or nil when
+    /// it can't be read within a few seconds. Never written anywhere.
+    static func sessionStorage(of context: WKWebExtensionContext) async -> [String: Any]? {
+        guard context.isLoaded, let configuration = context.webViewConfiguration else { return nil }
+        let page = HiddenPage(configuration)
+        guard await page.loadBlank(at: context.baseURL, within: 3) else { return nil }
+        let value = try? await page.web.callAsyncJavaScript(
+            "return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session ? await chrome.storage.session.get(null) : null",
+            contentWorld: .page)
+        return value as? [String: Any]
+    }
+
+    /// What storage.session held before a restart Eden made, for the new
+    /// worker to take, once, as it starts. Never written anywhere, and
+    /// let go after a minute: a worker that didn't ask by then isn't the one
+    /// the restart started.
+    private var sessionKept: [String: (values: [String: Any], at: Date)] = [:]
+
+    func takeSessionKept(_ id: String) -> [String: Any]? {
+        guard let kept = sessionKept.removeValue(forKey: id), Date().timeIntervalSince(kept.at) < 60 else { return nil }
+        return kept.values
     }
 
     struct RecordedError {
@@ -1510,6 +1561,7 @@ final class Extensions: NSObject, ObservableObject {
         errors[id] = nil
         Extensions.setSettings([:], for: id)
         Store.settings.removeObject(forKey: "extensions.granted.\(id)")
+        sessionKept[id] = nil
         loadsThisRun.remove(id)
         loadedBefore.remove(id)
         installing.remove(id)

@@ -9,6 +9,7 @@ const literal = (name) => source.split(`nonisolated static let ${name} = #"""\n`
 const string = (name) => source.match(new RegExp(`nonisolated static let ${name} = "([^"]*)"`))[1];
 const script = literal('script')
   .replace('\\#(storageGuard)', () => literal('storageGuard'))
+  .replace('\\#(sessionKeeper)', () => literal('sessionKeeper'))
   .replace(/\\#\((guardFile|guardMark)\)/g, (_, name) => string(name));
 const harness = fs.readFileSync(path.join(__dirname, '../ExtensionWorkerRecovery/shim-harness.js'), 'utf8');
 const fixture = vm.runInNewContext(harness + '\nrecoveryFixture', { console });
