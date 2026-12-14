@@ -1840,7 +1840,22 @@ final class Browser: NSObject, ObservableObject {
         PagePictures.covers.forgetAll()
         SiteSearch.forget()
         Shared.forgetDownloadAddresses()
+        // And so are the tabs and windows you closed: those of this
+        // profile's windows, as the history is the profile's.
+        for browser in Browsers.all where browser.profileID == profileID { browser.forgetClosed() }
+        if !Browsers.all.contains(where: { $0 === self }) { forgetClosed() }
+        Browsers.forgetClosed(profile: profileID)
         announce("History cleared", look: .done)
+    }
+
+    /// Recently Closed is a list of where you have been too: cleared with
+    /// the history, none of it comes back from ⇧⌘T or the History menu, and
+    /// your other devices stop offering it.
+    func forgetClosed() {
+        guard !ghosts.isEmpty || !closedGroups.isEmpty else { return }
+        ghosts.removeAll()
+        closedGroups.removeAll()
+        NotificationCenter.default.post(name: Sync.tabsChanged, object: nil)
     }
 
     /// The last few places, for the History menu.
