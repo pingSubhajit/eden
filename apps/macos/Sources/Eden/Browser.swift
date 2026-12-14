@@ -3573,7 +3573,7 @@ final class Browser: NSObject, ObservableObject {
     /// `id`: the one the pin's tab has in this window, made again
     /// (pinTabID).
     private func pinTab(_ def: PinDef, space: UUID, prepared: Bool = true, id: UUID? = nil) -> Tab {
-        let tab = Tab(configuration: Web.configuration(space: space), id: id)
+        let tab = Tab(space: space, id: id)
         tab.restore(url: URL(string: def.home) ?? URL(string: "about:blank")!, title: def.title, vouched: true, name: def.name)
         if prepared { prepare(tab) }
         return tab
@@ -7151,7 +7151,7 @@ final class Browser: NSObject, ObservableObject {
             // Vouched for: a kept title, or what the session had when it said
             // that was the page's own; never a host standing in.
             let vouched = kept.map { !$0.isEmpty } ?? (url == saved && entry.foreignTitle != true)
-            let tab = Tab(configuration: Web.configuration(space: space))
+            let tab = Tab(space: space)
             prepare(tab)
             tab.restore(url: url, title: title, vouched: vouched, name: entry.name,
                         state: url == saved ? entry.keepsake?.state : nil)

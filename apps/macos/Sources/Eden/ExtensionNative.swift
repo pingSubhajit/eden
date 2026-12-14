@@ -117,6 +117,10 @@ enum ExtensionNative {
                         guard !port.isDisconnected else { timer.invalidate(); return }
                         port.sendMessage(["__edenNative": "alive"], completionHandler: nil)
                     }
+                    // Some slack lets macOS batch the beat with other
+                    // wakeups; 30 s at most is still far inside the two
+                    // minutes WebKit allows.
+                    beating?.tolerance = 5
                 }
                 return
             }

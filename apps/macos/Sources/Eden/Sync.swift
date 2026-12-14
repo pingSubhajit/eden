@@ -242,6 +242,9 @@ final class Sync: ObservableObject {
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { if NSApp.isActive { self?.refresh() } }
         }
+        // Lets macOS batch this wakeup with others: a refresh half a minute
+        // late changes nothing (CloudSync's own timing is its own).
+        timer?.tolerance = 30
         // iCloud's push when another device changes something (Links, and
         // CKSyncEngine itself).
         NSApp.registerForRemoteNotifications()

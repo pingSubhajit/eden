@@ -226,6 +226,9 @@ enum Browsers {
         browser.window = window
         window.isReleasedWhenClosed = false
         window.tabbingMode = .disallowed
+        // No picture of it for macOS's state restoration (see ContentView's
+        // dress): Eden brings its windows back itself.
+        window.disableSnapshotRestoration()
         window.contentView = host
         if popup {
             window.titlebarAppearsTransparent = true

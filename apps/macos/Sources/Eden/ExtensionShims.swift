@@ -29,6 +29,15 @@ enum ExtensionShims {
     /// The name native messages to the browser itself go to.
     static let application = "eden"
     nonisolated static let file = "eden-shim.js"
+    /// What content scripts carry instead: the shim up to the point where a
+    /// content script's run of it returns, so the same code with nothing
+    /// after it. A frame parses whatever its content scripts carry, every
+    /// time it loads, once for each entry that names it; the whole shim is
+    /// some 230 KB, almost all of it for the worker and the extension's
+    /// pages, and a content script never runs a line of that part (see
+    /// contentShim).
+    nonisolated static let contentFile = "eden-shim-content.js"
+    nonisolated static let contentEnd = "/* Eden: a content script's shim ends here */"
     /// Eden's passkey patch, put first in every script an extension runs in
     /// a page's own world (see Passkeys.swift, and `first` in the script).
     nonisolated static let passkeys = "eden-passkeys.js"
@@ -44,7 +53,7 @@ enum ExtensionShims {
     nonisolated static let stamp = ".eden-shim"
     /// Raised when `prepare` changes what it does to a package, so that
     /// extensions prepared before are prepared again.
-    nonisolated private static let preparation = "6"
+    nonisolated private static let preparation = "7"
     nonisolated static let version: String = {
         SHA256.hash(data: Data((script + PasskeyRelay.page + preparation).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() + (Store.testing ? "-test" : "")
     }()
@@ -68,6 +77,7 @@ enum ExtensionShims {
 
         let script = shim(for: folder).replacingOccurrences(of: "__EDEN_WORKER_GENERATION__", with: String(workerGeneration))
         try script.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
+        try contentShim(script).write(to: folder.appendingPathComponent(contentFile), atomically: true, encoding: .utf8)
         try PasskeyRelay.page.write(to: folder.appendingPathComponent(passkeys), atomically: true, encoding: .utf8)
 
         // Native messaging is how the shim reaches the browser; user scripts
@@ -123,17 +133,21 @@ enum ExtensionShims {
             manifest["background"] = background
         }
 
-        // Content scripts too — there only Chrome's behaviour is mended. One
-        // that runs in the page's own world has Eden's passkey patch before
-        // it: a password manager's there keeps a reference to
-        // navigator.credentials as it finds it, and that has to be Eden's,
-        // not WebKit's (see Passkeys.swift).
+        // Content scripts too — there only Chrome's behaviour is mended, so
+        // they carry only the part of the shim a content script runs
+        // (contentShim). One that runs in the page's own world has Eden's
+        // passkey patch before it instead: a password manager's there keeps
+        // a reference to navigator.credentials as it finds it, and that has
+        // to be Eden's, not WebKit's (see Passkeys.swift). It used to carry
+        // the shim as well, which a page's world has no extension APIs for:
+        // the shim returned at its first check, after every frame of every
+        // page had parsed all of it.
         //
         // Entries that run in the same place at the same time share one copy
         // rather than each carrying its own: WebKit parses a content script
-        // once per entry per frame, and the shim is 200 KB, so a manifest
-        // with three <all_urls> entries paid for it three times in every
-        // frame of a page. Only `matches` is pooled, and only between entries
+        // once per entry per frame, and even a content script's part of the
+        // shim is some 70 KB, so a manifest with three <all_urls> entries
+        // paid for it three times in every frame of a page. Only `matches` is pooled, and only between entries
         // that agree on everything else, so the shared copy never reaches a
         // page the extension's own scripts would not: Catppuccin's one entry
         // names eight forges, and would otherwise have carried the shim
@@ -156,8 +170,8 @@ enum ExtensionShims {
             var own: [[String: Any]] = []
             for var entry in entries {
                 guard var js = entry["js"] as? [String] else { own.append(entry); continue }
-                if entry["css"] == nil, js == [file] || js == [passkeys, file] { continue }
-                js.removeAll { $0 == file || $0 == passkeys }
+                if entry["css"] == nil, [[file], [passkeys, file], [contentFile], [passkeys, contentFile]].contains(js) { continue }
+                js.removeAll { $0 == file || $0 == contentFile || $0 == passkeys }
                 if js.isEmpty, entry["css"] == nil { continue }
                 entry["js"] = js
                 own.append(entry)
@@ -198,14 +212,13 @@ enum ExtensionShims {
                 guard let pool = pools[key] else { continue }
                 var entry = pool.place
                 entry["matches"] = pool.matches
-                entry["js"] = (pool.place["world"] as? String)?.uppercased() == "MAIN" ? [passkeys, file] : [file]
+                entry["js"] = (pool.place["world"] as? String)?.uppercased() == "MAIN" ? [passkeys] : [contentFile]
                 shimmed.append(entry)
             }
             manifest["content_scripts"] = shimmed + own.map { entry -> [String: Any] in
                 var entry = entry
                 guard var js = entry["js"] as? [String], !shared.contains(place(entry)) else { return entry }
-                js.insert(file, at: 0)
-                if (entry["world"] as? String)?.uppercased() == "MAIN" { js.insert(passkeys, at: 0) }
+                js.insert((entry["world"] as? String)?.uppercased() == "MAIN" ? passkeys : contentFile, at: 0)
                 entry["js"] = js
                 return entry
             }
@@ -426,7 +439,7 @@ enum ExtensionShims {
         var found = Set<String>()
         let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
         while let url = walker?.nextObject() as? URL {
-            guard url.pathExtension == "js", url.lastPathComponent != file,
+            guard url.pathExtension == "js", url.lastPathComponent != file, url.lastPathComponent != contentFile,
                   var text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             // Not the shim's own words, in a worker that already carries it.
             if text.hasPrefix(marker), let end = text.range(of: ender) { text = String(text[end.upperBound...]) }
@@ -453,6 +466,22 @@ enum ExtensionShims {
             .replacingOccurrences(of: "__EDEN_SCRIPTS__", with: shipped)
             .replacingOccurrences(of: "__EDEN_CHROME__", with: Crx.chromeVersion)
             .replacingOccurrences(of: "__EDEN_VERBOSE__", with: Store.testing ? "true" : "false")
+    }
+
+    /// The shim as a content script runs it: everything up to the `return`
+    /// that ends a content script's run, then the function closed. Nothing
+    /// after that point is declared before it (no function declarations to
+    /// hoist; the names after it are only ever read after it), so a content
+    /// script does exactly what it did with the whole file. Without the
+    /// mark, the whole shim, as before.
+    ///
+    /// A frame often gets it more than once, from each entry that carries
+    /// it; every copy after the first returns at its first check. Asked
+    /// before the function rather than inside it, that check spares those
+    /// copies compiling the function at all.
+    nonisolated static func contentShim(_ full: String) -> String {
+        guard let end = full.range(of: contentEnd) else { return full }
+        return "if (!globalThis.__edenShim) " + String(full[..<end.lowerBound]) + "})();\n"
     }
 
     /// Defines only what is missing, so the day WebKit implements an API,
@@ -1709,6 +1738,7 @@ enum ExtensionShims {
         }
         return;
       }
+      /* Eden: a content script's shim ends here */
 
       // In a website's frame, everything WebKit keeps to the extension's own
       // process goes through the worker instead. What stays direct is what
@@ -2932,8 +2962,11 @@ enum ExtensionShims {
       const madeBase = 1000000000, madeStride = 32;
       const madeIds = (id) => Number.isInteger(id) && id >= 1 && id < 30000000
         ? Array.from({ length: madeStride - 1 }, (_, k) => madeBase + id * madeStride + k + 1) : [];
+      // Session rules kept as dynamic ones have a range of their own, above
+      // every rule made from another (see "Session rules, kept" below).
+      const keptBase = 2000000000, keptSpan = 100000000;
       const madeFrom = (id, present) => {
-        if (!Number.isInteger(id) || id <= madeBase) return null;
+        if (!Number.isInteger(id) || id <= madeBase || id >= keptBase) return null;
         const offset = id - madeBase, k = offset % madeStride, from = (offset - k) / madeStride;
         return k && present.has(from) ? from : null;
       };
@@ -3032,6 +3065,251 @@ enum ExtensionShims {
           if (__EDEN_VERBOSE__) p.catch((e) => { try { native("debug.error", ["declarativeNetRequest: " + name + " failed — " + (e && e.message)]).catch(() => {}); } catch (x) {} });
           if (typeof callback !== "function") return p;
           p.then(() => callback(), (e) => withLastError(e, callback));
+        });
+      }
+
+      // Session rules, kept. WebKit compiles every rule an extension has,
+      // its lists, its dynamic rules and its session rules, into one content
+      // blocker, and compiles all of it again whenever any of them changes;
+      // while it does, a page opened in a new tab has no rules at all. Session
+      // rules are gone at each launch, so a blocker that sets its own again
+      // at startup (strict blocking's 900-odd rules) had WebKit compile
+      // everything again on every launch: several seconds in which new tabs
+      // weren't blocked. So they are kept as dynamic rules, which WebKit's
+      // compiled copy carries from one launch to the next, in ids of their
+      // own, hidden from getDynamicRules: session rule `id` becomes
+      // keptBase + id * 32 + k, k counting the rules a regex is split into
+      // (see expandRegex), 0 for one that isn't. At launch they read as gone,
+      // as Chrome's do; the set given again is compared with what is kept,
+      // and only a difference reaches WebKit, so the same set costs nothing.
+      // Kept ones not given again within `keptGrace` seconds of loading are
+      // taken away, by the background's timer, or by the background Eden
+      // starts for it a few seconds later if that timer never ran. Whether
+      // this launch's set has been given is Eden's to remember for as long
+      // as it runs, and whether any are kept from one launch to the next
+      // (dnr.session). Only an extension with a background keeps any, since
+      // only one can take them away. WebKit holds 29,999 dynamic rules and
+      // 29,999 session ones, each apart, whatever
+      // MAX_NUMBER_OF_DYNAMIC_AND_SESSION_RULES says, so kept rules take room
+      // the extension's own dynamic rules may want; they give way (see
+      // updateDynamicRules below). A rule with an id too large for the range,
+      // or a set WebKit won't take as dynamic rules, goes the plain way.
+      const keptGrace = 30, keptStride = 32;
+      const plainUpdateSession = dnr && dnr.updateSessionRules, plainGetSession = dnr && dnr.getSessionRules;
+      const plainUpdateDynamic = dnr && dnr.updateDynamicRules, plainGetDynamic = dnr && dnr.getDynamicRules;
+      if (hasWorker && [plainUpdateSession, plainGetSession, plainUpdateDynamic, plainGetDynamic].every((f) => typeof f === "function") && rawGet.updateDynamicRules) {
+        const isKept = (id) => Number.isInteger(id) && id >= keptBase && id < keptBase + keptSpan;
+        const sessionIdOf = (id) => Math.floor((id - keptBase) / keptStride);
+        const keepable = (rule) => !!rule && Number.isInteger(rule.id) && rule.id >= 1 && rule.id < keptSpan / keptStride;
+        // A session rule as it is kept: mended, and split where its regex
+        // has what WebKit refuses. [] for one that can't be split, which
+        // WebKit would refuse whole; it is left out, as the plain way does.
+        const asKept = (rule) => {
+          const r = mendRule(rule);
+          if (!r) return [];
+          const c = r.condition, pattern = c && c.regexFilter;
+          // A redirect's \1 counts groups a split takes away: such a rule is
+          // kept whole, as spread leaves it, for WebKit to take or refuse.
+          const substitution = r.action && r.action.redirect && r.action.redirect.regexSubstitution;
+          const whole = typeof substitution === "string" && /\\[1-9]/.test(substitution);
+          const patterns = typeof pattern === "string" && !whole && /\||\(\?:|\{\d/.test(pattern) ? expandRegex(pattern) : [pattern];
+          if (!patterns || !patterns.length || patterns.length > keptStride) {
+            try { native("debug.error", ["declarativeNetRequest: session rule " + r.id + " left out — its regex can't be split into ones WebKit takes"]).catch(() => {}); } catch (x) {}
+            return [];
+          }
+          return patterns.map((regexFilter, k) => ({ ...r, id: keptBase + r.id * keptStride + k,
+            ...(regexFilter === undefined ? {} : { condition: { ...c, regexFilter } }) }));
+        };
+        const canonical = (v) => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
+          ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canonical(v[k])])) : v;
+        const alike = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+        // What is kept, by kept id, as WebKit hands it back (unchanged: it
+        // gives rules back exactly as they were given).
+        const keptNow = () => rawGet.updateDynamicRules().then((all) => new Map(all.filter((r) => isKept(r.id)).map((r) => [r.id, r])));
+        // Each session rule as the extension sees it: the first of its pieces.
+        const asSession = (have) => [...have.values()].filter((r) => (r.id - keptBase) % keptStride === 0).map((r) => ({ ...r, id: sessionIdOf(r.id) }));
+        // Eden unreachable: taken as given, so nothing kept is held back.
+        const session = () => native("dnr.session", ["state"]).catch(() => ({ given: true, age: 0, spilled: false, kept: true }));
+        // Whether any are kept is said too: Eden takes away at its next
+        // launch what isn't given again, should this worker not be running.
+        const given = (kept) => native("dnr.session", ["given", kept]).catch(() => {});
+        const kept = (any) => native("dnr.session", ["kept", any]).catch(() => {});
+        const standAside = () => native("dnr.session", ["spilled"]).catch(() => {});
+        // Rules in the range while Eden says it keeps none are the
+        // extension's own, ids it is free to use: then nothing is kept this
+        // load, as when kept rules give way, and nothing in the range is
+        // hidden or taken away. Asked inside a turn, where Eden's word and
+        // the rules agree.
+        const state = async () => {
+          const s = await session();
+          if (s.spilled || s.kept !== false || !(await keptNow()).size) return s;
+          await standAside();
+          return { ...s, spilled: true };
+        };
+        // One change at a time, in this context and across the extension's
+        // others: its worker and its pages each run this, the rules and
+        // whether this launch's set is given are shared, and two changes
+        // read side by side each took the other's rules for stale. Eden
+        // holds the turn (dnr.session "lock") for a minute, asked again
+        // every twenty seconds while a change goes on, so it lapses only for
+        // a context gone while it had it.
+        let queue = Promise.resolve();
+        const holder = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const lock = () => native("dnr.session", ["lock", holder]).catch(() => true);
+        const held = async (f) => {
+          for (let wait = 10; !(await lock()); wait = Math.min(200, wait * 2)) {
+            await new Promise((go) => setTimeout(go, wait));
+          }
+          let holding = true;
+          const renew = () => setTimeout(() => { if (holding) { lock(); renew(); } }, 20000);
+          renew();
+          try { return await f(); }
+          finally {
+            holding = false;
+            native("dnr.session", ["unlock", holder]).catch(() => {});
+          }
+        };
+        const inTurn = (f) => { const p = queue.then(() => held(f)); queue = p.catch(() => {}); return p; };
+        // The rules the extension means to have kept, by kept id; WebKit is
+        // told only where they differ from what is kept already.
+        const settle = async (want, have) => {
+          const remove = [...have.keys()].filter((id) => !want.has(id) || !alike(have.get(id), want.get(id)));
+          const add = [...want.values()].filter((r) => !have.has(r.id) || !alike(have.get(r.id), r));
+          if (remove.length || add.length) await plainUpdateDynamic({ removeRuleIds: remove, addRules: add });
+          await given(want.size > 0);
+        };
+        const dropKept = async (ids) => {
+          const have = await keptNow(), drop = [...have.keys()].filter((id) => ids.has(sessionIdOf(id)));
+          if (drop.length) await plainUpdateDynamic({ removeRuleIds: drop });
+          await kept(have.size > drop.length);
+        };
+        const dropPlain = async (ids) => {
+          const drop = (await plainGetSession()).filter((r) => ids.has(r.id)).map((r) => r.id);
+          if (drop.length) await plainUpdateSession({ removeRuleIds: drop });
+        };
+        put(dnr, "getSessionRules", (filter, callback) => {
+          if (typeof filter === "function") { callback = filter; filter = undefined; }
+          const p = inTurn(async () => {
+            const plain = await plainGetSession(filter);
+            const s = await state();
+            if (!s.given || s.spilled) return plain;
+            const ids = filter && Array.isArray(filter.ruleIds) ? new Set(filter.ruleIds) : null;
+            return asSession(await keptNow()).filter((r) => !ids || ids.has(r.id)).concat(plain);
+          });
+          if (typeof callback !== "function") return p;
+          p.then((r) => callback(r), (e) => withLastError(e, callback));
+        });
+        put(dnr, "updateSessionRules", (options = {}, callback) => {
+          const p = inTurn(async () => {
+            const adds = Array.isArray(options && options.addRules) ? options.addRules : [];
+            const removes = Array.isArray(options && options.removeRuleIds) ? options.removeRuleIds : [];
+            const { given: settled, spilled } = await state();
+            if (spilled) return plainUpdateSession(options);
+            // Only taking rules away, before this launch's set is given: the
+            // extension clearing what it believes is left (a blocker that
+            // removes its rules one by one at each start), when its session
+            // is empty as far as it knows. That isn't the set: what is kept
+            // stays until it comes, or keptGrace runs out. Taken as the set,
+            // it emptied what was kept, and the set given a moment later put
+            // it all back: two full compiles of every rule after each launch.
+            if (!settled && !adds.length) return dropPlain(new Set(removes));
+            const keeping = adds.filter(keepable), plainAdds = adds.filter((r) => !keepable(r));
+            const have = await keptNow();
+            // Before this launch's set is given, what is kept is last launch's:
+            // the extension believes its session empty, and so it starts.
+            const want = new Map(settled ? have : []);
+            const gone = new Set([...removes, ...adds.map((r) => r && r.id)]);
+            for (const id of [...want.keys()]) if (gone.has(sessionIdOf(id))) want.delete(id);
+            for (const rule of keeping) for (const piece of asKept(rule)) want.set(piece.id, piece);
+            try { await settle(want, have); }
+            catch (e) {
+              // No room for them as dynamic rules. Once the set is given,
+              // the kept ones this change replaces go. Before it, every kept
+              // one is last launch's: all of them go, and none is kept again
+              // this load, so no old rule stays in force hidden from the
+              // extension beside the set it gives now.
+              if (settled) await dropKept(gone);
+              else {
+                if (have.size) await plainUpdateDynamic({ removeRuleIds: [...have.keys()] });
+                await standAside();
+                await kept(false);
+              }
+              return plainUpdateSession(options);
+            }
+            const plainGone = new Set([...removes, ...keeping.map((r) => r.id)]);
+            await dropPlain(plainGone);
+            if (plainAdds.length) await plainUpdateSession({ addRules: plainAdds });
+          });
+          if (typeof callback !== "function") return p;
+          p.then(() => callback(), (e) => withLastError(e, callback));
+        });
+        put(dnr, "getDynamicRules", (filter, callback) => {
+          if (typeof filter === "function") { callback = filter; filter = undefined; }
+          const p = inTurn(async () => {
+            const s = await state(), all = (await plainGetDynamic(filter)) || [];
+            return s.spilled ? all : all.filter((r) => !isKept(r.id));
+          });
+          if (typeof callback !== "function") return p;
+          p.then((r) => callback(r), (e) => withLastError(e, callback));
+        });
+        // Kept rules give way to the extension's own dynamic ones: an update
+        // WebKit refuses while any are kept, as one past its limit, is tried
+        // again without them. Last launch's are dropped. This launch's go
+        // back to being session rules, made ones under the ids spread would
+        // have given them, and none are kept again until the extension next
+        // loads.
+        const spill = async (have) => {
+          const back = [...have.values()].map((r) => {
+            const k = (r.id - keptBase) % keptStride, id = sessionIdOf(r.id);
+            return { ...r, id: k ? madeBase + id * madeStride + k : id };
+          });
+          await plainUpdateSession({ addRules: back });
+          await plainUpdateDynamic({ removeRuleIds: [...have.keys()] });
+          await native("dnr.session", ["spilled"]).catch(() => {});
+          await kept(false);
+        };
+        // This launch's go back to being session rules (spill); last
+        // launch's go, as they would at the sweep. None is kept again.
+        const giveWay = async (s, have) => {
+          if (s.given && have.size) return spill(have);
+          if (have.size) await plainUpdateDynamic({ removeRuleIds: [...have.keys()] });
+          await standAside();
+          await kept(false);
+        };
+        put(dnr, "updateDynamicRules", (options = {}, callback) => {
+          const p = inTurn(async () => {
+            const s = await state();
+            if (s.spilled) return plainUpdateDynamic(options);
+            // A rule of its own in the range: what is kept gives way first.
+            const adds = Array.isArray(options && options.addRules) ? options.addRules : [];
+            if (adds.some((r) => r && isKept(r.id))) {
+              await giveWay(s, await keptNow());
+              return plainUpdateDynamic(options);
+            }
+            // Nothing of its own is in the range while rules are kept there
+            // (else the layer would stand aside): an id there names a kept
+            // session rule, which removing a dynamic one never touches.
+            if (options && Array.isArray(options.removeRuleIds) && options.removeRuleIds.some(isKept)) {
+              options = { ...options, removeRuleIds: options.removeRuleIds.filter((id) => !isKept(id)) };
+            }
+            try { return await plainUpdateDynamic(options); }
+            catch (e) {
+              const have = await keptNow();
+              if (!have.size) throw e;
+              await giveWay(s, have);
+              return plainUpdateDynamic(options);
+            }
+          });
+          if (typeof callback !== "function") return p;
+          p.then(() => callback(), (e) => withLastError(e, callback));
+        });
+        // Not given again in time: what was kept from the last launch goes.
+        if (background) session().then((s) => {
+          if (s.given) return;
+          setTimeout(() => inTurn(async () => {
+            const now = await state();
+            if (!now.given && !now.spilled) await settle(new Map(), await keptNow());
+          }).catch(() => {}), Math.max(0, keptGrace - (s.age || 0)) * 1000);
         });
       }
 
@@ -3455,8 +3733,11 @@ enum ExtensionShims {
           if (!s || !Array.isArray(s.js)) return s;
           const world = String(s.world || "").toUpperCase();
           const before = world === "MAIN" ? ["eden-passkeys.js"]
-            : updating && !world ? ["eden-passkeys.js", "eden-shim.js"] : ["eden-shim.js"];
-          return { ...s, js: [...before.filter((file) => !s.js.includes(file)), ...s.js] };
+            : updating && !world ? ["eden-passkeys.js", "eden-shim-content.js"] : ["eden-shim-content.js"];
+          // An older Eden's whole shim, named by a registration it kept,
+          // gives way to the content script's part of it.
+          const js = s.js.filter((file) => file !== "eden-shim.js");
+          return { ...s, js: [...before.filter((file) => !js.includes(file)), ...js] };
         }) : scripts;
         for (const name of ["registerContentScripts", "updateContentScripts"]) {
           const original = scripting[name];
@@ -4941,6 +5222,30 @@ enum ExtensionShims {
         case "debug.error":
             owner.noteError(first as? String ?? "?", for: id)
             return nil
+        // MARK: session rules kept as dynamic ones (see the shim)
+        // "given": this load's set has been given. "kept": whether any are
+        // kept now, given with it or apart. "spilled": none are kept again
+        // this load. "state": whether this load's set has been given, how
+        // many seconds ago the extension loaded, and whether it spilled.
+        case "dnr.session":
+            let say = first as? String
+            if say == "lock" || say == "unlock" {
+                let holder = args.dropFirst().first as? String ?? ""
+                return say == "lock" ? owner.lockSessionRules(id, for: holder) : owner.unlockSessionRules(id, for: holder)
+            }
+            if say == "spilled" {
+                owner.sessionRulesSpilled.insert(id)
+                return nil
+            }
+            if say == "given" { owner.sessionRulesGiven.insert(id) }
+            if say == "given" || say == "kept" {
+                owner.keepsSessionRules(id, args.dropFirst().first as? Bool ?? false)
+                return nil
+            }
+            return ["given": owner.sessionRulesGiven.contains(id),
+                    "age": owner.loadedAt[id].map { Date().timeIntervalSince($0) } ?? 0,
+                    "spilled": owner.sessionRulesSpilled.contains(id),
+                    "kept": owner.keepsSessionRules(id)]
         case "memory.rulesBuilt":
             Trim.rulesBuilt()
             return nil

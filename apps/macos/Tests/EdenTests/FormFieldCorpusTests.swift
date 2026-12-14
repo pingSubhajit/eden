@@ -153,6 +153,35 @@ final class FormFieldCorpusTests: XCTestCase {
         XCTAssertEqual(answer?["value"] as? String, "")
     }
 
+    /// Measuring a box lays the page out. A box that rules itself out by
+    /// what it says, and an Enter outside any box, are never measured.
+    func testWhatRulesItselfOutIsNeverMeasured() async throws {
+        let search = try await load("amazon-search")
+        let looked = try await call(search, """
+        var el = document.querySelector('[data-probe]'), measured = 0;
+        var rect = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () { measured++; return rect.call(this); };
+        window.__officeForms.verdict(el);
+        var verdict = measured;
+        window.__officeForms.coded(el);
+        Element.prototype.getBoundingClientRect = rect;
+        return { verdict: verdict, coded: measured - verdict };
+        """) as? [String: Any]
+        XCTAssertEqual(looked?["verdict"] as? Int, 0, "a search box claims no name: not measured")
+        XCTAssertEqual(looked?["coded"] as? Int, 1, "measured once to see it takes typing, not again for a row of cells")
+
+        let signIn = try await load("urssaf-login")
+        let entered = try await call(signIn, """
+        var measured = 0, rect = Element.prototype.getBoundingClientRect;
+        Element.prototype.getBoundingClientRect = function () { measured++; return rect.call(this); };
+        document.activeElement && document.activeElement.blur && document.activeElement.blur();
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        Element.prototype.getBoundingClientRect = rect;
+        return measured;
+        """) as? Int
+        XCTAssertEqual(entered, 0, "Enter outside a box looks at no password box")
+    }
+
     /// The fixtures the brief names are all there, so the corpus can't
     /// quietly shrink.
     func testTheCorpusCoversTheNamedSites() throws {
