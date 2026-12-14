@@ -27,6 +27,12 @@ final class FetchEntry: ObservableObject, Identifiable {
     @Published private(set) var completedBytes: Int64 = 0
     @Published private(set) var totalBytes: Int64 = 0
     @Published private(set) var errorDescription: String?
+    /// Still downloading, but nothing has come in for `stallAfter`: a
+    /// server gone quiet or a connection dropped without an error, which
+    /// WebKit can take minutes to give up on. Only the row's word changes.
+    @Published private(set) var stalled = false
+    var stallAfter: TimeInterval = 10
+    private var stallWatch: Task<Void, Never>?
 
     private struct PartialFileVersion: Equatable {
         let volume: UInt64
@@ -68,6 +74,15 @@ final class FetchEntry: ObservableObject, Identifiable {
     var destination: URL?
     /// The name asked for, before " 2" and so on: a retry is numbered afresh.
     var retryName: String
+    /// Going to the downloads folder of its own accord, not to one you
+    /// picked: a refusal there is the folder's, and is asked about once.
+    var inDefaultFolder = false
+    /// Already asked about once after the folder refused it.
+    var askedAfterRefusal = false
+    /// In the Downloads list, as a private page's never is: decided by its
+    /// first attempt and kept for every one after, so a retry Eden makes by
+    /// itself (Browser.moveAfterRefusal) stays private too.
+    fileprivate(set) var listed = true
     var download: WKDownload?
     @Published var pendingStop: StopAction?
     var operationID = UUID()
@@ -90,13 +105,37 @@ final class FetchEntry: ObservableObject, Identifiable {
         errorDescription = nil
         state = .downloading
         self.operationID = UUID()
+        watchForStall()
+    }
+
+    /// Starts the count again from now: as a download starts, and as each
+    /// byte comes in. One that never sends a byte says Stalled too.
+    func watchForStall() {
+        stallWatch?.cancel()
+        if stalled { stalled = false }
+        let wait = stallAfter
+        stallWatch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, let self, self.state == .downloading else { return }
+            self.stalled = true
+        }
+    }
+
+    /// No longer downloading: nothing to watch.
+    private func stopWatchingForStall() {
+        stallWatch?.cancel()
+        stallWatch = nil
+        if stalled { stalled = false }
     }
 
     func record(_ progress: Progress, trackFile: Bool = true) {
         // Set only on a change: each one draws the download's row again.
         let completed = max(0, progress.completedUnitCount)
         let total = max(0, progress.totalUnitCount)
-        if completedBytes != completed { completedBytes = completed }
+        if completedBytes != completed {
+            completedBytes = completed
+            if state == .downloading { watchForStall() }
+        }
         if totalBytes != total { totalBytes = total }
         let now = total > 0 ? min(1, max(0, Double(completed) / Double(total))) : nil
         if fraction != now { fraction = now }
@@ -177,12 +216,16 @@ final class FetchEntry: ObservableObject, Identifiable {
     func failed(_ error: Error, resumeData: Data?) {
         download = nil
         pendingStop = nil
-        self.resumeData = resumeData
+        // Resuming picks up the same partial file, so a failure writing that
+        // file would only fail again: Retry starts it afresh instead.
+        self.resumeData = Self.failedWritingFile(error) ? nil : resumeData
         errorDescription = Self.reason(for: error)
         state = .failed
+        stopWatchingForStall()
     }
 
     func preparingToStop(_ action: StopAction) -> UUID {
+        stopWatchingForStall()
         state = .pausing
         pendingStop = action
         operationID = UUID()
@@ -221,9 +264,41 @@ final class FetchEntry: ObservableObject, Identifiable {
         pendingStop = nil
         operationID = UUID()
         errorDescription = nil
+        stopWatchingForStall()
         fraction = nil
         completedBytes = 0
         totalBytes = 0
+    }
+
+    /// The file couldn't be written, made, moved or taken away.
+    nonisolated static func failedWritingFile(_ error: Error) -> Bool {
+        let error = error as NSError
+        guard error.domain == NSURLErrorDomain else { return false }
+        return [NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile, NSURLErrorCannotWriteToFile,
+                NSURLErrorCannotMoveFile, NSURLErrorCannotRemoveFile].contains(error.code)
+    }
+
+    /// The folder said no: WebKit's "Cannot create file" (its networking
+    /// process writes the file, and macOS's Files and Folders privacy can
+    /// keep it out of Downloads even when Eden itself may write there), or
+    /// a permission error from the file system, as itself or beneath.
+    nonisolated static func refusedByFolder(_ error: Error) -> Bool {
+        var error: NSError? = error as NSError
+        while let found = error {
+            switch found.domain {
+            case NSURLErrorDomain where [NSURLErrorCannotCreateFile, NSURLErrorCannotOpenFile,
+                                         NSURLErrorNoPermissionsToReadFile].contains(found.code):
+                return true
+            case NSCocoaErrorDomain where [NSFileWriteNoPermissionError, NSFileNoSuchFileError,
+                                           NSFileWriteVolumeReadOnlyError, NSFileWriteUnknownError].contains(found.code):
+                return true
+            case NSPOSIXErrorDomain where [Int(EPERM), Int(EACCES), Int(EROFS)].contains(found.code):
+                return true
+            default:
+                error = found.userInfo[NSUnderlyingErrorKey] as? NSError
+            }
+        }
+        return false
     }
 
     private static func reason(for error: Error) -> String {
@@ -318,6 +393,28 @@ final class Fetches: ObservableObject {
     }
 
     private var running: [ObjectIdentifier: Running] = [:]
+    /// Every attempt still held anywhere, a private one's too, which never
+    /// joins `entries`.
+    private let live = NSHashTable<FetchEntry>.weakObjects()
+
+    /// The files downloads other than `entry` are about to write or are
+    /// writing, private ones included: one not made yet is no file for
+    /// Browser.free to step around.
+    func claimedFiles(besides entry: FetchEntry?) -> Set<String> {
+        Set((entries + live.allObjects).compactMap { $0 === entry ? nil : $0.destination.map(Self.place) })
+    }
+
+    /// Where a file is, as one string for one place: WebKit reports a file
+    /// it writes by its real path (/private/var/…) where Eden may have named
+    /// the same one through a link (/var/…), and the two read as two files.
+    /// The folder is resolved, since the file itself may not be made yet.
+    /// Read without case, as the Mac's disks read names: Report.pdf and
+    /// report.pdf are one file there, and on a disk that tells them apart
+    /// the worst is a " 2" a name didn't need.
+    nonisolated static func place(_ file: URL) -> String {
+        file.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(file.lastPathComponent).standardizedFileURL.path.lowercased()
+    }
     private var leaving: DispatchWorkItem?
 
     /// A download has begun. Private downloads are tracked for cleanup and
@@ -345,12 +442,15 @@ final class Fetches: ObservableObject {
             let name = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? "download"
             let made = FetchEntry(name: name, request: request, webView: webView)
             made.download = download
+            made.listed = listed
+            made.watchForStall()
+            live.add(made)
             if listed { entries.append(made) }
             entry = made
             started += 1
         }
 
-        let item = Running(download, entry: entry, owner: owner, helper: helper, listed: listed || continuing != nil)
+        let item = Running(download, entry: entry, owner: owner, helper: helper, listed: continuing?.listed ?? listed)
         running[ObjectIdentifier(download)] = item
         leaving?.cancel()
         leaving = nil

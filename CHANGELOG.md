@@ -10,6 +10,12 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a page whose answer comes back empty, as when its site's service worker wakes as it arrives, is asked for once more and shown, where it was saved into Downloads as an `.html` file (#82).
+- On the Mac, a download into a folder Eden can't write to asks where to save it, and keeps the folder picked as the downloads folder, where it failed at zero KB as "Cannot create file". When macOS keeps downloads out of the folder though Eden may write there, the first refused asks once and the others refused with it follow (#82).
+- On the Mac, a download that failed writing its file offers Retry, which starts it afresh, where it offered Resume, which failed again (#82).
+- On the Mac, Replace in the save panel, over a file that is there, moves the old file to the Trash and saves the new one, where the download failed at once (#82).
+- On the Mac, a download with nothing coming in for ten seconds says Stalled until bytes come again (#82).
+- On the Mac, a downloaded file opens as Eden's web download, and Get Info says where it came from, where macOS said it was "created by the app (null)"; never for a private page's file, nor once history is cleared (#82).
 - On the Mac, Clear › Cache takes the copies sites' service workers keep too, so a site no longer goes on showing its old version through every clear; the workers stay, with what they hold for push and offline (#82).
 - On the Mac, a tab that sleeps keeps its page's sessionStorage, where some sites keep a draft or a step of a checkout, and the page that wakes has it back (#82).
 - On the Mac, a draft typed into a form inside a frame, an embedded editor or another site's form, keeps the tab awake and is asked about before closing, as one in the page's own boxes is, where sleeping the tab lost it (#82).

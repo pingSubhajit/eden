@@ -118,6 +118,69 @@ final class FetchEntryTests: XCTestCase {
         XCTAssertNil(entry.webView)
     }
 
+    func testAFileThatCannotBeCreatedOffersRetryNotResume() throws {
+        let request = URLRequest(url: try XCTUnwrap(URL(string: "https://example.test/archive.zip")))
+        let entry = FetchEntry(name: "archive.zip", request: request, webView: makeWebView())
+        entry.failed(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotCreateFile), resumeData: Data([1, 2, 3]))
+
+        XCTAssertEqual(entry.state, .failed)
+        XCTAssertFalse(entry.canResume)
+        XCTAssertTrue(entry.canRetry)
+    }
+
+    func testADownloadThatStopsMovingSaysStalledUntilBytesComeAgain() async throws {
+        let entry = FetchEntry(name: "archive.zip", request: nil, webView: makeWebView())
+        entry.stallAfter = 0.05
+        let progress = Progress(totalUnitCount: 100)
+        progress.completedUnitCount = 10
+        entry.record(progress, trackFile: false)
+        XCTAssertFalse(entry.stalled)
+
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(entry.stalled)
+
+        progress.completedUnitCount = 20
+        entry.record(progress, trackFile: false)
+        XCTAssertFalse(entry.stalled)
+    }
+
+    /// A download that never sends a byte says Stalled too.
+    func testADownloadThatNeverSendsAByteSaysStalled() async throws {
+        let entry = FetchEntry(name: "archive.zip", request: nil, webView: makeWebView())
+        entry.stallAfter = 0.05
+        entry.watchForStall()
+        XCTAssertFalse(entry.stalled)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(entry.stalled)
+    }
+
+    func testAStalledDownloadThatFailsIsNoLongerStalled() async throws {
+        let entry = FetchEntry(name: "archive.zip", request: nil, webView: makeWebView())
+        entry.stallAfter = 0.05
+        let progress = Progress(totalUnitCount: 100)
+        progress.completedUnitCount = 10
+        entry.record(progress, trackFile: false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertTrue(entry.stalled)
+        entry.failed(NSError(domain: "DownloadFixture", code: 1), resumeData: nil)
+        XCTAssertFalse(entry.stalled)
+
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(entry.stalled)
+    }
+
+    /// A refusal is the folder's, as WebKit says it or as the file system
+    /// does underneath; a server's error is not.
+    func testAFolderRefusalIsKnownByItsErrors() {
+        XCTAssertTrue(FetchEntry.refusedByFolder(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotCreateFile)))
+        let beneath = NSError(domain: NSURLErrorDomain, code: NSURLErrorUnknown,
+                              userInfo: [NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES))])
+        XCTAssertTrue(FetchEntry.refusedByFolder(beneath))
+        XCTAssertTrue(FetchEntry.refusedByFolder(NSError(domain: NSCocoaErrorDomain, code: NSFileWriteNoPermissionError)))
+        XCTAssertFalse(FetchEntry.refusedByFolder(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut)))
+        XCTAssertFalse(FetchEntry.refusedByFolder(NSError(domain: NSURLErrorDomain, code: NSURLErrorBadServerResponse)))
+    }
+
     private func makeWebView() -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
