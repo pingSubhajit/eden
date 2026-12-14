@@ -194,14 +194,29 @@ final class ExtensionRuleShapesTests: XCTestCase {
     private func framePart(_ condition: [String: Any], frameId: Int? = nil) throws -> [String: Any]? {
         let js = try context(from: "const madeBase = ", to: "const rawGet = {}")
         js.setObject(try text(["id": 7, "action": ["type": "block"], "condition": condition]), forKeyedSubscript: "rule" as NSString)
-        let call = frameId.map { "framePart(JSON.parse(rule), \($0))" } ?? "framePart(JSON.parse(rule))"
-        return try json(js, call) as? [String: Any]
+        return try json(js, "framePart(JSON.parse(rule), \(frameId.map(String.init) ?? "null"))") as? [String: Any]
+    }
+
+    /// A rule's pieces with their frame parts split off, as the plain way
+    /// gives them: [id, resource types, sites checked against the frame's
+    /// page] for each.
+    private func split(_ condition: [String: Any], pieces: [String]? = nil) throws -> [[Any]] {
+        let js = try context(from: "const madeBase = ", to: "const rawGet = {}")
+        js.setObject(try text(["id": 7, "action": ["type": "block"], "condition": condition]), forKeyedSubscript: "rule" as NSString)
+        js.setObject(try text(pieces ?? []), forKeyedSubscript: "regexes" as NSString)
+        let out = try json(js, """
+            (() => { const r = JSON.parse(rule), list = JSON.parse(regexes);
+              const pieces = list.length ? list.map((regexFilter, k) => ({ ...r, id: k ? madeBase + 7 * madeStride + k : 7, condition: { ...r.condition, regexFilter } })) : [r];
+              return splitFrames(pieces, madeBaseOf(7), new Set()).map((p) => [p.id - (p.id > madeBase ? madeBase + 7 * madeStride : 0),
+                p.condition.resourceTypes || null, p.condition.domains || p.condition.excludedDomains || null]); })()
+            """)
+        return try XCTUnwrap(out as? [[Any]])
     }
 
     /// The frame part checks the sites against the page that holds the
     /// frame (domains); the rest stays as written, without frames.
     func testAFramesInitiatorBecomesItsPage() throws {
-        let part = try XCTUnwrap(try framePart(["urlFilter": "||sign.example", "excludedInitiatorDomains": ["sign.example"]]))
+        let part = try XCTUnwrap(try framePart(["urlFilter": "||sign.example", "excludedInitiatorDomains": ["sign.example"]], frameId: 55))
         let rest = try XCTUnwrap(part["rest"] as? [String: Any]), frame = try XCTUnwrap(part["frame"] as? [String: Any])
         XCTAssertEqual(rest["id"] as? Int, 7)
         XCTAssertEqual((rest["condition"] as? [String: Any])?["excludedResourceTypes"] as? [String], ["main_frame", "sub_frame"])
@@ -210,9 +225,20 @@ final class ExtensionRuleShapesTests: XCTestCase {
         XCTAssertEqual(condition["resourceTypes"] as? [String], ["sub_frame"])
         XCTAssertEqual(condition["excludedDomains"] as? [String], ["sign.example"])
         XCTAssertNil(condition["excludedInitiatorDomains"])
-        XCTAssertEqual(frame["id"] as? Int, 1_000_000_000 + 7 * 32 + 31, "the last of the rule's own made ids")
-        XCTAssertEqual((try XCTUnwrap(try framePart(["initiatorDomains": ["a.example"], "resourceTypes": ["script", "sub_frame"]], frameId: 55)))["frame"]
-                        .flatMap { ($0 as? [String: Any])?["id"] as? Int }, 55, "an id given for it")
+        XCTAssertEqual(frame["id"] as? Int, 55)
+        XCTAssertNil(try framePart(["urlFilter": "x", "initiatorDomains": ["a.example"]]), "no id for the frame part: left whole")
+    }
+
+    /// Every piece of a split regex has its frame part split off, under ids
+    /// counted down from the rule's last, never meeting the pieces' own.
+    func testEveryPieceGetsItsFramePart() throws {
+        let condition: [String: Any] = ["initiatorDomains": ["a.example"], "resourceTypes": ["script", "sub_frame"]]
+        let pieces = try split(condition, pieces: ["^https://a\\.example/", "^https://b\\.example/"])
+        XCTAssertEqual(try text(pieces), #"[[7,["script"],null],[31,["sub_frame"],["a.example"]],[1,["script"],null],[30,["sub_frame"],["a.example"]]]"#)
+        XCTAssertEqual(try text(try split(condition)), #"[[7,["script"],null],[31,["sub_frame"],["a.example"]]]"#)
+        // Seventeen pieces: the last two's frame ids would meet pieces' own.
+        let many = try split(condition, pieces: (0..<17).map { "^https://\($0)\\.example/" })
+        XCTAssertEqual(many.count, 32, "fifteen split, the last two left whole")
     }
 
     /// A rule for frames alone stays one rule; one that names no frames, or
@@ -221,9 +247,20 @@ final class ExtensionRuleShapesTests: XCTestCase {
         let alone = try XCTUnwrap(try framePart(["initiatorDomains": ["a.example"], "resourceTypes": ["sub_frame"]]))
         XCTAssertTrue(alone["rest"] is NSNull || alone["rest"] == nil)
         XCTAssertEqual((alone["frame"] as? [String: Any])?["id"] as? Int, 7)
-        XCTAssertNil(try framePart(["initiatorDomains": ["a.example"], "resourceTypes": ["script"]]))
-        XCTAssertNil(try framePart(["initiatorDomains": ["a.example"], "domains": ["b.example"]]))
-        XCTAssertNil(try framePart(["urlFilter": "x"]))
+        XCTAssertNil(try framePart(["initiatorDomains": ["a.example"], "resourceTypes": ["script"]], frameId: 55))
+        XCTAssertNil(try framePart(["initiatorDomains": ["a.example"], "domains": ["b.example"]], frameId: 55))
+        XCTAssertNil(try framePart(["urlFilter": "x"], frameId: 55))
+    }
+
+    /// A rule left out for its response's headers, with sites and no
+    /// pattern, is left out alone: the rest of its batch loads.
+    func testARuleWithNoPatternIsntPinned() throws {
+        let js = try context(from: "const pinToSite = ", to: "const mendRule = ")
+        XCTAssertEqual(js.evaluateScript("""
+            String(pinToSite({ id: 1, action: { type: "block" }, condition: { urlFilter: "||a.example", requestDomains: ["a.example"],
+              responseHeaders: [{ header: "x-a" }] } }))
+            """)?.toString(), "null")
+        XCTAssertNil(js.exception?.toString())
     }
 
     // MARK: - a manifest's header rules
@@ -250,5 +287,15 @@ final class ExtensionRuleShapesTests: XCTestCase {
         let sets = ExtensionShims.staticHeaderRules(manifest, in: folder)
         XCTAssertEqual(Array(sets.keys), ["rules"])
         XCTAssertEqual(sets["rules"]?.compactMap { $0["id"] as? Int }, [1, 2], "the header rule and the allow beside it")
+
+        // An allow rule in another ruleset outranks them as well; one below
+        // every header rule can't.
+        let allows: [[String: Any]] = [
+            ["id": 8, "priority": 3, "action": ["type": "allow"], "condition": ["urlFilter": "||example.com/x"]],
+            ["id": 9, "priority": 0, "action": ["type": "allow"], "condition": ["urlFilter": "||example.com/y"]],
+        ]
+        try JSONSerialization.data(withJSONObject: allows).write(to: folder.appendingPathComponent("blocks.json"))
+        let again = ExtensionShims.staticHeaderRules(manifest, in: folder)
+        XCTAssertEqual(again["blocks"]?.compactMap { $0["id"] as? Int }, [8])
     }
 }

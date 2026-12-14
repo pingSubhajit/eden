@@ -638,6 +638,10 @@ enum ExtensionFetch {
         }
     }
 
+    /// The most rules a fetch carries: its header rules and the allow rules
+    /// that can outrank them (the shim keeps no more).
+    nonisolated static let mostHeaderRules = 1000
+
     /// Whether it may use declarativeNetRequest at all.
     static func mayUseHeaderRules(_ context: WKWebExtensionContext) -> Bool {
         [WKWebExtension.Permission.declarativeNetRequest, .declarativeNetRequestWithHostAccess].contains {
@@ -689,14 +693,22 @@ enum ExtensionFetch {
 
     /// A redirect's next request: across origins, only what follows.
     nonisolated static func hop(_ next: URLRequest, from previous: URL?) -> URLRequest {
-        guard !sameOrigin(previous, next.url) else { return next }
+        rebuilt(next, from: next.allHTTPHeaderFields ?? [:], crossed: !sameOrigin(previous, next.url))
+    }
+
+    /// A redirect's next request with the headers the request was given
+    /// before any rule or cookie, so each hop's own rules start from them
+    /// and nothing a rule did for an earlier address follows, nor adds up.
+    /// Once any hop has gone across origins, only what follows goes.
+    nonisolated static func rebuilt(_ next: URLRequest, from given: [String: String], crossed: Bool) -> URLRequest {
         var request = next
-        for name in (next.allHTTPHeaderFields ?? [:]).keys where !followsAcrossOrigins.contains(name.lowercased()) {
-            request.setValue(nil, forHTTPHeaderField: name)
+        for name in (next.allHTTPHeaderFields ?? [:]).keys { request.setValue(nil, forHTTPHeaderField: name) }
+        for (name, value) in given where !crossed || followsAcrossOrigins.contains(name.lowercased()) {
+            request.setValue(value, forHTTPHeaderField: name)
         }
         // As in Chrome: once across origins, the request says it came from
         // no origin in particular.
-        if next.value(forHTTPHeaderField: "Origin") != nil { request.setValue("null", forHTTPHeaderField: "Origin") }
+        if crossed, given.keys.contains(where: { $0.lowercased() == "origin" }) { request.setValue("null", forHTTPHeaderField: "Origin") }
         return request
     }
 
@@ -712,6 +724,11 @@ enum ExtensionFetch {
         private var mode = "follow"
         /// The extension's own header rules, as the shim handed them over.
         private var headerRules: [[String: Any]] = []
+        /// The request's headers as built, before rules and cookies: where
+        /// each redirect's headers start (see `rebuilt`).
+        private var given: [String: String] = [:]
+        /// Whether a redirect has gone across origins yet.
+        private var crossed = false
         /// What the shim asked to be told of the request as it goes out,
         /// for the extension's own webRequest listeners: "sent", "headers",
         /// or "extra", the Cookie header with them. Nil: nothing.
@@ -778,11 +795,12 @@ enum ExtensionFetch {
             if let agent = message["userAgent"] as? String { request.setValue(agent, forHTTPHeaderField: "User-Agent") }
             if let body = message["body"] as? String { request.httpBody = Data(base64Encoded: body) }
             if ExtensionFetch.mayUseHeaderRules(context), let rules = message["headerRules"] as? [[String: Any]] {
-                headerRules = Array(rules.prefix(500))
+                headerRules = Array(rules.prefix(ExtensionFetch.mostHeaderRules))
             }
             if context.hasPermission(.webRequest), let tell = message["tell"] as? String, ["sent", "headers", "extra"].contains(tell) {
                 self.tell = tell
             }
+            given = request.allHTTPHeaderFields ?? [:]
             let unsigned = request
             Task { @MainActor in
                 var request = unsigned
@@ -882,7 +900,8 @@ enum ExtensionFetch {
                     self.fail()
                     return handler(nil)
                 }
-                var hop = ExtensionFetch.hop(request, from: response.url)
+                if !ExtensionFetch.sameOrigin(response.url, next) { self.crossed = true }
+                var hop = ExtensionFetch.rebuilt(request, from: self.given, crossed: self.crossed)
                 await self.applyHeaderRules(to: &hop)
                 await self.sign(&hop)
                 self.tellSent(hop)

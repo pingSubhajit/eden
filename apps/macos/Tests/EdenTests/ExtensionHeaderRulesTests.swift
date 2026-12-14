@@ -239,4 +239,23 @@ final class ExtensionHeaderRulesTests: XCTestCase {
         XCTAssertNil(extra)
         XCTAssertLessThan(Date().timeIntervalSince(refused), 0.1, "refused at once")
     }
+
+    /// Each redirect starts again from the headers the request was given:
+    /// what a rule set or added for an earlier address neither follows nor
+    /// adds up, and once across origins only what follows goes, Origin null.
+    func testRedirectStartsFromTheGivenHeaders() throws {
+        let given = ["Origin": "webkit-extension://x", "X-Page": "1", "Accept": "text/plain"]
+        var next = URLRequest(url: try url("https://api.example.com/finish"))
+        next.setValue("1, more, more", forHTTPHeaderField: "X-Added")
+        next.setValue("set-for-start", forHTTPHeaderField: "X-Start")
+        let same = ExtensionFetch.rebuilt(next, from: given, crossed: false)
+        XCTAssertEqual(same.allHTTPHeaderFields, given)
+        let across = ExtensionFetch.rebuilt(next, from: given, crossed: true)
+        XCTAssertEqual(across.allHTTPHeaderFields, ["Origin": "null", "Accept": "text/plain"])
+
+        let append = [rule(1, 1, "modifyHeaders", [["header": "X-Added", "operation": "append", "value": "more"]])]
+        var hop = ExtensionFetch.rebuilt(next, from: given, crossed: false)
+        ExtensionFetch.apply(ExtensionFetch.headerChanges(append, url: try url("https://api.example.com/finish"), method: "GET") ?? [], to: &hop)
+        XCTAssertEqual(hop.value(forHTTPHeaderField: "X-Added"), "more", "once, not once per hop")
+    }
 }

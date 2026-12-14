@@ -141,7 +141,7 @@ final class ExtensionSessionRulesTests: XCTestCase {
             JSON.stringify(webkit.dynamic.map((r) => [r.id - 2000000000, r.condition.resourceTypes, r.condition.excludedDomains || r.condition.domains || null,
               r.condition.excludedInitiatorDomains || r.condition.initiatorDomains || null]))
             """)?.toString(),
-            #"[[96,["script"],null,["sign.example"]],[97,["sub_frame"],["sign.example"],null],[128,["sub_frame"],["a.example"],null]]"#)
+            #"[[96,["script"],null,["sign.example"]],[127,["sub_frame"],["sign.example"],null],[128,["sub_frame"],["a.example"],null]]"#)
         run(first, "globalThis.session = await chrome.declarativeNetRequest.getSessionRules();")
         XCTAssertEqual(first.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[3,4]", "the frame part stays out of sight")
         quit(first)

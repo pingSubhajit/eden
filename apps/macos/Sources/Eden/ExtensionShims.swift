@@ -450,33 +450,45 @@ enum ExtensionShims {
     }
 
     /// The request-header rules of each ruleset a manifest declares, by its
-    /// id, with the allow rules beside them that can outrank them: what the
-    /// shim hands over with the extension's own fetches the browser sends
-    /// (see headerRules there). A ruleset's file is read only when it has
-    /// the word in it, so a blocker's lists of tens of megabytes cost a
-    /// search, not a parse; a ruleset without any is left out.
+    /// id, with the allow rules that can outrank them, from whichever of its
+    /// rulesets they are in: what the shim hands over with the extension's
+    /// own fetches the browser sends (see currentHeaderRules there). A
+    /// ruleset's file is read only when it has the word in it, so a
+    /// blocker's lists of tens of megabytes cost a search, not a parse; with
+    /// no header rule anywhere, nothing is. An allow rule below every header
+    /// rule's priority can't outrank one and is left out, and past
+    /// ExtensionFetch.mostHeaderRules the lowest go.
     nonisolated static func staticHeaderRules(_ manifest: [String: Any], in folder: URL) -> [String: [[String: Any]]] {
         guard let dnr = manifest["declarative_net_request"] as? [String: Any],
               let resources = dnr["rule_resources"] as? [[String: Any]] else { return [:] }
-        var sets: [String: [[String: Any]]] = [:]
-        for resource in resources {
+        let files: [(set: String, url: URL)] = resources.compactMap { resource in
             guard let set = resource["id"] as? String, let name = resource["path"] as? String,
-                  let url = inside(name, of: folder),
-                  let data = try? Data(contentsOf: url), data.range(of: Data("requestHeaders".utf8)) != nil,
-                  let rules = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
-            else { continue }
-            var kept: [[String: Any]] = []
-            var headers = false
-            for case let rule as [String: Any] in rules {
-                guard let action = rule["action"] as? [String: Any], let type = action["type"] as? String else { continue }
-                if type == "modifyHeaders", action["requestHeaders"] is [Any] {
-                    headers = true
-                    kept.append(rule)
-                } else if type == "allow" {
-                    kept.append(rule)
-                }
+                  let url = inside(name, of: folder) else { return nil }
+            return (set, url)
+        }
+        let typed = { (rule: [String: Any]) in (rule["action"] as? [String: Any])?["type"] as? String }
+        let priority = { (rule: [String: Any]) in rule["priority"] as? Int ?? 1 }
+        // The rules of a file that has `word` in it.
+        let rules = { (url: URL, word: String) -> [[String: Any]] in
+            guard let data = try? Data(contentsOf: url), data.range(of: Data(word.utf8)) != nil,
+                  let all = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
+            return all.compactMap { $0 as? [String: Any] }
+        }
+        var sets: [String: [[String: Any]]] = [:]
+        for file in files {
+            let headers = rules(file.url, "requestHeaders").filter {
+                typed($0) == "modifyHeaders" && ($0["action"] as? [String: Any])?["requestHeaders"] is [Any]
             }
-            if headers { sets[set] = kept }
+            if !headers.isEmpty { sets[file.set] = headers }
+        }
+        guard let lowest = sets.values.joined().map(priority).min() else { return [:] }
+        var allows: [(set: String, rule: [String: Any])] = []
+        for file in files {
+            allows += rules(file.url, "\"allow\"").filter { typed($0) == "allow" && priority($0) >= lowest }.map { (file.set, $0) }
+        }
+        let room = max(0, ExtensionFetch.mostHeaderRules - sets.values.map(\.count).reduce(0, +))
+        for allow in allows.sorted(by: { priority($0.rule) > priority($1.rule) }).prefix(room) {
+            sets[allow.set, default: []].append(allow.rule)
         }
         return sets
     }
@@ -1004,19 +1016,16 @@ enum ExtensionShims {
       // pressed here (the click events, `quick` in mendArgs).
       let lastGesture = 0;
       // The extension's declarativeNetRequest rules that change request
-      // headers, with the allow rules that can outrank them, as it wrote them
-      // ("updateSessionRules:<id>", "updateDynamicRules:<id>", and
-      // "static:<ruleset>:<id>" for its manifest's rulesets). WebKit applies
-      // them to its own requests, but not to the extension's fetches the
-      // browser sends (ExtensionFetch), which then went without them: a
-      // translation extension's request lost the headers its rule sets for
-      // its service, and was refused. Those are handed over with each such
-      // fetch; the browser applies what matches, only to an address the
-      // extension has.
-      const headerRules = new Map();
-      // Its manifest's own rulesets' header rules, being read: a fetch waits
-      // for them (see readStaticHeaders).
-      let staticHeadersRead = Promise.resolve();
+      // headers, with the allow rules that can outrank them (session,
+      // dynamic, and its manifest's enabled rulesets). WebKit applies them to
+      // its own requests, but not to the extension's fetches the browser
+      // sends (ExtensionFetch), which then went without them: a translation
+      // extension's request lost the headers its rule sets for its service,
+      // and was refused. They are handed over with each such fetch; the
+      // browser applies what matches, only to an address the extension has.
+      // Read where the rules are (see currentHeaderRules by
+      // declarativeNetRequest below); undefined while there are none.
+      let currentHeaderRules = () => Promise.resolve(undefined);
       // An extension's webRequest listeners hear of its own requests too: a
       // listener in its worker hears the worker's fetch, tab -1. WebKit tells
       // of the requests tabs make, and one the browser sends for the
@@ -1516,11 +1525,11 @@ enum ExtensionShims {
             if (request.method !== "GET" && request.method !== "HEAD") {
               try { body = encode(new Uint8Array(await request.arrayBuffer())); } catch (e) { return original.apply(self, args); }
             }
-            await staticHeadersRead;
+            const headerRules = await currentHeaderRules();
             const number = ++sequence, id = number + "-" + Math.random().toString(36).slice(2);
             const hello = { fetch: id, url: request.url, method: request.method, headers: [...request.headers], body,
                             redirect: request.redirect, userAgent: navigator.userAgent, credentials, popup: popupPage,
-                            headerRules: headerRules.size ? [...headerRules.values()] : undefined, tell: ownTell() };
+                            headerRules, tell: ownTell() };
             return await new Promise((resolve, reject) => {
               let port;
               try { port = connect("eden.fetch"); } catch (e) { resolve(original.apply(self, args)); return; }
@@ -3675,6 +3684,9 @@ enum ExtensionShims {
         const c = r.condition, redirect = r.action && r.action.redirect;
         if (!Array.isArray(c.requestDomains) || c.excludedRequestDomains) return null;
         const re = c.regexFilter;
+        // A rule misread for another reason (its response's headers) may
+        // have no pattern at all: nothing to pin.
+        if (typeof re !== "string") return null;
         // `^https?://update.example\.org/…` names its host already: where
         // that host is one of the sites listed, or under one, the list adds
         // nothing and is let go. A dot left bare there would match any
@@ -3960,11 +3972,14 @@ enum ExtensionShims {
       // them through. The frame part of such a rule becomes a rule of its
       // own with the same sites as domains/excludedDomains, which WebKit
       // checks against the page; everything else stays with the rule as
-      // written, which WebKit checks as extensions expect. Its id is the
-      // last of the rule's own made ids, out of sight like the others (or,
-      // for a kept session rule, one of its own: see asKept).
-      const frameIds = (id) => { const ids = madeIds(id); return ids.length ? ids[ids.length - 1] : null; };
-      const framePart = (rule, frameId = rule && frameIds(rule.id)) => {
+      // written, which WebKit checks as extensions expect. A rule split into
+      // pieces by its regex (spread, asKept) has each piece's frame part
+      // split off: pieces take the rule's own ids counted up from its
+      // first, their frame parts the same ids counted down from its last,
+      // out of sight like the others. Where the two would meet (a regex of
+      // more than sixteen pieces), or the id is the extension's own, a piece
+      // is left whole, as before.
+      const framePart = (rule, frameId) => {
         const c = rule && rule.condition;
         if (!c || (c.initiatorDomains === undefined && c.excludedInitiatorDomains === undefined)) return null;
         if (c.domains !== undefined || c.excludedDomains !== undefined) return null;
@@ -3986,11 +4001,20 @@ enum ExtensionShims {
         if (frameId === null || frameId === undefined) return null;
         return { rest: { ...rule, condition: rest }, frame: { ...rule, id: frameId, condition: frame } };
       };
-      const splitFrames = (rule, taken) => {
-        const part = framePart(rule);
-        if (part && part.rest && taken && taken.has(part.frame.id)) return [rule];
-        return part ? [part.rest, part.frame].filter(Boolean) : [rule];
+      // The ids of rule `id`'s pieces and frame parts begin at its base: the
+      // plain way's made ids, or a kept session rule's (see asKept). Piece k
+      // of `count` has its frame part at the base's 31 - k.
+      const madeBaseOf = (id) => Number.isInteger(id) && id >= 1 && id < 30000000 ? madeBase + id * madeStride : null;
+      const frameIdOf = (base, k, count) => {
+        const j = madeStride - 1 - k;
+        return base === null || j < count ? null : base + j;
       };
+      // A rule's pieces, `base` theirs, each with its frame part split off.
+      const splitFrames = (pieces, base, taken) => pieces.flatMap((piece, k) => {
+        const part = framePart(piece, frameIdOf(base, k, pieces.length));
+        if (!part || (part.rest && taken && taken.has(part.frame.id))) return [piece];
+        return [part.rest, part.frame].filter(Boolean);
+      });
       const rawGet = {}, rawUpdate = {};
       for (const [get, name] of [["getSessionRules", "updateSessionRules"], ["getDynamicRules", "updateDynamicRules"]]) {
         if (!dnr || typeof dnr[get] !== "function") continue;
@@ -4011,37 +4035,58 @@ enum ExtensionShims {
       // Rules built: WebKit compiled every one of them in the app, and what
       // it took is given back (Trim.swift).
       const built = () => { try { native("memory.rulesBuilt", []).catch(() => {}); } catch (x) {} };
-      // The header rules of the rulesets its manifest declares, the ones
-      // enabled now. The extension's own rules apply to its own requests
-      // whether it declared them in its manifest or added them since: a mail
-      // alias extension's ruleset sets Origin to its service's site on the
-      // call that checks an alias, which without it was refused and took the
-      // service's session cookies with its answer, so the service's tab was
-      // signed out a second after signing in.
-      const readStaticHeaders = () => {
-        if (!dnr || !((manifest && manifest.declarative_net_request) || {}).rule_resources) return Promise.resolve();
-        // A fetch waits on this: never for more than two seconds.
-        const late = new Promise((resolve) => setTimeout(resolve, 2000));
-        return Promise.race([late, native("dnr.staticHeaderRules", []).then((sets) => {
-          if (!sets || !Object.keys(sets).length) return;
-          return Promise.resolve(typeof dnr.getEnabledRulesets === "function" ? dnr.getEnabledRulesets() : Object.keys(sets)).then((enabled) => {
-            for (const key of [...headerRules.keys()]) if (key.startsWith("static:")) headerRules.delete(key);
-            for (const set of enabled || []) {
-              for (const rule of sets[set] || []) {
-                if (headerRules.size >= 500) break;
-                headerRules.set("static:" + set + ":" + rule.id, rule);
-              }
-            }
-          });
-        }).catch(() => {})]);
+      // The extension's header rules and the allow rules that can outrank
+      // them, as WebKit holds them now: its session and dynamic rules (kept
+      // session rules among them) and its manifest's enabled rulesets. The
+      // extension's own rules apply to its own requests whether it declared
+      // them in its manifest or added them since: a mail alias extension's
+      // ruleset sets Origin to its service's site on the call that checks an
+      // alias, which without it was refused and took the service's session
+      // cookies with its answer, so the service's tab was signed out a
+      // second after signing in. Read afresh for each fetch: another of the
+      // extension's pages, or its worker, may have changed them a moment
+      // ago. What WebKit dropped of a rule, whole or a header of it, applies
+      // nowhere; nor does a regexFilter beyond what extensions can count on.
+      // The header rules go first, then the allow rules by priority, up to
+      // what the browser takes (ExtensionFetch.mostHeaderRules). A fetch
+      // waits for this two seconds at most.
+      const headerKind = (rule) => {
+        const action = rule && rule.action, type = action && action.type;
+        return (type === "modifyHeaders" && Array.isArray(action.requestHeaders)) || type === "allow";
       };
-      staticHeadersRead = readStaticHeaders();
+      const countable = (rule) => {
+        const regex = rule.condition && rule.condition.regexFilter;
+        return typeof regex !== "string" || (regex.length <= 2048 && !/\\[1-9]|\\k<|\(\?<?[=!]/.test(regex));
+      };
+      const declaresRulesets = !!((manifest && manifest.declarative_net_request) || {}).rule_resources;
+      let staticHeaderSets = null;
+      if (dnr) currentHeaderRules = () => {
+        const readStatic = async () => {
+          if (!declaresRulesets || typeof dnr.getEnabledRulesets !== "function") return [];
+          if (!staticHeaderSets) staticHeaderSets = native("dnr.staticHeaderRules", []).catch(() => { staticHeaderSets = null; return {}; });
+          const [sets, enabled] = await Promise.all([staticHeaderSets, Promise.resolve(dnr.getEnabledRulesets()).catch(() => [])]);
+          return (enabled || []).flatMap((set) => (sets && sets[set]) || []);
+        };
+        const read = Promise.all([
+          rawGet.updateSessionRules ? rawGet.updateSessionRules().catch(() => []) : [],
+          rawGet.updateDynamicRules ? rawGet.updateDynamicRules().catch(() => []) : [],
+          readStatic().catch(() => []),
+        ]).then((lists) => {
+          const all = lists.flat().filter((rule) => headerKind(rule) && countable(rule));
+          const headers = all.filter((rule) => rule.action.type === "modifyHeaders");
+          if (!headers.length) return undefined;
+          const allows = all.filter((rule) => rule.action.type === "allow")
+            .sort((a, b) => ((b.priority || 1) - (a.priority || 1)));
+          return headers.concat(allows).slice(0, 1000);
+        });
+        const late = new Promise((resolve) => setTimeout(() => resolve(undefined), 2000));
+        return Promise.race([late, read]);
+      };
       if (dnr && typeof dnr.updateEnabledRulesets === "function") {
         const enable = dnr.updateEnabledRulesets.bind(dnr);
         put(dnr, "updateEnabledRulesets", (options, callback) => {
           const p = enable(options);
           p.then(built, () => {});
-          p.then(() => { staticHeadersRead = readStaticHeaders(); }, () => {});
           if (typeof callback !== "function") return p;
           p.then(() => callback(), (e) => withLastError(e, callback));
         });
@@ -4051,7 +4096,6 @@ enum ExtensionShims {
         const original = dnr[name].bind(dnr);
         rawUpdate[name] = original;
         put(dnr, name, (options = {}, callback) => {
-          const given = options;
           const ready = (rawGet[name] ? rawGet[name]() : Promise.resolve([])).catch(() => []).then((all) => {
             const present = new Set(all.map((r) => r.id));
             if (options && Array.isArray(options.removeRuleIds)) {
@@ -4063,7 +4107,9 @@ enum ExtensionShims {
               const leaving = new Set(options.removeRuleIds || []);
               const taken = new Set([...present].filter((id) => !leaving.has(id) && !leaving.has(madeFrom(id, present))));
               options.addRules.forEach((r) => r && taken.add(r.id));
-              options = { ...options, addRules: options.addRules.map(mendRule).filter(Boolean).flatMap((r) => spread(name, r, taken)).flatMap((r) => splitFrames(r, taken)) };
+              // A kept session rule (see asKept) is split there already.
+              options = { ...options, addRules: options.addRules.map(mendRule).filter(Boolean)
+                .flatMap((r) => splitFrames(spread(name, r, taken), r.id >= keptBase ? null : madeBaseOf(r.id), taken)) };
             }
           });
           const attempt = async (opts, left) => {
@@ -4098,8 +4144,6 @@ enum ExtensionShims {
               const rule = opts.addRules[index];
               // A header WebKit has no name for (x-client-data): only
               // that header is left out of the rule, the rest of it stays.
-              // The browser still applies the whole rule to the extension's
-              // own fetches it sends (see headerRules).
               const unknown = /The header `([^`]+)` is not recognized/.exec(String(e && e.message));
               if (unknown && rule && rule.action && rule.action.type === "modifyHeaders") {
                 const name = unknown[1].toLowerCase();
@@ -4117,33 +4161,6 @@ enum ExtensionShims {
           };
           const p = ready.then(() => attempt(options, 100));
           p.then(built, () => {});
-          // Its request-header rules, as it wrote them, for its own fetches
-          // the browser sends (see headerRules) — with its allow rules, which
-          // outrank them by priority — once WebKit has the update. Only
-          // rules WebKit kept: one it dropped whole doesn't apply anywhere.
-          p.then(() => (rawGet[name] ? rawGet[name]() : Promise.resolve([]))).then((all) => {
-            const present = new Set(all.map((r) => r.id));
-            const kept = (id) => present.has(id) || all.some((r) => madeFrom(r.id, present) === id);
-            for (const id of (given && given.removeRuleIds) || []) headerRules.delete(name + ":" + id);
-            for (const rule of (given && given.addRules) || []) {
-              const type = rule && rule.action && rule.action.type;
-              if (!(type === "modifyHeaders" && Array.isArray(rule.action.requestHeaders)) && type !== "allow") continue;
-              if (!kept(rule.id)) continue;
-              const regex = rule.condition && rule.condition.regexFilter;
-              if (typeof regex === "string" && (regex.length > 2048 || /\\[1-9]|\\k<|\(\?<?[=!]/.test(regex))) {
-                try { native("debug.error", ["declarativeNetRequest: rule " + rule.id + " isn't applied to requests the browser sends — its regexFilter is one extensions can't count on"]).catch(() => {}); } catch (x) {}
-                continue;
-              }
-              if (headerRules.size >= 500 && !headerRules.has(name + ":" + rule.id)) {
-                if (!headerRules.full) {
-                  headerRules.full = true;
-                  try { native("debug.error", ["declarativeNetRequest: header rules beyond 500 aren't applied to requests the browser sends"]).catch(() => {}); } catch (x) {}
-                }
-                continue;
-              }
-              try { headerRules.set(name + ":" + rule.id, JSON.parse(JSON.stringify(rule))); } catch (e) {}
-            }
-          }).catch(() => {});
           // In a test run, an update that still fails is said, not only
           // handed back to an extension that may drop it.
           if (__EDEN_VERBOSE__) p.catch((e) => { try { native("debug.error", ["declarativeNetRequest: " + name + " failed — " + (e && e.message)]).catch(() => {}); } catch (x) {} });
@@ -4151,24 +4168,30 @@ enum ExtensionShims {
           p.then(() => callback(), (e) => withLastError(e, callback));
         });
       }
-      // The rules already in place when the worker starts again: WebKit's
-      // copy, which is all there is of them now.
+      // Rules stored before their frame part was split off: split now, each
+      // piece of a split regex by its place among the rule's ids. A split
+      // rule no longer names frames, so this happens once. Not kept session
+      // rules, which asKept splits as they are given.
       if (dnr) for (const name of ["updateSessionRules", "updateDynamicRules"]) {
-        if (!rawGet[name]) continue;
+        if (!rawGet[name] || !rawUpdate[name]) continue;
         rawGet[name]().then((all) => {
-          // Rules stored before their frame part was split off: split now. A split rule no longer names frames, so this happens once.
           const present = new Set((all || []).map((r) => r.id));
-          const stale = (all || []).filter((r) => madeFrom(r.id, present) === null && r.id < keptBase && framePart(r));
-          if (stale.length && rawUpdate[name]) {
-            Promise.resolve(rawUpdate[name]({ removeRuleIds: stale.map((r) => r.id), addRules: stale.flatMap((r) => splitFrames(r, present)) }))
-              .then(built, (e) => { if (__EDEN_VERBOSE__) try { native("debug.error", ["declarativeNetRequest: frame rules not split — " + (e && e.message)]).catch(() => {}); } catch (x) {} });
-          }
-          for (const rule of all || []) {
-            const key = name + ":" + rule.id;
-            const type = rule && rule.action && rule.action.type;
-            if (((type === "modifyHeaders" && Array.isArray(rule.action.requestHeaders)) || type === "allow")
-                && !headerRules.has(key) && headerRules.size < 500) headerRules.set(key, rule);
-          }
+          // Each rule's pieces' places among its ids: 0 for the rule itself.
+          const place = (r) => {
+            const from = madeFrom(r.id, present);
+            return from === null ? { from: r.id, k: 0 } : { from, k: (r.id - madeBase) % madeStride };
+          };
+          const highest = new Map();
+          for (const r of all || []) { const { from, k } = place(r); highest.set(from, Math.max(highest.get(from) || 0, k)); }
+          const stale = (all || []).filter((r) => r.id < keptBase && framePart(r, 0));
+          const mended = stale.flatMap((r) => {
+            const { from, k } = place(r);
+            const part = framePart(r, frameIdOf(madeBaseOf(from), k, (highest.get(from) || 0) + 1));
+            return part && !(part.rest && present.has(part.frame.id)) ? [[r, part]] : [];
+          });
+          if (!mended.length) return;
+          Promise.resolve(rawUpdate[name]({ removeRuleIds: mended.map(([r]) => r.id), addRules: mended.flatMap(([, part]) => [part.rest, part.frame].filter(Boolean)) }))
+            .then(built, (e) => { if (__EDEN_VERBOSE__) try { native("debug.error", ["declarativeNetRequest: frame rules not split — " + (e && e.message)]).catch(() => {}); } catch (x) {} });
         }, () => {});
       }
 
@@ -4226,15 +4249,10 @@ enum ExtensionShims {
           }
           const pieces = patterns.map((regexFilter, k) => ({ ...one, id: keptBase + r.id * keptStride + k,
             ...(regexFilter === undefined ? {} : { condition: { ...c, regexFilter } }) }));
-          // Its frame part split off as the plain way does (framePart), here
-          // and not later: what is kept must be what is given again, or each
-          // change would compile it afresh. The first piece's frame part
-          // takes the next free piece id; a rule for frames alone stays one.
-          return pieces.flatMap((piece, k) => {
-            const free = k === 0 && pieces.length < keptStride ? keptBase + r.id * keptStride + pieces.length : null;
-            const part = framePart(piece, free);
-            return part ? [part.rest, part.frame].filter(Boolean) : [piece];
-          });
+          // Its frame parts split off as the plain way does (splitFrames),
+          // here and not later: what is kept must be what is given again, or
+          // each change would compile it afresh.
+          return splitFrames(pieces, keptBase + r.id * keptStride, null);
         };
         const canonical = (v) => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
           ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canonical(v[k])])) : v;
