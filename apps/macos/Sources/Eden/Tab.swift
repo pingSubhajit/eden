@@ -150,6 +150,30 @@ enum Web {
     /// Every page view there is, for the bench.
     @MainActor static let pages = NSHashTable<PageView>.weakObjects()
 
+    /// Closes a view's page now, as freeing the view would. The name is
+    /// outside the public framework, so it is asked first.
+    @MainActor static func close(_ web: WKWebView) {
+        let close = NSSelectorFromString("_close")
+        if web.responds(to: close) { web.perform(close) }
+    }
+
+    /// How long a view a tab let go of may stay in memory before its page
+    /// is closed by hand: time for WebKit's own answers to the view's last
+    /// calls, which hold it, to come back.
+    static let heldGrace: TimeInterval = 2
+
+    /// Closes the page of a view nobody should be using any more, if
+    /// something still holds the view after `delay`. The view is never
+    /// shown again: a tab builds a new one when it wakes.
+    @MainActor static func close(_ web: WKWebView, ifHeldFor delay: TimeInterval) {
+        weak let held = web
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            MainActor.assumeIsolated {
+                if let held { close(held) }
+            }
+        }
+    }
+
     /// WebKit's "developer extras": Inspect Element in a page's right-click
     /// menu, and the Web Inspector the View menu opens (see Inspector.swift).
     /// isInspectable alone only lets Safari's Develop menu reach the page.
@@ -1752,7 +1776,7 @@ final class Tab: ObservableObject, Identifiable {
         // that would never answer, and the second waited for it until you
         // gave up and reloaded by hand. Only tearing the view down ends the
         // page; the next wake() builds a fresh one, and a fresh one boots.
-        discard()
+        discard(closing: true)
     }
 
     /// Nobody has looked at this page for a while. Its view goes, as with a
@@ -2345,7 +2369,7 @@ final class Tab: ObservableObject, Identifiable {
         onCredentials = nil
         // A peek or a small window put away: gone for the extensions too.
         if #available(macOS 15.4, *) { Extensions.shared.closedAside(self) }
-        discard()
+        discard(closing: true)
         // The last private tab gone, in every window: what its pages wore
         // goes with it.
         guard shy else { return }
@@ -2418,7 +2442,9 @@ final class Tab: ObservableObject, Identifiable {
     /// sockets, and the document WebKit would otherwise keep in its
     /// back-forward cache. The tab keeps its address; `web` builds again the
     /// next time anyone asks for it.
-    private func discard() {
+    /// `closing`: the tab is closed or put down for good, nothing of its
+    /// page wanted any more, and the page is closed at once (see the end).
+    private func discard(closing: Bool = false) {
         loadGeneration &+= 1
         seekingTwin = false
         sent = nil
@@ -2478,6 +2504,28 @@ final class Tab: ObservableObject, Identifiable {
         web.navigationDelegate = nil
         web.uiDelegate = nil
         web.removeFromSuperview()
+        // WebKit closes a page only when its view is freed, and a view let
+        // go here can still be held a long while: by a call into the page
+        // still waiting for its answer (going to sleep asks the page what it
+        // holds, and each answer's closure holds the view), a picture being
+        // taken, anything else that kept it. A page that doesn't answer, one
+        // blocked or stuck, then never let go of its view, nor its view of
+        // its process: closed and slept tabs left page processes of hundreds
+        // of megabytes running for good. A view still there a moment on has
+        // its page closed by hand: its process, with no page left, ends (one
+        // too stuck to hear is ended by WebKit ten seconds later), and
+        // whatever still waits on the page hears it is gone and lets the
+        // view go. One freed by then went the usual way, untouched.
+        //
+        // A tab closed has nothing to wait for, and its page is closed now.
+        // Left to whatever let go of the view last, that could be WebKit
+        // itself, in the middle of drawing: a page still loading has asked
+        // to hear of its next frame, and WebKit holds the view until that
+        // frame comes in. Freed there, the page went from under the frame
+        // being drawn, and Eden crashed in WebKit's display link (⌘W over
+        // tabs still loading). Closed here, the page stops drawing first,
+        // and the view goes later with nothing left to draw.
+        if closing { Web.close(web) } else { Web.close(web, ifHeldFor: Web.heldGrace) }
     }
 }
 
