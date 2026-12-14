@@ -3134,8 +3134,21 @@ enum ExtensionShims {
         // launch what isn't given again, should this worker not be running.
         const given = (kept) => native("dnr.session", ["given", kept]).catch(() => {});
         const kept = (any) => native("dnr.session", ["kept", any]).catch(() => {});
+        // One change at a time, in this context and across the extension's
+        // others: its worker and its pages each run this, the rules and
+        // whether this launch's set is given are shared, and two changes
+        // read side by side each took the other's rules for stale. Eden
+        // holds the turn (dnr.session "lock"), for a minute at most should
+        // a context go while it has it.
         let queue = Promise.resolve();
-        const inTurn = (f) => { const p = queue.then(f); queue = p.catch(() => {}); return p; };
+        const holder = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const held = async (f) => {
+          for (let wait = 10; !(await native("dnr.session", ["lock", holder]).catch(() => true)); wait = Math.min(200, wait * 2)) {
+            await new Promise((go) => setTimeout(go, wait));
+          }
+          try { return await f(); } finally { native("dnr.session", ["unlock", holder]).catch(() => {}); }
+        };
+        const inTurn = (f) => { const p = queue.then(() => held(f)); queue = p.catch(() => {}); return p; };
         // The rules the extension means to have kept, by kept id; WebKit is
         // told only where they differ from what is kept already.
         const settle = async (want, have) => {
@@ -3188,7 +3201,17 @@ enum ExtensionShims {
             for (const rule of keeping) for (const piece of asKept(rule)) want.set(piece.id, piece);
             try { await settle(want, have); }
             catch (e) {
+              // No room for them as dynamic rules. Once the set is given,
+              // the kept ones this change replaces go. Before it, every kept
+              // one is last launch's: all of them go, and none is kept again
+              // this load, so no old rule stays in force hidden from the
+              // extension beside the set it gives now.
               if (settled) await dropKept(gone);
+              else {
+                if (have.size) await plainUpdateDynamic({ removeRuleIds: [...have.keys()] });
+                await native("dnr.session", ["spilled"]).catch(() => {});
+                await kept(false);
+              }
               return plainUpdateSession(options);
             }
             const plainGone = new Set([...removes, ...keeping.map((r) => r.id)]);
@@ -5159,6 +5182,10 @@ enum ExtensionShims {
         // many seconds ago the extension loaded, and whether it spilled.
         case "dnr.session":
             let say = first as? String
+            if say == "lock" || say == "unlock" {
+                let holder = args.dropFirst().first as? String ?? ""
+                return say == "lock" ? owner.lockSessionRules(id, for: holder) : owner.unlockSessionRules(id, for: holder)
+            }
             if say == "spilled" {
                 owner.sessionRulesSpilled.insert(id)
                 return nil

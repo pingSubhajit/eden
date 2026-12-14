@@ -1006,6 +1006,7 @@ final class Extensions: NSObject, ObservableObject {
         if let held = ExtensionShims.awake.removeValue(forKey: id) { IOPMAssertionRelease(held) }
         sessionRulesGiven.remove(id)
         sessionRulesSpilled.remove(id)
+        sessionRulesHeld[id] = nil
         loadedAt[id] = nil
         // Its ports read as gone only once WebKit has had a turn.
         DispatchQueue.main.async { ExtensionNative.stopOrphans() }
@@ -1221,6 +1222,24 @@ final class Extensions: NSObject, ObservableObject {
     var sessionRulesGiven: Set<String> = []
     var sessionRulesSpilled: Set<String> = []
     private(set) var loadedAt: [String: Date] = [:]
+    /// Which of an extension's contexts is changing its session rules, and
+    /// until when at most: one at a time (see the shim's `held`).
+    private var sessionRulesHeld: [String: (holder: String, until: Date)] = [:]
+
+    /// The turn to change its session rules, for `holder` if no other
+    /// context has it, or had it longer than a minute ago.
+    func lockSessionRules(_ id: String, for holder: String) -> Bool {
+        if let held = sessionRulesHeld[id], held.holder != holder, held.until > Date() { return false }
+        sessionRulesHeld[id] = (holder, Date().addingTimeInterval(60))
+        return true
+    }
+
+    @discardableResult
+    func unlockSessionRules(_ id: String, for holder: String) -> Bool {
+        guard sessionRulesHeld[id]?.holder == holder else { return false }
+        sessionRulesHeld[id] = nil
+        return true
+    }
 
     /// Whether any of its session rules are kept, from one launch to the next.
     func keepsSessionRules(_ id: String, _ any: Bool) {

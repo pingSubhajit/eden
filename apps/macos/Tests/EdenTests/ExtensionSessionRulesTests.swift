@@ -13,30 +13,49 @@ final class ExtensionSessionRulesTests: XCTestCase {
     /// The extension's background in a fresh launch: WebKit's rule APIs
     /// counted, its dynamic rules carried over, its session rules empty,
     /// and Eden's side of dnr.session as Extensions keeps it.
-    private func launch() throws -> JSContext {
+    /// `sharing`: another context of the same extension in this launch,
+    /// whose rules and whose word from Eden this one shares.
+    private func launch(limit: Int = 30000, sharing: JSContext? = nil) throws -> JSContext {
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("ExtensionWorkerRecovery/shim-harness.js")
         let harness = try String(contentsOf: fixture, encoding: .utf8)
-        let js = try XCTUnwrap(JSContext())
+        let js = try XCTUnwrap(JSContext(virtualMachine: sharing?.virtualMachine ?? JSVirtualMachine()))
+        if let sharing { js.setObject(sharing.objectForKeyedSubscript("rulesState"), forKeyedSubscript: "shared" as NSString) }
         js.evaluateScript("const console = { log() {}, error() {} };\n" + harness)
         js.evaluateScript("""
         const fixture = recoveryFixture(false);
-        const webkit = { dynamic: \(dynamic), session: [], compiles: 0, given: false, kept: false };
+        const webkit = globalThis.shared || { dynamic: \(dynamic), session: [], compiles: 0, given: false, kept: false,
+          spilled: false, holder: null, limit: \(limit) };
+        // Under a name of its own: the harness's global `webkit` is another.
+        globalThis.rulesState = webkit;
         const copy = (rules) => JSON.parse(JSON.stringify(rules));
+        // WebKit answers a moment later, as it does, so two contexts' calls
+        // can cross.
+        const later = () => new Promise((go) => fixture.timers.push({ callback: go, delay: 0 }));
         const update = (list) => async (options = {}) => {
+          await later();
           const gone = new Set(options.removeRuleIds || []);
-          webkit[list] = webkit[list].filter((r) => !gone.has(r.id)).concat(copy(options.addRules || []));
+          const next = webkit[list].filter((r) => !gone.has(r.id)).concat(copy(options.addRules || []));
+          if (list === "dynamic" && next.length > webkit.limit) throw new Error("Too many rules");
+          webkit[list] = next;
           webkit.compiles++;
         };
         fixture.root.chrome.declarativeNetRequest = {
-          getDynamicRules: async () => copy(webkit.dynamic), updateDynamicRules: update("dynamic"),
-          getSessionRules: async () => copy(webkit.session), updateSessionRules: update("session"),
+          getDynamicRules: async () => { await later(); return copy(webkit.dynamic); }, updateDynamicRules: update("dynamic"),
+          getSessionRules: async () => { await later(); return copy(webkit.session); }, updateSessionRules: update("session"),
         };
         const answer = fixture.runtime.sendNativeMessage;
         fixture.runtime.sendNativeMessage = (application, message) => {
           if (message.api !== "dnr.session") return answer(application, message);
           const [say, any] = message.args;
-          if (say === "state") return Promise.resolve({ value: { given: webkit.given, age: 0, spilled: false } });
+          if (say === "state") return Promise.resolve({ value: { given: webkit.given, age: 0, spilled: webkit.spilled } });
+          if (say === "lock") {
+            const free = webkit.holder === null || webkit.holder === any;
+            if (free) webkit.holder = any;
+            return Promise.resolve({ value: free });
+          }
+          if (say === "unlock") { if (webkit.holder === any) webkit.holder = null; return Promise.resolve({ value: true }); }
+          if (say === "spilled") webkit.spilled = true;
           if (say === "given") webkit.given = true;
           if (say === "given" || say === "kept") webkit.kept = any;
           return Promise.resolve({ value: null });
@@ -55,11 +74,23 @@ final class ExtensionSessionRulesTests: XCTestCase {
     """
 
     private func run(_ js: JSContext, _ source: String) {
-        js.evaluateScript("globalThis.done = false; (async () => { \(source) })().then(() => { done = true; }, (e) => { globalThis.failed = String(e); done = true; });")
-        for _ in 0..<200 where js.evaluateScript("done")?.toBool() != true { js.evaluateScript("void 0") }
-        XCTAssertEqual(js.evaluateScript("done")?.toBool(), true)
-        XCTAssertTrue(js.evaluateScript("globalThis.failed")?.isUndefined ?? false, js.evaluateScript("globalThis.failed")?.toString() ?? "")
-        XCTAssertNil(js.exception?.toString())
+        run([(js, source)])
+    }
+
+    /// Each source started in its context at once, then every context's
+    /// timers run until all are done.
+    private func run(_ calls: [(JSContext, String)]) {
+        for (js, source) in calls {
+            js.evaluateScript("globalThis.done = false; (async () => { \(source) })().then(() => { done = true; }, (e) => { globalThis.failed = String(e); done = true; });")
+        }
+        for _ in 0..<2000 where calls.contains(where: { $0.0.evaluateScript("done")?.toBool() != true }) {
+            for (js, _) in calls { js.evaluateScript("fixture.timers.splice(0).forEach((t) => t.callback());") }
+        }
+        for (js, _) in calls {
+            XCTAssertEqual(js.evaluateScript("done")?.toBool(), true)
+            XCTAssertTrue(js.evaluateScript("globalThis.failed")?.isUndefined ?? false, js.evaluateScript("globalThis.failed")?.toString() ?? "")
+            XCTAssertNil(js.exception?.toString())
+        }
     }
 
     private func quit(_ js: JSContext) {
@@ -114,6 +145,45 @@ final class ExtensionSessionRulesTests: XCTestCase {
         XCTAssertEqual(second.evaluateScript("JSON.stringify(session.map((r) => r.id))")?.toString(), "[1]")
         run(second, "await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [1] });")
         XCTAssertEqual(second.evaluateScript("webkit.dynamic.length")?.toInt32(), 0)
+        XCTAssertEqual(second.evaluateScript("webkit.kept")?.toBool(), false)
+    }
+
+    /// The worker giving the set again while one of the extension's pages
+    /// adds a rule: each sees what the other did, and both rules stay.
+    func testTwoContextsChangingRulesAtOnceKeepBoth() throws {
+        let first = try launch()
+        run(first, "await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules).slice(0, 1) });")
+        quit(first)
+
+        let worker = try launch()
+        let page = try launch(sharing: worker)
+        run([
+            (worker, "await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules).slice(0, 1) });"),
+            (page, "await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules).slice(1) });"),
+        ])
+        run(worker, "globalThis.session = await chrome.declarativeNetRequest.getSessionRules();")
+        XCTAssertEqual(worker.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[1,2]")
+        XCTAssertEqual(worker.evaluateScript("webkit.holder")?.isNull, true, "the turn is given back")
+    }
+
+    /// No room for this launch's set as dynamic rules: it goes in as plain
+    /// session rules, and last launch's kept ones go rather than stay in
+    /// force, hidden, beside it.
+    func testASetWithNoRoomLeavesNothingOfLastLaunchBehind() throws {
+        let first = try launch()
+        run(first, "await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules).slice(0, 1) });")
+        quit(first)
+
+        let second = try launch(limit: 2)
+        run(second, """
+        await chrome.declarativeNetRequest.updateSessionRules({ addRules: [
+          { id: 5, priority: 1, action: { type: "block" }, condition: { urlFilter: "a" } },
+          { id: 6, priority: 1, action: { type: "block" }, condition: { urlFilter: "b" } },
+          { id: 7, priority: 1, action: { type: "block" }, condition: { urlFilter: "c" } }] });
+        globalThis.session = await chrome.declarativeNetRequest.getSessionRules();
+        """)
+        XCTAssertEqual(second.evaluateScript("webkit.dynamic.length")?.toInt32(), 0, "last launch's rule is gone")
+        XCTAssertEqual(second.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[5,6,7]")
         XCTAssertEqual(second.evaluateScript("webkit.kept")?.toBool(), false)
     }
 
