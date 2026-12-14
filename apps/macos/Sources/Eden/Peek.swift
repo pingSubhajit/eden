@@ -45,6 +45,8 @@ extension Browser {
             if web.microphoneCaptureState == from { web.setMicrophoneCaptureState(to) {} }
         }
         if !shown { settleCapture(for: page) }
+        // Its page crashed while it was hidden (pageProcessEnded): back now.
+        if shown, page.stale { page.revive() }
         if shown, heldDialogs[page.id] != nil {
             DispatchQueue.main.async { [weak self] in
                 self?.presentHeld(for: page.id) { $0.peekTab === page && $0.peekInFront }

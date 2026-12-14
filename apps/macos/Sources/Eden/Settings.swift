@@ -17,6 +17,9 @@ struct SettingsPanel: View {
     var asked: String? = nil
     /// Words already in Find a setting when it opens (previews).
     var found: String? = nil
+    /// The tab it is drawn in, when Settings is a tab: where it keeps how
+    /// far down each section was read.
+    var tabID: UUID? = nil
     @Environment(\.asTab) private var asTab
 
     @ObservedObject private var updater = Updater.shared
@@ -157,6 +160,15 @@ struct SettingsPanel: View {
 
     private var hits: [SettingsItem] { SettingsIndex.find(query) }
     private var searching: Bool { !query.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    /// Where this tab keeps how far down the section on screen was read:
+    /// none for the card or the find field's results.
+    private var scrollKey: String? {
+        guard asTab, let tabID, !searching else { return nil }
+        return SettingsPanel.scrollKey(tab: tabID, page: page)
+    }
+
+    static func scrollKey(tab: UUID, page: Page) -> String { "\(tab.uuidString)/\(page.rawValue)" }
 
     private var pages: some View {
         let counts = Dictionary(grouping: hits, by: \.page).mapValues(\.count)
@@ -310,6 +322,10 @@ struct SettingsPanel: View {
                     .padding(.horizontal, 24)
                     .frame(maxWidth: asTab ? SettingsPanel.column : .infinity)
                     .frame(maxWidth: .infinity)
+                    // A Settings tab gone back to opens as far down as it
+                    // was read, its own for each section (not the find
+                    // field's results, nor a row gone to from them).
+                    .modifier(SettingsScrollKept(browser: browser, key: scrollKey, goingTo: lit != nil))
                 }
                 .onAppear { if let lit { reader.scrollTo(lit, anchor: .center) } }
             }
@@ -1515,6 +1531,22 @@ private struct NotificationSites: View {
                     Pill("Remove") { SiteNotifications.forget(site) }
                 }
             }
+        }
+    }
+}
+
+/// A Settings tab's scroll view, kept where it was read to under `key`;
+/// not taken back there when it opens on a row gone to (`goingTo`).
+private struct SettingsScrollKept: ViewModifier {
+    let browser: Browser
+    let key: String?
+    var goingTo = false
+
+    func body(content: Content) -> some View {
+        // Always there, so a key coming or going never makes the section
+        // a new view (it would lose its place, and its state, itself).
+        content.scrollKept(goingTo ? nil : key.flatMap { browser.settingsScrolls[$0] }) { offset in
+            if let key { browser.settingsScrolls[key] = offset }
         }
     }
 }

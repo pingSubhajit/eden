@@ -176,6 +176,9 @@ final class Links: NSObject, NSApplicationDelegate {
             self, andSelector: #selector(handle(getURL:reply:)),
             forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL)
         )
+        // Which app was in front before Eden, for a small window to leave
+        // the browser's windows behind it and hand the front back to.
+        MainActor.assumeIsolated { StayBehind.start() }
         // A test run takes no links from outside (see handle), so it is
         // handed one this way to launch with, taken where the Apple Event
         // would be (Tests/little_window.py).
@@ -418,15 +421,18 @@ final class Links: NSObject, NSApplicationDelegate {
     /// `lookedAt`: a test world opened to be looked at (./fresh.sh, with no
     /// script driving it) comes forward too — the launcher's Return there is
     /// how the launcher is tried by hand. Never one the bench drives.
+    ///
+    /// `alone`: only the window in front comes, a small window. The app's
+    /// activation brought every one of its windows forward: a browser
+    /// window behind the app the link was clicked in came over it with the
+    /// small window, and stayed there once it closed. Activated as
+    /// NSRunningApplication activates, only the key and main windows come,
+    /// and StayBehind puts the main one back.
     @MainActor
-    static func comeForward(lookedAt: Bool = false) {
+    static func comeForward(lookedAt: Bool = false, alone: Bool = false) {
         // Never a test run's: a probe started hidden stays off every screen.
         guard !Store.testing || (lookedAt && !Launcher.benchDriven) else { return }
-        guard #available(macOS 14, *) else {
-            NSApp.activate(ignoringOtherApps: true)
-            return
-        }
-        NSApp.activate()
+        if alone { NSRunningApplication.current.activate(options: []) } else { NSApp.activate() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
             guard !NSApp.isActive else { return }
             NSApp.activate(ignoringOtherApps: true)
@@ -496,6 +502,8 @@ final class Links: NSObject, NSApplicationDelegate {
         // The space and sign-ins of the window in front, on screen or not.
         let browser = Browsers.front.flatMap { !$0.isPopup ? $0 : nil }
             ?? Browsers.primary ?? SceneSlot.shared.browser
+        // The browser's windows stay behind the app it came over.
+        if !Store.testing { StayBehind.smallWindowComing() }
         LittleWindow.show(url, for: browser)
         return true
     }
@@ -508,6 +516,7 @@ final class Links: NSObject, NSApplicationDelegate {
     @MainActor
     private static func goToOpen(_ url: URL) -> Bool {
         if let little = LittleWindow.all.last(where: { Browser.samePage(url, $0.tab.address) }) {
+            if !Store.testing { StayBehind.smallWindowComing() }
             little.front()
             return true
         }

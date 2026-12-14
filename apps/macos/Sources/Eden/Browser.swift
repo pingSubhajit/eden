@@ -359,7 +359,15 @@ final class Browser: NSObject, ObservableObject {
     /// ⌘S: the column folded away, and slid out over the page for a look
     /// while it is (see Fold.swift).
     @Published var folded = false
-    @Published var peeking = false
+    @Published var peeking = false {
+        // Going back in, the column still lies over the page while it
+        // slides, and the page under it hears nothing until it has gone
+        // (see covers).
+        didSet { if oldValue, !peeking { columnGoneAt = ProcessInfo.processInfo.systemUptime + Motion.columnAway } }
+    }
+    /// When the folded column last put back in is off the page: the end of
+    /// its slide, on the system's uptime clock.
+    var columnGoneAt: TimeInterval = 0
 
     /// The address field, raised over a page by ⌘L. A blank tab shows it
     /// without being asked — there is nothing else for that tab to show.
@@ -510,6 +518,11 @@ final class Browser: NSObject, ObservableObject {
     /// not, and what is in it.
     @Published var sidePanelShown = false
     @Published var sidePanel: SidePanelContent?
+    /// How far down each Settings tab's sections were read, for the tab to
+    /// open there again when it is gone back to: only the tab on screen is
+    /// drawn, and it came back at the top of its section. Not published:
+    /// only the panel reads it, as it appears.
+    var settingsScrolls: [String: CGFloat] = [:]
     /// The Settings page it opens on next.
     var settingsPage: SettingsPanel.Page {
         get {
@@ -778,6 +791,10 @@ final class Browser: NSObject, ObservableObject {
 
     var hereHost: String? { curtain.host(of: active?.address) }
     var hereVeils: [Veil] { curtain.veils(on: hereHost) }
+
+    /// Where the hidden things' list was dragged to in this window, kept
+    /// while the window is open; nil, a top corner (see HiddenPanelPlace).
+    var hiddenPanelSpot: HiddenPanelPlace.Spot?
 
     /// ⌘⇧H. Point at anything on the page and it goes, for good, on this site.
     func toggleHiding() {
@@ -8663,12 +8680,20 @@ final class Browser: NSObject, ObservableObject {
     /// page each is showing: taken over, let go, or, for a site not known
     /// yet, looked at.
     private func redusk() {
-        for tab in tabs + parkedTabs {
+        for tab in tabs + parkedTabs + shownApart {
             tab.arm(hiding: curtain.css(on: curtain.host(of: tab.address)))
             guard let web = tab.built else { continue }
             let host = Dusk.host(of: tab.pageAddress)
             if Dusk.shared.unsure(host) { duskLook(tab) } else { web.evaluateInSearch(Dusk.shared.update(for: host)) }
         }
+    }
+
+    /// Pages this browser looks after that are no tab of its own: the peek,
+    /// and small windows' (Little.swift). Left out, a site not known yet
+    /// was never looked at in them, and stayed light.
+    var shownApart: [Tab] {
+        let littles = LittleWindow.all.map(\.tab).filter { $0.built?.navigationDelegate === self }
+        return ([peekTab].compactMap { $0 } + littles).filter { tab in !tabs.contains { $0 === tab } }
     }
 
     /// A page on a site not known to be light, looked at from outside as it
@@ -9853,7 +9878,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         guard events & PageView.firstFrame != 0 else { return }
         // Dark pages: a page's first frame is what it looks like, and it is
         // shown once it has been looked at (PageView.showFirstFrame(after:)).
-        let tab = tab(for: webView)
+        // The peek's and a small window's too, which are no tab of the row's.
+        let tab = popupTab(for: webView)
         let look: (@escaping () -> Void) -> Void = { [weak self] done in
             guard let self, let tab else { return done() }
             self.duskLook(tab, then: done)
@@ -9868,6 +9894,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // A page with nothing to lay out never has a first frame. Done is
         // done, and it is shown.
         (webView as? PageView)?.showFirstFrame()
+        // A peek's or a small window's page, looked at again once it is in,
+        // as a tab's is below; the rest is for the row's tabs only.
+        if anyTab(for: webView) == nil, let shown = popupTab(for: webView) { duskLook(shown) }
         guard let tab = anyTab(for: webView), let url = tab.address else { return }
         tab.uncover()
         // And again once it has all come in, for a page that drew its look

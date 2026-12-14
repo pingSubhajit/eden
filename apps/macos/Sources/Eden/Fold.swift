@@ -1,4 +1,5 @@
 import SwiftUI
+import WebKit
 
 // The column of tabs, folded away with ⌘S.
 //
@@ -39,10 +40,117 @@ import SwiftUI
 extension Browser {
     /// ⌘S. The column out of the way, or back.
     func toggleFold() {
+        // Out over the page already (the pointer at the edge brought it):
+        // it stays where it is, beside the page now. Put away first and then
+        // brought out, it went for a frame, the page bare where the column
+        // had been with the window's buttons over it, and slid out again.
+        if folded, peeking {
+            withAnimation(Motion.folding(out: true)) {
+                peeking = false
+                folded = false
+            }
+            return
+        }
         // Only if it was out: set at all, every row of the column is built
         // again, 30 of them with 30 tabs, before the slide starts.
         if peeking { peeking = false }
+        // Going away, what a page grows into is in its own colour until
+        // WebKit has drawn it there (see cover).
+        if !folded { Browser.cover(shownPages) }
         withAnimation(Motion.folding(out: folded)) { folded.toggle() }
+    }
+
+    /// The pages on screen beside the column: the one in front, and the
+    /// rest of its pair in Split View.
+    private var shownPages: [WKWebView] {
+        guard let active else { return [] }
+        let shown = activeSplit.map { pair in pair.tabs.compactMap { id in tabs.first { $0.id == id } } } ?? [active]
+        return shown.compactMap { $0.isWeb && !$0.asleep && !$0.floating ? $0.built : nil }
+    }
+
+    /// What each of `pages` grows into, once its size changes, covered in
+    /// the page's own colour until WebKit has drawn it at that size.
+    ///
+    /// WebKit draws a page that has grown at its old size until its web
+    /// process has laid it out again, and the rest of the view shows the web
+    /// view's own ground: black or white with the look, the column's width
+    /// across. A page busy on a resize, a large web app or one that works
+    /// when the window changes size, had that block slide into the window on
+    /// the far side and stay until it was ready. The cover lies over only
+    /// what the page hasn't drawn, in the colour WebKit gives the page's
+    /// surround, and goes once the page has been put on screen at its new
+    /// size, or after a second whatever happens.
+    static func cover(_ pages: [WKWebView]) {
+        guard !pages.isEmpty else { return }
+        let sizes = pages.map(\.frame.size)
+        let until = CFAbsoluteTimeGetCurrent() + 0.25
+        func resized() {
+            let grown = zip(pages, sizes).filter { page, size in
+                page.frame.width > size.width + 0.5 || page.frame.height > size.height + 0.5
+            }
+            guard !grown.isEmpty else {
+                // Not resized yet: asked again each turn, for a moment.
+                guard CFAbsoluteTimeGetCurrent() < until,
+                      zip(pages, sizes).allSatisfy({ $0.frame.size == $1 }) else { return }
+                DispatchQueue.main.async { MainActor.assumeIsolated { resized() } }
+                return
+            }
+            var covers: [NSView] = []
+            for (page, old) in grown {
+                for rect in undrawn(page, old: old) {
+                    let cover = FoldCover(frame: rect)
+                    cover.wantsLayer = true
+                    cover.layer?.backgroundColor = page.underPageBackgroundColor.cgColor
+                    page.addSubview(cover)
+                    covers.append(cover)
+                }
+            }
+            var gone = false
+            let remove = {
+                guard !gone else { return }
+                gone = true
+                covers.forEach { $0.removeFromSuperview() }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { MainActor.assumeIsolated { remove() } }
+            presented(grown.map(\.0), remove)
+        }
+        DispatchQueue.main.async { MainActor.assumeIsolated { resized() } }
+    }
+
+    /// The part of `page`, now larger than `old`, that WebKit has yet to
+    /// draw: past the old width, and below the old height. Its drawing
+    /// keeps to the top left corner.
+    static func undrawn(_ page: NSView, old: CGSize) -> [CGRect] {
+        let size = page.bounds.size
+        var rects: [CGRect] = []
+        if size.width > old.width {
+            rects.append(CGRect(x: old.width, y: 0, width: size.width - old.width, height: size.height))
+        }
+        if size.height > old.height {
+            let tall = size.height - old.height
+            rects.append(CGRect(x: 0, y: page.isFlipped ? old.height : 0, width: min(old.width, size.width), height: tall))
+        }
+        return rects
+    }
+
+    /// `finish` once WebKit has put each of `pages` on screen again, its
+    /// next presentation asked of its private side. A WebKit without that
+    /// question never calls it, and the caller's own time limit stands.
+    private static func presented(_ pages: [WKWebView], _ finish: @escaping @MainActor () -> Void) {
+        var left = pages.count
+        let ask = NSSelectorFromString("_doAfterNextPresentationUpdate:")
+        for page in pages {
+            guard page.responds(to: ask), let imp = page.method(for: ask) else { continue }
+            typealias Then = @convention(block) () -> Void
+            typealias After = @convention(c) (AnyObject, Selector, Then) -> Void
+            let then: Then = {
+                MainActor.assumeIsolated {
+                    left -= 1
+                    if left == 0 { finish() }
+                }
+            }
+            unsafeBitCast(imp, to: After.self)(page, ask, then)
+        }
     }
 
     /// The folded column out over the page, or back in.
@@ -67,8 +175,10 @@ extension Browser {
     /// window's own coordinates: a peek over the page in front (not over its
     /// own), the address field or a panel over it, the Find bar, or the
     /// folded column out over the page. The page then
-    /// hears nothing of the pointer there (see PageView.underCover).
-    func covers(_ page: NSView, at point: NSPoint) -> Bool {
+    /// hears nothing of the pointer there (see PageView.underCover). The
+    /// column's edge while it is away, and the column sliding back in,
+    /// cover the page from the pointer's moves but not from a `press`.
+    func covers(_ page: NSView, at point: NSPoint, press: Bool = false) -> Bool {
         guard let window, page.window === window else { return false }
         if peekInFront, let peek = peekTab, peek.built !== page { return true }
         // The address field raised over the page in front, by ⌘L or by ⌘T's
@@ -87,8 +197,19 @@ extension Browser {
            hit !== page, !hit.isDescendant(of: page) {
             return true
         }
-        guard folded, peeking, !frontFillsHere, let size = window.contentView?.bounds.size else { return false }
-        return prefs.sidePosition == .right ? point.x >= size.width - prefs.columnWidth : point.x <= prefs.columnWidth
+        guard folded, !frontFillsHere, let size = window.contentView?.bounds.size else { return false }
+        let right = prefs.sidePosition == .right
+        // Out, or still sliding back in: where it lies.
+        let lies = right ? point.x >= size.width - prefs.columnWidth : point.x <= prefs.columnWidth
+        if peeking { return lies }
+        guard !press else { return false }
+        if ProcessInfo.processInfo.systemUptime < columnGoneAt { return lies }
+        // Away: the edge that brings it out. The pointer waits there for
+        // the column, and a page's own menu along that edge (a mail site's
+        // rail opens on hover) is not to stir for a column on its way. Not
+        // in full screen's corner, which doesn't bring it (see follow).
+        if window.styleMask.contains(.fullScreen), size.height - point.y < Fold.fullScreenCorner { return false }
+        return right ? point.x >= size.width - Fold.edge : point.x < Fold.edge
     }
 }
 
@@ -110,7 +231,7 @@ struct Fold: View {
     @State private var pointer = Pointer()
 
     /// How near the edge the pointer has to be.
-    private static let edge: CGFloat = 6
+    static let edge: CGFloat = 6
     /// How far past the window's edge, on the column's side, the pointer
     /// still counts as on it.
     private static let overshoot: CGFloat = 48
@@ -123,8 +244,11 @@ struct Fold: View {
     /// window's buttons alone: the menu bar and the title bar macOS brings
     /// down with it.
     static let fullScreenCorner: CGFloat = 60
-    /// The band along the top that is the title bar over the page.
-    private static let top: CGFloat = 8
+    /// The band along the top that is the title bar over the page. At 8
+    /// it was hard to find with the pointer; 12 is still under a page's
+    /// own first line of anything to click, and what a page does have to
+    /// press there is left to it (see DragStrip.overPage).
+    private static let top: CGFloat = 12
     /// How long the pointer rests on the edge before a column folded for
     /// good comes out. Long enough to cross the edge, short enough not to be
     /// waited for.
@@ -139,7 +263,8 @@ struct Fold: View {
             // to be in a page's way stands in for the title bar along the
             // whole top; the column lies over it with its own.
             if !browser.frontFillsHere {
-                DragStrip()
+                // Over the page, which keeps what it has to press there.
+                DragStrip(overPage: true)
                     .frame(height: Fold.top)
                     .frame(maxWidth: .infinity)
             }
@@ -545,4 +670,11 @@ private final class Pointer {
         global = nil
         window?.acceptsMouseMovedEvents = accepted
     }
+}
+
+/// What a page has yet to draw while it grows (see Browser.cover): its
+/// own colour, never in the way of the pointer.
+final class FoldCover: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override var isOpaque: Bool { true }
 }
