@@ -6984,9 +6984,43 @@ final class Browser: NSObject, ObservableObject {
             finished?(false)
             return
         }
+        // A PDF open in the tab is saved as itself, every page of it: drawn
+        // again, WebKit's viewer gives only the part on screen.
+        guard tab.showsPDF else {
+            drawPDF(tab, to: file, finished: finished)
+            return
+        }
+        Browser.displayedPDF(in: tab) { [weak self] data in
+            guard let self else { finished?(false); return }
+            if let data {
+                keep(.success(data), at: file, failed: "Couldn't export page", finished: finished)
+            } else {
+                drawPDF(tab, to: file, finished: finished)
+            }
+        }
+    }
+
+    /// The page as WebKit draws it, for Export as PDF….
+    private func drawPDF(_ tab: Tab, to file: URL, finished: ((Bool) -> Void)?) {
         tab.web.createPDF(configuration: WKPDFConfiguration()) { [weak self] result in
             guard let self else { finished?(false); return }
             keep(result, at: file, failed: "Couldn't export page", finished: finished)
+        }
+    }
+
+    /// The bytes of the PDF a tab shows in WebKit's own viewer, as they
+    /// came. WebKit hands them over outside its public framework, so it is
+    /// asked first; nil for a web page or a WebKit without it.
+    static func displayedPDF(in tab: Tab, then give: @escaping (Data?) -> Void) {
+        let web = tab.web
+        let ask = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
+        guard tab.showsPDF, web.responds(to: ask) else { return give(nil) }
+        typealias Ask = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSData?, NSError?) -> Void) -> Void
+        let call = unsafeBitCast(web.method(for: ask), to: Ask.self)
+        call(web, ask) { data, _ in
+            // Only what really is a PDF: its first bytes say so.
+            let pdf = data.map { $0 as Data }.flatMap { $0.prefix(1024).range(of: Data("%PDF".utf8)) != nil ? $0 : nil }
+            DispatchQueue.main.async { give(pdf) }
         }
     }
 
@@ -7032,10 +7066,15 @@ final class Browser: NSObject, ObservableObject {
     /// one: a page's own print() in a frame prints that frame, as in Safari.
     /// The frame's printing is outside the public framework, so it is asked
     /// for first, and a WebKit without it prints the whole page.
+    ///
+    /// The job is left to WebKit: a copy of the shared settings, nothing
+    /// forced on it. WebKit lays the pages out, sizes its printing view and
+    /// places each page itself; the fit-to-width pagination, left alignment
+    /// and window-sized view that used to be forced on top of that cut off
+    /// the page's left side on macOS 27 and left Scale doing nothing, and
+    /// changing the shared settings carried them over to every later job.
     static func printing(_ web: WKWebView, frame: AnyObject? = nil) -> NSPrintOperation {
-        let info = NSPrintInfo.shared
-        info.horizontalPagination = .fit
-        info.isHorizontallyCentered = false
+        let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
         let forFrame = NSSelectorFromString("_printOperationWithPrintInfo:forFrame:")
         let job: NSPrintOperation
         if let frame, web.responds(to: forFrame) {
@@ -7044,7 +7083,6 @@ final class Browser: NSObject, ObservableObject {
         } else {
             job = web.printOperation(with: info)
         }
-        job.view?.frame = web.bounds
         return job
     }
 
