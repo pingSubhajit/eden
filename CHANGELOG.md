@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- A site that renews its sign-in as you use it no longer signs you out after Eden quits and opens again: a session cookie kept from the last run is put back only where the site holds nothing newer of the same name for the same pages, where it was set beside the newer one and the site took the old value for a stale session. A cookie a site set inside a frame of another is never kept, since it can't be put back where it was (#77).
+- On the Mac, sign-ins kept in session cookies outlast WebKit's network process starting over, after a crash or macOS taking it back for memory: they are put back before the next page loads, where a tab woken afterwards loaded signed out and the emptied cookies were saved over the ones kept for the next launch (#77).
 - On the Mac, a page closing itself closes only a tab a page opened, such as a sign-in's, and never a pin: a tab you opened yourself stays, where a site calling close() could close it once its history was one page long, as a sign-in that comes back by redirects leaves it, and could take one of your pins away, unpinned first (#76).
 - On the Mac, a page closing itself in a small window closes the window, where it stayed open on the blank page a sign-in ended on (#76).
 - On the Mac, a tab an extension pins is never one of your pins: it reads as pinned to extensions for as long as it is open, where it became a pin, saved, synced to your other devices and back at every launch (#76).

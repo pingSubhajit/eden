@@ -5,14 +5,19 @@ import Security
 import WebKit
 
 // A site's cookies without an expiry, its session's: a sign-in made without
-// "keep me signed in", a cart, a payment on its way, YouTube's theatre mode.
-// WebKit keeps them in memory alone, so every quit, update or crash took them
-// and signed you out of what they held. Chrome, Arc and Dia keep them while
-// they bring your tabs back, and so does Eden: each store's, written a moment
-// after they change, sealed with a key that never leaves this device's
-// keychain, and put back in its store before the first page of a run loads
+// "keep me signed in", a cart, a payment on its way, a player's settings.
+// WebKit keeps them in memory alone, in its network process, so every quit,
+// update or crash took them and signed you out of what they held. Eden keeps
+// them while it brings your tabs back: each store's, written a moment after
+// they change, sealed with a key that never leaves this device's keychain,
+// and put back in its store before the first page of a run loads
 // (whenRestored). Never a private tab's: its store is never kept here.
 // Never synced: a session is this device's.
+//
+// Put back only where the store holds nothing newer (missing), and put back
+// again, the same way, when WebKit's network process has started over
+// without them. Never kept: a partitioned cookie, which can't be put back in
+// its partition.
 
 @MainActor
 public final class SessionCookies: NSObject {
@@ -29,6 +34,9 @@ public final class SessionCookies: NSObject {
     /// The key they are sealed with; nil if the keychain won't give one,
     /// and then nothing is kept or put back.
     private let key: @Sendable () -> SymmetricKey?
+    /// The network process a store's cookies live in now (networkProcess);
+    /// a test's own, to start one over.
+    private let networkProcess: @MainActor (WKWebsiteDataStore) -> Int32
     /// Where every write and removal of a file happens, one after another in
     /// the order asked: never on the main actor, where a keychain or a disk
     /// that stalls would stall the app, and the quit's own time limit with it.
@@ -55,6 +63,17 @@ public final class SessionCookies: NSObject {
         var settling: Task<Void, Never>?
         /// A write under way, until its file is on the disk.
         var writing: Task<Void, Never>?
+        /// What its file holds, as far as this run knows; nil when it
+        /// doesn't, and the next look writes whatever it finds. A jar that
+        /// reads the same writes nothing.
+        var written: [Saved]?
+        /// The network process its cookies were last seen in; 0 until one
+        /// is seen.
+        var network: Int32 = 0
+        /// Writes that failed in a row, and the one try waiting after them
+        /// (Backoff).
+        var failures = 0
+        var retrying: Task<Void, Never>?
 
         init(store: WKWebsiteDataStore, name: String) {
             self.store = store
@@ -79,13 +98,23 @@ public final class SessionCookies: NSObject {
         #endif
     }()
 
+    /// The stores read again every few seconds while they are in use, and
+    /// the one loop that reads them.
+    private var polls = Polls()
+    private var polling: Task<Void, Never>?
+
     /// How long after a change its store is written: long enough for a page
     /// setting a dozen at once to be one write.
     private static let settle: Duration = .milliseconds(500)
 
-    public init(folder: URL, key: @escaping @Sendable () -> SymmetricKey?) {
+    public init(
+        folder: URL,
+        key: @escaping @Sendable () -> SymmetricKey?,
+        networkProcess: @escaping @MainActor (WKWebsiteDataStore) -> Int32 = SessionCookies.networkProcess(of:)
+    ) {
         self.folder = folder
         self.key = key
+        self.networkProcess = networkProcess
     }
 
     // MARK: - keeping a store
@@ -103,6 +132,7 @@ public final class SessionCookies: NSObject {
         store.httpCookieStore.add(self)
         guard restoring else {
             remove(file(name))
+            one.written = []
             return done(one)
         }
         restore(one)
@@ -127,31 +157,61 @@ public final class SessionCookies: NSObject {
     /// so pages never wait on what can't come.
     private func restore(_ one: Kept, again: Bool = false) {
         let source = file(one.name)
-        guard FileManager.default.fileExists(atPath: source.path) else { return done(one) }
+        guard FileManager.default.fileExists(atPath: source.path) else {
+            one.written = []
+            restarted(one)
+            return done(one)
+        }
         let generation = one.generation
         Task {
             let reading = await onDisk { [key] in Self.read(source, key: key) }
             guard one.generation == generation else { return }
-            guard case .cookies(let cookies) = reading else {
+            guard case .cookies(let saved) = reading else {
                 if protectedOpen != true { one.locked = true }
                 // Opened while it was being read: once more.
                 else if !again { restore(one, again: true) }
                 else { done(one) }
                 return
             }
+            // None from a file that wouldn't open: whatever the jar holds is
+            // written over it at the next look.
+            one.written = saved.isEmpty ? nil : saved
+            // Only those the store holds nothing newer of, read now, after
+            // the file: one already there was set this run, or kept by
+            // WebKit with an expiry, since this file was written.
+            let jar = one.store.httpCookieStore
+            let present = await jar.allCookies()
+            guard one.generation == generation else { return }
+            await Self.set(Self.missing(saved.compactMap(\.cookie), from: present), in: jar)
+            guard one.generation == generation else { return }
+            restarted(one)
+            done(one)
+        }
+    }
+
+    /// `cookies` set in `jar` all at once, returning once every one is in:
+    /// one round trip to the network process, not one a cookie.
+    private static func set(_ cookies: [HTTPCookie], in jar: WKHTTPCookieStore) async {
+        guard !cookies.isEmpty else { return }
+        await withCheckedContinuation { (finished: CheckedContinuation<Void, Never>) in
+            var left = cookies.count
             for cookie in cookies {
-                guard one.generation == generation else { return }
-                await one.store.httpCookieStore.setCookie(cookie)
+                jar.setCookie(cookie) {
+                    left -= 1
+                    if left == 0 { finished.resume() }
+                }
             }
-            if one.generation == generation { done(one) }
         }
     }
 
     /// `go` once `store`'s session cookies are back: at once for a store not
     /// kept here, a private tab's, or one already back. Where a page is
-    /// loaded, so the first one of a run is signed in as it was.
+    /// loaded, so the first one of a run is signed in as it was, and one
+    /// loaded after WebKit's network process started over is too.
     public func whenRestored(_ store: WKWebsiteDataStore, _ go: @escaping () -> Void) {
-        guard let one = kept(store), !one.restored else { return go() }
+        guard let one = kept(store) else { return go() }
+        if one.restored, restarted(one) { restoreAgain(one) }
+        guard !one.restored else { return go() }
         one.waiting.append(go)
     }
 
@@ -174,16 +234,112 @@ public final class SessionCookies: NSObject {
         waiting.forEach { $0() }
     }
 
+    // MARK: - WebKit's network process started over
+
+    /// The pid of the network process `store`'s cookies live in, 0 while
+    /// none runs or where WebKit doesn't say. The Mac's alone: WebKit tells
+    /// it through a method of its own, which an iPhone app doesn't call.
+    nonisolated public static func networkProcess(of store: WKWebsiteDataStore) -> Int32 {
+        #if os(macOS)
+        let ask = NSSelectorFromString("_networkProcessIdentifier")
+        guard store.responds(to: ask) else { return 0 }
+        typealias Get = @convention(c) (AnyObject, Selector) -> Int32
+        return unsafeBitCast(store.method(for: ask), to: Get.self)(store, ask)
+        #else
+        return 0
+        #endif
+    }
+
+    /// Whether `one`'s cookies now live in another network process than the
+    /// one last seen, none running counting as another; the one now noted.
+    /// The process ended (a crash, or the system taking it back for its
+    /// memory) and its session cookies went with it.
+    @discardableResult
+    private func restarted(_ one: Kept) -> Bool {
+        let now = networkProcess(one.store)
+        let before = one.network
+        if now != 0 { one.network = now }
+        return before != 0 && now != before
+    }
+
+    /// The store's jar emptied of its sessions with the network process:
+    /// what its file holds put back as at launch, pages waiting for it,
+    /// and nothing written meanwhile, which would write the emptied jar
+    /// over the file being read.
+    private func restoreAgain(_ one: Kept) {
+        guard one.restored else { return }
+        one.restored = false
+        one.settling?.cancel()
+        one.settling = nil
+        restore(one)
+    }
+
+    // MARK: - while a store is used
+
+    /// A response came into `store` (a page committed, a redirect): it may
+    /// have set cookies, and the page's own scripts may be about to.
+    public func active(_ store: WKWebsiteDataStore) {
+        guard let one = kept(store) else { return }
+        arm([one.name])
+    }
+
+    /// A page finished loading into `store`: written a moment from now, and
+    /// read every few seconds after that. WebKit tells a store made by
+    /// identifier nothing of a change in its cookies.
+    public func loaded(_ store: WKWebsiteDataStore) {
+        guard let one = kept(store) else { return }
+        changed(one)
+        arm([one.name])
+    }
+
+    /// A click, a key or a scroll in the app: a single-page app signs in
+    /// with no page load after it, and a site renews its sign-in as it is
+    /// used. Every store is read every few seconds for a minute. A scroll
+    /// counts once a second at most.
+    public func used(scrolling: Bool = false) {
+        if scrolling, !polls.scrolls() { return }
+        arm(Array(kept.keys))
+    }
+
+    private func arm(_ names: [String]) {
+        let now = Date()
+        for name in names { polls.arm(name, at: now) }
+        poll()
+    }
+
+    /// One loop for every store, while any is armed; gone when none is.
+    /// A store whose write is waiting to be tried again is left to that try.
+    private func poll() {
+        guard polling == nil, !polls.idle else { return }
+        polling = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Polls.every)
+                guard let self, !Task.isCancelled else { return }
+                let due = self.polls.due()
+                guard !due.isEmpty else {
+                    self.polling = nil
+                    return
+                }
+                for name in due {
+                    guard let one = self.kept[name], one.retrying == nil else { continue }
+                    self.write(one)
+                }
+            }
+        }
+    }
+
     // MARK: - forgetting
 
     /// A store's session cookies gone from the disk at once, as its site
     /// data goes (Clear Website Data), and kept again from the next one. A
     /// restore still under way stops, and what waited on it goes ahead:
-    /// there is nothing to put back.
+    /// there is nothing to put back. Said again once the site data is gone,
+    /// for a read of the jar begun in between.
     public func cleared(_ store: WKWebsiteDataStore) {
         guard let one = kept(store) else { return }
         stop(one)
         remove(file(one.name))
+        one.written = []
         done(one)
     }
 
@@ -201,6 +357,7 @@ public final class SessionCookies: NSObject {
             one.store.httpCookieStore.remove(self)
             done(one)
         }
+        polls.disarm(name)
         remove(file(name))
     }
 
@@ -210,6 +367,9 @@ public final class SessionCookies: NSObject {
         one.locked = false
         one.settling?.cancel()
         one.settling = nil
+        one.retrying?.cancel()
+        one.retrying = nil
+        one.failures = 0
     }
 
     // MARK: - writing
@@ -217,27 +377,38 @@ public final class SessionCookies: NSObject {
     /// Whether a change is still to be written, or a file still to be
     /// written or removed.
     public var unwritten: Bool {
-        onDisk.withLock { $0 > 0 } || kept.values.contains { $0.settling != nil || $0.writing != nil }
+        onDisk.withLock { $0 > 0 }
+            || kept.values.contains { $0.settling != nil || $0.writing != nil || $0.retrying != nil }
     }
 
-    /// Every change written now, and every write under way on the disk:
-    /// going to the background, where the app may not come back, and
-    /// quitting.
+    /// Every store read once more and written if it changed, and every write
+    /// under way on the disk: going to the background, where the app may not
+    /// come back, and quitting. Read, not only what WebKit announced: it
+    /// tells nobody of a cookie a page's fetch set in a store made by
+    /// identifier.
     public func flush() async {
-        for one in kept.values {
-            if one.settling != nil {
-                one.settling?.cancel()
-                one.settling = nil
-                write(one)
-            }
-            await one.writing?.value
+        let all = Array(kept.values)
+        for one in all {
+            one.settling?.cancel()
+            one.settling = nil
+            one.retrying?.cancel()
+            one.retrying = nil
+            write(one)
         }
+        for one in all { await one.writing?.value }
         await onDisk {}
     }
 
     private func changed(_ cookies: WKHTTPCookieStore) {
-        guard let one = kept.values.first(where: { $0.store.httpCookieStore === cookies }),
-              one.restored else { return }
+        guard let one = kept.values.first(where: { $0.store.httpCookieStore === cookies }) else { return }
+        changed(one)
+    }
+
+    /// A write a moment from now, once the store's cookies have settled.
+    /// Not while they are being put back, nor while a write that failed
+    /// waits to be tried again, which reads them afresh then.
+    private func changed(_ one: Kept) {
+        guard one.restored, one.retrying == nil else { return }
         one.settling?.cancel()
         one.settling = Task { [weak self] in
             try? await Task.sleep(for: Self.settle)
@@ -249,15 +420,29 @@ public final class SessionCookies: NSObject {
 
     /// A write of `one` as its cookies are now, after any already under way,
     /// so the last to finish is the latest. Dropped if what is kept for it
-    /// stopped counting while its cookies were being read.
+    /// stopped counting while its cookies were being read, or if they are
+    /// being put back meanwhile; a jar its network process emptied is put
+    /// back instead, never written. Only what reached the disk counts as
+    /// written: a write that failed is tried again, later each time
+    /// (Backoff).
     private func write(_ one: Kept) {
         let generation = one.generation
         let before = one.writing
         let task = Task { [weak self] in
             await before?.value
-            let session = await one.store.httpCookieStore.allCookies().filter(\.isSessionOnly)
-            guard let self, one.generation == generation else { return }
-            self.save(session, as: one.name)
+            let all = await one.store.httpCookieStore.allCookies()
+            guard let self, one.generation == generation, one.restored else { return }
+            if self.restarted(one) { return self.restoreAgain(one) }
+            let session = Self.keeping(all)
+            guard session != one.written else { return }
+            let wrote = await self.save(session, as: one.name)
+            guard one.generation == generation else { return }
+            if wrote {
+                one.written = session
+                one.failures = 0
+            } else {
+                self.retry(one)
+            }
         }
         one.writing = task
         Task { [weak one] in
@@ -266,22 +451,40 @@ public final class SessionCookies: NSObject {
         }
     }
 
+    /// One more read and write of `one` once its writes have failed for a
+    /// while, replacing any try already waiting.
+    private func retry(_ one: Kept) {
+        one.failures += 1
+        let delay = Backoff.delay(after: one.failures)
+        one.retrying?.cancel()
+        one.retrying = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            one.retrying = nil
+            self.write(one)
+        }
+    }
+
     /// Sealed and written on the disk's queue, after anything asked of it
     /// before; a store cleared since asks for its removal after this, so
-    /// what was cleared stays gone.
-    private func save(_ session: [HTTPCookie], as name: String) {
+    /// what was cleared stays gone. True once the file holds `session`, or
+    /// nothing is kept and the file is asked to go.
+    private func save(_ session: [Saved], as name: String) async -> Bool {
         let destination = file(name)
-        guard !session.isEmpty, let plain = try? JSONEncoder().encode(session.map(Saved.init)) else {
-            return remove(destination)
+        guard !session.isEmpty else {
+            remove(destination)
+            return true
         }
-        enqueue { [folder, key] in
-            guard let key = key(), let sealed = try? AES.GCM.seal(plain, using: key).combined else { return }
+        guard let plain = try? JSONEncoder().encode(session) else { return false }
+        return await onDisk { [folder, key] in
+            guard let key = key(), let sealed = try? AES.GCM.seal(plain, using: key).combined else { return false }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             #if os(iOS)
-            try? sealed.write(to: destination, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             #else
-            try? sealed.write(to: destination, options: .atomic)
+            let options: Data.WritingOptions = .atomic
             #endif
+            return (try? sealed.write(to: destination, options: options)) != nil
         }
     }
 
@@ -318,7 +521,7 @@ public final class SessionCookies: NSObject {
     /// key it was sealed with gone), or shut, its file or the key not to be
     /// had for now.
     private enum Reading: Sendable {
-        case cookies([HTTPCookie])
+        case cookies([Saved])
         case shut
     }
 
@@ -328,7 +531,7 @@ public final class SessionCookies: NSObject {
               let plain = try? AES.GCM.open(box, using: key),
               let saved = try? JSONDecoder().decode([Saved].self, from: plain)
         else { return .cookies([]) }
-        return .cookies(saved.compactMap(\.cookie))
+        return .cookies(saved)
     }
 
     private func file(_ name: String) -> URL {
@@ -339,6 +542,52 @@ public final class SessionCookies: NSObject {
 extension SessionCookies: WKHTTPCookieStoreObserver {
     nonisolated public func cookiesDidChange(in cookieStore: WKHTTPCookieStore) {
         MainActor.assumeIsolated { changed(cookieStore) }
+    }
+}
+
+// MARK: - which cookies
+
+extension SessionCookies {
+    /// What is kept of a store's cookies: its session ones, those that can
+    /// be made again as they were, in an order of their own, so a jar that
+    /// hasn't changed reads the same.
+    static func keeping(_ all: [HTTPCookie]) -> [Saved] {
+        all.compactMap(Saved.init).sorted { ($0.domain, $0.path, $0.name) < ($1.domain, $1.path, $1.name) }
+    }
+
+    /// Of `back`, what to put back in a jar that holds `present`: only the
+    /// cookies it holds nothing of the same name for that a page would be
+    /// sent with them. One already there is newer than the file; put back
+    /// beside it, the older value went out too, and a site that renews its
+    /// sign-in as it is used took that for a stale session and signed you
+    /// out. So not only the same name, domain and path: `.example.com` and
+    /// `example.com`, `www.example.com` under `.example.com`, and `/app`
+    /// under `/` are the same cookie to the site.
+    static func missing(_ back: [HTTPCookie], from present: [HTTPCookie]) -> [HTTPCookie] {
+        let there = Dictionary(grouping: present, by: \.name)
+        return back.filter { cookie in
+            !(there[cookie.name] ?? []).contains { sentTogether($0, cookie) }
+        }
+    }
+
+    /// Whether a page could be sent both: their domains, the leading dot
+    /// and case aside, one the other or under it, and their paths one the
+    /// other or under it. Wider than WebKit's own matching (a cookie for a
+    /// host alone isn't sent to a host under it), on purpose: one not put
+    /// back is the store as it would be without the file, one put back
+    /// wrongly a stale sign-in.
+    static func sentTogether(_ a: HTTPCookie, _ b: HTTPCookie) -> Bool {
+        func host(_ cookie: HTTPCookie) -> String {
+            let domain = cookie.domain.lowercased()
+            return domain.hasPrefix(".") ? String(domain.dropFirst()) : domain
+        }
+        func folder(_ cookie: HTTPCookie) -> String {
+            cookie.path.hasSuffix("/") ? cookie.path : cookie.path + "/"
+        }
+        let (first, second) = (host(a), host(b))
+        let domains = first == second || first.hasSuffix("." + second) || second.hasSuffix("." + first)
+        let (one, other) = (folder(a), folder(b))
+        return domains && (one.hasPrefix(other) || other.hasPrefix(one))
     }
 }
 
@@ -355,7 +604,15 @@ extension SessionCookies {
         let httpOnly: Bool
         let sameSite: String?
 
-        init(_ cookie: HTTPCookie) {
+        /// A session cookie worth keeping, or nil: one with an expiry is
+        /// WebKit's own to keep, and a partitioned one (a site in a frame of
+        /// another) can't be set back in its partition: put back without
+        /// it, it would follow that frame to every site.
+        init?(_ cookie: HTTPCookie) {
+            guard cookie.isSessionOnly, !cookie.name.isEmpty,
+                  cookie.properties?[HTTPCookiePropertyKey("StoragePartition")] == nil,
+                  cookie.properties?[HTTPCookiePropertyKey("Partitioned")] == nil
+            else { return nil }
             name = cookie.name
             value = cookie.value
             domain = cookie.domain
@@ -373,6 +630,67 @@ extension SessionCookies {
             if httpOnly { properties[HTTPCookiePropertyKey("HttpOnly")] = "TRUE" }
             if let sameSite { properties[.sameSitePolicy] = sameSite }
             return HTTPCookie(properties: properties)
+        }
+    }
+}
+
+// MARK: - when to look again
+
+extension SessionCookies {
+    /// The stores to read again without being told, and until when: a
+    /// minute after the last sign they are in use (a page, a redirect, a
+    /// click, a key, a scroll), every few seconds. Left alone, nothing is
+    /// read, and no process is woken for it.
+    struct Polls: Equatable {
+        static let window: TimeInterval = 60
+        static let every: Duration = .seconds(5)
+        /// A scroll is a stream of events, a hundred a second: it counts
+        /// once a second at most. A feed scrolled for minutes fetches all
+        /// along, and what those fetches set is read meanwhile.
+        static let scrollEvery: TimeInterval = 1
+
+        private(set) var until: [String: Date] = [:]
+        private(set) var scrolled: Date?
+
+        /// Read for a minute from `now`, or longer if it already was.
+        mutating func arm(_ name: String, at now: Date = Date()) {
+            until[name] = max(until[name] ?? .distantPast, now.addingTimeInterval(Self.window))
+        }
+
+        mutating func disarm(_ name: String) {
+            until[name] = nil
+        }
+
+        /// The stores to read now, those whose minute is up let go.
+        mutating func due(at now: Date = Date()) -> [String] {
+            until = until.filter { $0.value > now }
+            return until.keys.sorted()
+        }
+
+        var idle: Bool { until.isEmpty }
+
+        /// Whether a scroll at `now` counts: the first, one a second after
+        /// the last that did, or one after the clock went back.
+        mutating func scrolls(at now: Date = Date()) -> Bool {
+            if let scrolled, now >= scrolled, now.timeIntervalSince(scrolled) < Self.scrollEvery { return false }
+            scrolled = now
+            return true
+        }
+    }
+
+    /// How long a store waits before its write is tried again, after
+    /// `failures` in a row (a full disk): five seconds, twice as long each
+    /// time after that, five minutes at most. A disk that stays full isn't
+    /// written to every few seconds for as long as Eden runs; a write that
+    /// works, or the store's site data cleared, starts over.
+    enum Backoff {
+        static let first: TimeInterval = 5
+        static let most: TimeInterval = 300
+
+        static func delay(after failures: Int) -> Duration {
+            guard failures > 0 else { return .zero }
+            let doubled = first * pow(2, Double(min(failures - 1, 16)))
+            return .seconds(min(doubled, most))
         }
     }
 }
