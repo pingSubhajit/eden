@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, View › Hidden on This Site…: Restore takes the row out of the list at once, where it stayed until the panel was opened again. The panel can be dragged anywhere over the page and stays where you put it in that window, and it opens at the top left when what was hidden on the site sat on the right of the page, so it isn't over the thing a row brings back (#95).
 - On the Mac, with the column folded away, the page hears none of the pointer's moves on the edge that brings the column out, nor while the column slides back in, where a page's own menu along that edge opened for a column on its way. Presses and scrolling still reach the page there (#95).
 - On the Mac, with dark pages on, the first page of a site not seen yet is darkened in a peek and a small window too, where it stayed light (#95).
 - On the Mac, a peek's or a small window's page that crashes loads again, and one that keeps crashing says so with Try again, where it stayed white for good; a peek hidden behind another tab loads again as it comes back in front. A question a page asked from behind, held for when you go to it, goes with the page when it crashes, rather than coming up over the page loaded again (#95).

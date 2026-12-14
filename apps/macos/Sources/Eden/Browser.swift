@@ -787,6 +787,10 @@ final class Browser: NSObject, ObservableObject {
     var hereHost: String? { curtain.host(of: active?.address) }
     var hereVeils: [Veil] { curtain.veils(on: hereHost) }
 
+    /// Where the hidden things' list was dragged to in this window, kept
+    /// while the window is open; nil, a top corner (see HiddenPanelPlace).
+    var hiddenPanelSpot: HiddenPanelPlace.Spot?
+
     /// ⌘⇧H. Point at anything on the page and it goes, for good, on this site.
     func toggleHiding() {
         if veiling { return stopHiding() }
