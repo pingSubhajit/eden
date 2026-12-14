@@ -59,7 +59,7 @@ enum ExtensionShims {
     nonisolated static let stamp = ".eden-shim"
     /// Raised when `prepare` changes what it does to a package, so that
     /// extensions prepared before are prepared again.
-    nonisolated private static let preparation = "8"
+    nonisolated private static let preparation = "9"
     nonisolated static let version: String = {
         SHA256.hash(data: Data((script + PasskeyRelay.page + guardSource + preparation).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() + (Store.testing ? "-test" : "")
     }()
@@ -383,13 +383,46 @@ enum ExtensionShims {
     /// matches: uBlock Origin Lite's block of a site's own `.bundle.js`
     /// when the server answers with an anti-adblock header took every
     /// webpack bundle GitLab serves, and its pages stayed empty.
+    ///
+    /// A rule that sends a site's own audio, loaded as `media`, to a
+    /// stand-in, on a site whose music WebKit plays through its own HLS
+    /// (`ownAudioSites`). Elsewhere such a music site's player decrypts its
+    /// songs itself and feeds them through Media Source Extensions: the
+    /// files are fetched (`xmlhttprequest`), and a blocker's rules that send
+    /// `/audio/` loaded as `media` on that site to a second of silence only
+    /// ever meet an ad played from a plain `src`. With FairPlay the player
+    /// hands the media element an HLS playlist instead, and the element loads
+    /// every segment of the song itself, as `media`, from those same paths:
+    /// each went to the second of silence, and the player stayed greyed out.
+    /// Rules on the ad servers themselves (`requestDomains`) are kept.
     nonisolated static func misreadByWebKit(_ rule: [String: Any]) -> Bool {
         guard let condition = rule["condition"] as? [String: Any] else { return false }
         if condition["responseHeaders"] != nil || condition["excludedResponseHeaders"] != nil { return true }
+        if takesOwnAudio(rule) { return true }
         guard condition["regexFilter"] is String, condition["requestDomains"] != nil,
               let type = (rule["action"] as? [String: Any])?["type"] as? String
         else { return false }
         return type == "redirect" || type == "modifyHeaders"
+    }
+
+    /// Sites whose music WebKit plays as HLS that the media element loads
+    /// itself, from paths a blocker's ad rules name (see misreadByWebKit).
+    /// Named exactly as a rule lists them; the shim's `misread` names them
+    /// too.
+    nonisolated static let ownAudioSites = ["open.spotify.com", "spotify.com"]
+
+    /// A redirect or block, `media` only, for pages of `ownAudioSites` and
+    /// no other site, on an `/audio/` path: that is the song itself in
+    /// WebKit. An allow, or a list naming any other site too, is kept.
+    nonisolated static func takesOwnAudio(_ rule: [String: Any]) -> Bool {
+        guard let type = (rule["action"] as? [String: Any])?["type"] as? String, type == "redirect" || type == "block",
+              let condition = rule["condition"] as? [String: Any],
+              let types = condition["resourceTypes"] as? [String], types == ["media"],
+              let sites = condition["initiatorDomains"] as? [String], !sites.isEmpty,
+              sites.allSatisfy({ ownAudioSites.contains($0) })
+        else { return false }
+        let pattern = (condition["urlFilter"] as? String) ?? (condition["regexFilter"] as? String) ?? ""
+        return pattern.contains("/audio/")
     }
 
     /// The rulesets a manifest declares, without the rules WebKit would
@@ -404,6 +437,7 @@ enum ExtensionShims {
             guard let name = resource["path"] as? String, let url = inside(name, of: folder),
                   let data = try? Data(contentsOf: url),
                   data.range(of: Data("ResponseHeaders".utf8)) != nil || data.range(of: Data("responseHeaders".utf8)) != nil
+                    || ownAudioSites.contains(where: { data.range(of: Data($0.utf8)) != nil })
                     || (data.range(of: Data("regexFilter".utf8)) != nil && data.range(of: Data("requestDomains".utf8)) != nil),
                   let rules = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
             else { continue }
@@ -414,6 +448,41 @@ enum ExtensionShims {
             try? written.write(to: url, options: .atomic)
         }
     }
+
+    /// The request-header rules of each ruleset a manifest declares, by its
+    /// id, with the allow rules beside them that can outrank them: what the
+    /// shim hands over with the extension's own fetches the browser sends
+    /// (see headerRules there). A ruleset's file is read only when it has
+    /// the word in it, so a blocker's lists of tens of megabytes cost a
+    /// search, not a parse; a ruleset without any is left out.
+    nonisolated static func staticHeaderRules(_ manifest: [String: Any], in folder: URL) -> [String: [[String: Any]]] {
+        guard let dnr = manifest["declarative_net_request"] as? [String: Any],
+              let resources = dnr["rule_resources"] as? [[String: Any]] else { return [:] }
+        var sets: [String: [[String: Any]]] = [:]
+        for resource in resources {
+            guard let set = resource["id"] as? String, let name = resource["path"] as? String,
+                  let url = inside(name, of: folder),
+                  let data = try? Data(contentsOf: url), data.range(of: Data("requestHeaders".utf8)) != nil,
+                  let rules = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+            else { continue }
+            var kept: [[String: Any]] = []
+            var headers = false
+            for case let rule as [String: Any] in rules {
+                guard let action = rule["action"] as? [String: Any], let type = action["type"] as? String else { continue }
+                if type == "modifyHeaders", action["requestHeaders"] is [Any] {
+                    headers = true
+                    kept.append(rule)
+                } else if type == "allow" {
+                    kept.append(rule)
+                }
+            }
+            if headers { sets[set] = kept }
+        }
+        return sets
+    }
+
+    /// staticHeaderRules for each extension, read once per version.
+    private static var staticHeaders: [String: (version: String, sets: [String: [[String: Any]]])] = [:]
 
     nonisolated private static let scriptTagExpression = try! NSRegularExpression(pattern: #"<script\b([^>]*)>\s*</script>"#, options: [.caseInsensitive])
     nonisolated private static let moduleTypeExpression = try! NSRegularExpression(pattern: #"\btype\s*=\s*["']?module\b"#, options: [.caseInsensitive])
@@ -934,6 +1003,79 @@ enum ExtensionShims {
       // When its button, a line of its menu or one of its keys was last
       // pressed here (the click events, `quick` in mendArgs).
       let lastGesture = 0;
+      // The extension's declarativeNetRequest rules that change request
+      // headers, with the allow rules that can outrank them, as it wrote them
+      // ("updateSessionRules:<id>", "updateDynamicRules:<id>", and
+      // "static:<ruleset>:<id>" for its manifest's rulesets). WebKit applies
+      // them to its own requests, but not to the extension's fetches the
+      // browser sends (ExtensionFetch), which then went without them: a
+      // translation extension's request lost the headers its rule sets for
+      // its service, and was refused. Those are handed over with each such
+      // fetch; the browser applies what matches, only to an address the
+      // extension has.
+      const headerRules = new Map();
+      // Its manifest's own rulesets' header rules, being read: a fetch waits
+      // for them (see readStaticHeaders).
+      let staticHeadersRead = Promise.resolve();
+      // An extension's webRequest listeners hear of its own requests too: a
+      // listener in its worker hears the worker's fetch, tab -1. WebKit tells
+      // of the requests tabs make, and one the browser sends for the
+      // extension (ExtensionFetch) no engine sees at all. A site analytics
+      // extension's worker learns who you are from a fetch of its own and
+      // reads the Cookie header of that very request in onSendHeaders; its
+      // panel reads what was kept, and with nothing kept threw, its spinner
+      // turning for good. So the listeners for what is sent are kept here as
+      // they are added, and told of each fetch the browser sends from this
+      // same page or worker, with the headers that went out (the Cookie
+      // header only to one that asked for "extraHeaders").
+      const ownRequests = { onBeforeSendHeaders: [], onSendHeaders: [] };
+      // A match pattern against an address, as webRequest's filter reads one.
+      const patternMatches = (pattern, url) => {
+        if (pattern === "<all_urls>") return /^https?:$/.test(url.protocol);
+        const parts = /^(\*|https?):\/\/(\*|(?:\*\.)?[^/*]+)(\/.*)$/.exec(String(pattern));
+        if (!parts || !/^https?:$/.test(url.protocol)) return false;
+        if (parts[1] !== "*" && parts[1] + ":" !== url.protocol) return false;
+        // A pattern names no port and matches them all.
+        const host = parts[2].toLowerCase(), name = url.hostname.toLowerCase();
+        if (host !== "*" && (host.startsWith("*.") ? name !== host.slice(2) && !name.endsWith(host.slice(1)) : name !== host)) return false;
+        const path = new RegExp("^" + parts[3].split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$");
+        return path.test(url.pathname + url.search);
+      };
+      const hearsOwn = (entry, address) => {
+        const filter = entry.filter || {};
+        if (filter.tabId !== undefined && filter.tabId !== -1) return false;
+        if (filter.windowId !== undefined && filter.windowId !== -1) return false;
+        if (Array.isArray(filter.types) && !filter.types.includes("xmlhttprequest")) return false;
+        let url;
+        try { url = new URL(address); } catch (e) { return false; }
+        return Array.isArray(filter.urls) && filter.urls.some((p) => patternMatches(p, url));
+      };
+      // What the browser is asked to say of a fetch it sends: nothing with
+      // no listener here, else that it went ("sent"), with its headers
+      // ("headers"), the Cookie header among them ("extra").
+      const ownTell = () => {
+        let tell;
+        for (const key of Object.keys(ownRequests)) for (const entry of ownRequests[key]) {
+          if (!entry.spec.includes("requestHeaders")) { tell = tell || "sent"; continue; }
+          if (entry.spec.includes("extraHeaders")) return "extra";
+          tell = "headers";
+        }
+        return tell;
+      };
+      // Each listener in a turn of its own, in the order they were added:
+      // one that throws stops neither the others nor the fetch.
+      const tellOwn = (number, sent) => {
+        for (const key of Object.keys(ownRequests)) for (const entry of ownRequests[key].slice()) {
+          if (!hearsOwn(entry, sent.url)) continue;
+          const details = { requestId: String(number), url: sent.url, method: sent.method, frameId: -1, parentFrameId: -1,
+                            tabId: -1, type: "xmlhttprequest", timeStamp: Date.now(), initiator: root.location.origin };
+          if (entry.spec.includes("requestHeaders")) {
+            details.requestHeaders = (sent.headers || []).filter((h) => entry.spec.includes("extraHeaders") || String(h[0]).toLowerCase() !== "cookie")
+              .map((h) => ({ name: h[0], value: h[1] }));
+          }
+          setTimeout(() => { if (ownRequests[key].includes(entry)) entry.listener(details); }, 0);
+        }
+      };
       // Chrome's worker has no background page to get: neither
       // extension.getBackgroundPage nor runtime.getBackgroundPage is there.
       // WebKit has both, and code that tells its background from its pages
@@ -1332,12 +1474,15 @@ enum ExtensionShims {
         const fetch = function fetch(input, init) {
           const self = this, args = arguments;
           // Read cheaply first: only credentials "include" is the browser's,
-          // and from a page "same-origin", the default, too: Chrome counts a
-          // granted host as the extension's own origin, so its cookies go
-          // with a plain fetch there. Save to Notion's popup asks Notion's
-          // API so and, given no session, said "Log in" while its tabs were
-          // signed in. Not yet from the worker, whose plain fetches are many
-          // (images, an app on the Mac polled with a short timeout).
+          // and "same-origin", the default, too: Chrome counts a granted
+          // host as the extension's own origin, so its cookies go with a
+          // plain fetch there. Save to Notion's popup asks Notion's API so
+          // and, given no session, said "Log in" while its tabs were signed
+          // in. From the worker as from a page: a shopping research
+          // extension's worker asks its site for the account with its token
+          // and no word about credentials, the site lets a request in on its
+          // session cookie alone, and without it answered with its sign-in
+          // page, which the panel read as the account: it stayed grey.
           // Any other fetch goes on untouched, its body unread.
           let credentials;
           try {
@@ -1357,7 +1502,7 @@ enum ExtensionShims {
               return /^https?:$/.test(u.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
             } catch (e) { return false; }
           };
-          if (credentials !== "include" && (worker || credentials !== "same-origin") && !(worker && loopback())) {
+          if (credentials !== "include" && credentials !== "same-origin" && !(worker && loopback())) {
             return original.apply(self, args);
           }
           // A copy to read, so the page's own Request keeps its body for
@@ -1371,13 +1516,15 @@ enum ExtensionShims {
             if (request.method !== "GET" && request.method !== "HEAD") {
               try { body = encode(new Uint8Array(await request.arrayBuffer())); } catch (e) { return original.apply(self, args); }
             }
-            const id = ++sequence + "-" + Math.random().toString(36).slice(2);
+            await staticHeadersRead;
+            const number = ++sequence, id = number + "-" + Math.random().toString(36).slice(2);
             const hello = { fetch: id, url: request.url, method: request.method, headers: [...request.headers], body,
-                            redirect: request.redirect, userAgent: navigator.userAgent, credentials, popup: popupPage };
+                            redirect: request.redirect, userAgent: navigator.userAgent, credentials, popup: popupPage,
+                            headerRules: headerRules.size ? [...headerRules.values()] : undefined, tell: ownTell() };
             return await new Promise((resolve, reject) => {
               let port;
               try { port = connect("eden.fetch"); } catch (e) { resolve(original.apply(self, args)); return; }
-              let accepted = false, tries = 0, controller = null, done = false;
+              let accepted = false, tries = 0, bounced = 0, controller = null, done = false;
               const close = () => { try { port.disconnect(); } catch (e) {} };
               // The browser never took it: WebKit's fetch, as without it. Not
               // for a request that changes something, which may already have
@@ -1403,7 +1550,15 @@ enum ExtensionShims {
               };
               port.onMessage.addListener((m) => {
                 if (!m || done) return;
+                // A worker's first words on a port can come back to it
+                // instead of reaching the browser (see below). Said again
+                // at once rather than at `again`'s next turn, 100 ms on: a
+                // worker's plain fetches are many.
+                if (m.fetch === id) { if (!accepted && bounced++ < 5) { try { port.postMessage(hello); } catch (e) {} } return; }
                 if (m.accepted === id) { accepted = true; return; }
+                // Gone out, and again at each redirect followed: for this
+                // page's or worker's own webRequest listeners (ownRequests).
+                if (m.sent) { accepted = true; tellOwn(number, m.sent); return; }
                 if (m.pass) { done = true; close(); resolve(original.apply(self, args)); return; }
                 if (m.head && m.head.opaqueRedirect) {
                   // redirect: "manual", as Chrome answers it: a response of
@@ -3445,8 +3600,132 @@ enum ExtensionShims {
       const misread = (r) => {
         const c = r && r.condition, type = r && r.action && r.action.type;
         if (c && (c.responseHeaders !== undefined || c.excludedResponseHeaders !== undefined)) return true;
+        // A site's own audio as `media`: the song itself in WebKit
+        // (takesOwnAudio in ExtensionShims.swift).
+        if (c && (type === "redirect" || type === "block")
+          && Array.isArray(c.resourceTypes) && c.resourceTypes.length === 1 && c.resourceTypes[0] === "media"
+          && Array.isArray(c.initiatorDomains) && c.initiatorDomains.length > 0
+          && c.initiatorDomains.every((d) => d === "open.spotify.com" || d === "spotify.com")
+          && String(c.urlFilter || c.regexFilter || "").includes("/audio/")) return true;
         return !!(c && typeof c.regexFilter === "string" && c.requestDomains !== undefined
           && (type === "redirect" || type === "modifyHeaders"));
+      };
+      // WebKit's patterns lack some of what the extension API's (RE2's)
+      // have: `\d`, `\w` and counts are refused, measured on 27.2 with
+      // isRegexSupported. Each is written out the long way, as the same
+      // pattern: `\d` as `[0-9]`, `\w` as `[A-Za-z0-9_]` (in a class, its
+      // members), `x{3,}` as `xxx+`. Extensions are written to have all
+      // three, and WebKit refused each such rule outright. A count on a
+      // group is written out only where no substitution reads the groups by
+      // number, which copies of the group would renumber; a count over 16
+      // is left as it was.
+      const widen = (re, numbered) => {
+        let out = "", i = 0, inClass = false, last = null, lastGroup = false, hyphen = false;
+        const opens = [];
+        while (i < re.length) {
+          const ch = re[i];
+          if (ch === "\\" && i + 1 < re.length) {
+            const n = re[i + 1];
+            const sub = n === "d" ? (inClass ? "0-9" : "[0-9]") : n === "w" ? (inClass ? "A-Za-z0-9_" : "[A-Za-z0-9_]") : "\\" + n;
+            if (!inClass) { last = out.length; lastGroup = false; }
+            out += sub; i += 2;
+            // `[\w-%]`: the hyphen after a class escape is a hyphen, but
+            // after its members written out it would make a range. It goes
+            // last in the class, where it is a hyphen again.
+            if (inClass && sub !== "\\" + n && re[i] === "-" && re[i + 1] !== "]") { hyphen = true; i++; }
+            continue;
+          }
+          if (inClass) {
+            if (ch === "]") { if (hyphen) out += "-"; hyphen = false; inClass = false; }
+            out += ch; i++; continue;
+          }
+          if (ch === "[") {
+            last = out.length; lastGroup = false; inClass = true; out += ch; i++;
+            if (re[i] === "^") { out += "^"; i++; }
+            if (re[i] === "]") { out += "]"; i++; }
+            continue;
+          }
+          if (ch === "(") { opens.push(out.length); out += ch; i++; last = null; continue; }
+          if (ch === ")") { const start = opens.pop(); out += ch; i++; last = start === undefined ? null : start; lastGroup = true; continue; }
+          if (ch === "{") {
+            const m = /^\{(\d+)(,(\d*))?\}/.exec(re.slice(i));
+            const least = m ? Number(m[1]) : 0;
+            const most = !m ? 0 : m[2] === undefined ? least : m[3] === "" ? Infinity : Number(m[3]);
+            if (m && last !== null && !(lastGroup && numbered) && least <= 16 && most >= least && (most === Infinity || most - least <= 16)) {
+              const atom = out.slice(last);
+              out = out.slice(0, last) + (most === Infinity
+                ? (least ? atom.repeat(least - 1) + atom + "+" : atom + "*")
+                : atom.repeat(least) + (atom + "?").repeat(most - least));
+              i += m[0].length; last = null; continue;
+            }
+            out += ch; i++; last = null; continue;
+          }
+          if ("|^$*+?".includes(ch)) last = null; else { last = out.length; lastGroup = false; }
+          out += ch; i++;
+        }
+        return out;
+      };
+      // `\.site\.com\/rest` becomes `^[^:\/?#]+:\/\/[^\/?#]*\.site\.com\/rest`:
+      // the same text, now only where it ends the address's host. Only for a
+      // pattern that opens on a site it lists (bare, after `\.` or after
+      // `\/`), with no sites excluded beside it and no substitution whose
+      // groups would be renumbered. Rules against one site's own scripts
+      // are often of this shape.
+      const pinToSite = (r) => {
+        const c = r.condition, redirect = r.action && r.action.redirect;
+        if (!Array.isArray(c.requestDomains) || c.excludedRequestDomains) return null;
+        const re = c.regexFilter;
+        // `^https?://update.example\.org/…` names its host already: where
+        // that host is one of the sites listed, or under one, the list adds
+        // nothing and is let go. A dot left bare there would match any
+        // character, so it is written `\.`, and the pattern matches no host
+        // the list didn't name. A port written out stays as it is. Nothing
+        // goes in front, so a substitution's \0 to \9 name what they did.
+        // A userscript manager catches install links with rules of this shape.
+        // An alternative outside any group, or a slash made optional, would
+        // reach hosts past the one named: such a pattern isn't pinned.
+        const named = /^(\^(?:\(\?:[a-z?|]+\)|[a-z?]+):(?:\/\/|\\\/\\\/))([a-z0-9-]+(?:\\?\.[a-z0-9-]+)*)(?=(?::[0-9]+)?(?:\/|\\\/)(?![?*+{]))/i.exec(re);
+        const alternates = (tail) => {
+          let depth = 0;
+          for (let k = 0; k < tail.length; k++) {
+            const ch = tail[k];
+            if (ch === "\\") { k++; continue; }
+            if (ch === "[") {
+              k++;
+              if (tail[k] === "^") k++;
+              while (k < tail.length && tail[k] !== "]") { if (tail[k] === "\\") k++; k++; }
+              continue;
+            }
+            if (ch === "(") depth++;
+            else if (ch === ")") depth--;
+            else if (ch === "|" && depth <= 0) return true;
+          }
+          return false;
+        };
+        if (named && !alternates(re.slice(named[0].length))) {
+          const host = named[2].replace(/\\\./g, ".").toLowerCase();
+          const listed = c.requestDomains.some((site) => typeof site === "string" && site
+            && (host === site.toLowerCase() || host.endsWith("." + site.toLowerCase())));
+          if (listed && !host.split(".").includes("")) {
+            const { requestDomains, ...rest } = c;
+            return { ...r, condition: { ...rest, regexFilter: named[1] + named[2].replace(/\\?\./g, "\\.") + re.slice(named[0].length) } };
+          }
+        }
+        if (redirect && redirect.regexSubstitution) return null;
+        // An alternative (`a|b`) would sit outside the prefix and match
+        // anywhere once the list is let go: such a rule stays left out.
+        if (re.includes("|")) return null;
+        for (const site of c.requestDomains) {
+          if (typeof site !== "string" || !site) continue;
+          const name = site.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\/";
+          const host = re.startsWith("\\." + name) ? "[^\\/?#]*\\."
+            : re.startsWith("\\/" + name) ? ""
+            : re.startsWith(name) ? "([^\\/?#]*\\.)?" : null;
+          if (host === null) continue;
+          const { requestDomains, ...rest } = c;
+          return { ...r, condition: { ...rest, regexFilter: "^[^:\\/?#]+:\\/\\/" + host + (re.startsWith(name) ? re : re.slice(2)) } };
+        }
+        return null;
       };
       const mendRule = (rule) => {
         if (!rule || typeof rule !== "object") return rule;
@@ -3461,25 +3740,58 @@ enum ExtensionShims {
           if (!c.resourceTypes.length) return null;
         }
         if (c && Array.isArray(c.excludedResourceTypes)) c.excludedResourceTypes = c.excludedResourceTypes.filter((t) => !unknownTypes.has(t));
+        // An empty list of sites to leave out leaves out none. To the retry
+        // below it read as a rule for all but some, so a block
+        // rule with `excludedInitiatorDomains: []` was left out with that
+        // kind.
+        if (c) for (const key of ["excludedRequestDomains", "excludedInitiatorDomains", "excludedDomains"]) {
+          if (Array.isArray(c[key]) && !c[key].length) delete c[key];
+        }
+        if (c && typeof c.regexFilter === "string") c.regexFilter = widen(c.regexFilter, !!(redirect && redirect.regexSubstitution));
         // A pattern beside a list of sites: WebKit drops the list and takes
         // the rule for every address its pattern matches (see
-        // misreadByWebKit in ExtensionShims.swift). A redirect or a header
-        // change of that shape is left out rather than carried out
-        // everywhere: uBlock Origin Lite's strict blocking, `^https?://.*`
-        // for thousands of named sites, sent every page to its warning (#709).
-        // So is a rule on a response's headers, which WebKit has no word for
-        // and would carry out on every request it otherwise matches.
+        // misreadByWebKit in ExtensionShims.swift). Where the pattern opens
+        // on one of the sites it lists — `\.site\.com\/…` — it is pinned to
+        // that site as the address's host, and the list let go: the rule
+        // then acts on no more than it named, if on a little less. A pinned
+        // rule WebKit would still misread (one on a response's headers) is
+        // left out below like any other.
+        if (misread(r)) {
+          const pinned = pinToSite(r);
+          if (pinned && !misread(pinned)) return pinned;
+        }
+        // Otherwise a redirect or a header change of that shape is left out
+        // rather than carried out everywhere: uBlock Origin Lite's strict
+        // blocking, `^https?://.*` for thousands of named sites, sent every
+        // page to its warning (#709). So is a rule on a response's headers,
+        // which WebKit has no word for and would carry out on every request
+        // it otherwise matches.
         if (misread(r)) {
           try { native("debug.error", ["declarativeNetRequest: " + (r.action && r.action.type) + " rule " + r.id + " left out — WebKit would carry it out beyond what it names"]).catch(() => {}); } catch (x) {}
           return null;
         }
         return r;
       };
+      // Supported if WebKit takes the widened pattern, or every piece
+      // `spread` would split it into. A blocker that asks first drops a
+      // refused regex before adding it, so it never reached `spread`.
+      const regexSupported = (options, original) => {
+        const ask = (o) => Promise.resolve(original(o)).then((r) => r || { isSupported: false, reason: "syntaxError" },
+          () => ({ isSupported: false, reason: "syntaxError" }));
+        if (!options || typeof options.regex !== "string") return ask(options);
+        const whole = widen(options.regex, false);
+        return ask({ ...options, regex: whole }).then((r) => {
+          if (r.isSupported || !/\||\(\?:|\{\d/.test(whole)) return r;
+          const pieces = expandRegex(whole);
+          if (!pieces || !pieces.length || pieces.length > madeStride) return r;
+          return Promise.all(pieces.map((regex) => ask({ ...options, regex })))
+            .then((all) => all.every((x) => x.isSupported) ? { isSupported: true } : r);
+        });
+      };
       if (dnr && typeof dnr.isRegexSupported === "function") {
         const original = dnr.isRegexSupported.bind(dnr);
         put(dnr, "isRegexSupported", (options, callback) => {
-          const p = Promise.resolve(original(options)).then((r) => r || { isSupported: false, reason: "syntaxError" },
-            () => ({ isSupported: false, reason: "syntaxError" }));
+          const p = regexSupported(options, original);
           if (typeof callback !== "function") return p;
           p.then((r) => callback(r));
         });
@@ -3491,8 +3803,16 @@ enum ExtensionShims {
       // addresses, becomes that many rules; one that can't (a choice inside
       // a repeated group, a look-around) is left out as before. Nothing is
       // widened: every rule matches what its pattern matched.
+      //
+      // A group keeps its brackets, one choice inside them, so a redirect's
+      // \1 or \2 still names the same part of the address. Only a
+      // group inside one of the choices would change the count: the
+      // patterns come back marked `groupsInChoices` then, and a redirect
+      // that counts groups isn't split.
       const expandRegex = (source, limit = 24) => {
-        let i = 0;
+        let i = 0, opened = 0, groupsInChoices = false;
+        // The groups the pieces have beyond the pattern's, by number.
+        const added = [];
         // An atom repeated a counted number of times, a{2,4}, written out
         // as a a a? a?: the same strings, without the braces WebKit refuses.
         const counted = (atom) => {
@@ -3506,6 +3826,10 @@ enum ExtensionShims {
         const alternatives = () => {
           let options = [""];
           const all = [];
+          const first = opened;
+          let chose = false;
+          // Groups added in here, for a choice around them (below).
+          const addedFirst = added.length;
           while (i < source.length) {
             const c = source[i];
             if (c === "\\") {
@@ -3532,21 +3856,32 @@ enum ExtensionShims {
               options = options.map((o) => o + piece);
               continue;
             }
-            if (c === "|") { all.push(...options); options = [""]; i++; continue; }
+            if (c === "|") { all.push(...options); options = [""]; chose = true; i++; continue; }
             if (c === ")") break;
             if (c === "(") {
               i++;
-              if (source.startsWith("?:", i)) i += 2;
+              const captures = !source.startsWith("?:", i);
+              // The count before this group's own: a group added for it
+              // comes before any group inside it.
+              const before = opened;
+              if (!captures) i += 2;
               else if (source[i] === "?") return null;
+              else opened++;
               const inner = alternatives();
               if (inner === null || source[i] !== ")") return null;
               i++;
               if (/^[*+?{]/.test(source[i] || "")) {
                 if (inner.length > 1 || source[i] === "{") return null;
+                // (?:…)? comes back as (…)?, a group more: its number is
+                // kept, and a substitution's \1–\9 from there on are moved
+                // past it (numbered below). An extension that swaps video
+                // covers writes their optional part so, in each of its
+                // redirect rules.
+                if (!captures) added.push(before + 1);
                 options = options.map((o) => o + "(" + inner[0] + ")");
                 continue;
               }
-              options = options.flatMap((o) => inner.map((x) => o + x));
+              options = options.flatMap((o) => inner.map((x) => o + (captures ? "(" + x + ")" : x)));
               if (options.length > limit) return null;
               continue;
             }
@@ -3556,10 +3891,34 @@ enum ExtensionShims {
             options = options.map((o) => o + piece);
           }
           all.push(...options);
+          // A group, or a group added, in one of the choices: the pieces
+          // don't all count the same, so a redirect that counts isn't split.
+          if (chose && (opened > first || added.length > addedFirst)) groupsInChoices = true;
           return all.length > limit ? null : all;
         };
         const out = alternatives();
-        return out === null || i !== source.length ? null : out;
+        if (out === null || i !== source.length) return null;
+        out.groupsInChoices = groupsInChoices;
+        out.added = added;
+        return out;
+      };
+      // A rule over the pieces of its regex. A group one of them has beyond
+      // the pattern's leaves every \1–\9 after it naming one part further
+      // along, so each is moved past as many added groups as sit before it.
+      // A number that would pass \9 isn't written: the rule stays as it was.
+      const numbered = (rule, patterns) => {
+        const action = rule && rule.action, redirect = action && action.redirect;
+        const substitution = redirect && redirect.regexSubstitution, extra = patterns.added || [];
+        if (!extra.length || typeof substitution !== "string") return rule;
+        let past = false;
+        // A doubled backslash is one written out: a digit after it is text.
+        const shifted = substitution.replace(/\\(\\|[1-9])/g, (whole, digit) => {
+          if (digit === "\\") return whole;
+          const at = Number(digit) + extra.filter((group) => group <= Number(digit)).length;
+          if (at > 9) past = true;
+          return "\\" + at;
+        });
+        return past ? null : { ...rule, action: { ...action, redirect: { ...redirect, regexSubstitution: shifted } } };
       };
       // The rules made from one are kept out of sight: the extension sees its
       // own, and taking it away takes them too. Their ids come from the
@@ -3581,16 +3940,58 @@ enum ExtensionShims {
         const pattern = c && c.regexFilter;
         if (typeof pattern !== "string" || !/\||\(\?:|\{\d/.test(pattern)) return [rule];
         const substitution = rule.action && rule.action.redirect && rule.action.redirect.regexSubstitution;
-        if (typeof substitution === "string" && /\\[1-9]/.test(substitution)) return [rule];
         const patterns = expandRegex(pattern);
         if (!patterns || !patterns.length) return [rule];
+        if (patterns.groupsInChoices && typeof substitution === "string" && /\\[1-9]/.test(substitution)) return [rule];
+        const one = numbered(rule, patterns);
+        if (!one) return [rule];
         const ids = madeIds(rule.id);
         // An id past what the scheme holds, or one already an extension's
         // own: this rule isn't written out, and is left out as before.
         if (patterns.length > 1 && (ids.length < patterns.length - 1 || ids.slice(0, patterns.length - 1).some((id) => taken.has(id)))) return [rule];
-        return patterns.map((regexFilter, k) => ({ ...rule, id: k === 0 ? rule.id : ids[k - 1], condition: { ...c, regexFilter } }));
+        return patterns.map((regexFilter, k) => ({ ...one, id: k === 0 ? rule.id : ids[k - 1], condition: { ...c, regexFilter } }));
       };
-      const rawGet = {};
+      // A frame's own request (sub_frame) against initiatorDomains or
+      // excludedInitiatorDomains: WebKit checks the frame being loaded —
+      // still about:blank — where the extension API checks the page that
+      // holds it. A privacy extension's "block this site unless this site
+      // asked" so blocked a music site's own sign-in frame on that site, and
+      // "Sign in" did nothing; a rule for frames that given pages hold let
+      // them through. The frame part of such a rule becomes a rule of its
+      // own with the same sites as domains/excludedDomains, which WebKit
+      // checks against the page; everything else stays with the rule as
+      // written, which WebKit checks as extensions expect. Its id is the
+      // last of the rule's own made ids, out of sight like the others (or,
+      // for a kept session rule, one of its own: see asKept).
+      const frameIds = (id) => { const ids = madeIds(id); return ids.length ? ids[ids.length - 1] : null; };
+      const framePart = (rule, frameId = rule && frameIds(rule.id)) => {
+        const c = rule && rule.condition;
+        if (!c || (c.initiatorDomains === undefined && c.excludedInitiatorDomains === undefined)) return null;
+        if (c.domains !== undefined || c.excludedDomains !== undefined) return null;
+        const types = c.resourceTypes;
+        if (Array.isArray(types) ? !types.includes("sub_frame") : (c.excludedResourceTypes || []).includes("sub_frame")) return null;
+        const rest = { ...c };
+        if (Array.isArray(types)) {
+          rest.resourceTypes = types.filter((t) => t !== "sub_frame");
+        } else {
+          rest.excludedResourceTypes = [...(c.excludedResourceTypes || ["main_frame"]), "sub_frame"];
+        }
+        const frame = { ...c, resourceTypes: ["sub_frame"] };
+        delete frame.excludedResourceTypes;
+        delete frame.initiatorDomains; delete frame.excludedInitiatorDomains;
+        if (c.initiatorDomains !== undefined) frame.domains = c.initiatorDomains;
+        if (c.excludedInitiatorDomains !== undefined) frame.excludedDomains = c.excludedInitiatorDomains;
+        // A rule for frames alone stays one rule, under its own id.
+        if (Array.isArray(rest.resourceTypes) && !rest.resourceTypes.length) return { rest: null, frame: { ...rule, condition: frame } };
+        if (frameId === null || frameId === undefined) return null;
+        return { rest: { ...rule, condition: rest }, frame: { ...rule, id: frameId, condition: frame } };
+      };
+      const splitFrames = (rule, taken) => {
+        const part = framePart(rule);
+        if (part && part.rest && taken && taken.has(part.frame.id)) return [rule];
+        return part ? [part.rest, part.frame].filter(Boolean) : [rule];
+      };
+      const rawGet = {}, rawUpdate = {};
       for (const [get, name] of [["getSessionRules", "updateSessionRules"], ["getDynamicRules", "updateDynamicRules"]]) {
         if (!dnr || typeof dnr[get] !== "function") continue;
         const original = dnr[get].bind(dnr);
@@ -3610,11 +4011,37 @@ enum ExtensionShims {
       // Rules built: WebKit compiled every one of them in the app, and what
       // it took is given back (Trim.swift).
       const built = () => { try { native("memory.rulesBuilt", []).catch(() => {}); } catch (x) {} };
+      // The header rules of the rulesets its manifest declares, the ones
+      // enabled now. The extension's own rules apply to its own requests
+      // whether it declared them in its manifest or added them since: a mail
+      // alias extension's ruleset sets Origin to its service's site on the
+      // call that checks an alias, which without it was refused and took the
+      // service's session cookies with its answer, so the service's tab was
+      // signed out a second after signing in.
+      const readStaticHeaders = () => {
+        if (!dnr || !((manifest && manifest.declarative_net_request) || {}).rule_resources) return Promise.resolve();
+        // A fetch waits on this: never for more than two seconds.
+        const late = new Promise((resolve) => setTimeout(resolve, 2000));
+        return Promise.race([late, native("dnr.staticHeaderRules", []).then((sets) => {
+          if (!sets || !Object.keys(sets).length) return;
+          return Promise.resolve(typeof dnr.getEnabledRulesets === "function" ? dnr.getEnabledRulesets() : Object.keys(sets)).then((enabled) => {
+            for (const key of [...headerRules.keys()]) if (key.startsWith("static:")) headerRules.delete(key);
+            for (const set of enabled || []) {
+              for (const rule of sets[set] || []) {
+                if (headerRules.size >= 500) break;
+                headerRules.set("static:" + set + ":" + rule.id, rule);
+              }
+            }
+          });
+        }).catch(() => {})]);
+      };
+      staticHeadersRead = readStaticHeaders();
       if (dnr && typeof dnr.updateEnabledRulesets === "function") {
         const enable = dnr.updateEnabledRulesets.bind(dnr);
         put(dnr, "updateEnabledRulesets", (options, callback) => {
           const p = enable(options);
           p.then(built, () => {});
+          p.then(() => { staticHeadersRead = readStaticHeaders(); }, () => {});
           if (typeof callback !== "function") return p;
           p.then(() => callback(), (e) => withLastError(e, callback));
         });
@@ -3622,7 +4049,9 @@ enum ExtensionShims {
       if (dnr) for (const name of ["updateSessionRules", "updateDynamicRules"]) {
         if (typeof dnr[name] !== "function") continue;
         const original = dnr[name].bind(dnr);
+        rawUpdate[name] = original;
         put(dnr, name, (options = {}, callback) => {
+          const given = options;
           const ready = (rawGet[name] ? rawGet[name]() : Promise.resolve([])).catch(() => []).then((all) => {
             const present = new Set(all.map((r) => r.id));
             if (options && Array.isArray(options.removeRuleIds)) {
@@ -3634,7 +4063,7 @@ enum ExtensionShims {
               const leaving = new Set(options.removeRuleIds || []);
               const taken = new Set([...present].filter((id) => !leaving.has(id) && !leaving.has(madeFrom(id, present))));
               options.addRules.forEach((r) => r && taken.add(r.id));
-              options = { ...options, addRules: options.addRules.map(mendRule).filter(Boolean).flatMap((r) => spread(name, r, taken)) };
+              options = { ...options, addRules: options.addRules.map(mendRule).filter(Boolean).flatMap((r) => spread(name, r, taken)).flatMap((r) => splitFrames(r, taken)) };
             }
           });
           const attempt = async (opts, left) => {
@@ -3648,30 +4077,99 @@ enum ExtensionShims {
               if (/Unable to load declarativeNetRequest rules/.test(String(e && e.message)) && Array.isArray(opts.addRules) && left > 0) {
                 const excluding = (r) => { const c = r && r.condition; return !!(c && (c.excludedRequestDomains || c.excludedInitiatorDomains || c.excludedDomains)); };
                 const narrowing = (r) => { const c = r && r.condition; return !!(c && (c.requestDomains || c.initiatorDomains || c.domains)); };
-                if (opts.addRules.some(excluding) && opts.addRules.some(narrowing)) {
-                  for (const rule of opts.addRules.filter(excluding)) {
+                // Nor a pattern for all but some sites beside any other rule:
+                // a userscript manager's site rules name their host in the
+                // pattern and come without their list now (pinToSite), and
+                // its rule for any .user.js link still took them all down.
+                const regexExcluding = (r) => excluding(r) && typeof r.condition.regexFilter === "string";
+                const away = opts.addRules.some(excluding) && opts.addRules.some(narrowing) ? excluding
+                  : opts.addRules.some(regexExcluding) ? regexExcluding : null;
+                if (away) {
+                  for (const rule of opts.addRules.filter(away)) {
                     const kind = rule && rule.action && rule.action.type || "?";
-                    try { native("debug.error", ["declarativeNetRequest: " + kind + " rule " + (rule && rule.id) + " left out — it excludes sites beside rules for given sites, which WebKit can't load together"]).catch(() => {}); } catch (x) {}
+                    try { native("debug.error", ["declarativeNetRequest: " + kind + " rule " + (rule && rule.id) + " left out: it excludes sites, and WebKit couldn't load it beside the other rules"]).catch(() => {}); } catch (x) {}
                   }
-                  return attempt({ ...opts, addRules: opts.addRules.filter((r) => !excluding(r)) }, left - 1);
+                  return attempt({ ...opts, addRules: opts.addRules.filter((r) => !away(r)) }, left - 1);
                 }
               }
               const at = /rule at index (\d+)/.exec(String(e && e.message));
               if (!at || !Array.isArray(opts.addRules) || left <= 0) throw e;
               const index = Number(at[1]);
               const rule = opts.addRules[index];
+              // A header WebKit has no name for (x-client-data): only
+              // that header is left out of the rule, the rest of it stays.
+              // The browser still applies the whole rule to the extension's
+              // own fetches it sends (see headerRules).
+              const unknown = /The header `([^`]+)` is not recognized/.exec(String(e && e.message));
+              if (unknown && rule && rule.action && rule.action.type === "modifyHeaders") {
+                const name = unknown[1].toLowerCase();
+                const keep = (list) => Array.isArray(list) ? list.filter((h) => !h || String(h.header).toLowerCase() !== name) : list;
+                const action = { ...rule.action, requestHeaders: keep(rule.action.requestHeaders), responseHeaders: keep(rule.action.responseHeaders) };
+                if (!action.requestHeaders || !action.requestHeaders.length) delete action.requestHeaders;
+                if (!action.responseHeaders || !action.responseHeaders.length) delete action.responseHeaders;
+                try { native("debug.error", ["declarativeNetRequest: header " + unknown[1] + " left out of rule " + rule.id + " — WebKit doesn't know it"]).catch(() => {}); } catch (x) {}
+                const mended = action.requestHeaders || action.responseHeaders ? { ...rule, action } : null;
+                return attempt({ ...opts, addRules: opts.addRules.flatMap((r, i) => i !== index ? [r] : mended ? [mended] : []) }, left - 1);
+              }
               try { native("debug.error", ["declarativeNetRequest: rule " + (rule && rule.id) + " left out — " + e.message]).catch(() => {}); } catch (x) {}
               return attempt({ ...opts, addRules: opts.addRules.filter((_, i) => i !== index) }, left - 1);
             }
           };
           const p = ready.then(() => attempt(options, 100));
           p.then(built, () => {});
+          // Its request-header rules, as it wrote them, for its own fetches
+          // the browser sends (see headerRules) — with its allow rules, which
+          // outrank them by priority — once WebKit has the update. Only
+          // rules WebKit kept: one it dropped whole doesn't apply anywhere.
+          p.then(() => (rawGet[name] ? rawGet[name]() : Promise.resolve([]))).then((all) => {
+            const present = new Set(all.map((r) => r.id));
+            const kept = (id) => present.has(id) || all.some((r) => madeFrom(r.id, present) === id);
+            for (const id of (given && given.removeRuleIds) || []) headerRules.delete(name + ":" + id);
+            for (const rule of (given && given.addRules) || []) {
+              const type = rule && rule.action && rule.action.type;
+              if (!(type === "modifyHeaders" && Array.isArray(rule.action.requestHeaders)) && type !== "allow") continue;
+              if (!kept(rule.id)) continue;
+              const regex = rule.condition && rule.condition.regexFilter;
+              if (typeof regex === "string" && (regex.length > 2048 || /\\[1-9]|\\k<|\(\?<?[=!]/.test(regex))) {
+                try { native("debug.error", ["declarativeNetRequest: rule " + rule.id + " isn't applied to requests the browser sends — its regexFilter is one extensions can't count on"]).catch(() => {}); } catch (x) {}
+                continue;
+              }
+              if (headerRules.size >= 500 && !headerRules.has(name + ":" + rule.id)) {
+                if (!headerRules.full) {
+                  headerRules.full = true;
+                  try { native("debug.error", ["declarativeNetRequest: header rules beyond 500 aren't applied to requests the browser sends"]).catch(() => {}); } catch (x) {}
+                }
+                continue;
+              }
+              try { headerRules.set(name + ":" + rule.id, JSON.parse(JSON.stringify(rule))); } catch (e) {}
+            }
+          }).catch(() => {});
           // In a test run, an update that still fails is said, not only
           // handed back to an extension that may drop it.
           if (__EDEN_VERBOSE__) p.catch((e) => { try { native("debug.error", ["declarativeNetRequest: " + name + " failed — " + (e && e.message)]).catch(() => {}); } catch (x) {} });
           if (typeof callback !== "function") return p;
           p.then(() => callback(), (e) => withLastError(e, callback));
         });
+      }
+      // The rules already in place when the worker starts again: WebKit's
+      // copy, which is all there is of them now.
+      if (dnr) for (const name of ["updateSessionRules", "updateDynamicRules"]) {
+        if (!rawGet[name]) continue;
+        rawGet[name]().then((all) => {
+          // Rules stored before their frame part was split off: split now. A split rule no longer names frames, so this happens once.
+          const present = new Set((all || []).map((r) => r.id));
+          const stale = (all || []).filter((r) => madeFrom(r.id, present) === null && r.id < keptBase && framePart(r));
+          if (stale.length && rawUpdate[name]) {
+            Promise.resolve(rawUpdate[name]({ removeRuleIds: stale.map((r) => r.id), addRules: stale.flatMap((r) => splitFrames(r, present)) }))
+              .then(built, (e) => { if (__EDEN_VERBOSE__) try { native("debug.error", ["declarativeNetRequest: frame rules not split — " + (e && e.message)]).catch(() => {}); } catch (x) {} });
+          }
+          for (const rule of all || []) {
+            const key = name + ":" + rule.id;
+            const type = rule && rule.action && rule.action.type;
+            if (((type === "modifyHeaders" && Array.isArray(rule.action.requestHeaders)) || type === "allow")
+                && !headerRules.has(key) && headerRules.size < 500) headerRules.set(key, rule);
+          }
+        }, () => {});
       }
 
       // Session rules, kept. WebKit compiles every rule an extension has,
@@ -3714,17 +4212,29 @@ enum ExtensionShims {
           const r = mendRule(rule);
           if (!r) return [];
           const c = r.condition, pattern = c && c.regexFilter;
-          // A redirect's \1 counts groups a split takes away: such a rule is
-          // kept whole, as spread leaves it, for WebKit to take or refuse.
+          // A redirect's \1 counts groups, which a split keeps unless one
+          // sits inside a choice: such a rule is kept whole, as spread
+          // leaves it, for WebKit to take or refuse.
           const substitution = r.action && r.action.redirect && r.action.redirect.regexSubstitution;
-          const whole = typeof substitution === "string" && /\\[1-9]/.test(substitution);
-          const patterns = typeof pattern === "string" && !whole && /\||\(\?:|\{\d/.test(pattern) ? expandRegex(pattern) : [pattern];
-          if (!patterns || !patterns.length || patterns.length > keptStride) {
+          const counts = typeof substitution === "string" && /\\[1-9]/.test(substitution);
+          const split = typeof pattern === "string" && /\||\(\?:|\{\d/.test(pattern) ? expandRegex(pattern) : [pattern];
+          const patterns = counts && (!split || split.groupsInChoices) ? [pattern] : split;
+          const one = patterns && numbered(r, patterns);
+          if (!one || !patterns.length || patterns.length > keptStride) {
             try { native("debug.error", ["declarativeNetRequest: session rule " + r.id + " left out — its regex can't be split into ones WebKit takes"]).catch(() => {}); } catch (x) {}
             return [];
           }
-          return patterns.map((regexFilter, k) => ({ ...r, id: keptBase + r.id * keptStride + k,
+          const pieces = patterns.map((regexFilter, k) => ({ ...one, id: keptBase + r.id * keptStride + k,
             ...(regexFilter === undefined ? {} : { condition: { ...c, regexFilter } }) }));
+          // Its frame part split off as the plain way does (framePart), here
+          // and not later: what is kept must be what is given again, or each
+          // change would compile it afresh. The first piece's frame part
+          // takes the next free piece id; a rule for frames alone stays one.
+          return pieces.flatMap((piece, k) => {
+            const free = k === 0 && pieces.length < keptStride ? keptBase + r.id * keptStride + pieces.length : null;
+            const part = framePart(piece, free);
+            return part ? [part.rest, part.frame].filter(Boolean) : [piece];
+          });
         };
         const canonical = (v) => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
           ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canonical(v[k])])) : v;
@@ -3974,10 +4484,102 @@ enum ExtensionShims {
       // webRequest listeners with options WebKit doesn't take — blocking
       // needs a policy-installed extension in Chrome's MV3 too; extra headers
       // WebKit reports anyway — are added with the options it does take.
+      // WebKit's statusLine is the reason alone, "OK"; the extension API's is
+      // the whole line, "HTTP/1.1 200 OK". A download manager reads the code
+      // out of it, got 0 for every response, and so never offered a video.
+      const chromeLine = new WeakMap();
+      const lined = (listener) => {
+        if (typeof listener !== "function") return listener;
+        if (!chromeLine.has(listener)) chromeLine.set(listener, function (details, ...rest) {
+          if (details && typeof details.statusLine === "string" && details.statusCode && !/^HTTP\//.test(details.statusLine)) {
+            details = { ...details, statusLine: ("HTTP/1.1 " + details.statusCode + " " + details.statusLine).trim() };
+          }
+          return listener.call(this, details, ...rest);
+        });
+        return chromeLine.get(listener);
+      };
+      // WebKit tells onCompleted of a page reached through a redirect by
+      // the address it started from, so a listener waiting for where it
+      // ends hears nothing. A note-taking extension's web clipper opens its
+      // sign-in in a window of its own and listens, for that window, for its
+      // return to its service's sign-in page, to close it and fetch the
+      // account: the sign-in comes back there through redirects, the window
+      // stayed open, the clipper waited, and every clip asked to sign in
+      // again. A listener held to a window or a tab is also told of
+      // the pages its tabs finish loading (tabs.onUpdated, "complete"), at
+      // the address they ended on: main frames only, held to its filter,
+      // only for a site the extension has been granted, and once for a
+      // page WebKit tells of too. tabs.onUpdated is heard only in a worker
+      // whose code mentions it (see the end of the script), as the clipper's
+      // does.
+      const viaTabs = new Map();
+      // onCompleted's own wrapper, apart from chromeLine's: a function also
+      // added to other events keeps its wrapper there.
+      const completedLine = new WeakMap();
+      const watchTabs = (listener, filter, spec) => {
+        const tabs = chrome.tabs, heard = lined(listener);
+        if (typeof listener !== "function" || viaTabs.has(listener) || !filter || !Array.isArray(filter.urls)
+            || (filter.windowId === undefined && filter.tabId === undefined)
+            || (Array.isArray(filter.types) && !filter.types.includes("main_frame"))
+            || !tabs || !tabs.onUpdated || typeof tabs.onUpdated.addListener !== "function") return heard;
+        const told = new Set();
+        const tell = (key) => {
+          if (told.has(key)) return false;
+          told.add(key);
+          setTimeout(() => told.delete(key), 10000);
+          return true;
+        };
+        const native = function (details, ...rest) {
+          if (details && details.type === "main_frame" && !tell(details.tabId + " " + details.url)) return;
+          return heard.call(this, details, ...rest);
+        };
+        completedLine.set(listener, native);
+        const onTab = (tabId, change, tab) => {
+          if (!change || change.status !== "complete" || !tab || typeof tab.url !== "string") return;
+          if (filter.tabId !== undefined && filter.tabId !== tabId) return;
+          if (filter.windowId !== undefined && filter.windowId !== tab.windowId) return;
+          let url;
+          try { url = new URL(tab.url); } catch (e) { return; }
+          if (!filter.urls.some((p) => patternMatches(p, url))) return;
+          const granted = chrome.permissions && typeof chrome.permissions.contains === "function"
+            ? chrome.permissions.contains({ origins: [url.origin + "/*"] }) : false;
+          // After WebKit's own word for the same page, which then goes alone.
+          setTimeout(() => Promise.resolve(granted).then((yes) => {
+            if (!yes || viaTabs.get(listener) !== onTab || !tell(tabId + " " + tab.url)) return;
+            const details = { requestId: "tab-" + tabId + "-" + Date.now(), url: tab.url, method: "GET", frameId: 0, parentFrameId: -1,
+                              tabId, windowId: tab.windowId, type: "main_frame", timeStamp: Date.now(), fromCache: false };
+            if (Array.isArray(spec) && spec.includes("responseHeaders")) details.responseHeaders = [];
+            listener(details);
+          }, () => {}), 250);
+        };
+        viaTabs.set(listener, onTab);
+        try { tabs.onUpdated.addListener(onTab); } catch (e) { viaTabs.delete(listener); }
+        return native;
+      };
+      const unwatchTabs = (listener) => {
+        const onTab = viaTabs.get(listener);
+        if (!onTab) return;
+        viaTabs.delete(listener);
+        try { chrome.tabs.onUpdated.removeListener(onTab); } catch (e) {}
+      };
       if (chrome.webRequest) for (const key of Object.keys(chrome.webRequest)) {
         const target = chrome.webRequest[key];
         if (!/^on[A-Z]/.test(key) || !target || typeof target.addListener !== "function") continue;
         const add = target.addListener.bind(target);
+        const own = ownRequests[key];
+        if (typeof target.removeListener === "function") {
+          const remove = target.removeListener.bind(target);
+          put(target, "removeListener", (listener) => {
+            if (own) for (let i = own.length - 1; i >= 0; i--) if (own[i].listener === listener) own.splice(i, 1);
+            const wrapped = (key === "onCompleted" && completedLine.get(listener)) || chromeLine.get(listener) || listener;
+            if (key === "onCompleted") { unwatchTabs(listener); completedLine.delete(listener); }
+            return remove(wrapped);
+          });
+        }
+        if (typeof target.hasListener === "function") {
+          const has = target.hasListener.bind(target);
+          put(target, "hasListener", (listener) => has((key === "onCompleted" && completedLine.get(listener)) || chromeLine.get(listener) || listener));
+        }
         put(target, "addListener", (listener, filter, spec) => {
           // WebKit can't read ws:// and wss:// patterns, and refuses the
           // whole listener over one; Chrome watches sockets too. The
@@ -4001,11 +4603,20 @@ enum ExtensionShims {
           // it — a listener for every request can't join the late list
           // (it would wake the worker for all of them).
           const late = (e) => { if (!/startup/i.test(String(e && e.message))) throw e; };
+          // Kept for the extension's own fetches too (ownRequests), added
+          // late or not: the worker is awake when it fetches.
+          if (own && typeof listener === "function" && !own.some((e) => e.listener === listener)) {
+            own.push({ listener, filter, spec: Array.isArray(spec) ? spec.slice() : [] });
+          }
+          const heard = key === "onCompleted" ? watchTabs(listener, filter, spec) : lined(listener);
           try {
-            if (!Array.isArray(spec)) return add(listener, filter);
+            if (!Array.isArray(spec)) return add(heard, filter);
             const kept = spec.filter((s) => s === "requestHeaders" || s === "responseHeaders" || s === "requestBody");
-            try { return add(listener, filter, kept); } catch (e) { if (/startup/i.test(String(e && e.message))) throw e; return add(listener, filter); }
-          } catch (e) { late(e); }
+            try { return add(heard, filter, kept); } catch (e) { if (/startup/i.test(String(e && e.message))) throw e; return add(heard, filter); }
+          } catch (e) {
+            if (key === "onCompleted" && !/startup/i.test(String(e && e.message))) { unwatchTabs(listener); completedLine.delete(listener); }
+            late(e);
+          }
         });
       }
 
@@ -6328,6 +6939,17 @@ enum ExtensionShims {
                     "age": owner.loadedAt[id].map { Date().timeIntervalSince($0) } ?? 0,
                     "spilled": owner.sessionRulesSpilled.contains(id),
                     "kept": owner.keepsSessionRules(id)]
+        // The request-header rules of its manifest's rulesets, by ruleset
+        // (see staticHeaderRules); the shim keeps those of the enabled ones.
+        case "dnr.staticHeaderRules":
+            let manifest = context.webExtension.manifest
+            let version = context.webExtension.version ?? ""
+            if let kept = staticHeaders[id], kept.version == version { return kept.sets }
+            let folder = Extensions.folder(for: id)
+            nonisolated(unsafe) let given = manifest
+            let sets = await Task.detached { staticHeaderRules(given, in: folder) }.value
+            staticHeaders[id] = (version, sets)
+            return sets
         case "memory.rulesBuilt":
             Trim.rulesBuilt()
             return nil
