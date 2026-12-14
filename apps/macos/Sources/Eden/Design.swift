@@ -323,6 +323,13 @@ enum Motion {
         out ? (0.14, 0.86) : (0.13, 1)
     }
 
+    /// How long the folded column takes to slide back in, and is still over
+    /// the page: a little past the spring's response, which a spring damped
+    /// all the way settles in.
+    static var columnAway: TimeInterval {
+        reduced ? 0 : fold(out: false).response * 1.25
+    }
+
     static func folding(out: Bool) -> Animation? {
         let spring = fold(out: out)
         return reduced ? nil : .spring(response: spring.response, dampingFraction: spring.damping)

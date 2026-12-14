@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, with the column folded away, the page hears none of the pointer's moves on the edge that brings the column out, nor while the column slides back in, where a page's own menu along that edge opened for a column on its way. Presses and scrolling still reach the page there (#95).
 - On the Mac, with dark pages on, the first page of a site not seen yet is darkened in a peek and a small window too, where it stayed light (#95).
 - On the Mac, a peek's or a small window's page that crashes loads again, and one that keeps crashing says so with Try again, where it stayed white for good; a peek hidden behind another tab loads again as it comes back in front. A question a page asked from behind, held for when you go to it, goes with the page when it crashes, rather than coming up over the page loaded again (#95).
 - On the Mac, an alert from a page in a tab behind no longer freezes a call running in the same WebKit process, picture and sound: a meeting joined from a calendar's Join button stopped at the calendar's reminder until you went to its tab. With a call in its process, the page goes on at once, and its message is still shown when you go to its tab (#95).
