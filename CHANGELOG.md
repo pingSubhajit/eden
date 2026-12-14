@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, Secure Event Input no longer stays on after a password field in a page loses the keys, or its page is hidden, closed or left behind in another tab or desktop, where global shortcuts, text expanders and launchers in other apps stopped answering until Eden quit (#75).
 - On the Mac, deleting a profile no longer crashes Eden when nothing has opened a web page yet in this run, nor does a launch with a deleted space's data still to remove (#75).
 - On the Mac, closing the last window stops the sound its tabs play, and those tabs then sleep with the others, where music and videos went on with no window to stop them from. A floating video or one in picture in picture plays on, and so do calls and screen recordings (#75).
 - On the Mac, with the last window closed its tabs go to sleep one after another, each pictured first, where every tab was pictured and let go in the same moment, asking for most memory at once (#75).

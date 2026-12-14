@@ -2576,7 +2576,11 @@ final class Tab: ObservableObject, Identifiable {
         web.setMicrophoneCaptureState(.none) {}
         web.navigationDelegate = nil
         web.uiDelegate = nil
+        // A password field with the keys gives them up the usual way first,
+        // and WebKit gives back its Secure Event Input (see SecureInput).
+        SecureInput.resign(web)
         web.removeFromSuperview()
+        SecureInput.scheduleRelease()
         // WebKit closes a page only when its view is freed, and a view let
         // go here can still be held a long while: by a call into the page
         // still waiting for its answer (going to sleep asks the page what it
