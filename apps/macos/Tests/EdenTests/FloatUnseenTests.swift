@@ -171,6 +171,7 @@ final class FloatUnseenTests: XCTestCase {
         browser.window = owner
         defer { owner.close() }
         let tab = browser.benchOpen(try XCTUnwrap(URL(string: "about:blank")))
+        try await tab.untilStarted()
         defer {
             browser.land(covering: false)
             browser.unpicture()

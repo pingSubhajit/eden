@@ -57,6 +57,7 @@ final class FindStageTests: XCTestCase {
         stage.show([tab], split: nil, focused: tab.id)
         let window = makeWindow(stage)
         defer { browser.closeFind(); window.close() }
+        try await tab.untilStarted()
         let web = tab.web
         web.loadHTMLString("""
             <body style="margin:0;min-height:100vh" onclick="window.pageClicks++">

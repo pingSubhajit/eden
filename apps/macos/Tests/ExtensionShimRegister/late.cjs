@@ -6,12 +6,8 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const path = require('node:path');
 const assert = require('node:assert/strict');
-const source = fs.readFileSync(path.join(__dirname, '../../Sources/Eden/ExtensionShims.swift'), 'utf8');
-const literal = (name) => source.split(`nonisolated static let ${name} = #"""\n`)[1].split('\n    """#')[0];
-// Swift's interpolations: the session keeper filled in, the rest left empty.
-const script = literal('script')
-  .replace('\\#(sessionKeeper)', () => literal('sessionKeeper'))
-  .replace(/\\#\([A-Za-z.]+\)/g, '');
+const { shimScript } = require('../ExtensionWorkerRecovery/shim-script.js');
+const script = shimScript();
 const harness = fs.readFileSync(path.join(__dirname, '../ExtensionWorkerRecovery/shim-harness.js'), 'utf8');
 const fixture = vm.runInNewContext(harness + '\nrecoveryFixture', { console });
 const state = fixture(false);
