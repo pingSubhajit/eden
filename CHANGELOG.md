@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, Apple Passwords asks for its six-digit code far less often: the Passwords helper is kept running while paired, where it was let go between uses and the next one needed a new code. Why a pairing ended is written to the log (#85).
+- On the Mac, Connect in Settings › Apple Passwords no longer makes its row jump on a start that fails at once, and says so when macOS won't let Eden run the Passwords helper (#85).
 - On the Mac, Continue Anyway on a site whose certificate isn't trusted lets through the certificate it showed, for this launch, where it let the whole site through: a different bad certificate on the same name is asked about again (#85).
 - On the Mac, a page that opens several connections to a site with a bad certificate asks "can't prove who it is" once, where it asked again after Go Back or Continue Anyway for every connection still waiting (#85).
 - On the Mac, a site's certificate is checked away from the main thread, which the check could hold up while a page opened many connections (#85).
