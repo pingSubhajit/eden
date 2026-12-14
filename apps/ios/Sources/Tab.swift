@@ -154,9 +154,14 @@ final class Tab: NSObject, Identifiable {
         watch(view)
         if let pending {
             self.pending = nil
-            // Signed in as it was: its store's sessions back first (SessionCookies).
-            SessionCookies.shared.whenRestored(configuration.websiteDataStore) { [weak view] in
-                view?.load(URLRequest(url: pending))
+            // Not before the blocker's list is ready, at launch
+            // (Shield.whenReady), and signed in as it was: its store's
+            // sessions back first (SessionCookies).
+            let store = configuration.websiteDataStore
+            Shield.shared.whenReady { [weak view] in
+                SessionCookies.shared.whenRestored(store) { [weak view] in
+                    view?.load(URLRequest(url: pending))
+                }
             }
         }
         return view
@@ -173,8 +178,14 @@ final class Tab: NSObject, Identifiable {
         self.url = url
         if let built {
             Shield.shared.tune(configuration.userContentController, for: url.host())
-            SessionCookies.shared.whenRestored(configuration.websiteDataStore) { [weak built] in
-                built?.load(URLRequest(url: url))
+            // Not before the blocker's list is ready, at launch
+            // (Shield.whenReady): sent somewhere else meanwhile, it goes there.
+            let store = configuration.websiteDataStore
+            Shield.shared.whenReady { [weak self, weak built] in
+                guard self?.url == url else { return }
+                SessionCookies.shared.whenRestored(store) { [weak built] in
+                    built?.load(URLRequest(url: url))
+                }
             }
         } else {
             pending = url
