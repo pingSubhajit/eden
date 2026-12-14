@@ -191,6 +191,16 @@ final class PeekPerTabTests: XCTestCase {
         browser.select(a)
         XCTAssertTrue(browser.peekTab === peek)
         try await until("back, it goes where its page asked") { server.requests.contains("/two") && peek.web.url?.path == "/two" }
+
+        // A step back asked for while waiting isn't made into a new visit.
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        _ = try await peek.web.evaluateJavaScript("history.back(); 0")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(peek.web.url?.path, "/two", "not stepped back out of sight")
+        browser.select(a)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(peek.web.url?.path, "/two")
+        XCTAssertEqual(peek.web.backForwardList.backList.count, 1, "and no new page on top of the history")
     }
 
     func testClosingATabClosesItsWaitingPeekAndNoOther() async throws {

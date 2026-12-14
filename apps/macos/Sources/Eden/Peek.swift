@@ -153,16 +153,18 @@ extension Browser {
 
     /// Whether a navigation a page asked for is turned down because it is a
     /// peek waiting on its tab, which loads nothing out of sight. Where its
-    /// own page was going (a plain GET in its main frame) is kept for when
-    /// it is back. A frame within it keeps what it shows, rather than the
-    /// whole page loading again on the way back for an advert that turned
-    /// over; a form a script sends unseen isn't sent.
+    /// own page was going is kept for when it is back, only for a page to
+    /// visit: a plain GET in its main frame, not a download, a reload, or a
+    /// step back or forward, which a visit there would turn into a new page
+    /// on top of the history. A frame within it keeps what it shows, rather
+    /// than the whole page loading again on the way back for an advert that
+    /// turned over; a form a script sends unseen isn't sent.
     func holdsBack(_ webView: WKWebView, _ action: WKNavigationAction) -> Bool {
         guard let id = waitingPeeks.first(where: { $0.value.page.built === webView })?.key else { return false }
-        if action.targetFrame?.isMainFrame == true, (action.request.httpMethod ?? "GET").uppercased() == "GET",
-           let url = action.request.url {
-            waitingPeeks[id]?.goes = url
-        }
+        let visit = !action.shouldPerformDownload && action.targetFrame?.isMainFrame == true
+            && ![.backForward, .reload, .formResubmitted].contains(action.navigationType)
+            && (action.request.httpMethod ?? "GET").uppercased() == "GET"
+        if visit, let url = action.request.url { waitingPeeks[id]?.goes = url }
         return true
     }
 
