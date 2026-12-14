@@ -2047,6 +2047,11 @@ final class Browser: NSObject, ObservableObject {
     private var permissionBusy: Bool { decide != nil || asking?.screen == true }
     private(set) static var displayAnswered: Int?
     private var askedAbout = ""
+    /// An address typed into the field, by the tab it was sent to, until
+    /// that tab's page has come in (see didFinish): with the load it began,
+    /// so a page the tab went to after, by Eden or by a link, is never
+    /// taken for where the typed one led.
+    private var typedTo: [Tab.ID: (url: URL, at: Date, load: UInt64)] = [:]
     private var askedRevision: UInt?
 
     func allowCapture() { answerCapture(.grant) }
@@ -8102,13 +8107,14 @@ final class Browser: NSObject, ObservableObject {
     /// Never in a private tab, whose field says nothing of where you have been.
     private func searchedBefore(on site: SearchSite) -> [String] {
         guard active?.shy != true else { return [] }
-        if let pastSearches, pastSearches.site == site.id { return pastSearches.words }
+        // By template: two sites on one host, on other ports, search apart.
+        if let pastSearches, pastSearches.template == site.template { return pastSearches.words }
         let host = site.host.split(separator: "/").first.map(String.init) ?? site.host
         let words = SiteSearch.pastSearches(on: site, in: history.everything(matching: host))
-        pastSearches = (site.id, words)
+        pastSearches = (site.template, words)
         return words
     }
-    private var pastSearches: (site: SearchSite.ID, words: [String])?
+    private var pastSearches: (template: String, words: [String])?
 
     private func askEngine() {
         guard let question = engineQuestion(for: typed) else {
@@ -8217,7 +8223,7 @@ final class Browser: NSObject, ObservableObject {
             else { return place }
             if site.template == engine, words.lowercased() == asked { return nil }
             // "naruto+vs" and "naruto%20vs" are two pages but one search.
-            guard seen.insert(site.host + " " + words.lowercased()).inserted else { return nil }
+            guard seen.insert(site.template + " " + words.lowercased()).inserted else { return nil }
             return Suggestion(key: words, title: site.name, url: place.url, kind: .searched)
         }
     }
@@ -8602,7 +8608,7 @@ final class Browser: NSObject, ObservableObject {
         } else if let picked, offers.indices.contains(picked) {
             target = offers[picked].url
         } else if ending != nil {
-            target = Address.url(from: completed)
+            target = History.finishedPlace(completed, among: offers) ?? Address.url(from: completed)
         } else {
             target = destination(for: typed)
         }
@@ -8617,18 +8623,26 @@ final class Browser: NSObject, ObservableObject {
             picked = nil
             return
         }
+        // An address typed (or finished from what was typed), not a search
+        // nor a row picked: kept under the name it was typed by too, if the
+        // site sends you to another (see didFinish).
+        let typedAddress = picked == nil && copied == nil && siteChip == nil
+            && (ending != nil || Address.url(from: typed) != nil)
+        var going: Tab?
         if launching || active == nil, !aside {
             // The floating new tab: what was typed gets a tab of its own, and
             // the page the field was raised over stays as it was. With
             // nothing in front, a tab of its own too, never a pin of the row.
-            open(url, foreground: true, from: active, loose: true)
+            going = open(url, foreground: true, from: active, loose: true)
         } else if aside {
             // Opened behind the page by hand, as a ⌘-clicked link is: it may
             // wait to load (Settings › Tabs › Load background tabs…).
-            open(url, foreground: front, from: active, mayWait: true)
+            going = open(url, foreground: front, from: active, mayWait: true)
         } else {
-            active?.go(to: url)
+            going = active
+            going?.go(to: url)
         }
+        if typedAddress, let going { typedTo[going.id] = (url, Date(), going.loadGeneration) }
         editing = false
         typed = ""
     }
@@ -8796,10 +8810,21 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     ) {
         decide(webView, action) { [weak self] policy in
             // Revoke before WebKit can run the old document's unload handlers.
-            // A nil target is a new window, not this tab leaving its document.
+            // A nil target is a new window, not this tab leaving its document,
+            // and a jump to a #fragment of the same page keeps it: the click
+            // is still the page's (see PopupGesture.leavesDocument).
             if policy == .allow, action.targetFrame?.isMainFrame == true, let tab = self?.popupTab(for: webView) {
-                tab.popupGesture.clear()
+                if PopupGesture.leavesDocument(to: action.request.url, from: webView.url,
+                                               reload: action.navigationType == .reload,
+                                               method: action.request.httpMethod) {
+                    tab.popupGesture.clear()
+                }
                 tab.asking(action.request)
+                // A link or a form followed: wherever it leads is not where a
+                // typed address went.
+                if [.linkActivated, .formSubmitted, .formResubmitted, .backForward, .reload].contains(action.navigationType) {
+                    self?.typedTo[tab.id] = nil
+                }
             }
             if policy == .allow, action.targetFrame?.isMainFrame ?? true, let url = action.request.url {
                 let shy = self?.tab(for: webView)?.shy == true || !webView.configuration.websiteDataStore.isPersistent
@@ -8807,8 +8832,20 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                                made: webView.configuration.mediaTypesRequiringUserActionForPlayback)
                 PrivacySignal.apply(to: preferences, shy: shy)
             }
-            decisionHandler(policy, preferences)
+            decisionHandler(Browser.staying(policy), preferences)
         }
+    }
+
+    /// WebKit's allow, kept in Eden: a plain `.allow` lets WebKit hand a
+    /// page whose site has an app of its own, a web app added to the Dock,
+    /// to that app without asking, even on a redirect. A page the window
+    /// let load stays in it; a link from another app still goes wherever
+    /// macOS sends it. This is WebKit's
+    /// _WKNavigationActionPolicyAllowWithoutTryingAppLink, the answer after
+    /// `.download`; any other answer is passed on as it was.
+    nonisolated static func staying(_ policy: WKNavigationActionPolicy) -> WKNavigationActionPolicy {
+        guard policy == .allow else { return policy }
+        return WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.download.rawValue + 1) ?? policy
     }
 
     /// Links the window has no business showing — mail, calls, an app's own
@@ -9052,8 +9089,16 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         let ownSite = source?.isMainFrame == true
             || (!top.isEmpty && !asker.isEmpty && Vault.registrable(asker) == Vault.registrable(top))
         // No target frame is a new window asked for: the frame asking is
-        // judged, as for any other frame.
-        guard action.targetFrame?.isMainFrame ?? false || clicked || ownSite else {
+        // judged, as for any other frame. A frame of another site just
+        // clicked in, or one on a page just clicked on, is asking for you:
+        // an online office suite's document, in a frame of another site,
+        // hands "Open in desktop app" over from a script a moment after the
+        // click, and it was dropped without a word. It is asked about, as
+        // any other app's link is.
+        let clickedIn = source.map { frame in
+            popupTab(for: webView)?.popupGesture.takeHandOff(origin: PopupGesture.origin(frame)) ?? false
+        } ?? false
+        guard action.targetFrame?.isMainFrame ?? false || clicked || ownSite || clickedIn else {
             if Store.testing { Browser.handedOff.append("\(scheme): ignored") }
             return
         }
@@ -9898,6 +9943,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // as a tab's is below; the rest is for the row's tabs only.
         if anyTab(for: webView) == nil, let shown = popupTab(for: webView) { duskLook(shown) }
         guard let tab = anyTab(for: webView), let url = tab.address else { return }
+        let typed = typedTo.removeValue(forKey: tab.id)
         tab.uncover()
         // And again once it has all come in, for a page that drew its look
         // late, or never had a first frame to say so.
@@ -9925,6 +9971,14 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         Favicons.shared.fetch(for: tab)
         guard !tab.shy, !tab.bench else { return }
         history.record(url, title: tab.title)
+        // An address you typed that sent you to another site is kept too,
+        // so its first letters finish it next time: otherwise only the site
+        // it went to was ever in History, and the name you know it by never
+        // finished again.
+        if let typed, typed.load == tab.loadGeneration, Date().timeIntervalSince(typed.at) < 30,
+           History.stripped(typed.url.host() ?? "") != History.stripped(url.host() ?? "") {
+            history.record(typed.url, title: tab.title)
+        }
         // The page on screen as it came in, once it has drawn, for its hover
         // card at the next launch: the tab in front when Eden quits is never
         // left, so it is kept from here.

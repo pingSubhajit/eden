@@ -489,6 +489,11 @@ final class Tab: ObservableObject, Identifiable {
         // A link followed out of an article is a page, not an article: ⇧⌘R
         // reads it rather than reloading it, and the article's corner goes.
         reader = false
+        // Whatever failed before it, this page is the one on screen now.
+        if failedAt != nil {
+            failedAt = nil
+            if let url = built?.url, url.absoluteString != "about:blank" { address = url }
+        }
         // A page arrived after all: the address is its own again.
         if held != nil, let url = built?.url, url.absoluteString != "about:blank" {
             held = nil
@@ -522,8 +527,20 @@ final class Tab: ObservableObject, Identifiable {
             if failure == nil {
                 dead = false
                 retry = nil
+                if failedAt != nil { failedAt = nil }
             }
         }
+    }
+    /// Where the last load was going when it failed before arriving, as
+    /// WebKit's error names it, while the failure is up. WebKit puts its own
+    /// address back to the page still underneath, so the field and Copy
+    /// Address said that page: an address that failed, such as a sign-in's
+    /// code sent to a local port nothing listens on, couldn't be read or
+    /// copied. The tab says this one instead; Back goes to the page
+    /// underneath, with its own address, and anything else that moves the
+    /// tab lets it go.
+    private(set) var failedAt: URL? {
+        didSet { steps() }
     }
     /// What the card offers for a page that never arrived (see reload).
     private enum Retry {
@@ -568,6 +585,10 @@ final class Tab: ObservableObject, Identifiable {
         guard askedForm, let page = built?.backForwardList.currentItem?.url else {
             failure = message
             retry = (url ?? address).map(Retry.visit)
+            if let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                failedAt = url
+                address = url
+            }
             return
         }
         if address != page { address = page }
@@ -1104,7 +1125,8 @@ final class Tab: ObservableObject, Identifiable {
 
     /// Back and Forward as this tab has them now.
     private func steps() {
-        let back = page != nil ? !trail.isEmpty : (built?.canGoBack ?? false) || behind != nil
+        let back = page != nil ? !trail.isEmpty
+            : (built?.canGoBack ?? false) || behind != nil || (failedAt != nil && committed != nil)
         let forward = page != nil ? !ahead.isEmpty : built?.canGoForward ?? false
         if canGoBack != back { canGoBack = back }
         if canGoForward != forward { canGoForward = forward }
@@ -1298,6 +1320,14 @@ final class Tab: ObservableObject, Identifiable {
                     if self.held != nil {
                         if fresh == self.heldOver { return }
                         self.held = nil
+                    }
+                    // WebKit going back to the page underneath a failed load
+                    // is not a move: the tab keeps saying where it failed.
+                    // Anything else, a new load or the page's own pushState,
+                    // is, and the failed address goes.
+                    if self.failedAt != nil {
+                        if fresh == self.committed { return }
+                        self.failedAt = nil
                     }
                     // By site, port included: localhost:3000 to localhost:5173
                     // is another project, with another icon. Another path on
@@ -2218,7 +2248,7 @@ final class Tab: ObservableObject, Identifiable {
         return true
     }
 
-    private var loadGeneration: UInt64 = 0
+    private(set) var loadGeneration: UInt64 = 0
 
     /// `web.load`, checked a moment later rather than trusted outright: a
     /// load handed to WebKit right after a process just died, or as the
@@ -2511,6 +2541,13 @@ final class Tab: ObservableObject, Identifiable {
             title = last.title
             adoptIcon()
             steps()
+            return
+        }
+        // Back from a load that failed: the page it left, still underneath,
+        // with its own address.
+        if failedAt != nil, failure != nil, let there = committed {
+            failure = nil
+            address = there
             return
         }
         // At the first web page after one of Eden's own: back to it.

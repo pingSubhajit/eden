@@ -245,8 +245,11 @@ final class Links: NSObject, NSApplicationDelegate {
         // A test run takes nothing from outside it: an address from another
         // app would bring a window forward. The bench hands links in itself.
         guard !Store.testing else { return }
+        // A page on this Mac as an address too: scripts that open their
+        // local page in the default browser hand a file:// address over with
+        // "open location", not as a file to open, and it was dropped here.
         guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
-              let url = URL(string: text), url.scheme?.lowercased().hasPrefix("http") == true
+              let url = URL(string: text), url.isFileURL || url.scheme?.lowercased().hasPrefix("http") == true
         else { return }
         Links.take(url)
     }

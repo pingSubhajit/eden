@@ -10,6 +10,18 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a page loading in a tab stays in Eden: a redirect, or a link followed in the page, to a site with a web app added to the Dock opened that app without asking. Links from other apps still go where macOS sends them (#82).
+- On the Mac, sites at `.local` names and on other devices in your home or office load: Eden now says why it asks for the local network, and without that macOS could block those connections without asking (#82).
+- On the Mac, a page on this Mac that another app hands over as an address (`file://`), as scripts that open their page in the default browser do, opens, where it was dropped and nothing came (#82).
+- On the Mac, a link that fails before it arrives shows, and copies, the address that failed, where the field went back to the page underneath and the address couldn't be read; Back goes to that page, with its own address (#82).
+- On the Mac, Return on an address the field finished in grey goes where a click on its row goes, the row's own address, where it went to the bare name without the site's www (#82).
+- On the Mac, Shift-Return in the address field over other apps searches with the engine chosen for it, as the window's own field does, where the default engine had the words (#82).
+- On the Mac, a page that jumps to a `#fragment` on a click and then opens its sign-in window gets the window, where it was refused (#82).
+- On the Mac, past searches on a site are kept apart by port, and a search with a slash in it, on a site whose search words sit in the path, is kept rather than dropped (#82).
+- On the Mac, an address typed into the field that sends you on to another site finishes from its own name next time, where only the site it went to was kept (#82).
+- On the Mac, a bookmarks file whose addresses have their scheme in capitals (`HTTPS://`) is imported whole, where those were left out (#82).
+- On the Mac, ⌘R reloads a page that keeps the key for itself, such as a spreadsheet's (#82).
+- On the Mac, an online office suite's "Open in desktop app" asks to open the app, where its frame of another site handing the link over a moment after the click was dropped without a word (#82).
 - On the Mac, hiding the column with ⌘S no longer flashes a dark or white block on the far side of the window on a page that takes a while to draw at its new size: the room the page grows into is in the page's own colour until it has been drawn. And ⌘S with the column out over the page keeps it where it is, where it went away for a frame, the page bare with the window's buttons over it, and slid out again (#95).
 - On the Mac, Settings in a tab keeps its place: scrolled down a section, gone to another tab and back, it opened at the section's top again. Each Settings tab now comes back as far down each section as it was read (#95).
 - On the Mac, the floating Downloads card by its button is as tall as what it lists, up to half the window, where an empty list was a quarter of the window of nothing, and its height changes in one smooth movement as a download comes in or the list is cleared. Beside the column its shadow is whole, where it was cut off flat. Downloads, wherever it opens, draws the lines between files from one side of their card to the other, and a list longer than its room fades out at its foot instead of stopping halfway through a file (#95).
