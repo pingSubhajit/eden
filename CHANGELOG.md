@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a sign-in sent with its password showing, or whose form the page takes away as it is sent, is offered to be saved (#85).
 - On the Mac, a sign-in below a sign-up form, inside a web component, in a frame of the page's own site, one that marks every box new-password, or one whose email box has its caption drawn beside it offers your accounts on focus (#85).
 - On the Mac, a password or code fills only the very page it was picked for, port included, never a frame of another site, a box kept out of sight ahead of the real one, or a box that would show the password in clear (#85).
 - On the Mac, "Save the password?" comes up only for a password someone typed or filled, never for one the page put in by itself, such as a masked key on a dashboard, and never under a page-size box or a search as its name (#85).

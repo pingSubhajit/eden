@@ -379,8 +379,17 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       // input or a change. Only their passwords are offered a place in the
       // keychain. A box the page filled by itself — a masked key or secret
       // shown on a dashboard — never is, whatever button is pressed near it.
-      var touched = new WeakSet(), lastTyped = null;
-      function touch(box) { try { if (box) { touched.add(box); lastTyped = box; } } catch (e) {} }
+      // The last one, and the last one there to see when it was (see
+      // typedBox).
+      var touched = new WeakSet(), lastTyped = null, lastSeen = null;
+      function touch(box) {
+        try {
+          if (!box) return;
+          touched.add(box);
+          lastTyped = box;
+          if (shown(box)) lastSeen = box;
+        } catch (e) {}
+      }
       // The box itself, inside an open shadow root too: the event's target
       // is only its host from out here.
       function boxOf(e) { var path = e.composedPath ? e.composedPath() : []; return path[0] || e.target; }
@@ -434,6 +443,10 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
           if (after.length) pass = after[0];
           else if (form && mine.length) pass = mine[0];
         }
+        return { user: nameBefore(pass), pass: pass };
+      }
+      // The last box before a password box that could hold the name.
+      function nameBefore(pass) {
         var scope = formOf(pass);
         var all = scope ? scope.querySelectorAll('input')
           : pass.getRootNode() === document ? document.querySelectorAll('input') : deepInputs();
@@ -442,7 +455,39 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
           if (all[i] === pass) break;
           if (couldBeName(all[i], !scope, blind)) user = all[i];
         }
-        return { user: user, pass: pass };
+        return user;
+      }
+      // The password box last typed or filled into, as a sign-in sends it,
+      // with its name: still a password box, or one the page's "show
+      // password" eye has turned into a text box just before the button
+      // that sends it (the same element, type="text", or a new one holding
+      // the same value: see the swap watch above). pair() looks for dots
+      // only, so a sign-in sent with its password showing was never offered
+      // a place in the keychain at all. Null unless it is still on the page
+      // and holds something.
+      function typedPair() {
+        var box = typedBox();
+        if (!box || !box.isConnected || !box.value || !touched.has(box)) return null;
+        if (maskedBox(box) && shown(box)) return pair(box);
+        return { user: nameBefore(box), pass: box };
+      }
+      // The password box last typed or filled into, the one there to see
+      // first: nobody types into a box out of sight, so one the page wrote
+      // into after you never stands in for yours, whether yours shows dots
+      // or its password. Only once yours is gone (the page hid the form)
+      // is the last one read whatever it is.
+      function typedBox() {
+        if (lastSeen && lastSeen.isConnected && touched.has(lastSeen) && shown(lastSeen)) return lastSeen;
+        return lastTyped;
+      }
+      // Whether the sign-in is still on the page to see: a password box with
+      // dots, or the one typed in still showing its password in clear. A
+      // sign-in refused in place with its password showing is still a
+      // sign-in, not one that took.
+      function present() {
+        if (pair()) return true;
+        var box = typedBox();
+        return !!(box && box.isConnected && touched.has(box) && !maskedBox(box) && shown(box));
       }
       // A box a sign-in's name could be in: one to type text, an address
       // or a phone number into, that is there to see and to type in. Not a
@@ -1081,7 +1126,7 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
         coded: function (el) { return codeBox(el || active()); },
         // Whether there is still a sign-in on the page. Asked after a
         // password went out, to tell a sign-in that took from one refused.
-        hasPassword: function () { return !!pair(); },
+        hasPassword: function () { return present(); },
         // Your card's details, picked from under a box for one: how many
         // boxes took one.
         contact: function (card, alone, box, tint) { return fillContact(card || {}, !!alone, box, tint); },
@@ -1112,29 +1157,48 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       // for the password alone, and the name is what the browser saves it
       // under.
       var offered = 0;
+      // What the sign-in held as its button was pressed (see the click
+      // below), for an offer that looks a moment later.
+      var early = null;
+      function sentPair() {
+        var both = pair();
+        // The one last typed in goes with its own name, not a sign-up
+        // form's above it; and with its password showing, too.
+        // A box out of sight never wins over one there to see: nobody types
+        // into a hidden box, so one "typed" last is the page's own doing. It
+        // is read only once nothing is left to see (the page hid the form).
+        var typed = typedBox();
+        if (typed && typed.isConnected && (!both || (typed !== both.pass && shown(typed)))) both = typedPair() || both;
+        return both;
+      }
+      function snapshot() {
+        var both = sentPair();
+        if (!both || !both.pass.value || !touched.has(both.pass)) return null;
+        return { user: both.user ? both.user.value : '', password: both.pass.value, at: Date.now() };
+      }
+      function say(user, password) {
+        offered = Date.now();
+        window.webkit.messageHandlers.officeForms.postMessage({ kind: 'submit', user: user, password: password });
+      }
       function offer() {
         if (framed) return;
-        var both = pair();
-        if (!both) {
-          var box = named();
-          var name = box ? box.value.trim() : '';
-          if (name) {
-            offered = Date.now();
-            window.webkit.messageHandlers.officeForms.postMessage({ kind: 'name', user: name });
-          }
-          return;
-        }
+        var held = early;
+        early = null;
+        var both = sentPair();
         // Only a password that was typed or filled in: one the page put
-        // there by itself is not a sign-in going out. The one last typed in
-        // goes with its own name, not a sign-up form's above it.
-        if (lastTyped && lastTyped.isConnected && lastTyped !== both.pass) both = pair(lastTyped) || both;
-        if (!both.pass.value || !touched.has(both.pass)) return;
-        offered = Date.now();
-        window.webkit.messageHandlers.officeForms.postMessage({
-          kind: 'submit',
-          user: both.user ? both.user.value : '',
-          password: both.pass.value
-        });
+        // there by itself is not a sign-in going out.
+        if (both && both.pass.value && touched.has(both.pass)) return say(both.user ? both.user.value : '', both.pass.value);
+        // The sign-in was there when its button was pressed, and the page's
+        // own click took it away before this looked: a spinner in the
+        // form's place, the form hidden while the request is out.
+        if (held && Date.now() - held.at < 1500) return say(held.user, held.password);
+        if (both) return;
+        var box = named();
+        var name = box ? box.value.trim() : '';
+        if (name) {
+          offered = Date.now();
+          window.webkit.messageHandlers.officeForms.postMessage({ kind: 'name', user: name });
+        }
       }
 
       document.addEventListener('submit', offer, true);
@@ -1147,13 +1211,23 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
         if (!el || (el.tagName || '').toLowerCase() !== 'input') return;
         var both = pair(el);
         if (both && (el === both.pass || el === both.user)) offer();
+        // Return in the password box with its password showing.
+        else if (el && el === typedBox() && touched.has(el)) offer();
         else if (!both && nameBox(el)) offer();
       }, true);
       // Plenty of sign-in buttons aren't in a form and never fire submit.
       document.addEventListener('click', function (e) {
-        var el = e.target;
+        // The button itself, inside a web component's open shadow root too.
+        var el = boxOf(e);
         if (!el || !el.closest) return;
         if (el.closest('button, input[type="submit"], [role="button"]')) {
+          // Read now, before the page's own click handler: a sign-in built
+          // by the page's own script, with no form, often swaps the form
+          // for a spinner in that very handler, and by the time the offer
+          // below looks there is no password box left to read. Only once a
+          // password was typed on the page: any other click reads nothing.
+          var typed = typedBox();
+          early = typed && typed.value && touched.has(typed) ? snapshot() : null;
           setTimeout(offer, 0);
         }
       }, true);
@@ -1182,11 +1256,11 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       function look() {
         looking = null;
         if (!told) { tell(); return; }
-        if (pair()) return;
+        if (present()) return;
         told = false;
         clearTimeout(settling);
         settling = setTimeout(function () {
-          if (pair()) return;
+          if (present()) return;
           window.webkit.messageHandlers.officeForms.postMessage({ kind: 'settled' });
         }, 400);
       }
