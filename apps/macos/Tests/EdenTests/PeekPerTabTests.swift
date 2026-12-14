@@ -253,6 +253,35 @@ final class PeekPerTabTests: XCTestCase {
         try await until("back, it loads again") { hanging.requests.filter { $0 == "/stall" }.count == 2 }
     }
 
+    /// A form on its way as the peek is set aside is stopped, and the page
+    /// it was sent from comes back as it was, still filled in, not loaded
+    /// again.
+    func testAFormOnItsWayLeavesItsPageFilledIn() async throws {
+        let (server, browser) = try start([
+            "/form": .init(type: "text/html", body: "<!doctype html><title>Form</title><form method=post action=/send><input name=q></form>"),
+            "/send": .init(type: "text/html", body: "", hangs: true),
+        ])
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/form"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        let window = hold(peek.web)
+        defer { window.close() }
+        try await until("the form loads") { await self.title(peek.web) == "Form" && !peek.web.isLoading }
+        _ = try await peek.web.evaluateJavaScript("document.forms[0].q.value = 'typed'; document.forms[0].submit(); 0")
+        try await until("the form is on its way") { server.requests.contains("/send") && peek.arriving }
+
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        try await until("set aside, it stops") { !peek.web.isLoading }
+        browser.select(a)
+        try await Task.sleep(for: .milliseconds(500))
+        let typed = try await peek.web.evaluateJavaScript("document.forms[0].q.value")
+        XCTAssertEqual(typed as? String, "typed")
+        XCTAssertEqual(server.requests.filter { $0 == "/form" }.count, 1, "not loaded again")
+        XCTAssertEqual(server.requests.filter { $0 == "/send" }.count, 1, "nor sent again")
+    }
+
     /// A page that has arrived, still fetching a picture, isn't stopped and
     /// loaded again on the way back: what is in it stays.
     func testAnArrivedPeekStillFetchingIsNotLoadedAgain() async throws {

@@ -129,6 +129,10 @@ extension Browser {
         // left. Not a form, which isn't sent again unseen as a plain visit.
         let leaving = page.built?.backForwardList.currentItem?.url
         let going = onItsWay && !page.askedForm ? page.built?.url.flatMap { $0 == leaving ? nil : $0 } : nil
+        // A form on its way, stopped, leaves the page it was sent from as
+        // it was, still filled in, to send again: loaded again on the way
+        // back, it would lose what was typed.
+        let again = cut && !(onItsWay && page.askedForm && !page.hollow)
         // Stopping moves the page's load on, so a load still waiting for
         // its turn finds it isn't wanted any more.
         if cut { page.stop() }
@@ -142,7 +146,7 @@ extension Browser {
         // out of sight.
         if let web = page.built { cancelDisplay(for: web) }
         withAnimation(Motion.quick) {
-            waitingPeeks[from] = WaitingPeek(page: page, since: Date(), cut: cut, goes: going)
+            waitingPeeks[from] = WaitingPeek(page: page, since: Date(), cut: again, goes: going)
             peekTab = nil
             peekFrom = nil
         }
