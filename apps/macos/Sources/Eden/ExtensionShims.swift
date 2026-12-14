@@ -3129,24 +3129,45 @@ enum ExtensionShims {
         // Each session rule as the extension sees it: the first of its pieces.
         const asSession = (have) => [...have.values()].filter((r) => (r.id - keptBase) % keptStride === 0).map((r) => ({ ...r, id: sessionIdOf(r.id) }));
         // Eden unreachable: taken as given, so nothing kept is held back.
-        const session = () => native("dnr.session", ["state"]).catch(() => ({ given: true, age: 0, spilled: false }));
+        const session = () => native("dnr.session", ["state"]).catch(() => ({ given: true, age: 0, spilled: false, kept: true }));
         // Whether any are kept is said too: Eden takes away at its next
         // launch what isn't given again, should this worker not be running.
         const given = (kept) => native("dnr.session", ["given", kept]).catch(() => {});
         const kept = (any) => native("dnr.session", ["kept", any]).catch(() => {});
+        const standAside = () => native("dnr.session", ["spilled"]).catch(() => {});
+        // Rules in the range while Eden says it keeps none are the
+        // extension's own, ids it is free to use: then nothing is kept this
+        // load, as when kept rules give way, and nothing in the range is
+        // hidden or taken away. Asked inside a turn, where Eden's word and
+        // the rules agree.
+        const state = async () => {
+          const s = await session();
+          if (s.spilled || s.kept !== false || !(await keptNow()).size) return s;
+          await standAside();
+          return { ...s, spilled: true };
+        };
         // One change at a time, in this context and across the extension's
         // others: its worker and its pages each run this, the rules and
         // whether this launch's set is given are shared, and two changes
         // read side by side each took the other's rules for stale. Eden
-        // holds the turn (dnr.session "lock"), for a minute at most should
-        // a context go while it has it.
+        // holds the turn (dnr.session "lock") for a minute, asked again
+        // every twenty seconds while a change goes on, so it lapses only for
+        // a context gone while it had it.
         let queue = Promise.resolve();
         const holder = Math.random().toString(36).slice(2) + Date.now().toString(36);
+        const lock = () => native("dnr.session", ["lock", holder]).catch(() => true);
         const held = async (f) => {
-          for (let wait = 10; !(await native("dnr.session", ["lock", holder]).catch(() => true)); wait = Math.min(200, wait * 2)) {
+          for (let wait = 10; !(await lock()); wait = Math.min(200, wait * 2)) {
             await new Promise((go) => setTimeout(go, wait));
           }
-          try { return await f(); } finally { native("dnr.session", ["unlock", holder]).catch(() => {}); }
+          let holding = true;
+          const renew = () => setTimeout(() => { if (holding) { lock(); renew(); } }, 20000);
+          renew();
+          try { return await f(); }
+          finally {
+            holding = false;
+            native("dnr.session", ["unlock", holder]).catch(() => {});
+          }
         };
         const inTurn = (f) => { const p = queue.then(() => held(f)); queue = p.catch(() => {}); return p; };
         // The rules the extension means to have kept, by kept id; WebKit is
@@ -3170,7 +3191,8 @@ enum ExtensionShims {
           if (typeof filter === "function") { callback = filter; filter = undefined; }
           const p = inTurn(async () => {
             const plain = await plainGetSession(filter);
-            if (!(await session()).given) return plain;
+            const s = await state();
+            if (!s.given || s.spilled) return plain;
             const ids = filter && Array.isArray(filter.ruleIds) ? new Set(filter.ruleIds) : null;
             return asSession(await keptNow()).filter((r) => !ids || ids.has(r.id)).concat(plain);
           });
@@ -3181,7 +3203,7 @@ enum ExtensionShims {
           const p = inTurn(async () => {
             const adds = Array.isArray(options && options.addRules) ? options.addRules : [];
             const removes = Array.isArray(options && options.removeRuleIds) ? options.removeRuleIds : [];
-            const { given: settled, spilled } = await session();
+            const { given: settled, spilled } = await state();
             if (spilled) return plainUpdateSession(options);
             // Only taking rules away, before this launch's set is given: the
             // extension clearing what it believes is left (a blocker that
@@ -3209,7 +3231,7 @@ enum ExtensionShims {
               if (settled) await dropKept(gone);
               else {
                 if (have.size) await plainUpdateDynamic({ removeRuleIds: [...have.keys()] });
-                await native("dnr.session", ["spilled"]).catch(() => {});
+                await standAside();
                 await kept(false);
               }
               return plainUpdateSession(options);
@@ -3223,7 +3245,10 @@ enum ExtensionShims {
         });
         put(dnr, "getDynamicRules", (filter, callback) => {
           if (typeof filter === "function") { callback = filter; filter = undefined; }
-          const p = Promise.resolve(plainGetDynamic(filter)).then((all) => (all || []).filter((r) => !isKept(r.id)));
+          const p = inTurn(async () => {
+            const s = await state(), all = (await plainGetDynamic(filter)) || [];
+            return s.spilled ? all : all.filter((r) => !isKept(r.id));
+          });
           if (typeof callback !== "function") return p;
           p.then((r) => callback(r), (e) => withLastError(e, callback));
         });
@@ -3243,14 +3268,29 @@ enum ExtensionShims {
           await native("dnr.session", ["spilled"]).catch(() => {});
           await kept(false);
         };
+        // This launch's go back to being session rules (spill); last
+        // launch's go, as they would at the sweep. None is kept again.
+        const giveWay = async (s, have) => {
+          if (s.given && have.size) return spill(have);
+          if (have.size) await plainUpdateDynamic({ removeRuleIds: [...have.keys()] });
+          await standAside();
+          await kept(false);
+        };
         put(dnr, "updateDynamicRules", (options = {}, callback) => {
           const p = inTurn(async () => {
+            const s = await state();
+            if (s.spilled) return plainUpdateDynamic(options);
+            // A rule of its own in the range: what is kept gives way first.
+            const adds = Array.isArray(options && options.addRules) ? options.addRules : [];
+            if (adds.some((r) => r && isKept(r.id))) {
+              await giveWay(s, await keptNow());
+              return plainUpdateDynamic(options);
+            }
             try { return await plainUpdateDynamic(options); }
             catch (e) {
               const have = await keptNow();
               if (!have.size) throw e;
-              if ((await session()).given) await spill(have);
-              else await settle(new Map(), have);
+              await giveWay(s, have);
               return plainUpdateDynamic(options);
             }
           });
@@ -3261,7 +3301,8 @@ enum ExtensionShims {
         if (background) session().then((s) => {
           if (s.given) return;
           setTimeout(() => inTurn(async () => {
-            if (!(await session()).given) await settle(new Map(), await keptNow());
+            const now = await state();
+            if (!now.given && !now.spilled) await settle(new Map(), await keptNow());
           }).catch(() => {}), Math.max(0, keptGrace - (s.age || 0)) * 1000);
         });
       }
@@ -5197,7 +5238,8 @@ enum ExtensionShims {
             }
             return ["given": owner.sessionRulesGiven.contains(id),
                     "age": owner.loadedAt[id].map { Date().timeIntervalSince($0) } ?? 0,
-                    "spilled": owner.sessionRulesSpilled.contains(id)]
+                    "spilled": owner.sessionRulesSpilled.contains(id),
+                    "kept": owner.keepsSessionRules(id)]
         case "memory.rulesBuilt":
             Trim.rulesBuilt()
             return nil

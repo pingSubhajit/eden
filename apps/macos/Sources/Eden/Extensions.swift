@@ -1242,6 +1242,8 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     /// Whether any of its session rules are kept, from one launch to the next.
+    func keepsSessionRules(_ id: String) -> Bool { Store.settings.bool(forKey: "extensions.kept.\(id)") }
+
     func keepsSessionRules(_ id: String, _ any: Bool) {
         if any { Store.settings.set(true, forKey: "extensions.kept.\(id)") }
         else { Store.settings.removeObject(forKey: "extensions.kept.\(id)") }

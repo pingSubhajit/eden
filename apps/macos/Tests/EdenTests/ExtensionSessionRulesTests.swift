@@ -24,7 +24,7 @@ final class ExtensionSessionRulesTests: XCTestCase {
         js.evaluateScript("const console = { log() {}, error() {} };\n" + harness)
         js.evaluateScript("""
         const fixture = recoveryFixture(false);
-        const webkit = globalThis.shared || { dynamic: \(dynamic), session: [], compiles: 0, given: false, kept: false,
+        const webkit = globalThis.shared || { dynamic: \(dynamic), session: [], compiles: 0, given: false, kept: \(keeps),
           spilled: false, holder: null, limit: \(limit) };
         // Under a name of its own: the harness's global `webkit` is another.
         globalThis.rulesState = webkit;
@@ -48,7 +48,7 @@ final class ExtensionSessionRulesTests: XCTestCase {
         fixture.runtime.sendNativeMessage = (application, message) => {
           if (message.api !== "dnr.session") return answer(application, message);
           const [say, any] = message.args;
-          if (say === "state") return Promise.resolve({ value: { given: webkit.given, age: 0, spilled: webkit.spilled } });
+          if (say === "state") return Promise.resolve({ value: { given: webkit.given, age: 0, spilled: webkit.spilled, kept: webkit.kept } });
           if (say === "lock") {
             const free = webkit.holder === null || webkit.holder === any;
             if (free) webkit.holder = any;
@@ -93,8 +93,13 @@ final class ExtensionSessionRulesTests: XCTestCase {
         }
     }
 
+    /// What WebKit and Eden carry to the next launch: the dynamic rules,
+    /// and whether Eden keeps any.
+    private var keeps = false
+
     private func quit(_ js: JSContext) {
         dynamic = js.evaluateScript("JSON.stringify(webkit.dynamic)")?.toString() ?? "[]"
+        keeps = js.evaluateScript("webkit.kept")?.toBool() ?? false
     }
 
     func testTheSameSetGivenAtTheNextLaunchCompilesNothing() throws {
@@ -185,6 +190,37 @@ final class ExtensionSessionRulesTests: XCTestCase {
         XCTAssertEqual(second.evaluateScript("webkit.dynamic.length")?.toInt32(), 0, "last launch's rule is gone")
         XCTAssertEqual(second.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[5,6,7]")
         XCTAssertEqual(second.evaluateScript("webkit.kept")?.toBool(), false)
+    }
+
+    /// An extension free to use any id: its own dynamic rule in the range
+    /// kept rules use is never hidden or taken away, at this launch or the
+    /// next, and what was kept gives way to it.
+    func testTheExtensionsOwnRuleInTheKeptRangeStaysItsOwn() throws {
+        let own = "{ id: 2000000032, priority: 1, action: { type: \"block\" }, condition: { urlFilter: \"mine\" } }"
+        let first = try launch()
+        run(first, """
+        await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules) });
+        await chrome.declarativeNetRequest.updateDynamicRules({ addRules: [\(own)] });
+        await chrome.declarativeNetRequest.updateSessionRules({ removeRuleIds: [2] });
+        globalThis.dyn = await chrome.declarativeNetRequest.getDynamicRules();
+        globalThis.session = await chrome.declarativeNetRequest.getSessionRules();
+        """)
+        XCTAssertEqual(first.evaluateScript("JSON.stringify(dyn.map((r) => r.id))")?.toString(), "[2000000032]")
+        XCTAssertEqual(first.evaluateScript("JSON.stringify(session.map((r) => r.id))")?.toString(), "[1]",
+                       "what was kept went back to being session rules")
+        XCTAssertEqual(first.evaluateScript("webkit.kept")?.toBool(), false)
+        quit(first)
+
+        let second = try launch()
+        run(second, """
+        globalThis.dyn = await chrome.declarativeNetRequest.getDynamicRules();
+        await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules) });
+        globalThis.after = await chrome.declarativeNetRequest.getDynamicRules();
+        globalThis.session = await chrome.declarativeNetRequest.getSessionRules();
+        """)
+        XCTAssertEqual(second.evaluateScript("JSON.stringify(dyn.map((r) => r.id))")?.toString(), "[2000000032]")
+        XCTAssertEqual(second.evaluateScript("JSON.stringify(after.map((r) => r.id))")?.toString(), "[2000000032]")
+        XCTAssertEqual(second.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[1,2]")
     }
 
     func testTheExtensionsOwnDynamicRulesStayItsOwn() throws {
