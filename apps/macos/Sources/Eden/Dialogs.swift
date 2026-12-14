@@ -271,8 +271,9 @@ extension Browser {
     /// it holds up. When it doesn't: this Mac itself — localhost and its
     /// loopback addresses, which nothing on the network can stand in for —
     /// is taken on trust; anything else, a .local name or a private address
-    /// on the same Wi-Fi included, is asked about, once per site per launch,
-    /// and only for the page itself, never for something a page pulled in.
+    /// on the same Wi-Fi included, is asked about, once per certificate per
+    /// launch, and only for the page itself, never for something a page
+    /// pulled in.
     private func trust(
         _ webView: WKWebView,
         _ challenge: URLAuthenticationChallenge,
@@ -282,12 +283,37 @@ extension Browser {
             completionHandler(.performDefaultHandling, nil)
             return
         }
-        if SecTrustEvaluateWithError(trust, nil) {
+        // Checked away from the main thread: the check may go to the network
+        // (a missing intermediate, revocation) and wait on trustd, and a page
+        // that opens dozens of connections as it loads asks for each one. On
+        // the main thread every wait was the window's.
+        Dialogs.evaluate(trust) { [weak self] trusted in
+            if trusted { return completionHandler(.performDefaultHandling, nil) }
+            guard let self else { return completionHandler(.cancelAuthenticationChallenge, nil) }
+            self.untrusted(webView, challenge, trust, completionHandler)
+        }
+    }
+
+    /// A certificate the system doesn't hold up (see `trust`).
+    private func untrusted(
+        _ webView: WKWebView,
+        _ challenge: URLAuthenticationChallenge,
+        _ trust: SecTrust,
+        _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let host = challenge.protectionSpace.host.lowercased()
+        if Dialogs.isLoopback(host) {
+            completionHandler(.useCredential, URLCredential(trust: trust))
+            return
+        }
+        // The exact certificate that was shown, not the site: another bad one
+        // on the same name asks again. One that can't be told apart from
+        // another is never let through.
+        guard let excuse = CertificateExcuse(host: host, trust: trust) else {
             completionHandler(.performDefaultHandling, nil)
             return
         }
-        let host = challenge.protectionSpace.host.lowercased()
-        if Dialogs.isLoopback(host) || Dialogs.excused.contains(host) {
+        if Dialogs.excused.contains(excuse) {
             completionHandler(.useCredential, URLCredential(trust: trust))
             return
         }
@@ -299,6 +325,18 @@ extension Browser {
             completionHandler(.performDefaultHandling, nil)
             return
         }
+        // One question for all the page's connections meeting this
+        // certificate at once (TrustAnswers): this one waits on it if it is
+        // up already, or takes the answer given a moment ago.
+        let asker = tab.id
+        let asks = TrustAnswers.shared.join(excuse, tab: asker) { ok in
+            if ok {
+                completionHandler(.useCredential, URLCredential(trust: trust))
+            } else {
+                completionHandler(.cancelAuthenticationChallenge, nil)
+            }
+        }
+        guard asks else { return }
         // Over its own tab only, as a page's own questions are (see ask).
         ask(from: webView, show: { _ in
             let alert = NSAlert()
@@ -309,13 +347,13 @@ extension Browser {
             alert.addButton(withTitle: "Continue Anyway")
             Dialogs.show(alert, over: webView) { answer in
                 guard answer == .alertSecondButtonReturn else {
-                    completionHandler(.cancelAuthenticationChallenge, nil)
+                    TrustAnswers.shared.answer(excuse, tab: asker, ok: false)
                     return
                 }
-                Dialogs.excused.insert(host)
-                completionHandler(.useCredential, URLCredential(trust: trust))
+                Dialogs.excused.insert(excuse)
+                TrustAnswers.shared.answer(excuse, tab: asker, ok: true)
             }
-        }, drop: { completionHandler(.cancelAuthenticationChallenge, nil) })
+        }, drop: { TrustAnswers.shared.answer(excuse, tab: asker, ok: false) })
     }
 
     /// A site behind a name and a password — a staging server, a router. One
@@ -425,8 +463,23 @@ extension Browser {
 }
 
 enum Dialogs {
-    /// Sites with bad certificates that were accepted, for this launch only.
-    static var excused = Set<String>()
+    /// Bad certificates that were accepted, each for its site, for this
+    /// launch only.
+    static var excused = Set<CertificateExcuse>()
+
+    /// Where a site's certificate is checked: never the main thread, which
+    /// Apple's own documentation warns against, since the check can wait on
+    /// the network.
+    private static let trustQueue = DispatchQueue(label: "Eden.trust", qos: .userInitiated, attributes: .concurrent)
+
+    /// Whether the system trusts `trust`, checked on `trustQueue`, answered
+    /// on the main thread.
+    static func evaluate(_ trust: SecTrust, then answer: @escaping @MainActor (Bool) -> Void) {
+        trustQueue.async {
+            let trusted = SecTrustEvaluateWithError(trust, nil)
+            DispatchQueue.main.async { answer(trusted) }
+        }
+    }
 
     static func alert(from frame: WKFrameInfo, saying message: String) -> NSAlert {
         let alert = NSAlert()
