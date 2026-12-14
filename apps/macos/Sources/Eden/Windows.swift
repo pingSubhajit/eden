@@ -326,7 +326,7 @@ enum Browsers {
 
     /// A browser's window, or SwiftUI's own before ContentView has tied it to
     /// its browser: known then by the name its frame is kept under.
-    private static func isBrowserWindow(_ window: NSWindow) -> Bool {
+    static func isBrowserWindow(_ window: NSWindow) -> Bool {
         guard window.contentView != nil, !(window is NSPanel), LittleWindow.owning(window) == nil else { return false }
         if let browser = browser(for: window) { return !browser.isPopup && !browser.tucked }
         return window.frameAutosaveName == sceneID

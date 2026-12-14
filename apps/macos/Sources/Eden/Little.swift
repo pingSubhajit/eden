@@ -65,8 +65,13 @@ final class LittleWindow: NSObject, NSWindowDelegate {
         watch()
         // Never a test run's in front: a probe started hidden stays off every screen.
         guard front, !Store.testing else { return }
+        // On the desktop you are on, another app's full screen too (see
+        // `behavior`), never a switch to the desktop Eden last had.
         little.window.makeKeyAndOrderFront(nil)
-        if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        little.came(over: StayBehind.takeCameOver())
+        // This window alone: the browser's stay behind the app it came
+        // from, and asked again if that app didn't hand the front over.
+        Links.comeForward(alone: true)
     }
 
     /// The small windows open now, newest last — for the bench.
@@ -123,8 +128,90 @@ final class LittleWindow: NSObject, NSWindowDelegate {
         guard !Store.testing else { return LittleWindow.fronted = tab.id }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
-        if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
+        if let app = StayBehind.takeCameOver() { came(over: app) }
+        Links.comeForward(alone: true)
     }
+
+    /// The app it was opened over for a link, to hand the front back to
+    /// when it closes: closed, the Mac made the browser's window key and
+    /// brought it over the app you were in. Nil once a browser window has
+    /// been used meanwhile, and for one opened from inside Eden: closing it
+    /// then leaves Eden as it is.
+    private(set) var cameOver: pid_t?
+    private var cameOverAt: TimeInterval = 0
+
+    /// Opened over `app`, now or at `at` (the system's uptime).
+    func came(over app: pid_t?, at: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        cameOver = app
+        cameOverAt = at
+    }
+
+    /// A browser window made key: you went to the browser, so a small
+    /// window closed after that leaves Eden in front. Made key `byHand`, by
+    /// a click or a key, that is so at once; otherwise only once the moment
+    /// the small window comes in is past, when macOS may make the browser's
+    /// window key on its way (see StayBehind).
+    static func browserWindowBecameKey(byHand: Bool, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        for little in open where little.cameOver != nil && (byHand || now - little.cameOverAt >= StayBehind.window) {
+            little.cameOver = nil
+        }
+    }
+
+    /// Whether the event a window was made key in is a hand's: a press or a
+    /// key, as a click on the window or ⌘` to it is. macOS making the main
+    /// window key as it activates the app comes with neither.
+    nonisolated static func byHand(_ event: NSEvent.EventType?) -> Bool {
+        guard let event else { return false }
+        return [.leftMouseDown, .rightMouseDown, .otherMouseDown, .keyDown].contains(event)
+    }
+
+    /// Whom closing a small window hands the front back to: the app it came
+    /// over, when it is the window in use (in front, with the keys), no
+    /// other small window is on screen to take the keys, and the browser
+    /// wasn't used meanwhile (`cameOver` is nil then). Nil leaves the front
+    /// to the Mac, which gives it to Eden's next window.
+    nonisolated static func handBack(cameOver: pid_t?, own: pid_t, inUse: Bool, othersShown: Bool) -> pid_t? {
+        guard let cameOver, cameOver != own, inUse, !othersShown else { return nil }
+        return cameOver
+    }
+
+    /// The app handed the front on a test run, which activates nothing —
+    /// for the bench.
+    private(set) static var handedBack: pid_t?
+
+    /// Closed by its button, ⌘W, Escape or a swipe back (not Open in Eden,
+    /// which closes it without asking): the app it came over goes back in
+    /// front, before the Mac can bring the browser's window over it.
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        let others = LittleWindow.open.contains { $0 !== self && $0.window.isVisible && !$0.window.isMiniaturized }
+        let inUse = Store.testing || (NSApp.isActive && window.isKeyWindow)
+        guard let pid = LittleWindow.handBack(cameOver: cameOver, own: ProcessInfo.processInfo.processIdentifier,
+                                              inUse: inUse, othersShown: others)
+        else { return true }
+        cameOver = nil
+        guard !Store.testing else {
+            LittleWindow.handedBack = pid
+            return true
+        }
+        guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated else { return true }
+        // Its own front window only, as it was: never all of its windows.
+        NSApp.yieldActivation(to: app)
+        app.activate(options: [])
+        return true
+    }
+
+    /// How it sits among the Mac's desktops: over whatever is on screen,
+    /// another app in full screen included, as the floating video does. A
+    /// plain window could only open on a desktop of its own: over an app in
+    /// full screen, macOS slid away to the desktop, and closed there, the
+    /// app you were in seemed gone until the Dock brought it back. It moves
+    /// to the desktop you are on whenever it is made active, not only as it
+    /// is ordered in, so Eden made the app in front a moment later never
+    /// slides you to another desktop to show it. Such a window can't go full
+    /// screen or into Split View itself, where it would stop answering; the
+    /// green button zooms it, and Open in Eden (⌘O) is the way to a whole
+    /// window.
+    nonisolated static let behavior: NSWindow.CollectionBehavior = [.fullScreenAuxiliary, .fullScreenDisallowsTiling, .moveToActiveSpace]
 
     /// The card the switcher is on, or the one clicked: a small window
     /// forward, or a tab in its browser window.
@@ -159,6 +246,19 @@ final class LittleWindow: NSObject, NSWindowDelegate {
         watching.append(NotificationCenter.default.addObserver(
             forName: NSApplication.didResignActiveNotification, object: nil, queue: .main
         ) { _ in MainActor.assumeIsolated { switcher.cancel() } })
+        watching.append(NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { note in
+            let window = note.object as? NSWindow
+            MainActor.assumeIsolated {
+                guard let window, Browsers.isBrowserWindow(window) else { return }
+                let hand = byHand(NSApp.currentEvent?.type)
+                // Chosen by hand: it stays where it was put, not sent back
+                // behind the app the link came from.
+                if hand { StayBehind.chosen() }
+                browserWindowBecameKey(byHand: hand)
+            }
+        })
     }
 
     private init(tab: Tab, browser: Browser) {
@@ -177,6 +277,7 @@ final class LittleWindow: NSObject, NSWindowDelegate {
         // dress): a small window is never brought back that way.
         window.disableSnapshotRestoration()
         window.minSize = Self.smallest
+        window.collectionBehavior = Self.behavior
         if let frame = Self.remembered {
             window.setFrame(frame, display: false)
         } else {
