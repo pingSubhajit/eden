@@ -10,6 +10,11 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a message an extension's page sends keeps its answer when another of its pages answers the copy Eden relays, where the reply was lost to an empty one (#107).
+- On the Mac, an extension's page in a frame inside an empty frame loads, where it was refused and its panel never opened (#107).
+- On the Mac, an extension's pages framed in websites share one localStorage, kept across launches, so a sign-in or sign-out there holds on every site; a page in a private tab keeps its own (#107).
+- On the Mac, an extension's content scripts can fetch the `blob:` addresses its own pages made, read from the page that holds them and by no one else (#107).
+- On the Mac, a script an extension puts in a page reads its own address, where WebKit masked it and a bundle that finds its other files from there loaded nothing; never for an extension that asks for a dynamic address (#107).
 - On the Mac, each tab keeps its own peek. Going to another tab sets the peek aside, its sound and video paused and no page loading in it, not even one its page asks to go to by itself, and coming back puts it up again as you left it, scrolled where it was; a peek opened from the other tab no longer closes the first. Tabs holding one wear a small peek mark in the column. A tab's peek goes with it when the tab is closed, put to sleep, or moved to another window or space, and one left waiting as long as a tab takes to sleep goes too. Settings › Keyboard & Mouse › Peek stays with its tab is gone: this is how peeks always behave (#104).
 - On the Mac, the pinned extensions on the address bar can be carried along it into an order of your own, the others making way as the column's pinned squares do, and they keep it; Escape puts one back where it was (#106).
 - On the Mac, the site controls' “…” menu has Clear Site Data and Reload…, which asks first, then clears everything the site keeps in the space (cookies, cache, local and session storage, IndexedDB, service workers and their Cache Storage) along with the session Eden keeps for the next launch, so the sign-in doesn't come back, and loads the page again. It takes the place of Clear Cookies and Clear Cache, which left the rest of the site's data behind (#106).

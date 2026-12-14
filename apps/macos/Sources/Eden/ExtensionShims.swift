@@ -894,6 +894,58 @@ enum ExtensionShims {
       if (inContent) {
     \#(storageGuard)
       }
+      // The page's own world reads an extension's address masked
+      // (webkit-masked-url://hidden/), its document.currentScript.src
+      // included, where extensions are written to have it: a bundle a
+      // content script puts in the page finds its other files from that
+      // address, and a chat extension's styles, font and chunks pointed at
+      // nothing. Eden's script in the page's world (ExtensionPageAddress)
+      // asks for a masked script element's address by an event on it, and
+      // this world answers: only for a script element this world gave its
+      // own extension's address, and only once the page has that file —
+      // running now, or loaded (a trusted load: WebKit lets a page load only
+      // what is web-accessible to it). Nothing more of the element than the
+      // page would see of it unmasked. The address as written is kept, since
+      // read back from the element, the attribute as well as the property,
+      // it is masked here too.
+      if (inContent && runtime && typeof runtime.getURL === "function" && typeof document !== "undefined"
+          && root.HTMLScriptElement && root.Element) {
+        const own = runtime.getURL("");
+        const written = new WeakMap();
+        const scriptSrc = Object.getOwnPropertyDescriptor(root.HTMLScriptElement.prototype, "src");
+        if (scriptSrc && scriptSrc.set && scriptSrc.configurable) {
+          Object.defineProperty(root.HTMLScriptElement.prototype, "src", { ...scriptSrc, set(value) {
+            try { written.set(this, String(value)); } catch (e) {}
+            return scriptSrc.set.call(this, value);
+          } });
+        }
+        const setAttribute = root.Element.prototype.setAttribute;
+        Object.defineProperty(root.Element.prototype, "setAttribute", { configurable: true, writable: true, value: function (name, value) {
+          try { if (this instanceof root.HTMLScriptElement && String(name).toLowerCase() === "src") written.set(this, String(value)); } catch (e) {}
+          return setAttribute.apply(this, arguments);
+        } });
+        const shown = new WeakSet();
+        document.addEventListener("load", (event) => {
+          if (event.isTrusted && event.target instanceof root.HTMLScriptElement && written.has(event.target)) shown.add(event.target);
+        }, true);
+        // An extension that asks for use_dynamic_url hides its address from
+        // pages: never answered.
+        let dynamic = false;
+        try {
+          const manifest = runtime.getManifest();
+          dynamic = !!(manifest && Array.isArray(manifest.web_accessible_resources) &&
+            manifest.web_accessible_resources.some((entry) => entry && typeof entry === "object" && entry.use_dynamic_url === true));
+        } catch (e) { dynamic = true; }
+        if (!dynamic) document.addEventListener("eden-extension-address", (event) => {
+          const element = event.target;
+          if (!(element instanceof root.HTMLScriptElement) || !written.has(element)) return;
+          if (element !== document.currentScript && !shown.has(element)) return;
+          let address;
+          try { address = new URL(written.get(element), document.baseURI).href; } catch (e) { return; }
+          if (!address.startsWith(own)) return;
+          element.dispatchEvent(new CustomEvent("eden-extension-address-is", { detail: address }));
+        }, true);
+      }
       // WebKit fills Chrome's enums on a worker but leaves them out of a
       // content script, where extensions read them as their code starts.
       // GPTZero's copy tracker, LMS bridge and recorder stopped on a missing
@@ -1769,12 +1821,24 @@ enum ExtensionShims {
       // Pathfinder — has them found this way instead. A framed page says it
       // is there as it starts, and that it is going as it goes.
       const framedPages = new Map();
-      let ownFrame = null;
+      let ownFrame = null, sharedWrites = Promise.resolve();
       if (embedded && runtime && typeof Object.getPrototypeOf(runtime).sendMessage === "function") {
         const say = (here) => Promise.resolve(Object.getPrototypeOf(runtime).sendMessage.call(runtime, { __edenFramed: here }));
         ownFrame = say(true).then((r) => r && typeof r.tabId === "number" && typeof r.frameId === "number" ? r : null, () => null);
         try { root.addEventListener("pagehide", () => { say(false).catch(() => {}); }); } catch (e) {}
       }
+      // Whether a framed page's tab is private, asked of the browser (WebKit
+      // takes privacy from a window, which here holds both kinds). Not known
+      // counts as private: asked by place every time, since "this extension
+      // sees no private tab" would also be the answer for a private tab it
+      // isn't let into.
+      const inPrivateTab = async (tab) => {
+        if (!tab || typeof tab.id !== "number") return true;
+        try {
+          const answers = await native("tabs.private", [[placeOf(tab, await frames())]]);
+          return !Array.isArray(answers) || answers[0] !== false;
+        } catch (e) { return true; }
+      };
       // Who has something to say about a message, told between the
       // extension's worker and its own pages on a channel they share (one
       // origin): each says, as soon as its listeners have run, whether it
@@ -1793,7 +1857,13 @@ enum ExtensionShims {
       // WebKit doesn't bring every message to every page. Not waited for
       // until they say something about one they heard.
       const deaf = new Set();
-      const keyOf = (message) => { try { const k = JSON.stringify(message); return k && k.length < 4000 ? k : null; } catch (e) { return null; } };
+      // WebKit's JSON transport may reorder object members; a structured
+      // clone over BroadcastChannel keeps their insertion order. Both must
+      // name the same message, including inside arrays and nested objects.
+      const messageJSON = (message) => JSON.stringify(message, (_, value) =>
+        value && typeof value === "object" && !Array.isArray(value)
+          ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
+      const keyOf = (message) => { try { const k = messageJSON(message); return k && k.length < 4000 ? k : null; } catch (e) { return null; } };
       const tell = (message, verdict, heard) => {
         const key = channel && keyOf(message);
         if (key) channel.postMessage({ key, from: background ? "worker" : me, verdict, heard, at: Date.now() });
@@ -1808,7 +1878,7 @@ enum ExtensionShims {
       // alike, is never taken for one, and an unpaired copy is forgotten
       // after a few seconds (Security).
       const relayKey = (message) => {
-        try { const text = JSON.stringify(message); return text === undefined ? null : text; } catch (e) { return null; }
+        try { const text = messageJSON(message); return text === undefined ? null : text; } catch (e) { return null; }
       };
       const ownPlace = (() => { try { return runtime.getURL(""); } catch (e) { return ""; } })();
       const fromOwnPages = (sender) => !!sender && sender.id === runtime.id && typeof sender.url === "string" && !!ownPlace
@@ -1849,17 +1919,118 @@ enum ExtensionShims {
         setTimeout(ask, 100);
       };
       let deliverRelayed = null, relaying = false;
-      const relay = (message) => { if (channel && !inContent) try { channel.postMessage({ relay: message, from: me, url: location.href }); } catch (e) {} };
+      // A relayed copy carries a way back: the page that takes it answers
+      // the sender over the channel, and the sender keeps the first real
+      // answer from either path. Without it, a page that heard only the
+      // relayed copy answered no one, and the sender, given an empty reply
+      // by WebKit first, lost the answer.
+      const relayReplies = new Map();
+      let relaySequence = 0;
+      const relay = (message) => {
+        if (!channel || inContent) return null;
+        const id = me + ":" + (++relaySequence);
+        const key = relayKey(message);
+        let finish, timer = null, quiet = null, settled = false, expected = null;
+        // The pages that said they'll answer later, till they do.
+        const emptyFrom = new Set(), holding = new Set();
+        const answer = new Promise((resolve) => { finish = resolve; });
+        // An empty reply is not an answer: another page may still be holding
+        // the real one. Once every page this copy was sent to has replied
+        // empty, there is nothing left to wait for. The countdown is only
+        // for a page that never replies at all.
+        const settle = (value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          clearTimeout(quiet);
+          timer = quiet = null;
+          relayReplies.delete(id);
+          finish(value);
+        };
+        const countDown = () => { if (!settled && !timer) timer = setTimeout(() => settle(undefined), 10000); };
+        // With no page known here — the worker hears no page's hello, and a
+        // page may open after the last roll — the pages that took the copy
+        // are known only by their replies, which come within a moment of
+        // it: nothing for a third of a second after the last says nothing.
+        const hush = () => {
+          clearTimeout(quiet);
+          quiet = setTimeout(() => { if (!holding.size) settle(undefined); }, 300);
+        };
+        const everyEmpty = () => expected && expected.size > 0 && [...expected].every((peer) => emptyFrom.has(peer));
+        relayReplies.set(id, {
+          key,
+          // A page holding its answer gets a minute: one closed meanwhile
+          // never gives it.
+          held: (from) => {
+            holding.add(from);
+            clearTimeout(timer); clearTimeout(quiet); quiet = null;
+            timer = setTimeout(() => settle(undefined), 60000);
+          },
+          reply: (value, from) => {
+            if (value !== undefined) settle(value);
+            else {
+              holding.delete(from);
+              if (from) emptyFrom.add(from);
+              if (everyEmpty()) settle(undefined);
+              else if (holding.size) return;
+              else if (expected && !expected.size) hush();
+              else { clearTimeout(timer); timer = null; countDown(); }
+            }
+          },
+        });
+        countDown();
+        Promise.resolve().then(() => {
+          expected = new Set(peers);
+          if (!expected.size) hush();
+          else if (everyEmpty()) settle(undefined);
+        });
+        try {
+          const value = JSON.parse(JSON.stringify(message));
+          channel.postMessage({ relay: value, from: me, url: location.href, replyTo: id });
+        } catch (e) { settle(undefined); }
+        return { answer, cancel: () => settle(undefined) };
+      };
+      // The first answer that says something, from WebKit or from a page
+      // that took the relayed copy; nothing only once both have nothing.
+      const firstReply = (original, relayed) => {
+        if (!relayed) return original;
+        return new Promise((resolve, reject) => {
+          let left = 2, failure, done = false;
+          const win = (value) => { if (!done) { done = true; resolve(value); } };
+          const none = () => { if (--left === 0) failure ? reject(failure) : win(undefined); };
+          original.then((value) => value !== undefined ? win(value) : none(), (error) => { failure = error; none(); });
+          relayed.answer.then((value) => value !== undefined ? win(value) : none());
+        }).finally(relayed.cancel);
+      };
       if (channel) {
         channel.onmessage = ({ data }) => {
           if (!data || data.from === me) return;
+          if (data.replyTo && data.to === me) {
+            const pending = relayReplies.get(data.replyTo);
+            if (pending) data.held ? pending.held(data.from) : pending.reply(data.value, data.from);
+            return;
+          }
           if (data.relay !== undefined) {
             const key = relayKey(data.relay);
             if (!background && deliverRelayed) setTimeout(() => {
               if (key && pending(heardNatively, key)) { count(heardNatively, key, -1); return; }
               if (key) count(heardRelayed, key, 1);
+              let replied = false;
+              const respond = (value) => {
+                replied = true;
+                if (!data.replyTo) return;
+                // Runtime messaging carries JSON, though this channel can
+                // clone more: the answer keeps the types WebKit's would.
+                try { value = value === undefined ? undefined : JSON.parse(JSON.stringify(value)); }
+                catch (e) { value = undefined; }
+                channel.postMessage({ replyTo: data.replyTo, to: data.from, from: me, value });
+              };
               relaying = true;
-              try { deliverRelayed(data.relay, { id: runtime.id, url: data.url, origin: location.origin }); } finally { relaying = false; }
+              try {
+                const kept = deliverRelayed(data.relay, { id: runtime.id, url: data.url, origin: location.origin }, respond);
+                if (!replied && kept === true && data.replyTo) channel.postMessage({ replyTo: data.replyTo, to: data.from, from: me, held: true });
+                else if (!replied && kept !== true) respond(undefined);
+              } finally { relaying = false; }
             }, 50);
             return;
           }
@@ -1908,6 +2079,137 @@ enum ExtensionShims {
         delete plain.tab;
         return plain;
       };
+      // An extension's blob: URLs can't be fetched from its content scripts
+      // in WebKit, where extensions are written to read them there. The Blob
+      // is kept where it was made, and only this extension's own runtime
+      // messages may read it, in chunks: nothing is published to a website,
+      // another extension, or the network.
+      const blobURLs = new Map(), blobReads = new Map();
+      const blobReaderPrefix = (root.crypto?.randomUUID?.() || me) + ":";
+      let blobReaderSequence = 0;
+      const releaseBlob = (key) => {
+        const entry = blobReads.get(key);
+        if (entry) clearTimeout(entry.timer);
+        blobReads.delete(key);
+      };
+      const touchBlob = (key, entry) => {
+        clearTimeout(entry.timer);
+        entry.timer = setTimeout(() => releaseBlob(key), 120000);
+      };
+      const blobBase = runtime && typeof runtime.getURL === "function" ? "blob:" + runtime.getURL("") : null;
+      // Attached only after this page makes a blob, and not joined to the
+      // message channel: a listener on every extension page is someone the
+      // worker waits on for every message.
+      let noteBlob = () => {};
+      const blobChunkSize = 192 * 1024;
+      const blobEncode = (bytes) => {
+        let text = "";
+        for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+        return btoa(text);
+      };
+      if (blobBase && !inContent && typeof URL?.createObjectURL === "function") {
+        const create = URL.createObjectURL, revoke = URL.revokeObjectURL;
+        put(URL, "createObjectURL", function (value) {
+          const url = create.apply(this, arguments);
+          if (value instanceof Blob && url.startsWith(blobBase)) { blobURLs.set(url, value); noteBlob(); }
+          return url;
+        });
+        put(URL, "revokeObjectURL", function (url) {
+          blobURLs.delete(String(url));
+          return revoke.apply(this, arguments);
+        });
+      }
+      const readBlob = async (request) => {
+        if (request.open) {
+          const blob = blobURLs.get(request.open);
+          if (!blob) return null;
+          if (blobReads.size >= 64) return { error: "Too many open blob readers" };
+          const key = blobReaderPrefix + (++blobReaderSequence);
+          const entry = { blob, timer: null };
+          blobReads.set(key, entry);
+          touchBlob(key, entry);
+          return { key, size: blob.size, type: blob.type };
+        }
+        const entry = blobReads.get(request.key);
+        if (!entry) return typeof request.key === "string" && request.key.startsWith(blobReaderPrefix)
+          ? request.close ? { closed: true } : { error: "Blob reader expired" } : null;
+        if (request.close) { releaseBlob(request.key); return { closed: true }; }
+        const offset = request.offset;
+        if (!Number.isSafeInteger(offset) || offset < 0 || offset > entry.blob.size) return { error: "Invalid blob offset" };
+        touchBlob(request.key, entry);
+        const bytes = new Uint8Array(await entry.blob.slice(offset, offset + blobChunkSize).arrayBuffer());
+        const end = offset + bytes.length === entry.blob.size;
+        if (end) releaseBlob(request.key);
+        return { chunk: blobEncode(bytes), end };
+      };
+      if (blobBase && typeof root.fetch === "function" && typeof root.ReadableStream === "function") {
+        const original = root.fetch;
+        const send = Object.getPrototypeOf(runtime).sendMessage;
+        const ask = (request, signal) => new Promise((resolve, reject) => {
+          let timer, settled = false;
+          const finish = (error, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", abort);
+            error ? reject(error) : resolve(value);
+          };
+          const abort = () => finish(new DOMException("The operation was aborted.", "AbortError"));
+          if (signal?.aborted) return abort();
+          signal?.addEventListener("abort", abort, { once: true });
+          timer = setTimeout(() => finish(new TypeError("Blob owner did not respond")), 10000);
+          Promise.resolve(send.call(runtime, { __edenBlob: request })).then(
+            (reply) => {
+              if (settled && request.open && reply?.key) ask({ key: reply.key, close: true }).catch(() => {});
+              if (reply && !reply.error) finish(null, reply);
+              else finish(new TypeError(reply?.error || "Blob URL is unavailable"));
+            },
+            (error) => finish(error));
+        });
+        put(root, "fetch", function (input, init) {
+          let url;
+          try { url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url; } catch (e) {}
+          if (typeof url !== "string" || !url.startsWith(blobBase)) return original.apply(this, arguments);
+          const objectURL = url.split("#", 1)[0];
+          if (blobURLs.has(objectURL)) return original.apply(this, arguments);
+          let request;
+          try { request = new Request(input, init); } catch (e) { return Promise.reject(e); }
+          if (request.method !== "GET" || request.mode !== "cors" || request.integrity || request.headers.has("Range")) return original.apply(this, arguments);
+          return (async () => {
+            const signal = request.signal;
+            const opened = await ask({ open: objectURL }, signal);
+            let done = false, offset = 0, controller;
+            const close = () => {
+              if (done) return;
+              done = true;
+              signal.removeEventListener("abort", abort);
+              ask({ key: opened.key, close: true }).catch(() => {});
+            };
+            const abort = () => { close(); controller?.error(new DOMException("The operation was aborted.", "AbortError")); };
+            const stream = new ReadableStream({
+              start(value) { controller = value; },
+              async pull(value) {
+                if (done) return;
+                try {
+                  const reply = await ask({ key: opened.key, offset }, signal);
+                  if (done) return;
+                  const text = atob(reply.chunk), bytes = new Uint8Array(text.length);
+                  for (let i = 0; i < text.length; ++i) bytes[i] = text.charCodeAt(i);
+                  offset += bytes.length;
+                  if (bytes.length) value.enqueue(bytes);
+                  if (reply.end) { close(); value.close(); }
+                } catch (error) { if (!done) { close(); value.error(error); } }
+              },
+              cancel() { close(); },
+            }, { highWaterMark: 0 });
+            signal.addEventListener("abort", abort, { once: true });
+            if (signal.aborted) abort();
+            const response = new Response(stream, { statusText: "OK", headers: { "Content-Type": opened.type, "Content-Length": String(opened.size) } });
+            Object.defineProperty(response, "url", { value: objectURL });
+            return response;
+          })();
+        });
+      }
       const gather = (event, told) => {
         if (!event || typeof event.addListener !== "function") return;
         const add = event.addListener.bind(event);
@@ -1927,6 +2229,39 @@ enum ExtensionShims {
             else frames.set(sender.frameId, Date.now());
             if (frames.size) framedPages.set(tab, frames); else framedPages.delete(tab);
           }
+          // A framed page's localStorage (see sharedKey): the copy its other
+          // pages share, as it opens, and its batches of changes after,
+          // which the worker writes one at a time, and only when they change
+          // something. A page in a private tab takes no part: it keeps its
+          // own, as before.
+          if (internalMessages && !local && message && message.__edenFramedStorage && sender && sender.id === runtime.id) {
+            if (!background) { setTimeout(() => respond(undefined), 10000); return true; }
+            const { by, ops, read } = message.__edenFramedStorage;
+            if (!fromOwnPages(sender) || (!read && !Array.isArray(ops))) { respond(false); return; }
+            inPrivateTab(sender.tab).then((shy) => {
+              if (shy) return read ? { private: true } : false;
+              if (read) return readShared().then((kept) => ({ values: (kept && kept.values) || {}, kept: !!kept }));
+              const write = sharedWrites.then(async () => {
+                const kept = await readShared();
+                const values = Object.assign(Object.create(null), (kept && kept.values) || {});
+                // With no copy yet, any batch makes one, a clear an empty
+                // one: a page that opens later then takes that, not its own.
+                let changed = !kept;
+                for (const op of ops) {
+                  if (op && op.clear) { for (const key of Object.keys(values)) { delete values[key]; changed = true; } }
+                  else if (op && typeof op.key === "string") {
+                    if (typeof op.value === "string") { if (values[op.key] !== op.value) { values[op.key] = op.value; changed = true; } }
+                    else if (op.key in values) { delete values[op.key]; changed = true; }
+                  }
+                }
+                if (changed) await sharedArea.set({ [sharedKey]: { by: String(by), values } });
+                return true;
+              });
+              sharedWrites = write.catch(() => {});
+              return write;
+            }).then(respond, () => respond(false));
+            return true;
+          }
           if (internalMessages && !local && message && typeof message.__edenFramed === "boolean" && sender && sender.id === runtime.id) {
             if (!background) { setTimeout(() => respond(undefined), 10000); return true; }
             respond(sender.tab && typeof sender.frameId === "number" ? { tabId: sender.tab.id, frameId: sender.frameId } : null);
@@ -1945,6 +2280,14 @@ enum ExtensionShims {
           if (!local && message && message.__edenOffscreenRelay === true && sender.id === runtime.id) {
             native("offscreen.sendMessage", [message.token, message.message, sender])
               .then(sendResponse, (error) => sendResponse({ relayError: String(error) }));
+            return true;
+          }
+          if (message && message.__edenBlob) {
+            if (!internalMessages || inContent || sender?.id !== runtime.id) return;
+            readBlob(message.__edenBlob).then((reply) => { if (reply) sendResponse(reply); },
+              () => sendResponse({ error: "Could not read blob" }));
+            // The pages that didn't make it stay silent: an empty answer
+            // would beat the one that did.
             return true;
           }
           // Only the worker answers; any other page stays out of it.
@@ -2023,6 +2366,9 @@ enum ExtensionShims {
               .then((value) => sendResponse({ value }), (e) => sendResponse({ error: String(e && e.message || e) }));
             return true;
           }
+          // A page that only serves its own blobs answers, and holds, no
+          // other message: that would put it in the set the worker waits on.
+          if (servingBlobs && listeners.size === 0 && !background && !relayHost) return;
           sender = untabbed(sender);
           for (const listener of [...listeners]) {
             let result;
@@ -2110,13 +2456,13 @@ enum ExtensionShims {
         }
         put(event, "addListener", (listener) => {
           listeners.add(listener);
-          if (told) { join(); deliverRelayed = (m, s) => dispatch(m, s, () => {}); }
+          if (told) { join(); deliverRelayed = (m, s, respond) => dispatch(m, s, respond || (() => {})); }
           if (!attached) { attached = true; add(dispatch); }
         });
         put(event, "removeListener", (listener) => {
           listeners.delete(listener);
           if (told && listeners.size === 0 && !relayHost) leave();
-          if (attached && listeners.size === 0 && !(internalMessages && (background || relayHost))) {
+          if (attached && listeners.size === 0 && !(internalMessages && (background || relayHost || servingBlobs))) {
             attached = false; remove(dispatch);
           }
         });
@@ -2125,6 +2471,14 @@ enum ExtensionShims {
         // A worker may only add listeners while it starts; one that adds its
         // first later would be refused. So in a worker the one listener is
         // WebKit's from the start.
+        let servingBlobs = false;
+        if (internalMessages) noteBlob = () => {
+          if (inContent || background || relayHost) return;
+          servingBlobs = true;
+          if (attached) return;
+          attached = true;
+          add(dispatch);
+        };
         if (background || relayHost) { attached = true; add(dispatch); if (told) join(); }
       };
       if (runtime) {
@@ -2157,6 +2511,72 @@ enum ExtensionShims {
             });
           } catch (e) {}
         }
+      }
+      // Where framed pages share their localStorage (see below, at
+      // `embedded && sharedArea`): the extension's local storage, kept from
+      // one launch to the next as each website's own localStorage is, so a
+      // page that opens after a quit takes what its others left, keys taken
+      // away included. Written by the worker only, and hidden from the
+      // extension wherever it reads its storage, its content scripts too:
+      // so this comes before content scripts return.
+      const sharedKey = "__edenFramedLocalStorage";
+      const sharedArea = chrome.storage && chrome.storage.local;
+      // The copy itself, for the worker only (see `__edenFramedStorage`).
+      let readShared = async () => undefined;
+      if (sharedArea && typeof sharedArea.get === "function") {
+        const get = sharedArea.get.bind(sharedArea);
+        readShared = () => Promise.resolve(get(sharedKey)).then((all) => all ? all[sharedKey] : undefined);
+        const answer = (p, callback) => {
+          if (typeof callback !== "function") return p;
+          p.then(callback, (error) => withLastError(error, callback));
+        };
+        put(sharedArea, "get", (keys, callback) => {
+          if (typeof keys === "function") { callback = keys; keys = null; }
+          return answer(Promise.resolve(get(keys === undefined ? null : keys)).then((all) => {
+            if (all && typeof all === "object" && sharedKey in all) { all = { ...all }; delete all[sharedKey]; }
+            return all;
+          }), callback);
+        });
+        if (typeof sharedArea.getKeys === "function") {
+          const getKeys = sharedArea.getKeys.bind(sharedArea);
+          put(sharedArea, "getKeys", (callback) => answer(Promise.resolve(getKeys())
+            .then((keys) => Array.isArray(keys) ? keys.filter((key) => key !== sharedKey) : keys), callback));
+        }
+        if (typeof sharedArea.getBytesInUse === "function") {
+          const bytes = sharedArea.getBytesInUse.bind(sharedArea);
+          put(sharedArea, "getBytesInUse", (keys, callback) => {
+            if (typeof keys === "function") { callback = keys; keys = null; }
+            if (keys === null || keys === undefined) {
+              return answer(Promise.all([bytes(null), bytes(sharedKey)]).then(([all, hidden]) => Math.max(0, (all || 0) - (hidden || 0))), callback);
+            }
+            const asked = (Array.isArray(keys) ? keys : [keys]).filter((key) => key !== sharedKey);
+            return answer(asked.length ? Promise.resolve(bytes(asked)) : Promise.resolve(0), callback);
+          });
+        }
+        const hide = (ev, withArea) => {
+          if (!ev || typeof ev.addListener !== "function") return;
+          const add = ev.addListener.bind(ev), remove = ev.removeListener.bind(ev), has = ev.hasListener.bind(ev);
+          const wrapped = new WeakMap();
+          put(ev, "addListener", (listener) => {
+            if (typeof listener !== "function") return add(listener);
+            let w = wrapped.get(listener);
+            if (!w) {
+              w = (changes, area) => {
+                if (changes && sharedKey in changes && (!withArea || area === "local")) {
+                  changes = { ...changes }; delete changes[sharedKey];
+                  if (!Object.keys(changes).length) return;
+                }
+                return listener(changes, area);
+              };
+              wrapped.set(listener, w);
+            }
+            return add(w);
+          });
+          put(ev, "removeListener", (listener) => remove(wrapped.get(listener) || listener));
+          put(ev, "hasListener", (listener) => has(wrapped.get(listener) || listener));
+        };
+        hide(chrome.storage.onChanged, true);
+        hide(sharedArea.onChanged, false);
       }
       // Installed before the content-script return. Each passive subscription
       // is bound natively to the background that this port connected to. A
@@ -2285,9 +2705,61 @@ enum ExtensionShims {
         if (root.HTMLIFrameElement && runtime && typeof runtime.getURL === "function") {
           const ownBase = runtime.getURL("");
           const given = new WeakMap();
+          // One of the extension's pages in a frame that itself stands in an
+          // empty frame, as a site analytics extension's panel does: a frame
+          // with no address, out of reach of the site's styles, and the
+          // panel's page in a frame inside it. WebKit checks
+          // web_accessible_resources against the address of the frame just
+          // above, there about:blank, which no pattern matches: the page is
+          // refused without a word, the frame stays blank, and the
+          // extension, waiting for it to load, never slid its panel in — its
+          // button did nothing. Extensions are written for the check against
+          // the site the empty frame has its origin from.
+          //
+          // A document opened by a script of another takes that one's
+          // address (document.open), in WebKit's own record of the frame
+          // too. So the empty frame is opened and closed from here, its
+          // content lifted out before and put back after: the same nodes,
+          // with all that was set on them. Put back, the frame inside loads
+          // again and is let through, checked against the site. Closing
+          // fires `load` on the empty frame once more, a moment later; the
+          // extension, which built its panel when it first loaded, would
+          // build a second: that one event stops here. Not from a script
+          // that is in an empty frame itself: its own address is no better.
+          const empty = (d) => !!d && /^about:(blank|srcdoc)/.test(d.URL);
+          const house = (frame) => {
+            if (!frame.isConnected) return false;
+            const d = frame.ownerDocument;
+            const above = d !== document && empty(d) && !empty(document) && d.defaultView && d.defaultView.frameElement;
+            if (!above) return true;
+            const content = d.documentElement;
+            const hush = (event) => { event.stopImmediatePropagation(); heard(); };
+            const heard = () => above.removeEventListener("load", hush, true);
+            above.addEventListener("load", hush, true);
+            setTimeout(heard, 2000);
+            try {
+              if (content) d.removeChild(content);
+              d.open();
+              d.close();
+            } catch (e) { heard(); }
+            try {
+              if (content && !content.parentNode) {
+                if (d.documentElement) d.replaceChild(content, d.documentElement); else d.appendChild(content);
+              }
+            } catch (e) {}
+            return true;
+          };
+          // Given its address before it is put in a document, more often
+          // than after: looked at once the script that did both is done,
+          // and a few times more for one put in later.
+          const settle = (frame, waits) => {
+            if (house(frame) || !waits.length) return;
+            setTimeout(() => settle(frame, waits.slice(1)), waits[0]);
+          };
           const remember = (frame, value) => {
             const address = String(value);
             if (address.startsWith(ownBase)) given.set(frame, address); else given.delete(frame);
+            if (given.has(frame)) Promise.resolve().then(() => settle(frame, [0, 50, 250, 1000]));
           };
           const proto = HTMLIFrameElement.prototype;
           const d = Object.getOwnPropertyDescriptor(proto, "src");
@@ -2630,8 +3102,8 @@ enum ExtensionShims {
           // Only a message for this extension's own worker: another
           // extension's silence says nothing about this one's.
           const answer = own && (typeof args[0] !== "string" || args[0] === runtime.id) ? answered(args, first) : first;
-          if (typeof args[0] !== "string" && own) relay(args[0]);
-          return replied(answer, callback, "The message port closed before a response was received.");
+          const relayed = typeof args[0] !== "string" && own ? relay(args[0]) : null;
+          return replied(firstReply(answer, relayed), callback, "The message port closed before a response was received.");
         });
       }
       // A message for a tab reaches only its content scripts in WebKit. In
@@ -3522,6 +3994,177 @@ enum ExtensionShims {
         if (!store || typeof store.set !== "function") continue;
         const set = store.set.bind(store);
         put(store, "set", (items, ...rest) => set(items && typeof items === "object" && Object.getPrototypeOf(items) !== Object.prototype ? Object.assign({}, items) : items, ...rest));
+      }
+      // One localStorage for the extension's pages framed in websites, as
+      // extensions are written to expect: WebKit keeps a framed page's
+      // storage per website, so an extension that keeps its sign-in there
+      // was signed in on one site and signed out on every other. What such a
+      // page writes is kept in the extension's local storage too
+      // (sharedKey, written by the worker, hidden from the extension), in
+      // batches: a quarter of a second after the first change at most, and
+      // as the page goes. A framed page takes that copy from the worker as
+      // it opens — and opens again if that changed what it had, which it
+      // may already have read — and hears every change after, with the
+      // storage event it would get for one of its own. A page in a private
+      // tab, or one the worker doesn't answer, keeps its own.
+      if (embedded && sharedArea && runtime && root.localStorage && root.Storage) {
+        const ls = root.localStorage, proto = Storage.prototype;
+        const real = { get: proto.getItem, set: proto.setItem, remove: proto.removeItem, clear: proto.clear };
+        const send = (message) => Promise.resolve(Object.getPrototypeOf(runtime).sendMessage.call(runtime, message));
+        const writer = Math.random().toString(36).slice(2);
+        const mine = new Map();
+        // What this page's storage holds as far as the sharing knows: an
+        // item written as a property (`localStorage.token = …`, `delete
+        // localStorage.token`) goes by no method, and is found by comparing
+        // with this (see `notice`).
+        const known = new Map();
+        const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
+        let ready = false, off = false, queued = [], counted = [], timer = null;
+        // Clears queued or on their way: till they are written, what other
+        // pages change isn't taken here — it would bring back what this page
+        // cleared — and once they are, the shared copy is read afresh.
+        let clearing = 0;
+        const flush = () => {
+          clearTimeout(timer); timer = null;
+          if (!ready || off || !queued.length) return;
+          const ops = queued, keys = counted, cleared = ops.some((op) => op.clear);
+          queued = []; counted = [];
+          const settle = () => {
+            for (const key of keys) { const n = mine.get(key) - 1; if (n > 0) mine.set(key, n); else mine.delete(key); }
+            if (cleared && --clearing === 0) resync();
+          };
+          send({ __edenFramedStorage: { by: writer, ops } }).then(settle, settle);
+        };
+        const share = (op) => {
+          if (off) return;
+          if (op.clear) known.clear();
+          else if (op.value === null) known.delete(op.key);
+          else known.set(op.key, op.value);
+          if (op.clear) {
+            if (!queued.some((o) => o.clear)) clearing++;
+            queued = [op];
+          }
+          else {
+            queued = queued.filter((o) => o.key !== op.key); queued.push(op);
+            mine.set(op.key, (mine.get(op.key) || 0) + 1); counted.push(op.key);
+          }
+          if (ready && !timer) timer = setTimeout(flush, 250);
+        };
+        // What changed by no method since last looked: shared too, every
+        // two seconds and as the page goes. A sign-out written as a property
+        // never reached the shared copy, and the next page to open brought
+        // the token back. The page's own localStorage stays what it is: a
+        // stand-in for it would be no Storage to WebKit, and a storage event
+        // with it would never go.
+        const notice = () => {
+          if (!ready || off) return;
+          const now = new Map();
+          for (let i = 0; i < ls.length; i++) { const key = proto.key.call(ls, i); if (key !== null) now.set(key, real.get.call(ls, key)); }
+          for (const [key, value] of now) if (known.get(key) !== value) share({ key, value });
+          for (const key of [...known.keys()]) if (!now.has(key)) share({ key, value: null });
+        };
+        try {
+          root.addEventListener("pagehide", () => { notice(); flush(); });
+          // The same website's other tabs write here too, and are shared
+          // from there: what they wrote is known, not shared again.
+          root.addEventListener("storage", (event) => {
+            if (event.storageArea !== ls) return;
+            if (event.key === null) known.clear();
+            else if (event.newValue === null) known.delete(event.key);
+            else known.set(event.key, event.newValue);
+          });
+        } catch (e) {}
+        const looking = setInterval(notice, 2000);
+        proto.setItem = function (key, value) {
+          const result = real.set.apply(this, arguments);
+          if (this === ls) share({ key: String(key), value: String(value) });
+          return result;
+        };
+        proto.removeItem = function (key) {
+          const result = real.remove.apply(this, arguments);
+          if (this === ls) share({ key: String(key), value: null });
+          return result;
+        };
+        proto.clear = function () {
+          const result = real.clear.apply(this, arguments);
+          if (this === ls) share({ clear: true });
+          return result;
+        };
+        // Into this website's copy, as another page of the extension changed
+        // it: a storage event for each key that differs.
+        const take = (values, before) => {
+          const changed = [];
+          for (const key of Object.keys(before || {})) {
+            if (!own(values, key) && !mine.has(key) && real.get.call(ls, key) !== null) {
+              const old = real.get.call(ls, key); real.remove.call(ls, key); known.delete(key); changed.push([key, old, null]);
+            }
+          }
+          for (const [key, value] of Object.entries(values)) {
+            if (mine.has(key) || typeof value !== "string") continue;
+            const old = real.get.call(ls, key);
+            if (old !== value) { real.set.call(ls, key, value); known.set(key, value); changed.push([key, old, value]); }
+          }
+          return changed;
+        };
+        const keepOwn = () => { off = true; queued = []; counted = []; mine.clear(); known.clear(); clearInterval(looking); };
+        const tell = (changed) => {
+          for (const [key, old, value] of changed) {
+            try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: ls })); } catch (e) {}
+          }
+        };
+        const resync = () => send({ __edenFramedStorage: { read: true } }).then((answer) => {
+          if (!answer || !answer.kept || !answer.values || off || clearing) return;
+          tell(take(answer.values, localKeys()));
+        }, () => {});
+        const localKeys = () => {
+          const keys = {};
+          for (let i = 0; i < ls.length; i++) { const key = ls.key(i); if (key !== null) keys[key] = true; }
+          return keys;
+        };
+        send({ __edenFramedStorage: { read: true } }).then((answer) => {
+          if (!answer || answer.private || !answer.values) { keepOwn(); return; }
+          // Cleared before the worker answered: this page's own is already
+          // what it means to have, and its clear goes on to the others.
+          // Else, with a shared copy, this page's becomes the same — keys
+          // taken away elsewhere go here too; with none yet (the first time,
+          // or the extension cleared its storage), the shared copy starts
+          // from what this page has, if anything: an empty page can't tell
+          // a sign-out from a site it was never used on.
+          let changed = [];
+          if (!queued.some((op) => op.clear)) {
+            if (answer.kept) changed = take(answer.values, localKeys());
+            else for (const key of Object.keys(localKeys())) {
+              if (!mine.has(key)) share({ key, value: real.get.call(ls, key) });
+            }
+          }
+          for (const key of Object.keys(localKeys())) known.set(key, real.get.call(ls, key));
+          ready = true;
+          // What it had changed under it, which it may have read already —
+          // by a method, as a property, or by asking whether it is there: it
+          // opens again with the extension's, once, should that keep
+          // happening.
+          if (changed.length) {
+            let last = 0;
+            try { last = Number(sessionStorage.getItem("__edenFramedReload")) || 0; } catch (e) {}
+            if (Date.now() - last > 10000) {
+              try { sessionStorage.setItem("__edenFramedReload", String(Date.now())); } catch (e) {}
+              location.reload();
+              return;
+            }
+          }
+          flush();
+        }, keepOwn);
+        if (chrome.storage.onChanged) {
+          Object.getPrototypeOf(chrome.storage.onChanged).addListener.call(chrome.storage.onChanged, (changes, area) => {
+            const change = area === "local" && changes && changes[sharedKey];
+            if (!change || !ready || off || clearing) return;
+            // The copy gone (the extension cleared its local storage) is
+            // not every key removed: this page keeps what it has.
+            const now = change.newValue, before = change.oldValue || { values: {} };
+            if (!now || now.by === writer) return;
+            tell(take(now.values || {}, before.values || {}));
+          });
+        }
       }
       fill("scripting", {
         ExecutionWorld: { ISOLATED: "ISOLATED", MAIN: "MAIN", USER_SCRIPT: "USER_SCRIPT" },
@@ -7325,7 +7968,9 @@ enum ExtensionShims {
             guard let places = first as? [Any] else {
                 return Browsers.all.contains { $0.tabs.contains { $0.shy && owner.seen($0, for: context) } }
             }
-            return places.map { located($0, context: context, owner: owner)?.shy == true }
+            // A place that finds no tab says so (null), for a caller that
+            // has to count "not known" as private (see inPrivateTab).
+            return places.map { place -> Any in located(place, context: context, owner: owner).map { $0.shy } ?? NSNull() }
         case "tabs.move":
             // chrome.tabs.move, one tab a call (the shim's own move, where
             // WebKit's isn't there): to `index` in its window, or in the
