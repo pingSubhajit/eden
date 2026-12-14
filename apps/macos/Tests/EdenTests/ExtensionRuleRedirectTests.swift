@@ -124,6 +124,58 @@ final class ExtensionMisreadRulesTests: XCTestCase {
         XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("block", ["urlFilter": ".bundle.js|", "domainType": "firstParty"])))
     }
 
+    /// A blocker's audio-ad rules for a music site: in WebKit the song
+    /// itself loads as `media` from those paths (HLS for FairPlay), and
+    /// every segment went to its second of silence.
+    func testOwnAudioAsMediaIsMisread() {
+        let noop: [String: Any] = ["id": 4104, "priority": 19,
+            "action": ["type": "redirect", "redirect": ["extensionPath": "/web_accessible_resources/noop-1s.mp4"]],
+            "condition": ["initiatorDomains": ["open.spotify.com"], "resourceTypes": ["media"], "urlFilter": "||scdn.co/audio/"]]
+        XCTAssertTrue(ExtensionShims.misreadByWebKit(noop))
+        XCTAssertTrue(ExtensionShims.misreadByWebKit(rule("redirect", ["initiatorDomains": ["open.spotify.com"], "resourceTypes": ["media"], "urlFilter": "||cdn.example/audio/"])))
+        XCTAssertTrue(ExtensionShims.misreadByWebKit(rule("block", ["initiatorDomains": ["spotify.com"], "resourceTypes": ["media"], "urlFilter": "||akamai.example/audio/"])))
+        // Its rules on ad servers and ad paths, and the same path elsewhere
+        // or for other kinds of request: kept.
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", ["initiatorDomains": ["open.spotify.com"], "requestDomains": ["ads.example"], "resourceTypes": ["media"]])))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", ["initiatorDomains": ["open.spotify.com"], "resourceTypes": ["media"], "urlFilter": "||scdn.co/mp3-ad/"])))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", ["initiatorDomains": ["sport.example"], "resourceTypes": ["media"], "urlFilter": "||cdn.example/audio/"])))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("block", ["initiatorDomains": ["open.spotify.com"], "resourceTypes": ["media", "xmlhttprequest"], "urlFilter": "||scdn.co/audio/"])))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("block", ["urlFilter": "||spotify.com/receiver/v3/events"])))
+    }
+
+    /// Exact names only, every listed site the music site's, and only
+    /// redirects and blocks.
+    func testOwnAudioMatchesNamesExactly() {
+        let audio: [String: Any] = ["resourceTypes": ["media"], "urlFilter": "||scdn.co/audio/"]
+        func on(_ sites: [String]) -> [String: Any] { audio.merging(["initiatorDomains": sites]) { $1 } }
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", on(["evil-open.spotify.com"]))))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", on(["notspotify.com"]))))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", on(["sub.open.spotify.com"]))))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", on(["open.spotify.com", "music.example"]))), "another site too")
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("redirect", ["initiatorDomains": [String](), "resourceTypes": ["media"], "urlFilter": "/audio/"])))
+        XCTAssertTrue(ExtensionShims.misreadByWebKit(rule("redirect", on(["spotify.com", "open.spotify.com"]))))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("allow", on(["open.spotify.com"]))))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("allowAllRequests", on(["open.spotify.com"]))))
+        XCTAssertFalse(ExtensionShims.misreadByWebKit(rule("modifyHeaders", on(["open.spotify.com"]))))
+        XCTAssertTrue(ExtensionShims.misreadByWebKit(rule("block", on(["open.spotify.com"]))))
+    }
+
+    func testRulesetWithOwnAudioRulesIsRead() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("eden-misread-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rules: [[String: Any]] = [
+            ["id": 1, "action": ["type": "redirect", "redirect": ["extensionPath": "/noop-1s.mp4"]],
+             "condition": ["initiatorDomains": ["open.spotify.com"], "resourceTypes": ["media"], "urlFilter": "||scdn.co/audio/"]],
+            ["id": 2, "action": ["type": "block"], "condition": ["urlFilter": "||spotify.com/receiver/v3/events"]],
+        ]
+        try JSONSerialization.data(withJSONObject: rules).write(to: folder.appendingPathComponent("a.json"))
+        let manifest: [String: Any] = ["declarative_net_request": ["rule_resources": [["id": "a", "enabled": true, "path": "a.json"]]]]
+        ExtensionShims.dropMisreadRules(manifest, in: folder)
+        let a = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("a.json"))) as? [[String: Any]])
+        XCTAssertEqual(a.compactMap { $0["id"] as? Int }, [2])
+    }
+
     func testRulesetsLoseOnlyMisreadRules() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("eden-misread-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
