@@ -22,6 +22,15 @@ struct EdenApp: App {
     private var browser: Browser { front.browser ?? SceneSlot.shared.browser }
 
     init() {
+        // AppKit's guess at password fields: every time a native field takes
+        // the keyboard (the address field, ⌘L, ⌘T…), it walks the window's
+        // key views back from it, and through SwiftUI that is a walk over
+        // every view in the window, the column with all its tabs and
+        // folders. On a full window it held the main thread for tens of
+        // seconds. Eden fills its own passwords in pages, and its own fields
+        // aren't sign-in forms. Registered, so kept in memory only: a
+        // `defaults write` still wins.
+        UserDefaults.standard.register(defaults: ["NSAutoFillHeuristicsEnabled": false])
         // Settings › General › Start with a fresh window: the files are cut
         // down before any window reads its row from them.
         if Store.settings.bool(forKey: Preferences.freshKey) {
@@ -908,10 +917,10 @@ struct ContentView: View {
             // there is to watch.
             .animation(browser.fieldShowing ? Motion.settle : Motion.quick, value: browser.fieldShowing)
             .background(windowSetup)
-            .onChange(of: browser.asCards) { _, cards in
-                // The ground the page's card sits on, or the page's own.
-                window?.backgroundColor = cards ? Palette.NS.frame : Palette.NS.ground
-            }
+            // The ground the page's card sits on, or the page's own, and
+            // whether the window is opaque, which full screen changes.
+            .onChange(of: browser.asCards) { _, _ in browser.paintGround(window) }
+            .onChange(of: browser.fullScreen) { _, _ in browser.paintGround(window) }
             .onChange(of: browser.prefs.sidePosition) { _, _ in
                 DispatchQueue.main.async { Lights.refresh(window); measureLights() }
             }
@@ -934,17 +943,20 @@ struct ContentView: View {
                 resting?.isHidden = false
                 // Only the window you were in, or every window's video would come.
                 browser.appLeft()
+                SecureInput.scheduleRelease()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
                 if let window, (note.object as? NSWindow) === window { Browsers.becameKey(browser) }
             }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)) { _ in
                 if browser.prefs.keepsWindow, browser.tabs.contains(where: \.immersed) { immersing() }
+                SecureInput.scheduleRelease()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
                 if let window, (note.object as? NSWindow) === window {
                     browser.tabSwitcher.cancel()
                     if browser.commandHeld { browser.commandHeld = false }
+                    SecureInput.scheduleRelease()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in
@@ -956,10 +968,24 @@ struct ContentView: View {
             // And as it is once there, or back: a way in that macOS gave up
             // on half way says so only by where the window ends up.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
-                if let window, (note.object as? NSWindow) === window { browser.fullScreen = window.styleMask.contains(.fullScreen) }
+                if let window, (note.object as? NSWindow) === window {
+                    browser.fullScreen = window.styleMask.contains(.fullScreen)
+                    browser.paintGround(window)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
-                if let window, (note.object as? NSWindow) === window { browser.fullScreen = window.styleMask.contains(.fullScreen) }
+                if let window, (note.object as? NSWindow) === window {
+                    browser.fullScreen = window.styleMask.contains(.fullScreen)
+                    browser.paintGround(window)
+                }
+            }
+            // A window taken to another screen, or a screen whose rate
+            // changed, may be one where opaque in full screen freezes.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
+                if let window, (note.object as? NSWindow) === window { browser.paintGround(window) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+                browser.paintGround(window)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 resting?.isHidden = true
@@ -1152,7 +1178,7 @@ struct ContentView: View {
         window.titleVisibility = .hidden
         // A window put back in full screen is so before any notice says it.
         browser.fullScreen = window.styleMask.contains(.fullScreen)
-        window.backgroundColor = browser.asCards ? Palette.NS.frame : Palette.NS.ground
+        browser.paintGround(window)
         // The band across the column's top does the dragging (DragStrip), so
         // the page underneath can't be grabbed by accident while selecting
         // text.

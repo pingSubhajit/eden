@@ -35,6 +35,23 @@ final class KeepAwakeTests: XCTestCase {
         return tab
     }
 
+    func testSleepWatchersStopOnlyWhenTheWindowIsRetired() throws {
+        let timer = try XCTUnwrap(browser.dozing)
+        let pressure = try XCTUnwrap(browser.pressure)
+
+        browser.shut = true
+        browser.sleepShut()
+        XCTAssertTrue(timer.isValid, "the last window, kept to come back, keeps watching")
+        XCTAssertFalse(pressure.isCancelled)
+
+        browser.shut = false
+        browser.closeAll()
+        XCTAssertFalse(timer.isValid, "a window closed for good stops watching")
+        XCTAssertTrue(pressure.isCancelled)
+        XCTAssertNil(browser.dozing)
+        XCTAssertNil(browser.pressure)
+    }
+
     func testOptInExactHostsAndPersistence() {
         let page = tab("https://EXAMPLE.com:8443/path")
         browser.keepAwake(true, for: page)

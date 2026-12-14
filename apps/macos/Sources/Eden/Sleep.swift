@@ -147,6 +147,31 @@ extension Browser {
     }
 
     /// The last window closed with the app running (Browsers.closing):
+    /// the sound its tabs play stops, as closing a window stops it, and
+    /// those tabs can then sleep with the others. A video floated out of the
+    /// window or in picture in picture is still on screen and plays on; a
+    /// call or a screen recording goes on too. The tabs it paused.
+    @discardableResult
+    func hushShut() -> [Tab] {
+        guard shut else { return [] }
+        let hushed = (tabs + parkedTabs).filter(hushesOnShut)
+        // An empty handler, not nil: see Tab.discard.
+        for tab in hushed { tab.built?.pauseAllMediaPlayback {} }
+        return hushed
+    }
+
+    /// Whether closing the last window stops this tab's sound (hushShut).
+    func hushesOnShut(_ tab: Tab) -> Bool {
+        guard tab.noisy else { return false }
+        if tab.floating || floating == tab.id || pictured == tab.id { return false }
+        if let web = tab.built {
+            if web.cameraCaptureState != .none || web.microphoneCaptureState != .none { return false }
+            if #available(macOS 15.4, *), ExtensionCapture.screen(web) { return false }
+        }
+        return true
+    }
+
+    /// The last window closed with the app running (Browsers.closing):
     /// nothing is on screen any more, so every tab the rules here let go
     /// sleeps now rather than half an hour on, as Safari and Chrome close
     /// theirs. The tabs stay, with their history, place and picture, for
@@ -156,13 +181,40 @@ extension Browser {
     /// looked at once more a little later.
     func sleepShut(again: Bool = true) {
         guard prefs.sleepsTabs, shut else { return }
-        var loading = false
-        for tab in tabs + parkedTabs {
-            if awake(because: tab) == "still loading" { loading = true }
-            sleep(tab)
-        }
+        let all = tabs + parkedTabs
+        let loading = all.contains { awake(because: $0) == "still loading" }
+        // One after another, as sleepIdle goes, not all at once: each is
+        // pictured at the screen's pixels first, and every tab of a full
+        // window pictured in the same moment asked for most memory at once.
+        // A call while they're going (the one for pages still loading, or
+        // after the sound stops) adds what isn't queued yet, and the window
+        // back stops the rest.
+        let going = shutting != nil
+        let queued = shutting ?? []
+        shutting = queued + all.filter { tab in !tab.asleep && !queued.contains { $0 === tab } }
+        if !going { sleepNextShut() }
         guard again, loading else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.sleepShut(again: false) }
+    }
+
+    /// The first of `shutting`, then the next once it has gone to sleep or
+    /// has had a few seconds to: a page that never answers holds up the rest
+    /// for a moment at most. The one going stays first in the queue until
+    /// then, so a call meanwhile doesn't queue it again behind the others.
+    private func sleepNextShut() {
+        guard shut, let tab = shutting?.first else {
+            shutting = nil
+            return
+        }
+        var moved = false
+        let onward = { [weak self] in
+            guard !moved, let self else { return }
+            moved = true
+            if self.shutting?.first === tab { self.shutting?.removeFirst() }
+            self.sleepNextShut()
+        }
+        sleep(tab) { _ in onward() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { onward() }
     }
 
     /// The window back after `sleepShut`: the tabs it shows wake, the others

@@ -2816,6 +2816,9 @@ final class Browser: NSObject, ObservableObject {
     var shut = false {
         didSet { if oldValue, !shut { wakeShown() } }
     }
+    /// The tabs sleepShut has still to put to sleep, one at a time; nil
+    /// when it isn't going.
+    var shutting: [Tab]?
     /// Out of sight behind another profile's window that has taken its
     /// place, with profiles in one window (see OneWindow.swift): kept as it
     /// is, its pages loaded, until a space of its profile is chosen again.
@@ -2839,6 +2842,28 @@ final class Browser: NSObject, ObservableObject {
     /// edge to edge (#607). A page's own video filling the screen is the
     /// window's to add (see ContentView.cards).
     var asCards: Bool { prefs.cards && !fullScreen }
+
+    /// Whether the window tells the Mac it is opaque. Not in full screen on
+    /// a screen faster than 60 Hz: there an opaque window let the Mac send
+    /// it straight to the display at a varying rate, and the Mac's own
+    /// animations froze while Eden was in front, until something floated
+    /// over it. Left not opaque, it is drawn with everything else, in the
+    /// same colour.
+    nonisolated static func opaqueGround(fullScreen: Bool, maxRefreshRate: Int) -> Bool {
+        !(fullScreen && maxRefreshRate > 60)
+    }
+
+    /// The window under the views: the colour of the ground the page sits
+    /// on, so a resize or a slide never shows another colour at the edge
+    /// for a frame, and whether it says it is opaque (opaqueGround).
+    /// `maxRefreshRate` is for tests; otherwise the window's screen says.
+    func paintGround(_ window: NSWindow?, maxRefreshRate: Int? = nil) {
+        guard let window else { return }
+        let rate = maxRefreshRate ?? window.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
+        let filling = fullScreen || window.styleMask.contains(.fullScreen)
+        window.isOpaque = Self.opaqueGround(fullScreen: filling, maxRefreshRate: rate)
+        window.backgroundColor = asCards ? Palette.NS.frame : Palette.NS.ground
+    }
     /// The extension a popup window was opened for (windows.create with
     /// type "popup"), or nil for a browser window. Such a window is small,
     /// the page under a thin line with its site; it is never saved, never
@@ -4046,6 +4071,13 @@ final class Browser: NSObject, ObservableObject {
     /// Its window closed for good, with others open: every page let go.
     func closeAll() {
         retired = true
+        // Its sleep watchers go with it: left, they woke every minute for a
+        // window with no tabs, for as long as Eden ran.
+        dozing?.invalidate()
+        dozing = nil
+        pressure?.cancel()
+        pressure = nil
+        shutting = nil
         cancelDisplay()
         cancelCapture()
         for questions in heldDialogs.values { questions.forEach { $0.dismiss() } }

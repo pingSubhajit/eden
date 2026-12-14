@@ -150,6 +150,63 @@ enum Web {
     /// Every page view there is, for the bench.
     @MainActor static let pages = NSHashTable<PageView>.weakObjects()
 
+    /// Closes a view's page now, as freeing the view would. The name is
+    /// outside the public framework, so it is asked first.
+    @MainActor static func close(_ web: WKWebView) {
+        let close = NSSelectorFromString("_close")
+        if web.responds(to: close) { web.perform(close) }
+    }
+
+    /// How long a view a tab let go of may stay in memory before its page
+    /// is closed by hand: time for WebKit's own answers to the view's last
+    /// calls, which hold it, to come back.
+    static let heldGrace: TimeInterval = 2
+
+    /// Closes the page of a view nobody should be using any more, if
+    /// something still holds the view after `delay`. The view is never
+    /// shown again: a tab builds a new one when it wakes.
+    @MainActor static func close(_ web: WKWebView, ifHeldFor delay: TimeInterval) {
+        weak let held = web
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            MainActor.assumeIsolated {
+                if let held { close(held) }
+            }
+        }
+    }
+
+    /// Whether a view's page has been closed: it has no process any more.
+    @MainActor static func closed(_ web: WKWebView) -> Bool {
+        let key = "_webProcessIdentifier"
+        guard web.responds(to: NSSelectorFromString(key)) else { return false }
+        return (web.value(forKey: key) as? Int ?? 0) <= 0
+    }
+
+    /// Stands in for WebKit's answer to whether a page still answers, for
+    /// tests: a page can't be made to stop answering on cue.
+    @MainActor static var responsiveInTest: ((WKWebView) -> Bool)?
+
+    /// Ends `web`'s page process if WebKit says it has stopped answering
+    /// (its own watch on the process, the one behind "This webpage is not
+    /// responding"). True if it was ended. Pages of the same site sharing
+    /// that process were stuck with it, and come back as theirs is next
+    /// shown (Browser.pageProcessEnded).
+    @MainActor static func endIfHung(_ web: WKWebView, responsive: ((WKWebView) -> Bool)? = nil) -> Bool {
+        let ask = "_webProcessIsResponsive", end = NSSelectorFromString("_killWebContentProcessAndResetState")
+        guard web.responds(to: end), !closed(web) else { return false }
+        let answering: Bool
+        if let responsive {
+            answering = responsive(web)
+        } else {
+            guard web.responds(to: NSSelectorFromString(ask)) else { return false }
+            answering = web.value(forKey: ask) as? Bool ?? true
+        }
+        guard !answering else { return false }
+        // Not _killWebContentProcess, which on macOS 27 leaves the process
+        // running.
+        web.perform(end)
+        return true
+    }
+
     /// WebKit's "developer extras": Inspect Element in a page's right-click
     /// menu, and the Web Inspector the View menu opens (see Inspector.swift).
     /// isInspectable alone only lets Safari's Develop menu reach the page.
@@ -463,6 +520,12 @@ final class Tab: ObservableObject, Identifiable {
     /// visit, without what was filled in (#64), and WebKit asks before it
     /// sends one again with it (Browser's policy).
     private(set) var askedForm = false
+
+    /// Where a page that never arrived was going, to be asked for again.
+    private var retryAddress: URL? {
+        if case .visit(let url) = retry { return url }
+        return nil
+    }
 
     /// The card's button for a page that never arrived.
     var retryTitle: String {
@@ -1752,7 +1815,7 @@ final class Tab: ObservableObject, Identifiable {
         // that would never answer, and the second waited for it until you
         // gave up and reloaded by hand. Only tearing the view down ends the
         // page; the next wake() builds a fresh one, and a fresh one boots.
-        discard()
+        discard(closing: true)
     }
 
     /// Nobody has looked at this page for a while. Its view goes, as with a
@@ -2009,6 +2072,20 @@ final class Tab: ObservableObject, Identifiable {
     /// address back rather than reloading what isn't there (see reload).
     private var dead = false
 
+    /// When a reload last ended this page's process because it had stopped
+    /// answering (see reload). The end WebKit then reports is no crash:
+    /// counted as one, two such reloads in a minute left the next real
+    /// crash nothing to recover with.
+    private var endedHungAt: Date?
+    /// Whether the process that just ended was the one a reload ended, a
+    /// moment ago. Answered yes once only, for that end: a crash of the
+    /// process the reload started is a crash like any other.
+    func endedOnPurpose() -> Bool {
+        guard let at = endedHungAt else { return false }
+        endedHungAt = nil
+        return Date().timeIntervalSince(at) < 5
+    }
+
     /// The process behind this page just died while it was the one on
     /// screen. `reload()`/`reloadFromOrigin()` lean on state the dead
     /// process was keeping — asking for the address back instead is the
@@ -2256,6 +2333,24 @@ final class Tab: ObservableObject, Identifiable {
         // pressed while the page was still trying left WebKit answering with
         // its address as if it were on the way, so the view looked whole and
         // every reload after went nowhere (#62).
+        //
+        // A page whose process has stopped answering, first: a reload, or a
+        // load where a failed one was going, is one more message it never
+        // reads, and only quitting Eden brought the page back. Its process
+        // is ended and the page loads in a new one, where it was going if it
+        // never arrived. Not a page a form brought, which would arrive again
+        // as a plain visit without what was filled in (#64): that one is
+        // reloaded as WebKit reloads it, asking before the form goes again.
+        if !askedForm, let built, let again = retryAddress ?? address ?? built.url {
+            // Said before asking: WebKit may report the end while asked.
+            endedHungAt = Date()
+            if Web.endIfHung(built, responsive: Web.responsiveInTest) {
+                failure = nil
+                loadAndVerify(again)
+                return
+            }
+            endedHungAt = nil
+        }
         switch retry {
         case .visit(let url):
             failure = nil
@@ -2345,7 +2440,7 @@ final class Tab: ObservableObject, Identifiable {
         onCredentials = nil
         // A peek or a small window put away: gone for the extensions too.
         if #available(macOS 15.4, *) { Extensions.shared.closedAside(self) }
-        discard()
+        discard(closing: true)
         // The last private tab gone, in every window: what its pages wore
         // goes with it.
         guard shy else { return }
@@ -2418,7 +2513,9 @@ final class Tab: ObservableObject, Identifiable {
     /// sockets, and the document WebKit would otherwise keep in its
     /// back-forward cache. The tab keeps its address; `web` builds again the
     /// next time anyone asks for it.
-    private func discard() {
+    /// `closing`: the tab is closed or put down for good, nothing of its
+    /// page wanted any more, and the page is closed at once (see the end).
+    private func discard(closing: Bool = false) {
         loadGeneration &+= 1
         seekingTwin = false
         sent = nil
@@ -2426,6 +2523,10 @@ final class Tab: ObservableObject, Identifiable {
         if !blockedPopups.isEmpty { blockedPopups = [] }
         translationGone(sleeping: true)
         watch = []
+        // The page still loading goes with its view, and what said so goes
+        // first: its stopLoading below is heard by no one. Left set, a pin
+        // put down mid-load spun on its row for good.
+        if loading { loading = false }
         ears.stop()
         noisy = false
         quiet?.invalidate()
@@ -2436,6 +2537,8 @@ final class Tab: ObservableObject, Identifiable {
         guard let web = built else { return }
         (delegate as? Browser)?.cancelDisplay(for: web)
         built = nil
+        // A process too busy to hear the view go would outlive it.
+        Stuck.watch(web)
         // Back and Forward said what the view let go of could do. The next
         // view starts with nothing to go back to, and its observers only hear
         // a change: left as it was, a pin put down showed Back lit, and Back
@@ -2473,7 +2576,33 @@ final class Tab: ObservableObject, Identifiable {
         web.setMicrophoneCaptureState(.none) {}
         web.navigationDelegate = nil
         web.uiDelegate = nil
+        // A password field with the keys gives them up the usual way first,
+        // and WebKit gives back its Secure Event Input (see SecureInput).
+        SecureInput.resign(web)
         web.removeFromSuperview()
+        SecureInput.scheduleRelease()
+        // WebKit closes a page only when its view is freed, and a view let
+        // go here can still be held a long while: by a call into the page
+        // still waiting for its answer (going to sleep asks the page what it
+        // holds, and each answer's closure holds the view), a picture being
+        // taken, anything else that kept it. A page that doesn't answer, one
+        // blocked or stuck, then never let go of its view, nor its view of
+        // its process: closed and slept tabs left page processes of hundreds
+        // of megabytes running for good. A view still there a moment on has
+        // its page closed by hand: its process, with no page left, ends (one
+        // too stuck to hear is ended by WebKit ten seconds later), and
+        // whatever still waits on the page hears it is gone and lets the
+        // view go. One freed by then went the usual way, untouched.
+        //
+        // A tab closed has nothing to wait for, and its page is closed now.
+        // Left to whatever let go of the view last, that could be WebKit
+        // itself, in the middle of drawing: a page still loading has asked
+        // to hear of its next frame, and WebKit holds the view until that
+        // frame comes in. Freed there, the page went from under the frame
+        // being drawn, and Eden crashed in WebKit's display link (⌘W over
+        // tabs still loading). Closed here, the page stops drawing first,
+        // and the view goes later with nothing left to draw.
+        if closing { Web.close(web) } else { Web.close(web, ifHeldFor: Web.heldGrace) }
     }
 }
 
