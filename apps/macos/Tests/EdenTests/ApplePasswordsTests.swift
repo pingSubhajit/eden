@@ -266,6 +266,37 @@ final class ApplePasswordsTests: XCTestCase {
         XCTAssertNil(ApplePasswords.offers(on: nil, privateTab: false))
     }
 
+    func testCodesGoToTheirHostAndTheHostsUnderIt() {
+        let suffixes: Set<String> = ["com", "edu", "co.uk", "uk", "pages.example", "example", "test"]
+        func code(_ domain: String, _ host: String, wide: Bool = true) -> Bool {
+            ApplePasswords.codeBelongs(domain, to: host, wide: wide, isSuffix: { suffixes.contains($0) })
+        }
+        // The entry is uni.edu's, the sign-in is on sso.uni.edu.
+        XCTAssertTrue(code("uni.edu", "sso.uni.edu"))
+        XCTAssertFalse(code("uni.edu", "sso.uni.edu", wide: false), "a guess: this host's codes alone")
+        XCTAssertTrue(code("uni.edu", "uni.edu", wide: false))
+        XCTAssertTrue(code("www.example.com", "example.com", wide: false))
+        XCTAssertTrue(code("https://example.com/login", "sso.example.com"))
+        // Never a sibling, nor above the page, nor across a public suffix.
+        XCTAssertFalse(code("company.idp.example", "evil.idp.example"))
+        // www. names the host itself, never the domain above it.
+        XCTAssertTrue(code("www.example.com", "example.com", wide: false))
+        XCTAssertTrue(code("example.com", "www.example.com", wide: false))
+        XCTAssertFalse(code("www.example.com", "evil.example.com"))
+        XCTAssertFalse(code("https://www.example.com/login", "evil.example.com"))
+        XCTAssertTrue(code("www.example.com", "sso.www.example.com"))
+        XCTAssertFalse(code("accounts.example.com", "example.com"))
+        XCTAssertFalse(code("alice.pages.example", "mallory.pages.example"))
+        XCTAssertFalse(code("pages.example", "mallory.pages.example"))
+        XCTAssertFalse(code("co.uk", "bbc.co.uk"))
+        XCTAssertFalse(code("example.com", "evil-example.com"))
+        XCTAssertFalse(code("example.com", "example.com.evil.test"))
+        XCTAssertFalse(code("0.1", "10.0.0.1"))
+        XCTAssertFalse(code("", "example.com"))
+        // No suffix list to check against: the host alone.
+        XCTAssertFalse(ApplePasswords.codeBelongs("uni.edu", to: "sso.uni.edu", isSuffix: nil))
+    }
+
     func testAccountsMatchTheSiteAsSearchsOwnDo() {
         let registrable: (String) -> String = { host in
             let parts = host.split(separator: ".")

@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, verification-code boxes in other languages, named only by the line over them, bare after a password, or named a second factor's are offered the Passwords app's codes, and a sign-in's code box gets those kept for the domain above its host, never a sibling host's (#85).
 - On the Mac, a sign-in sent with its password showing, or whose form the page takes away as it is sent, is offered to be saved (#85).
 - On the Mac, a sign-in below a sign-up form, inside a web component, in a frame of the page's own site, one that marks every box new-password, or one whose email box has its caption drawn beside it offers your accounts on focus (#85).
 - On the Mac, a password or code fills only the very page it was picked for, port included, never a frame of another site, a box kept out of sight ahead of the real one, or a box that would show the password in clear (#85).

@@ -597,6 +597,36 @@ final class ApplePasswords: ObservableObject {
         }
     }
 
+    /// Whether a verification code kept for `domain` goes to a page on
+    /// `host`: the host itself, or, `wide`, a host under it (uni.edu's code
+    /// on sso.uni.edu), as a passkey's relying party reaches its subdomains
+    /// (Passkeys.fits). Never a sibling host: company.idp.example's code is
+    /// not for evil.idp.example, though both are idp.example's. A code signs
+    /// you in on the spot, so it gets a narrower scope than an account's
+    /// name does. The host itself counts with or without its www., but only
+    /// the full name reaches down: www.example.com's code is not
+    /// example.com's, so not evil.example.com's either. Never above a public
+    /// suffix, nor for an address; without the suffix list, the host alone.
+    nonisolated static func codeBelongs(_ domain: String, to host: String, wide: Bool = true,
+                                        isSuffix: ((String) -> Bool)? = Passkeys.publicSuffix.map { test in { test($0 as CFString) } })
+        -> Bool {
+        let full = fullHost(of: domain)
+        let page = host.lowercased()
+        if !full.isEmpty, bare(full) == bare(page) { return true }
+        let address = page.contains(":") || page.allSatisfy { $0.isNumber || $0 == "." }
+        guard wide, !address, full.contains("."), page.hasSuffix("." + full), let isSuffix else { return false }
+        return !isSuffix(full)
+    }
+
+    /// The host a code's domain names, as written: an address's host, or
+    /// the name itself, lowercased and with its www. kept (see codeBelongs).
+    nonisolated private static func fullHost(of domain: String) -> String {
+        var value = domain.trimmingCharacters(in: .whitespaces).lowercased()
+        if !value.contains("://") { value = "https://" + value }
+        guard let url = URL(string: value), ["http", "https"].contains(url.scheme ?? "") else { return "" }
+        return url.host() ?? ""
+    }
+
     /// The accounts kept for the host itself first, then the site's others
     /// (admin.example.com's own before admin-qa's).
     nonisolated static func exactFirst(_ logins: [AppleLogin], to host: String, wide: Bool = true,
