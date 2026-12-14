@@ -489,6 +489,33 @@ struct ColumnLayout<Member> {
         held.members.map { $0.frame.height + metrics.gap }
     }
 
+    /// Where the row with `id` is laid out, at the top of either area or in
+    /// a group: nil for one not drawn, a tab in a folded group behind the
+    /// one in front, or a square.
+    func frame(ofRow id: UUID) -> CGRect? {
+        for area in [kept, open] {
+            for piece in area.pieces {
+                switch piece {
+                case .row(let row) where row.id == id:
+                    return row.frame
+                case .group(let held):
+                    if let row = held.members.first(where: { $0.id == id }) { return row.frame }
+                default:
+                    continue
+                }
+            }
+        }
+        return nil
+    }
+
+    /// How tall a group's rows stand under its heading, a gap under it,
+    /// and where they start: the stack its rows are placed in.
+    func rows(of held: Group) -> (top: CGFloat, height: CGFloat) {
+        let top = held.heading.maxY + metrics.gap
+        let bottom = held.rows.map(\.frame.maxY).max() ?? top
+        return (top, max(0, bottom - top))
+    }
+
     /// The place at the top level of `area` for something let go at `y`:
     /// before the first tab in no group whose middle is under it, or the
     /// first group whose heading would take a tab under it (GroupDropFrames.

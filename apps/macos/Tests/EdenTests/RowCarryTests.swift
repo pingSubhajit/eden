@@ -141,6 +141,64 @@ final class RowCarryTests: XCTestCase {
         if letGo { try await send(.leftMouseUp, at: point(y: end, in: window), in: window) }
     }
 
+    /// A column far longer than its window builds only the rows round
+    /// what it shows and round the tab in front (InSight); a group carried
+    /// by its heading is built whole wherever the column is scrolled to
+    /// under it, so the carry goes on, and is let go where the hand is.
+    func testAGroupInHandStaysBuiltAsTheColumnScrollsAwayFromIt() async throws {
+        let browser = makeBrowser(count: 200)
+        browser.prefs.usesTabGroups = true
+        let t = browser.tabs
+        let group = browser.addTabGroup(containing: t[0])
+        for tab in t[1...2] { browser.move(tab, toGroup: group) }
+        browser.editingGroupID = nil
+        // In front in the middle, so the rows round it, built too, are
+        // neither those carried nor those they are carried to.
+        browser.select(t[100])
+        let window = makeWindow(browser)
+        try await ready(browser)
+        let scroll = try XCTUnwrap(scrollView(in: window), "the column's scroll view")
+        let clip = scroll.contentView
+        clip.scroll(to: .zero)
+        scroll.reflectScrolledClipView(clip)
+        try await settle()
+        XCTAssertNotNil(Bench.hoverRows[t[2].id], "the top's rows built")
+        XCTAssertNil(Bench.hoverRows[t[195].id], "the foot's not")
+
+        // The group's heading (3–25) picked up and carried a little.
+        try await carry(from: 14, to: 24, in: window, letGo: false)
+        XCTAssertEqual(CarryGuard.count, 1, "in hand")
+        let foot = (scroll.documentView?.frame.height ?? 0) - clip.bounds.height
+        clip.scroll(to: NSPoint(x: 0, y: foot))
+        scroll.reflectScrolledClipView(clip)
+        try await settle()
+        XCTAssertNotNil(Bench.hoverRows[t[195].id], "the rows scrolled to built")
+        XCTAssertNil(Bench.hoverRows[t[10].id], "the top's let go")
+        XCTAssertTrue(t[0...2].allSatisfy { Bench.hoverRows[$0.id] != nil }, "but not the group in hand, nor its rows")
+        XCTAssertEqual(CarryGuard.count, 1, "still in hand")
+        try await send(.leftMouseDragged, at: point(y: 26, in: window), in: window)
+        try await settle()
+        XCTAssertEqual(CarryGuard.count, 1, "and carried on, down there")
+
+        try await send(.leftMouseUp, at: point(y: 26, in: window), in: window)
+        try await settle()
+        XCTAssertEqual(CarryGuard.count, 0, "let go")
+        XCTAssertEqual(Set(browser.tabs.map(\.id)), Set(t.map(\.id)), "every tab still there")
+        XCTAssertEqual(browser.tabs(in: group).map(\.id), t[0...2].map(\.id), "its tabs with it")
+        XCTAssertGreaterThan(browser.sideItems.firstIndex { $0.id == .group(group) } ?? 0, 150,
+                             "let go where the hand was, down the column")
+    }
+
+    /// The scroll view holding the rows: the tallest document in the window.
+    private func scrollView(in window: NSWindow) -> NSScrollView? {
+        func scrolls(in view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls)
+        }
+        return window.contentView.map(scrolls)?.max {
+            ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
+        }
+    }
+
     /// A muted tab's speaker, as Dia's, just after its icon: a click
     /// unmutes it, and doesn't go to the tab.
     func testTheSpeakerBesideTheIconMutesWithoutGoingToTheTab() async throws {
@@ -1499,7 +1557,8 @@ final class RowCarryTests: XCTestCase {
 
     // MARK: - helpers
 
-    private func makeBrowser() -> Browser {
+    /// `count` tabs, the first five named one to five, the rest by number.
+    private func makeBrowser(count: Int = 5) -> Browser {
         _ = NSApplication.shared
         activationPolicy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.prohibited)
@@ -1515,7 +1574,9 @@ final class RowCarryTests: XCTestCase {
         browser.prefs.roomyTabs = false
         // Each new tab after the last, so they stand in the order made.
         browser.prefs.newTabPlace = .next
-        for word in ["one", "two", "three", "four", "five"] {
+        let words = ["one", "two", "three", "four", "five"]
+        for index in 0..<count {
+            let word = words.indices.contains(index) ? words[index] : "tab\(index + 1)"
             if browser.tabs.last?.isBlank != true { browser.newTab() }
             browser.tabs.last?.restore(url: URL(string: "about:blank#\(word)")!, title: word)
         }
