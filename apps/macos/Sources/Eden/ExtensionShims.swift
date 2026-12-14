@@ -4589,6 +4589,8 @@ enum ExtensionShims {
       // comes first, as the page's own answer ends, and waits for the tab's,
       // which comes once all the page has loaded: five seconds at most, then
       // it goes as it came, and the tab's word for that load adds nothing.
+      // A load is counted from the tab's "loading", so what is known of one
+      // never touches the next.
       // The tab's word alone, not met by WebKit's within a quarter of a
       // second, makes an event of its own, only for a site the extension
       // has been granted. tabs.onUpdated is heard only in a worker whose code mentions
@@ -4604,10 +4606,10 @@ enum ExtensionShims {
             || (Array.isArray(filter.types) && !filter.types.includes("main_frame"))
             || !tabs || !tabs.onUpdated || typeof tabs.onUpdated.addListener !== "function") return heard;
         const nativeWaits = 5000, tabWaits = 250;
-        // By tab: WebKit's word waiting for the tab's, the tab's waiting
-        // for WebKit's, and when WebKit's last went alone, its load's own
-        // "complete" still to come.
-        const waitingNative = new Map(), waitingTab = new Map(), toldAlone = new Map();
+        // By tab: its load, counted at each "loading"; WebKit's word waiting
+        // for the tab's, and the tab's waiting for WebKit's; and the load
+        // WebKit's word went alone for, its own "complete" still to come.
+        const loads = new Map(), waitingNative = new Map(), waitingTab = new Map(), toldAlone = new Map();
         const matches = (address) => {
           let url;
           try { url = new URL(address); } catch (e) { return false; }
@@ -4627,11 +4629,11 @@ enum ExtensionShims {
           // An earlier page's word still waiting goes as it came.
           const earlier = waitingNative.get(tabId);
           if (earlier) { clearTimeout(earlier.timer); earlier.deliver(null); }
-          toldAlone.delete(tabId);
+          const load = loads.get(tabId) || 0;
           const entry = { deliver, timer: setTimeout(() => {
             if (waitingNative.get(tabId) !== entry) return;
             waitingNative.delete(tabId);
-            toldAlone.set(tabId, Date.now());
+            toldAlone.set(tabId, load);
             deliver(null);
           }, nativeWaits) };
           waitingNative.set(tabId, entry);
@@ -4652,15 +4654,25 @@ enum ExtensionShims {
           }, () => {});
         };
         const onTab = (tabId, change, tab) => {
-          if (!change || change.status !== "complete" || !tab || typeof tab.url !== "string") return;
+          if (!change || !tab) return;
           if (filter.tabId !== undefined && filter.tabId !== tabId) return;
           if (filter.windowId !== undefined && filter.windowId !== tab.windowId) return;
+          if (change.status === "loading") {
+            // Another load: what WebKit said of the last one, still
+            // waiting for its "complete", goes as it came.
+            loads.set(tabId, (loads.get(tabId) || 0) + 1);
+            toldAlone.delete(tabId);
+            const held = waitingNative.get(tabId);
+            if (held) { waitingNative.delete(tabId); clearTimeout(held.timer); held.deliver(null); }
+            return;
+          }
+          if (change.status !== "complete" || typeof tab.url !== "string") return;
           const held = waitingNative.get(tabId);
           if (held) { waitingNative.delete(tabId); clearTimeout(held.timer); held.deliver(tab.url); return; }
           // The load WebKit's word went alone for, finished at last: told.
           const alreadyTold = toldAlone.get(tabId);
           toldAlone.delete(tabId);
-          if (alreadyTold !== undefined && Date.now() - alreadyTold < 60000) return;
+          if (alreadyTold !== undefined && alreadyTold === (loads.get(tabId) || 0)) return;
           const earlier = waitingTab.get(tabId);
           if (earlier) clearTimeout(earlier.timer);
           const entry = { url: tab.url, timer: setTimeout(() => {
