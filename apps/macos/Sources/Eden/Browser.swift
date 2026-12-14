@@ -2465,12 +2465,23 @@ final class Browser: NSObject, ObservableObject {
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
     }
 
-    /// Duplicate: the same page beside each tab. One comes to the front, as
-    /// ⌘D once did; several open behind, each beside its own, so the page
-    /// you are on stays in front.
+    /// Duplicate: the same page beside each tab, with its Back and Forward.
+    /// One comes to the front, as ⌘D once did; several open behind, each
+    /// beside its own, so the page you are on stays in front.
     func duplicate(_ tabs: [Tab]) {
         let pages = tabs.compactMap { tab in tab.address.map { (url: $0, tab: tab) } }
-        for page in pages { open(page.url, foreground: pages.count == 1, from: page.tab) }
+        for page in pages {
+            open(page.url, foreground: pages.count == 1, from: page.tab, history: Browser.history(of: page.tab, at: page.url))
+        }
+    }
+
+    /// A tab's Back and Forward to give its duplicate: only while its view,
+    /// if it has one, is on the page the tab says (not one still coming
+    /// in, nor one a sleeping tab caught up to elsewhere), and never for a
+    /// file, which the duplicate would be let read only through its own load.
+    private static func history(of tab: Tab, at url: URL) -> Keepsake? {
+        guard !url.isFileURL, tab.built.map({ $0.url == url }) ?? true else { return nil }
+        return tab.keepsake.map(Keepsake.init)
     }
 
     /// Mute Tab, or Unmute Tab when `tab` is muted: `tab` and the tabs
@@ -6623,11 +6634,14 @@ final class Browser: NSObject, ObservableObject {
     /// tab in front always loads, and so does one an extension opens, which
     /// may be waiting on its page.
     @discardableResult
+    /// `history`: `source`'s Back and Forward (Tab.keepsake), for a
+    /// duplicate. Taken only for the same page, in the same store and as
+    /// private or not as `source`, since it holds the pages it led through.
     func open(_ url: URL, foreground: Bool, atEnd: Bool = false, from source: Tab? = nil, mayWait: Bool = false,
-              link: Bool = false, loose: Bool = false) -> Tab {
+              link: Bool = false, loose: Bool = false, history: Keepsake? = nil) -> Tab {
         if websitePopup {
             return tabDestination.open(url, foreground: foreground, atEnd: atEnd, from: source ?? active, mayWait: mayWait, link: link,
-                                       loose: loose)
+                                       loose: loose, history: history)
         }
         // One of Eden's own pages, from a link, a script or another app:
         // its own tab, one of each (see InternalPages.swift).
@@ -6654,7 +6668,13 @@ final class Browser: NSObject, ObservableObject {
         let apart = loose && prefs.usesTabGroups && source.map { group(of: $0) != nil } == true
         tabs.insert(tab, at: atEnd ? tabs.count : link ? placeForLink(from: source) : apart ? placeForFront() : placeForNew())
         if link, !atEnd, !foreground || frontLinksBeside { noteLink(tab, from: source) }
-        if mayWait, !foreground, prefs.lazyTabs, page == nil {
+        if let history, page == nil, let source, source.address == url,
+           tab.shy == source.shy, tab.store === source.store {
+            // Woken as a tab that slept: the page, Back and Forward, its
+            // place on the page.
+            tab.restore(url: url, title: source.title, vouched: source.titleIsOwn, state: history.state)
+            tab.wake()
+        } else if mayWait, !foreground, prefs.lazyTabs, page == nil {
             tab.restore(url: url, title: "", vouched: false)
         } else {
             tab.go(to: url)
