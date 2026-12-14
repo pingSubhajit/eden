@@ -2816,6 +2816,9 @@ final class Browser: NSObject, ObservableObject {
     var shut = false {
         didSet { if oldValue, !shut { wakeShown() } }
     }
+    /// The tabs sleepShut has still to put to sleep, one at a time; nil
+    /// when it isn't going.
+    var shutting: [Tab]?
     /// Out of sight behind another profile's window that has taken its
     /// place, with profiles in one window (see OneWindow.swift): kept as it
     /// is, its pages loaded, until a space of its profile is chosen again.
@@ -4052,6 +4055,7 @@ final class Browser: NSObject, ObservableObject {
         dozing = nil
         pressure?.cancel()
         pressure = nil
+        shutting = nil
         cancelDisplay()
         cancelCapture()
         for questions in heldDialogs.values { questions.forEach { $0.dismiss() } }
