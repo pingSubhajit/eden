@@ -1027,6 +1027,9 @@ final class Extensions: NSObject, ObservableObject {
                 context.setPermissionStatus(.grantedExplicitly, for: .declarativeNetRequestWithHostAccess)
             }
             Extensions.grantSites(context)
+            // And what it was given since through permissions.request, as
+            // Chrome keeps it (see ExtensionOptionalGrants).
+            ExtensionOptionalGrants.restore(context)
             // Its own sign-in address, https://<id>.chromiumapp.org, which
             // is never loaded (see ExtensionAuth.handOver). WebKit shows an
             // extension a tab's address only where it has access, where
@@ -1534,8 +1537,13 @@ final class Extensions: NSObject, ObservableObject {
     /// context, and then doesn't try again: the extension would be dead
     /// until someone noticed. It is taken up afresh as soon as that shows.
     private var errorWatchers: [String: NSObjectProtocol] = [:]
+    /// What it is given or gives back from now on, written down (see
+    /// ExtensionOptionalGrants).
+    private var grantWatchers: [String: [NSObjectProtocol]] = [:]
     private func watch(_ context: WKWebExtensionContext) {
         let id = context.uniqueIdentifier
+        grantWatchers[id]?.forEach { NotificationCenter.default.removeObserver($0) }
+        grantWatchers[id] = ExtensionOptionalGrants.observe(context)
         if let old = errorWatchers[id] { NotificationCenter.default.removeObserver(old) }
         errorWatchers[id] = NotificationCenter.default.addObserver(forName: WKWebExtensionContext.errorsDidUpdateNotification, object: context, queue: .main) { [weak self, weak context] _ in
             MainActor.assumeIsolated {
@@ -1601,6 +1609,9 @@ final class Extensions: NSObject, ObservableObject {
         Extensions.setSettings([:], for: id)
         Store.settings.removeObject(forKey: "extensions.granted.\(id)")
         sessionKept[id] = nil
+        ExtensionOptionalGrants.forget(id)
+        grantWatchers[id]?.forEach { NotificationCenter.default.removeObserver($0) }
+        grantWatchers[id] = nil
         loadsThisRun.remove(id)
         loadedBefore.remove(id)
         installing.remove(id)
