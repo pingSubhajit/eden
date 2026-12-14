@@ -3,7 +3,13 @@ const vm = require('node:vm');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync(path.join(__dirname, '../../Sources/Eden/ExtensionShims.swift'), 'utf8');
-const script = source.split('nonisolated static let script = #"""\n')[1].split('\n    """#')[0];
+// The script as Swift builds it: its interpolations of other constants
+// (the storage guard and the guard file's name and mark) filled in.
+const literal = (name) => source.split(`nonisolated static let ${name} = #"""\n`)[1].split('\n    """#')[0];
+const string = (name) => source.match(new RegExp(`nonisolated static let ${name} = "([^"]*)"`))[1];
+const script = literal('script')
+  .replace('\\#(storageGuard)', () => literal('storageGuard'))
+  .replace(/\\#\((guardFile|guardMark)\)/g, (_, name) => string(name));
 const harness = fs.readFileSync(path.join(__dirname, '../ExtensionWorkerRecovery/shim-harness.js'), 'utf8');
 const fixture = vm.runInNewContext(harness + '\nrecoveryFixture', { console });
 const state = fixture(false);

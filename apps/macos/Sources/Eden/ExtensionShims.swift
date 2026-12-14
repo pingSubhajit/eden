@@ -41,6 +41,12 @@ enum ExtensionShims {
     /// Eden's passkey patch, put first in every script an extension runs in
     /// a page's own world (see Passkeys.swift, and `first` in the script).
     nonisolated static let passkeys = "eden-passkeys.js"
+    /// Put before a file an extension injects with scripting.executeScript
+    /// in its isolated world, where no shim runs: only `storageGuard`.
+    nonisolated static let guardFile = "eden-guard.js"
+    /// What the guard file leaves as its result, by which its entries are
+    /// told from the extension's own in what executeScript answers.
+    nonisolated static let guardMark = "__eden-guard__"
     /// The first line of a worker that already carries the shim.
     nonisolated static let marker = "/* Eden: Chrome APIs WebKit lacks, filled in (ExtensionShims.swift) */"
     nonisolated static let ender = "/* Eden: end of shim */"
@@ -79,6 +85,7 @@ enum ExtensionShims {
         try script.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
         try contentShim(script).write(to: folder.appendingPathComponent(contentFile), atomically: true, encoding: .utf8)
         try PasskeyRelay.page.write(to: folder.appendingPathComponent(passkeys), atomically: true, encoding: .utf8)
+        try (storageGuard + "\"\(guardMark)\";\n").write(to: folder.appendingPathComponent(guardFile), atomically: true, encoding: .utf8)
 
         // Native messaging is how the shim reaches the browser; user scripts
         // are carried out through WebKit's registered content scripts, which
@@ -484,6 +491,66 @@ enum ExtensionShims {
         return "if (!globalThis.__edenShim) " + String(full[..<end.lowerBound]) + "})();\n"
     }
 
+    /// WebKit's web process crashes (a null read in its Storage's
+    /// defineOwnProperty) when a script defines a property on localStorage
+    /// or sessionStorage with a descriptor that has `writable` but no
+    /// `value`. In an isolated world nothing catches it: the page's process
+    /// dies, Eden loads the page again, the extension injects its script
+    /// again, and the page reloads in a loop. A web clipper's extension
+    /// does exactly that on every page (`Object.defineProperty(localStorage,
+    /// "getItem", { writable: true })`). So such a define is completed as
+    /// Chrome reads it (WebIDL: a data descriptor sets the named item to its
+    /// value, undefined when it has none; any other is refused) before it
+    /// reaches WebKit. Nothing else about defineProperty changes.
+    nonisolated static let storageGuard = #"""
+    (() => {
+      const root = globalThis;
+      if (root.__edenStorageGuard || typeof root.Storage !== "function") return;
+      try { Object.defineProperty(root, "__edenStorageGuard", { value: true }); } catch (e) { return; }
+      const Storage = root.Storage, define = Object.defineProperty, defineAll = Object.defineProperties, reflect = Reflect.defineProperty;
+      const own = Object.prototype.hasOwnProperty;
+      // undefined: not a define this guard touches; false: refused; else the
+      // descriptor to hand WebKit.
+      const mend = (target, key, desc) => {
+        if (typeof key === "symbol" || !desc || typeof desc !== "object") return undefined;
+        let storage = false;
+        try { storage = target instanceof Storage; } catch (e) {}
+        if (!storage) return undefined;
+        if (own.call(desc, "get") || own.call(desc, "set")) return false;
+        if (own.call(desc, "value")) return undefined;
+        if (!own.call(desc, "writable")) return false;
+        return { ...desc, value: undefined };
+      };
+      const refused = (key) => new TypeError("Cannot define property " + String(key) + " on Storage");
+      define(Object, "defineProperty", { configurable: true, writable: true, value: {
+        defineProperty(target, key, desc) {
+          const m = mend(target, key, desc);
+          if (m === false) throw refused(key);
+          return define(target, key, m || desc);
+        } }.defineProperty });
+      define(Reflect, "defineProperty", { configurable: true, writable: true, value: {
+        defineProperty(target, key, desc) {
+          const m = mend(target, key, desc);
+          if (m === false) return false;
+          return reflect(target, key, m || desc);
+        } }.defineProperty });
+      define(Object, "defineProperties", { configurable: true, writable: true, value: {
+        defineProperties(target, props) {
+          let storage = false;
+          try { storage = target instanceof Storage; } catch (e) {}
+          if (!storage || !props || typeof props !== "object") return defineAll(target, props);
+          for (const key of Reflect.ownKeys(props)) {
+            if (!Object.prototype.propertyIsEnumerable.call(props, key)) continue;
+            const desc = props[key];
+            const m = mend(target, key, desc);
+            if (m === false) throw refused(key);
+            define(target, key, m || desc);
+          }
+          return target;
+        } }.defineProperties });
+    })();
+    """#
+
     /// Defines only what is missing, so the day WebKit implements an API,
     /// WebKit's is the one used.
     nonisolated static let script = #"""
@@ -492,7 +559,8 @@ enum ExtensionShims {
       // Taken now, not looked up at each use: a sandbox that later locks
       // the globals away (MetaMask's LavaMoat) would break the shim's own
       // code that needs them — every fetch of a Request, every import.
-      const { URL, FileReader, Response, Blob, File, DOMException, HTMLImageElement, HTMLAnchorElement, Element } = root;
+      const { URL, FileReader, Response, Blob, File, DOMException, HTMLImageElement, HTMLAnchorElement, Element,
+              HTMLIFrameElement, ReadableStream, atob, btoa, CryptoKey, WeakRef } = root;
       const chrome = root.chrome || root.browser;
       // A page's own world, where an extension's MAIN-world script runs with
       // this before it, has no extension APIs. Nothing to mend there, and
@@ -576,12 +644,26 @@ enum ExtensionShims {
         // can't be shadowed, and a page whose script starts with its own
         // `const browser` (Control Panel for YouTube's popup) threw before
         // a line of it ran. `chrome` alone keeps WebKit's listeners.
-        try { Object.defineProperty(root, key, { configurable: key === "browser", enumerable: d.enumerable, get: () => value, set: (v) => { if (carries(v)) value = v; } }); } catch (e) {}
+        // The worker's `browser` goes on the global's prototype: a sandbox
+        // that takes only own globals (a crypto wallet's LavaMoat) left the
+        // wallet's worker hearing nothing once it started, and its popup on
+        // its loading screen.
+        const ownBrowser = key === "browser" && typeof ServiceWorkerGlobalScope !== "undefined" && root instanceof ServiceWorkerGlobalScope;
+        const holder = ownBrowser ? Object.getPrototypeOf(root) : root;
+        try {
+          Object.defineProperty(holder, key, { configurable: key === "browser", enumerable: d.enumerable, get: () => value, set: (v) => { if (carries(v)) value = v; } });
+          if (holder !== root) delete root[key];
+        } catch (e) {}
       }
       // On a web page this is a content script: only Chrome's behaviour is
       // mended there, no API that Chrome doesn't give content scripts either.
       const inContent = typeof location !== "undefined" && !/^(chrome|webkit)-extension:$/.test(location.protocol);
       const runtime = chrome.runtime;
+      // A define on localStorage that crashes the page's process (see
+      // storageGuard), for content scripts.
+      if (inContent) {
+    \#(storageGuard)
+      }
       // WebKit fills Chrome's enums on a worker but leaves them out of a
       // content script, where extensions read them as their code starts.
       // GPTZero's copy tracker, LMS bridge and recorder stopped on a missing
@@ -825,6 +907,58 @@ enum ExtensionShims {
             try { Object.defineProperty(container, "ready", { configurable: true, get: () => Promise.resolve(registration) }); } catch (x) {}
           }, true);
         }
+      }
+      // WebKit runs an extension's worker on its web process's main thread,
+      // and a CryptoKey put into IndexedDB from the worker is wrapped by
+      // asking that thread for the key that seals it: the worker waits for
+      // an answer that can never come, and the worker and every page of the
+      // extension froze for good, a password manager's popup an empty dark
+      // box. So a value holding a CryptoKey is refused at once with the
+      // DataCloneError of a browser that can't store one, which libraries
+      // already fall back from.
+      if (worker && root.IDBObjectStore && typeof CryptoKey === "function") {
+        // Every object in the value is looked at, as the clone that follows
+        // walks them all anyway: a scan that stopped partway let a key at
+        // the end through to the freeze. Only objects are kept to look at,
+        // so a long array of numbers or strings costs one pass over it.
+        // Properties are read as the clone reads them, own enumerable ones
+        // with string names, but from their descriptors, so no getter runs
+        // twice; and maps and sets through their own slots, as a subclass
+        // may iterate otherwise. A getter could hand the clone what it never
+        // showed here, so a value with one in it is refused as well.
+        const mapEntries = Map.prototype.entries, setValues = Set.prototype.values;
+        const holdsKey = (value) => {
+          const seen = new Set(), todo = [];
+          const add = (x) => { if (x && typeof x === "object" && !seen.has(x)) { seen.add(x); todo.push(x); } };
+          add(value);
+          while (todo.length) {
+            const v = todo.pop();
+            if (v instanceof CryptoKey) return true;
+            if (ArrayBuffer.isView(v) || v instanceof ArrayBuffer || (Blob && v instanceof Blob)) continue;
+            if (v instanceof Map) { for (const [k, x] of mapEntries.call(v)) { add(k); add(x); } }
+            else if (v instanceof Set) { for (const x of setValues.call(v)) add(x); }
+            for (const k of Reflect.ownKeys(v)) {
+              if (typeof k !== "string") continue;
+              const d = Reflect.getOwnPropertyDescriptor(v, k);
+              if (!d || !d.enumerable) continue;
+              if (!("value" in d)) return true;
+              add(d.value);
+            }
+          }
+          return false;
+        };
+        const refuse = () => new DOMException("A value holding a CryptoKey, or a getter, can't be stored from an extension's service worker in this browser.", "DataCloneError");
+        const guard = (proto, name) => {
+          const original = proto && proto[name];
+          if (typeof original !== "function") return;
+          Object.defineProperty(proto, name, { configurable: true, writable: true, value: function (value, ...rest) {
+            if (holdsKey(value)) throw refuse();
+            return original.call(this, value, ...rest);
+          } });
+        };
+        guard(root.IDBObjectStore.prototype, "put");
+        guard(root.IDBObjectStore.prototype, "add");
+        if (root.IDBCursor) guard(root.IDBCursor.prototype, "update");
       }
       // WebKit runs an extension's worker on its web process's main thread,
       // and a worker's WebSocket waits there for the main thread to set up
@@ -1153,7 +1287,11 @@ enum ExtensionShims {
           if (proto) {
             Object.defineProperty(proto, "userAgent", { get: () => chromeUA, configurable: true });
             Object.defineProperty(proto, "appVersion", { get: () => chromeUA.replace(/^Mozilla\//, ""), configurable: true });
-            Object.defineProperty(proto, "vendor", { get: () => "Google Inc.", configurable: true });
+            // A page's only: Chrome's worker has no navigator.vendor (the
+            // spec gives it to windows alone), and a worker that sets its
+            // own found ours read-only. A project tool's, a module and so
+            // strict, threw on `navigator.vendor = …` and never started.
+            if (!worker) Object.defineProperty(proto, "vendor", { get: () => "Google Inc.", configurable: true });
             if (!("userAgentData" in navigator)) {
               const major = "__EDEN_CHROME__".split(".")[0];
               const brands = [{ brand: "Chromium", version: major }, { brand: "Google Chrome", version: major }, { brand: "Not.A/Brand", version: "99" }];
@@ -3367,6 +3505,34 @@ enum ExtensionShims {
         });
       }
 
+      // A file injected into a website's isolated world runs with no shim
+      // before it: the guard against WebKit's localStorage crash goes first
+      // (see storageGuard; a web clipper's extension reloaded every page in
+      // a loop). The extension's own files still run last, so the result
+      // is theirs. A page of the extension's in a website's frame asks the
+      // worker, which does this.
+      if (!inContent && !embedded && chrome.scripting && typeof chrome.scripting.executeScript === "function") {
+        const scripting = chrome.scripting;
+        const executeScript = scripting.executeScript.bind(scripting);
+        // WebKit answers with an entry for each file in each frame, so the
+        // guard's own entries, which carry its mark, are taken out again.
+        const mark = "\#(guardMark)";
+        const run = (injection) => Promise.resolve(executeScript({ ...injection, files: ["\#(guardFile)", ...injection.files] }))
+          .then((results) => Array.isArray(results) ? results.filter((r) => !(r && r.result === mark)) : results);
+        put(scripting, "executeScript", (...args) => {
+          const injection = args[0];
+          if (!injection || typeof injection !== "object" || !Array.isArray(injection.files) || !injection.files.length
+              || String(injection.world || "ISOLATED").toUpperCase() === "MAIN"
+              || injection.files.some((f) => String(f).replace(/^\/+/, "") === "\#(guardFile)")) {
+            return executeScript(...args);
+          }
+          const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
+          const p = run(injection);
+          if (!callback) return p;
+          p.then((r) => callback(r), (e) => withLastError(e, callback));
+        });
+      }
+
       // Tabs as Chrome describes them. Every tab has a groupId, which code
       // tests before anything else: -1 when in no group, and the group's
       // number, asked of the browser, for an extension that asked for
@@ -4005,10 +4171,13 @@ enum ExtensionShims {
         // another extension would hear the numbered wrapper, not the message,
         // and a content script's port reaches the worker with the website as
         // sender, so the worker leaves it plain; numbering one end only hides
-        // its messages from the extension.
+        // its messages from the extension. An empty id is the extension's
+        // own, as Chrome takes it: a password manager's popup opens its
+        // state port with connect("", {name}), and left plain it was handed
+        // the worker's wrapper, threw, and fell back to its sign-in.
         put(runtime, "connect", (...args) => {
           const port = connect.apply(runtime, args);
-          const kept = inContent || (typeof args[0] === "string" && args[0] !== runtime.id) ? port : number(port);
+          const kept = inContent || (typeof args[0] === "string" && args[0] && args[0] !== runtime.id) ? port : number(port);
           pin(kept, kept);
           return kept;
         });
