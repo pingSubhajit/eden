@@ -916,6 +916,14 @@ final class Browser: NSObject, ObservableObject {
     /// Nothing is put into a page until you have pointed at it.
     @Published private(set) var suggesting: Suggesting? {
         didSet {
+            // Rows joining the list while one is lit (Apple Passwords answers
+            // after it is up): the light stays on the same row, not the same
+            // place, which is now another account's.
+            if let old = oldValue, let at = old.lit, var list = suggesting, list.tab == old.tab, list.lit == at,
+               old.choices.indices.contains(at), list.choices != old.choices {
+                list.lit = list.choices.firstIndex(of: old.choices[at])
+                suggesting = list
+            }
             // The offer to use Apple Passwords went without a click on it
             // or its ✕: counted, and after twice it isn't made again.
             guard let site = oldValue?.appleOffer, suggesting?.appleOffer != site else { return }
@@ -971,6 +979,10 @@ final class Browser: NSObject, ObservableObject {
         /// The page the list was offered on, which a pick has to find still
         /// up, origin and all, and is put into alone (see `offered(onto:)`).
         var page: URL?
+        /// The row ↓ and ↑ have come to (`choices`, counted from 0), which
+        /// Return takes as a click on it. None until an arrow is pressed:
+        /// Return is the page's until then.
+        var lit: Int?
 
         /// `page`, if the tab's page now is still of its very origin, port
         /// and all: what a pick may be put into. Nil for any other, and for a
@@ -1081,7 +1093,9 @@ final class Browser: NSObject, ObservableObject {
            let at = kept.firstIndex(where: { $0.user.caseInsensitiveCompare(given) == .orderedSame }) {
             kept.insert(kept.remove(at: at), at: 0)
         }
-        let known = Array(kept.prefix(5))
+        // All of them: a long list scrolls, and a cap left the sixth
+        // account out of reach.
+        let known = kept
         // A page waiting for a passkey has it under its sign-in's boxes, not
         // under a box for your address.
         let passkeys = fill == nil ? Passkeys.shared.offered(in: tab.built) : []
@@ -1176,7 +1190,7 @@ final class Browser: NSObject, ObservableObject {
             guard let self, ask == appleAsk, let field, field.tab == tab.id, field.code, tab.id == activeID,
                   ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost
             else { return }
-            let codes = Array(found.filter { ApplePasswords.codeBelongs($0.domain, to: appleHost, wide: wide) }.prefix(5))
+            let codes = found.filter { ApplePasswords.codeBelongs($0.domain, to: appleHost, wide: wide) }
             guard !codes.isEmpty else { return }
             suggesting = Suggesting(tab: tab.id, spot: field.spot, logins: [], host: host, clear: false,
                                     codes: codes, appleHost: appleHost, wide: wide, page: tab.pageAddress)
@@ -1198,9 +1212,7 @@ final class Browser: NSObject, ObservableObject {
                   ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost
             else { return }
             let mine = suggesting?.tab == tab.id ? suggesting?.logins ?? [] : []
-            let apple = Array(ApplePasswords.exactFirst(found, to: appleHost, wide: wide)
-                .filter { theirs in !mine.contains { $0.user.caseInsensitiveCompare(theirs.user) == .orderedSame } }
-                .prefix(5))
+            let apple = ApplePasswords.offered(found, to: appleHost, wide: wide, besides: mine)
             guard !apple.isEmpty else { return }
             // Into the list already up only if it was offered on this very
             // page: the rows go with the page they were asked for.
@@ -1366,6 +1378,12 @@ final class Browser: NSObject, ObservableObject {
         applePasswordsOffer.shown(on: site)
     }
 
+    /// For a test run only: `list` hung up as `hang` puts one up.
+    func testSuggest(_ list: Suggesting) {
+        guard Store.testing else { return }
+        suggesting = list
+    }
+
     /// Pairing with Apple Passwords from under a sign-in box: the card that
     /// takes the code, over the page it was asked from. Native, never in the
     /// page; the page learns nothing of it.
@@ -1458,6 +1476,68 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func dropChoice() { suggesting = nil }
+
+    /// A key for the accounts hanging from the sign-in box the caret is in:
+    /// ↓ and ↑ move through them, as a menu does, and Return takes the one
+    /// lit, as a click would (⇧Return: one of your card's rows into the box
+    /// alone). Until an arrow lights one, Return is the page's and sends its
+    /// form, and ↑ moves the caret as it always did. A word still being
+    /// composed (Japanese, Chinese, Korean input) keeps ↓, ↑ and Return for
+    /// its own candidates. True when the key was the list's.
+    func takeListKey(_ event: NSEvent) -> Bool {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard suggesting != nil, let page = event.window?.firstResponder as? PageView,
+              !((page as AnyObject as? NSTextInputClient)?.hasMarkedText() ?? false),
+              flags.intersection([.command, .option, .control]).isEmpty
+        else { return false }
+        let shifted = flags.contains(.shift)
+        switch event.keyCode {
+        case 125 where !shifted: return moveChoice(by: 1)
+        case 126 where !shifted: return moveChoice(by: -1)
+        case 36, 76: return takeLitChoice(alone: shifted)
+        default: return false
+        }
+    }
+
+    /// ↓ or ↑ while the list hangs from the box the caret is in: the row lit
+    /// moves. ↓ from the box lights the first; ↑ from the first
+    /// goes back to the box, nothing lit; ↓ on the last stays there. False
+    /// when the key isn't the list's: no list, or ↑ with nothing lit, which
+    /// stays the page's.
+    func moveChoice(by step: Int) -> Bool {
+        guard var list = suggesting, list.tab == activeID else { return false }
+        let count = list.choices.count
+        guard count > 0 else { return false }
+        switch (list.lit, step > 0) {
+        case (nil, true): list.lit = 0
+        case (nil, false): return false
+        case (let at?, true): list.lit = min(at + 1, count - 1)
+        case (let at?, false): list.lit = at > 0 ? at - 1 : nil
+        }
+        suggesting = list
+        return true
+    }
+
+    /// Return on the row lit: as a click on it. `alone` (⇧ held) puts one of
+    /// your card's rows into the box alone, as a shift-click does. False with
+    /// nothing lit: Return is the page's, and sends its form.
+    func takeLitChoice(alone: Bool = false) -> Bool {
+        guard var list = suggesting, list.tab == activeID, let at = list.lit, list.choices.indices.contains(at) else { return false }
+        // Come to with the arrows: chosen, not a click already on its way
+        // when the list came up, which the half second is there to refuse.
+        list.shown = .distantPast
+        suggesting = list
+        switch list.choices[at] {
+        case .passkey(let passkey): choose(passkey)
+        case .login(let login): choose(login)
+        case .apple(let login): choose(login)
+        case .code(let code): choose(code)
+        case .connect: connectApplePasswords()
+        case .offer: useApplePasswords()
+        case .contact(let contact): choose(contact, alone: alone)
+        }
+        return true
+    }
 
     // The list of what is kept.
 

@@ -1489,6 +1489,8 @@ struct ContentView: View {
                 if combo == ShortcutStore.shared.key(for: "file.newTab") { popup.newTab(); return true }
                 if combo == ShortcutStore.shared.key(for: "file.newPrivateTab") { popup.newShyTab(); return true }
             }
+            // The accounts under a sign-in box show in a site's pop-up too.
+            if popup.takeListKey(event) { return true }
             let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
             if event.keyCode == 53, flags.isEmpty, popup.asking != nil {
                 popup.cancelCapture()  // the screen's question too
@@ -1532,6 +1534,8 @@ struct ContentView: View {
             browser.tabSwitcher.cancel()
             if event.keyCode == 53 { return true }
         }
+
+        if browser.takeListKey(event) { return true }
 
         // Escape puts the page back. On a blank tab there is no page to put
         // back, so it belongs to whatever else wants it.
