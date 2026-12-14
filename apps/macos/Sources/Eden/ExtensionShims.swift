@@ -4059,6 +4059,35 @@ enum ExtensionShims {
           if (this === ls) share({ clear: true });
           return result;
         };
+        // An item read, written or deleted as a property —
+        // `localStorage.token = …`, `delete localStorage.token` — goes the
+        // same way as by its methods: written that way, a sign-out never
+        // reached the shared copy, and the next page to open brought it back.
+        // So the page's localStorage is the same storage seen through these,
+        // its methods bound to it, and anything else as it is.
+        const methods = new Map();
+        const named = (key) => typeof key === "string" && !(key in proto);
+        const seen = new Proxy(ls, {
+          get(target, key) {
+            if (named(key) && !ready) readEarly.add(key);
+            if (named(key) && real.get.call(ls, key) !== null) return real.get.call(ls, key);
+            const value = Reflect.get(ls, key, ls);
+            if (typeof value !== "function") return value;
+            if (!methods.has(value)) methods.set(value, value.bind(ls));
+            return methods.get(value);
+          },
+          set(target, key, value) {
+            if (!named(key)) return Reflect.set(ls, key, value, ls);
+            ls.setItem(key, value);
+            return true;
+          },
+          deleteProperty(target, key) {
+            if (!named(key)) return Reflect.deleteProperty(ls, key);
+            ls.removeItem(key);
+            return true;
+          },
+        });
+        try { Object.defineProperty(root, "localStorage", { configurable: true, enumerable: true, get: () => seen }); } catch (e) {}
         // Into this website's copy, as another page of the extension changed
         // it: a storage event for each key that differs.
         const take = (values, before) => {
@@ -4078,7 +4107,7 @@ enum ExtensionShims {
         const keepOwn = () => { off = true; queued = []; counted = []; mine.clear(); };
         const tell = (changed) => {
           for (const [key, old, value] of changed) {
-            try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: ls })); } catch (e) {}
+            try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: seen })); } catch (e) {}
           }
         };
         const resync = () => send({ __edenFramedStorage: { read: true } }).then((answer) => {
