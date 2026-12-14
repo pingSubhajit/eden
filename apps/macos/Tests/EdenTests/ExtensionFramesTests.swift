@@ -143,5 +143,19 @@ final class ExtensionFramesTests: XCTestCase {
             await advance(200);
             return [early, told];
             """), #"["pending","nothing"]"#)
+        // A page that held its answer and then had nothing: settled once
+        // the pages are quiet, never left waiting.
+        XCTAssertEqual(settle(js, """
+            let told = "pending";
+            firstReply(Promise.resolve(undefined), relay({ ask: 3 })).then((v) => { told = v === undefined ? "nothing" : v; });
+            const id = posted[posted.length - 1].replyTo;
+            await advance(50);
+            relayReplies.get(id).held("page");
+            await advance(2000);
+            const holding = told;
+            relayReplies.get(id).reply(undefined, "page");
+            await advance(400);
+            return [holding, told];
+            """), #"["pending","nothing"]"#)
     }
 }

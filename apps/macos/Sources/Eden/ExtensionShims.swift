@@ -1931,8 +1931,9 @@ enum ExtensionShims {
         if (!channel || inContent) return null;
         const id = me + ":" + (++relaySequence);
         const key = relayKey(message);
-        let finish, timer = null, quiet = null, held = false, settled = false, expected = null;
-        const emptyFrom = new Set();
+        let finish, timer = null, quiet = null, settled = false, expected = null;
+        // The pages that said they'll answer later, till they do.
+        const emptyFrom = new Set(), holding = new Set();
         const answer = new Promise((resolve) => { finish = resolve; });
         // An empty reply is not an answer: another page may still be holding
         // the real one. Once every page this copy was sent to has replied
@@ -1954,19 +1955,27 @@ enum ExtensionShims {
         // it: nothing for a third of a second after the last says nothing.
         const hush = () => {
           clearTimeout(quiet);
-          quiet = setTimeout(() => { if (!held) settle(undefined); }, 300);
+          quiet = setTimeout(() => { if (!holding.size) settle(undefined); }, 300);
         };
         const everyEmpty = () => expected && expected.size > 0 && [...expected].every((peer) => emptyFrom.has(peer));
         relayReplies.set(id, {
           key,
-          held: () => { held = true; clearTimeout(timer); clearTimeout(quiet); timer = quiet = null; },
+          // A page holding its answer gets a minute: one closed meanwhile
+          // never gives it.
+          held: (from) => {
+            holding.add(from);
+            clearTimeout(timer); clearTimeout(quiet); quiet = null;
+            timer = setTimeout(() => settle(undefined), 60000);
+          },
           reply: (value, from) => {
             if (value !== undefined) settle(value);
             else {
+              holding.delete(from);
               if (from) emptyFrom.add(from);
               if (everyEmpty()) settle(undefined);
+              else if (holding.size) return;
               else if (expected && !expected.size) hush();
-              else countDown();
+              else { clearTimeout(timer); timer = null; countDown(); }
             }
           },
         });
@@ -1999,7 +2008,7 @@ enum ExtensionShims {
           if (!data || data.from === me) return;
           if (data.replyTo && data.to === me) {
             const pending = relayReplies.get(data.replyTo);
-            if (pending) data.held ? pending.held() : pending.reply(data.value, data.from);
+            if (pending) data.held ? pending.held(data.from) : pending.reply(data.value, data.from);
             return;
           }
           if (data.relay !== undefined) {
