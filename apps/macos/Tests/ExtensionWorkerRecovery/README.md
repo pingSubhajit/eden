@@ -4,7 +4,10 @@
 
 Run `node Tests/ExtensionWorkerRecovery/run.js`. It executes the **whole**
 installed shim, including the real content-script early return. The tests use
-mock WebKit objects; they are not a live extension recovery result.
+mock WebKit objects; they are not a live extension recovery result. The script
+is read out of ExtensionShims.swift by `shim-script.js`, which fills in its
+Swift interpolations as the app does; the ExtensionShimRegister checks use it
+too.
 
 Run `node Tests/ExtensionWorkerRecovery/cross-origin-checks.js` to check the
 origin- and frame-validated observation bridge.
