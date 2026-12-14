@@ -227,6 +227,32 @@ final class PeekPerTabTests: XCTestCase {
         XCTAssertEqual(server.requests.filter { $0 == "/one" }.count, left, "not the page it left")
     }
 
+    /// A reload under way as the peek is set aside is stopped, not left to
+    /// bring a new document in out of sight; it loads when back.
+    func testAReloadUnderWayStopsWhenSetAside() async throws {
+        let (server, browser) = try start(["/stall": .init(type: "text/html", body: "<!doctype html><title>Stall</title>")])
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/stall"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        let window = hold(peek.web)
+        defer { window.close() }
+        try await until("the peek loads") { await self.title(peek.web) == "Stall" && !peek.web.isLoading }
+        server.stop()
+        let hanging = try LocalPageServer(["/stall": .init(type: "text/html", body: "", hangs: true)], port: server.port)
+        defer { hanging.stop() }
+        peek.web.reload()
+        try await until("the reload is under way") { hanging.requests.contains("/stall") && peek.arriving }
+
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        try await until("set aside, it stops") { !peek.web.isLoading }
+        XCTAssertFalse(peek.arriving)
+
+        browser.select(a)
+        try await until("back, it loads again") { hanging.requests.filter { $0 == "/stall" }.count == 2 }
+    }
+
     /// A page that has arrived, still fetching a picture, isn't stopped and
     /// loaded again on the way back: what is in it stays.
     func testAnArrivedPeekStillFetchingIsNotLoadedAgain() async throws {

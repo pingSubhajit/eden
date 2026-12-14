@@ -9082,6 +9082,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         cancelDisplay(for: webView)
+        // A peek's new document on its way, which leaving its tab stops (see
+        // setPeekAside).
+        peekPage(of: webView)?.arriving = true
         guard let navigation else { return }
         tab(for: webView)?.extensionReturn.started(navigation, at: webView.url)
     }
@@ -9867,6 +9870,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         withError error: Error
     ) {
         tab(for: webView)?.extensionReturn.finished(navigation)
+        peekPage(of: webView)?.arriving = false
         fail(webView, error, arrived: false)
     }
 
@@ -9908,6 +9912,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        peekPage(of: webView)?.arriving = false
         Passkeys.pageCommitted(webView)
         SessionCookies.shared.active(webView.configuration.websiteDataStore)
         if websitePopup { cancelCapture() }

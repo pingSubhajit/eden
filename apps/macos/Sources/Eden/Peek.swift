@@ -120,16 +120,15 @@ extension Browser {
     /// would pass for that tab's.
     private func setPeekAside() {
         guard let page = peekTab, let from = peekFrom else { return }
-        // The page it is on, which a page moving its own address along
-        // (pushState) moves too, and the one it is loading, if another.
-        let leaving = page.built?.backForwardList.currentItem?.url
-        let onItsWay = page.built.map { $0.isLoading && $0.url != leaving } ?? false
+        let onItsWay = page.arriving && page.built?.isLoading == true
         let queued = page.built.map(LoadTurns.shared.waits) ?? false
         let cut = page.hollow || queued || onItsWay
-        // That page is where it goes when it is back, as a reload would
-        // load the one it left. Not a form, which isn't sent again unseen
-        // as a plain visit.
-        let going = onItsWay && !page.askedForm ? page.built?.url : nil
+        // On its way to another page than the one it is on (which a page
+        // moving its own address along, pushState, moves too), that page is
+        // where it goes when it is back, as a reload would load the one it
+        // left. Not a form, which isn't sent again unseen as a plain visit.
+        let leaving = page.built?.backForwardList.currentItem?.url
+        let going = onItsWay && !page.askedForm ? page.built?.url.flatMap { $0 == leaving ? nil : $0 } : nil
         // Stopping moves the page's load on, so a load still waiting for
         // its turn finds it isn't wanted any more.
         if cut { page.stop() }
