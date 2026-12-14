@@ -5262,6 +5262,10 @@ final class Browser: NSObject, ObservableObject {
             return
         }
 
+        // A panel of its own goes with it, kept behind or up.
+        if case .page(_, _, let bound?) = sidePanel, bound == tab.id { closeSidePanel() }
+        else { SidePanelPages.shared.unbind(tab.id, in: self) }
+
         // Where to go, worked out while the tab still has its place in the
         // row to measure from.
         let next = activeID == tab.id ? landing(leaving: tab, partner: partner) : nil
