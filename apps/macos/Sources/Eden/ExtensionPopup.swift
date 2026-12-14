@@ -157,8 +157,13 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
         guard measuring == nil else { return }
         if !shown { firstMeasure() }
         ticks = 0
-        measuring = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.grow() }
+        measuring = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                // Gone without close(), the timer would otherwise tick for
+                // as long as Eden runs.
+                guard let self else { return timer.invalidate() }
+                self.grow()
+            }
         }
     }
 

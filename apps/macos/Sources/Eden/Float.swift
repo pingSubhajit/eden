@@ -276,9 +276,11 @@ final class Float {
             uncover()
         }
 
-        ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        ticker = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
-                guard let self else { return }
+                // Gone without drop(), the timer would otherwise tick for
+                // as long as Eden runs.
+                guard let self else { return timer.invalidate() }
 
                 // A window that no longer holds the page has nothing to show
                 // and no reason to exist. Something else took the page back —
@@ -1191,7 +1193,9 @@ final class Settling {
         let began = CACurrentMediaTime()
         let clock = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak web] timer in
             MainActor.assumeIsolated {
-                guard let self, self.clock === timer else { return }
+                // A clock no longer the watch's own, or whose watch is gone,
+                // stops: left, it ticked 60 times a second for good.
+                guard let self, self.clock === timer else { return timer.invalidate() }
                 guard let web, CACurrentMediaTime() - began < limit else { return self.end() }
                 // The page is drawn as it will stay: only the videos' own
                 // pictures are left to catch up, which this side can see.
