@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a site whose name couldn't be found for a moment loads by itself: it is asked for again after one, three and eight seconds while its tab is in sight, at once when the network changes, and for a tab behind once you look at it. Never a form, never a name with no dot, never a misspelt address typed for a site you have never been to. The page says "Couldn't find this site. Trying again…" meanwhile, where it said "No site at that address." and waited (#82).
 - On the Mac, a page loading in a tab stays in Eden: a redirect, or a link followed in the page, to a site with a web app added to the Dock opened that app without asking. Links from other apps still go where macOS sends them (#82).
 - On the Mac, sites at `.local` names and on other devices in your home or office load: Eden now says why it asks for the local network, and without that macOS could block those connections without asking (#82).
 - On the Mac, a page on this Mac that another app hands over as an address (`file://`), as scripts that open their page in the default browser do, opens, where it was dropped and nothing came (#82).

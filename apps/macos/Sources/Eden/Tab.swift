@@ -528,8 +528,29 @@ final class Tab: ObservableObject, Identifiable {
                 dead = false
                 retry = nil
                 if failedAt != nil { failedAt = nil }
+                // A page came, or the tab went elsewhere: no more tries.
+                if dnsRetryMade { dnsRetry.stop() }
             }
         }
+    }
+    /// Tries at a page that failed on its lookup (DNSRetry.swift).
+    private(set) lazy var dnsRetry: DNSRetry = {
+        dnsRetryMade = true
+        return DNSRetry(tab: self)
+    }()
+    private var dnsRetryMade = false
+    /// Where a page that never arrived was going, while it says so.
+    var failedVisit: URL? {
+        guard failure != nil, case .visit(let url) = retry else { return nil }
+        return url
+    }
+    /// That page asked for again, the card left up until it comes or fails
+    /// again, so a try that fails at once doesn't flash the page underneath
+    /// (DNSRetry).
+    func askAgain() {
+        guard let url = failedVisit else { return }
+        reader = false
+        loadAndVerify(url)
     }
     /// Where the last load was going when it failed before arriving, as
     /// WebKit's error names it, while the failure is up. WebKit puts its own
@@ -1322,11 +1343,14 @@ final class Tab: ObservableObject, Identifiable {
                         self.held = nil
                     }
                     // WebKit going back to the page underneath a failed load
-                    // is not a move: the tab keeps saying where it failed.
-                    // Anything else, a new load or the page's own pushState,
-                    // is, and the failed address goes.
-                    if self.failedAt != nil {
-                        if fresh == self.committed { return }
+                    // is not a move, nor is a try at the address that failed
+                    // (DNSRetry), which arrives and commits or fails again
+                    // with the card up: the tab keeps saying where it failed,
+                    // and Back goes to the page underneath meanwhile. Anything
+                    // else, a new load or the page's own pushState, is, and
+                    // the failed address goes.
+                    if let failedAt = self.failedAt {
+                        if fresh == self.committed || fresh == failedAt { return }
                         self.failedAt = nil
                     }
                     // By site, port included: localhost:3000 to localhost:5173
@@ -2545,7 +2569,11 @@ final class Tab: ObservableObject, Identifiable {
         }
         // Back from a load that failed: the page it left, still underneath,
         // with its own address.
+        // A try at the failed address on its way, or waiting to start
+        // (DNSRetry), is stopped first: arriving after Back, it would take
+        // the page back.
         if failedAt != nil, failure != nil, let there = committed {
+            stop()
             failure = nil
             address = there
             return
@@ -3383,6 +3411,9 @@ final class PageView: WKWebView {
         gateTrackingAreas()
         // In sight now: a load waiting its turn starts (LoadTurns).
         if LoadTurns.inSight(self) { LoadTurns.shared.shown(self) }
+        // In a window now: a try at a site that couldn't be found, waiting
+        // for the tab to be looked at, goes (DNSRetry).
+        if window != nil { DNSRetry.shown(self) }
         guard window != nil, onWindow != nil else { return }
         // Not in this very step: the stage puts the view in its window and
         // only then gives it its size, and a page asked to load before that

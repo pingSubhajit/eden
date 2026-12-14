@@ -8628,6 +8628,12 @@ final class Browser: NSObject, ObservableObject {
         // site sends you to another (see didFinish).
         let typedAddress = picked == nil && copied == nil && siteChip == nil
             && (ending != nil || Address.url(from: typed) != nil)
+        // Typed as it is, with no scheme, and nothing picked or finished
+        // from the list: the field's guess at an address, not one you
+        // confirmed (DNSRetry). Read before a tab is opened, which empties
+        // the field.
+        let guessed = picked == nil && copied == nil && ending == nil && siteChip == nil
+            && !typed.contains("://") && Address.url(from: typed) != nil
         var going: Tab?
         if launching || active == nil, !aside {
             // The floating new tab: what was typed gets a tab of its own, and
@@ -8643,6 +8649,9 @@ final class Browser: NSObject, ObservableObject {
             going?.go(to: url)
         }
         if typedAddress, let going { typedTo[going.id] = (url, Date(), going.loadGeneration) }
+        // A guess that can't be found isn't tried again by itself unless
+        // you have been there before (DNSRetry).
+        going?.dnsRetry.typedGuess(guessed ? url : nil)
         editing = false
         typed = ""
     }
@@ -8824,6 +8833,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                 // typed address went.
                 if [.linkActivated, .formSubmitted, .formResubmitted, .backForward, .reload].contains(action.navigationType) {
                     self?.typedTo[tab.id] = nil
+                }
+                // Where the tab's own frame is going, and how: a site that
+                // can't be found is tried again only for a plain GET (DNSRetry).
+                if let url = action.request.url {
+                    tab.dnsRetry.going(to: url, method: action.request.httpMethod,
+                                       form: [.formSubmitted, .formResubmitted].contains(action.navigationType))
                 }
             }
             if policy == .allow, action.targetFrame?.isMainFrame ?? true, let url = action.request.url {
@@ -9836,7 +9851,13 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             // loading as you went there: the tab's page is this one all the
             // same. Left without its address, its first download later took
             // it for a tab opened just for the file, and closed it.
-            parkedTabs.first { $0.built === webView }?.didCommit()
+            if let parked = parkedTabs.first(where: { $0.built === webView }) {
+                parked.didCommit()
+                // What failed before it is over, as for a tab here: a try
+                // that keeps its card up until the page comes (DNSRetry)
+                // came while you were in another space.
+                parked.failure = nil
+            }
             if let page = peekTab?.built === webView ? peekTab : littleTab(for: webView) {
                 // A peek's or a small window's page came: what failed
                 // before it is over.
@@ -10025,15 +10046,24 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             tab?.failure = message(for: code)
         } else if let tab, tab.askedForm, tab.built?.backForwardList.currentItem == nil {
             formWentNowhere(tab)
-        } else {
-            tab?.failedToArrive(message(for: code), at: nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+        } else if let tab {
+            let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            // A site that couldn't be found may be there a moment later:
+            // tried again by itself, and said honestly (DNSRetry).
+            if DNSRetryPolicy.isLookupFailure(code), let url = failing ?? tab.address {
+                let history = history
+                let said = tab.dnsRetry.failed(url) { host in (history.visits(to: [host])[host] ?? 0) > 0 }
+                tab.failedToArrive(said, at: failing)
+            } else {
+                tab.failedToArrive(message(for: code), at: failing)
+            }
         }
     }
 
     private func message(for code: Int) -> String {
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return "No site at that address."
+            return DNSRetryPolicy.gaveUp
         case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
             return "No connection."
         case NSURLErrorTimedOut:
