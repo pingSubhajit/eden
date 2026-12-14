@@ -116,9 +116,10 @@ struct SideBar: View {
             HStack(spacing: 0) {
                 DragStrip()
                     .frame(width: 10 + lights)
-                Color.clear
+                // Back, forward and reload's, as tall as they are: above
+                // and below them the band is still title bar.
+                DragStrip(reserved: Metrics.helm, band: 30)
                     .frame(width: Metrics.helm)
-                    .allowsHitTesting(false)
                 DragStrip()
             }
             .frame(height: Metrics.strip)

@@ -820,6 +820,16 @@ struct DragStrip: NSViewRepresentable {
     /// SwiftUI draws on top of it, and a real view takes the click first —
     /// so the column's rows are refused here and fall through to them.
     var below: CGFloat = 0
+    /// The run at the leading end that belongs to buttons drawn over it:
+    /// back, forward and reload in the column's top.
+    var reserved: CGFloat = 0
+    /// How tall the buttons in the reserved run are, centred in the strip:
+    /// above and below them the strip is title bar again, where a press
+    /// moves the window and a double-click does what a title bar's does.
+    /// Nil, the run is theirs all the way up and down. The doors are 26
+    /// points in a 52-point band, and the 13 above and below them were the
+    /// one stretch of the column's top nothing could take hold of.
+    var band: CGFloat? = nil
     /// Stands in for the title bar's own double-click, in a strip that is
     /// empty column rather than title bar: the empty space below the tabs,
     /// where a double-click opens a new tab instead of zooming the window.
@@ -827,76 +837,346 @@ struct DragStrip: NSViewRepresentable {
     /// What a right-click, or a ⌃-click, there opens: the column's own menu
     /// in the room under the tabs (ColumnMenu). None in the title bar.
     var menu: (() -> NSMenu)? = nil
+    /// The strip lies over a page (Fold's band along the top): what the page
+    /// has to press there, a field, a button, a link, text, takes the press
+    /// itself, and the strip moves the window only over the rest.
+    var overPage = false
 
-    func makeNSView(context: Context) -> NSView { Strip() }
-
-    func updateNSView(_ view: NSView, context: Context) {
-        (view as? Strip)?.below = below
-        (view as? Strip)?.onDoubleClick = onDoubleClick
-        (view as? Strip)?.makeMenu = menu
+    /// Whether the pointer at `point` (in the window's coordinates) is over
+    /// something in the title bar a press would pick up rather than the
+    /// window: what a press there would land on is neither a strip, which
+    /// moves the window itself, nor the title bar's own (the lights).
+    /// Below the title bar macOS never drags the window, so nothing there.
+    @MainActor static func holdsWindow(at point: NSPoint, in window: NSWindow) -> Bool {
+        guard !window.styleMask.contains(.fullScreen), let frame = window.contentView?.superview else { return false }
+        let bar = window.standardWindowButton(.closeButton)?.superview?.superview
+        let height = bar.map(\.frame.height) ?? (window.frame.height - window.contentLayoutRect.height)
+        guard point.y >= window.frame.height - height else { return false }
+        guard let hit = frame.hitTest(frame.convert(point, from: nil)) else { return false }
+        if hit is Strip { return false }
+        if let bar, hit.isDescendant(of: bar) { return false }
+        return true
     }
 
-    private final class Strip: NSView {
+    func makeNSView(context: Context) -> Strip { Strip() }
+
+    func updateNSView(_ view: Strip, context: Context) {
+        view.below = below
+        view.reserved = reserved
+        view.band = band
+        view.onDoubleClick = onDoubleClick
+        view.makeMenu = menu
+        view.overPage = overPage
+    }
+
+    final class Strip: NSView {
         var below: CGFloat = 0 { didSet { if below != oldValue { aimCursor() } } }
+        var reserved: CGFloat = 0 { didSet { if reserved != oldValue { aimCursor() } } }
+        var band: CGFloat? { didSet { if band != oldValue { aimCursor() } } }
         var onDoubleClick: (() -> Void)?
         var makeMenu: (() -> NSMenu)?
+        var overPage = false { didSet { if !overPage { passing = []; page = nil } } }
+
+        /// Where, in the window's coordinates, the page under the band has
+        /// something of its own to press: the field, button, link or text the
+        /// pointer was last over, as the page said (see PageUnder). The
+        /// strip leaves those to the page. A shop's search box can lie flush
+        /// with the top of its page, and a press-drag to select its text
+        /// moved the window instead.
+        var passing: [NSRect] = [] { didSet { if passing != oldValue { aimCursor() } } }
+        /// The page under the band, asked about, which the press is handed
+        /// to: over what `passing` holds, and anywhere while it hasn't
+        /// answered for where the pointer is (see waiting).
+        weak var page: WKWebView?
+        /// One question to the page at a time, however fast the pointer
+        /// moves: the point asked for while one was out is asked next.
+        var asking = false
+        private var askNext: NSPoint?
+
+        /// The page hasn't answered yet for where the pointer is. A busy
+        /// page can take longer to answer than a hand takes to press, and a
+        /// press in that time went to the strip, which moved the window
+        /// from a field the page was still to name: until it answers, the
+        /// press is the page's, as it is in the rest of the title bar
+        /// (Zone.holds). Over empty page that costs only a click on it.
+        private var waiting: Bool { asking || askNext != nil }
+        /// Where the pointer was last over the strip: the page's answer comes
+        /// after the move that asked for it, and the window is held or let
+        /// go again by it there, for a press that comes before any next move.
+        private var aimed: NSPoint?
 
         private var pressed: NSEvent?
         private var moved = false
         private var over = false
-        /// How many strips the pointer is over, per window: the strips
-        /// overlap (the corner's lies in the row's).
+        /// How many strips hold the window, per window: the strips overlap
+        /// (the column's top lies in the column's own).
         private static var hovered: [ObjectIdentifier: Int] = [:]
 
         /// The strip moves the window and answers the double-click itself.
-        /// Left to say yes, AppKit takes both on too in the title bar the
-        /// strip sits in, and a double-click answered twice — by AppKit on
-        /// the press, here on the release — ends where it started.
+        /// Left to say yes, AppKit takes drags on too in the title bar the
+        /// strip sits in. The double-click is claimed by a click recognizer
+        /// of the strip's own (see installDoubleClick): with the window
+        /// movable over the strip, AppKit's own title bar double-click would
+        /// fire beside it, zooming twice, back to where it started.
         override var mouseDownCanMoveWindow: Bool { false }
+
+        override init(frame frameRect: NSRect) {
+            super.init(frame: frameRect)
+            installDoubleClick()
+        }
+
+        required init?(coder: NSCoder) {
+            super.init(coder: coder)
+            installDoubleClick()
+        }
+
+        private func installDoubleClick() {
+            let recognizer = NSClickGestureRecognizer(target: self, action: #selector(doubleClicked(_:)))
+            recognizer.numberOfClicksRequired = 2
+            recognizer.delaysPrimaryMouseButtonEvents = false
+            addGestureRecognizer(recognizer)
+        }
+
+        /// Whether `inside` (the strip's own, from the bottom) is in the
+        /// reserved run's band: the buttons', not the strip's.
+        private func reservedAt(_ inside: NSPoint) -> Bool {
+            guard inside.x < reserved else { return false }
+            guard let band else { return true }
+            return abs(inside.y - bounds.height / 2) <= band / 2
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             let inside = convert(point, from: superview)
             // AppKit measures up from the bottom; the reservation is from the top.
-            guard bounds.height - inside.y >= below else { return nil }
+            guard bounds.height - inside.y >= below, !reservedAt(inside) else { return nil }
+            if bounds.contains(inside), overPage, let page, let holder = page.superview,
+               page.window === window, !page.isHiddenOrHasHiddenAncestor {
+                let at = convert(inside, to: nil)
+                // Handed to the page itself: nil would let it through to
+                // SwiftUI's view, which answers for itself rather than for
+                // the page lying lower than the band.
+                if waiting || passing.contains(where: { $0.contains(at) }),
+                   let hit = page.hitTest(holder.convert(at, from: nil)) { return hit }
+            }
             return super.hitTest(point)
         }
 
-        /// The window is not movable while the pointer is over a strip: macOS
-        /// starts a title bar's drag before the app sees the press, so a tab
-        /// picked up in the row carried the window off unless the window was
-        /// unmovable already. Elsewhere it is movable, for Window › Move &
-        /// Resize, tiling and window managers (#286).
+        /// The window is not movable while the pointer is over something in
+        /// the title bar a press would pick up, back, forward and reload or
+        /// what a page has there: macOS starts a title bar's drag before the
+        /// app sees the press, so it carried the window off unless the
+        /// window was unmovable already. Everywhere else it is movable, the
+        /// strip's own run, the lights and everything under the title bar
+        /// included, for Window › Move & Resize, tiling and window managers.
+        /// It was unmovable over the whole of every strip, the column
+        /// included, and a window manager working from the title bar found a
+        /// window that said it couldn't be moved.
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             for area in trackingAreas { removeTrackingArea(area) }
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self))
+            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeAlways, .inVisibleRect],
+                                           owner: self))
         }
 
-        override func mouseEntered(with event: NSEvent) { hover(true) }
-        override func mouseExited(with event: NSEvent) { hover(false) }
+        override func mouseEntered(with event: NSEvent) { aim(event.locationInWindow) }
+        override func mouseMoved(with event: NSEvent) { aim(event.locationInWindow) }
+        override func mouseExited(with event: NSEvent) {
+            hold(false)
+            passing = []
+            aimed = nil
+        }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
-            hover(false)
+            hold(false)
             super.viewWillMove(toWindow: newWindow)
         }
 
-        private func hover(_ on: Bool) {
+        private func aim(_ point: NSPoint) {
+            guard let window else { return }
+            if overPage { ask(point) }
+            aimed = point
+            hold(DragStrip.holdsWindow(at: point, in: window))
+        }
+
+        /// Asks the page under `point` (the window's) whether it has
+        /// something to press there, and keeps the answer in `passing`.
+        /// Asked as the pointer moves over the band, so the answer is there
+        /// before the press; where the page has nothing, or there is no
+        /// page, the band is title bar.
+        private func ask(_ point: NSPoint) {
+            guard !asking else { askNext = point; return }
+            guard let window, let web = PageUnder.web(in: window, at: point) else { passing = []; page = nil; return }
+            page = web
+            asking = true
+            PageUnder.ask(web, at: point) { [weak self] web, rect in
+                guard let self else { return }
+                self.asking = false
+                if let web, let rect {
+                    self.page = web
+                    self.passing = [rect]
+                } else {
+                    self.passing = []
+                }
+                if let aimed = self.aimed, let window = self.window, self.askNext == nil {
+                    self.hold(DragStrip.holdsWindow(at: aimed, in: window))
+                }
+                if let next = self.askNext {
+                    self.askNext = nil
+                    self.ask(next)
+                }
+            }
+        }
+
+        private func hold(_ on: Bool) {
             guard let window, on != over else { return }
             over = on
             let id = ObjectIdentifier(window)
             let count = max(0, (Strip.hovered[id] ?? 0) + (on ? 1 : -1))
             Strip.hovered[id] = count == 0 ? nil : count
-            window.isMovable = count == 0
+            window.isMovable = Strip.movable(window)
         }
+
+        // MARK: - the page in the title bar
+
+        /// Windows whose page has something to press under the pointer in
+        /// the title bar, below every strip (see holdForPage).
+        private static var pageHeld: Set<ObjectIdentifier> = []
+
+        /// The page in a window's title bar: where the pointer is there (nil
+        /// once it has left), whether a question to the page is out and for
+        /// where, and the page's last answer, in the window's coordinates,
+        /// and where it was asked for.
+        struct Zone {
+            var at: NSPoint?
+            var asking = false
+            var asked: NSPoint?
+            var box: NSRect?
+            var answered: NSPoint?
+
+            /// Held where the last answer says the page has something, and
+            /// wherever the page has not answered yet: a busy page can take
+            /// longer to answer than a moving pointer takes to press, and a
+            /// press in that time is the page's rather than the window's.
+            /// Let go only where the page said it has nothing.
+            func holds(_ point: NSPoint) -> Bool {
+                box?.contains(point) == true || answered != point
+            }
+        }
+        private static var zones: [ObjectIdentifier: Zone] = [:]
+
+        private static func setHeld(_ on: Bool, _ window: NSWindow) {
+            let id = ObjectIdentifier(window)
+            guard on != pageHeld.contains(id) else { return }
+            if on { pageHeld.insert(id) } else { pageHeld.remove(id) }
+            window.isMovable = movable(window)
+        }
+
+        /// Movable unless the pointer is over a strip's held part or over
+        /// what the page has to press in the title bar.
+        static func movable(_ window: NSWindow) -> Bool {
+            let id = ObjectIdentifier(window)
+            return hovered[id] == nil && !pageHeld.contains(id)
+        }
+
+        /// The page in the title bar. Beside the column the page goes up
+        /// near the window's top, and AppKit takes the top of a window with
+        /// a see-through title bar as title bar: a single press anywhere
+        /// there, on whatever view, starts the window's drag before the view
+        /// under it hears of the press, while the window is movable. A shop's
+        /// search box a few points down its page lay mostly under the band
+        /// and in that title bar, and a press-drag to select its text moved
+        /// the window though the band handed its own part to the page. So
+        /// the window is unmovable while the pointer is over what the page
+        /// has to press there, asked of the page as the band asks it
+        /// (PageUnder), at each move the page hears (PointerGate), and until
+        /// the page has answered (Zone.holds). Over empty page, once the
+        /// page has said so, the window is movable, for window managers.
+        static func holdForPage(_ page: NSView, at point: NSPoint) {
+            guard let window = page.window else { return }
+            let id = ObjectIdentifier(window)
+            var inside = false
+            if point.y >= window.contentLayoutRect.maxY, !window.styleMask.contains(.fullScreen),
+               let frame = window.contentView?.superview,
+               let hit = frame.hitTest(frame.convert(point, from: nil)) {
+                inside = hit === page || hit.isDescendant(of: page)
+            }
+            var zone = zones[id] ?? Zone()
+            guard inside else {
+                // Off the page in the title bar: kept only while a question
+                // is out, for its answer to find.
+                if zone.asking { zone.at = nil; zones[id] = zone } else { zones[id] = nil }
+                setHeld(false, window)
+                return
+            }
+            zone.at = point
+            zones[id] = zone
+            setHeld(zone.holds(point), window)
+            askZone(window)
+        }
+
+        /// Asks the page about where the pointer is in its title bar, one
+        /// question at a time, and holds or lets go the window by the answer.
+        private static func askZone(_ window: NSWindow) {
+            let id = ObjectIdentifier(window)
+            guard var zone = zones[id], !zone.asking, let at = zone.at else { return }
+            zone.asking = true
+            zone.asked = at
+            zones[id] = zone
+            PageUnder.ask(in: window, at: at) { [weak window] _, box in
+                guard var zone = zones[id] else { return }
+                zone.asking = false
+                zone.box = box
+                zone.answered = zone.asked
+                // The window gone, or the pointer off its page: nothing to
+                // keep for it.
+                guard let window else {
+                    zones[id] = nil
+                    pageHeld.remove(id)
+                    return
+                }
+                guard let now = zone.at else { zones[id] = nil; return }
+                zones[id] = zone
+                setHeld(zone.holds(now), window)
+                if now != zone.asked { askZone(window) }
+            }
+        }
+
+        /// The pointer has left the page: nothing of it holds the window.
+        static func releaseForPage(_ window: NSWindow?) {
+            guard let window else { return }
+            let id = ObjectIdentifier(window)
+            // Kept only while a question is out, for its answer to find; it
+            // goes then (askZone), so closed windows leave nothing behind.
+            if zones[id]?.asking == true { zones[id]?.at = nil } else { zones[id] = nil }
+            setHeld(false, window)
+        }
+
+        /// Whether a window's page in the title bar is being followed — for
+        /// the bench.
+        static func followsPage(in window: NSWindow) -> Bool { zones[ObjectIdentifier(window)] != nil }
 
         /// A title bar's pointer is the arrow. The strip had no say in it,
         /// so the I-beam a page or a field last set came along onto the
         /// title bar and stayed through the whole drag of the window (#1094).
-        /// Only over the run the strip takes clicks in (see hitTest).
+        /// Only over the run the strip takes clicks in (see hitTest), and not
+        /// over what the page takes there (see passing): its own pointer.
         override func resetCursorRects() {
-            let room = NSRect(x: 0, y: 0, width: bounds.width, height: max(0, bounds.height - below))
-            guard room.width > 0, room.height > 0 else { return }
-            addCursorRect(room, cursor: .arrow)
+            let height = max(0, bounds.height - below)
+            var runs = [NSRect(x: reserved, y: 0, width: max(0, bounds.width - reserved), height: height)]
+            // Above and below the reserved run's band, the whole width.
+            if let band, below == 0, reserved > 0 {
+                let edge = max(0, (bounds.height - band) / 2)
+                runs.append(NSRect(x: 0, y: 0, width: reserved, height: edge))
+                runs.append(NSRect(x: 0, y: bounds.height - edge, width: reserved, height: edge))
+            }
+            for pass in passing.map({ convert($0, from: nil) }) {
+                runs = runs.flatMap { run -> [NSRect] in
+                    guard run.intersects(pass) else { return [run] }
+                    return [NSRect(x: run.minX, y: run.minY, width: max(0, pass.minX - run.minX), height: run.height),
+                            NSRect(x: pass.maxX, y: run.minY, width: max(0, run.maxX - pass.maxX), height: run.height)]
+                }
+            }
+            for run in runs where run.width > 0 && run.height > 0 { addCursorRect(run, cursor: .arrow) }
         }
 
         private func aimCursor() { window?.invalidateCursorRects(for: self) }
@@ -928,18 +1208,22 @@ struct DragStrip: NSViewRepresentable {
             moved = true
             window.isMovable = true
             window.performDrag(with: pressed)
-            window.isMovable = Strip.hovered[ObjectIdentifier(window)] == nil
+            window.isMovable = Strip.movable(window)
+        }
+
+        @objc private func doubleClicked(_ recognizer: NSClickGestureRecognizer) {
+            guard !moved else { return }
+            performDoubleClick(at: recognizer.location(in: self))
         }
 
         /// A double-click does what a title bar's does, unless this strip
-        /// stands for empty tab row instead, in which case it opens a new
-        /// tab, the same as the button it is standing in for. It answered
-        /// every click before, so a double-click filled the screen on the
-        /// first click and put the window back on the second, and looked
-        /// like nothing at all.
-        override func mouseUp(with event: NSEvent) {
-            guard let window, !moved, event.clickCount == 2 else { return }
-            if let onDoubleClick {
+        /// stands for empty column instead, in which case it opens a new
+        /// tab, the same as the button it is standing in for. At `inside`,
+        /// the strip's own coordinates.
+        func performDoubleClick(at inside: NSPoint) {
+            guard let window else { return }
+            // Above or below the reserved run's buttons is title bar.
+            if let onDoubleClick, inside.x >= reserved {
                 onDoubleClick()
                 return
             }
@@ -951,6 +1235,103 @@ struct DragStrip: NSViewRepresentable {
             default: window.zoom(nil)
             }
         }
+    }
+}
+
+/// What a page has under a point of the band along the top of the window
+/// (see DragStrip.overPage) or of the title bar: whether a press there is
+/// the page's.
+enum PageUnder {
+    /// The page shown under `point` (the window's), the topmost where pages
+    /// lie over each other. Looked for among the window's views: a hit test
+    /// through the band ends at SwiftUI's own view, which answers for
+    /// everything drawn in it rather than for a page lying lower.
+    @MainActor static func web(in window: NSWindow, at point: NSPoint) -> WKWebView? {
+        guard let root = window.contentView?.superview ?? window.contentView else { return nil }
+        var found: WKWebView?
+        func walk(_ view: NSView) {
+            guard !view.isHidden, view.alphaValue > 0.01 else { return }
+            if let web = view as? WKWebView {
+                if web.convert(web.bounds, to: nil).contains(point) { found = web }
+                return
+            }
+            for sub in view.subviews { walk(sub) }
+        }
+        walk(root)
+        return found
+    }
+
+    /// Asks the page under `point` (the window's) what a press there is
+    /// for, and hands back that page and the box of it, in the window's
+    /// coordinates, or nil where the page has nothing (or there is no page).
+    @MainActor static func ask(in window: NSWindow, at point: NSPoint,
+                               _ done: @escaping @MainActor (WKWebView?, NSRect?) -> Void) {
+        guard let web = web(in: window, at: point) else { done(nil, nil); return }
+        ask(web, at: point, done)
+    }
+
+    /// The same, of a page already found under `point`.
+    @MainActor static func ask(_ web: WKWebView, at point: NSPoint,
+                               _ done: @escaping @MainActor (WKWebView?, NSRect?) -> Void) {
+        let scale = max(0.01, web.magnification * web.pageZoom)
+        let at = web.convert(point, from: nil)
+        web.evaluateJavaScript(script(x: at.x / scale, y: at.y / scale), in: nil, in: Web.world) { [weak web] result in
+            MainActor.assumeIsolated {
+                guard let web, let box = try? result.get() as? [Double], box.count == 4 else { done(nil, nil); return }
+                let rect = NSRect(x: box[0] * scale, y: box[1] * scale,
+                                  width: max(0, box[2] - box[0]) * scale, height: max(0, box[3] - box[1]) * scale)
+                done(web, web.convert(rect, to: nil))
+            }
+        }
+    }
+
+    /// The page's own answer, in Eden's world: the box, in CSS pixels of
+    /// the viewport, of what at (x, y) a press is for — a field, a button,
+    /// a link, something marked as one or with a hand for a pointer, a frame
+    /// or a player, text that can be selected — or null for empty page,
+    /// where the band may move the window.
+    static func script(x: CGFloat, y: CGFloat) -> String {
+        """
+        (function (x, y) {
+          var el = document.elementFromPoint(x, y);
+          while (el && el.shadowRoot) {
+            var deeper = el.shadowRoot.elementFromPoint(x, y);
+            if (!deeper || deeper === el) break;
+            el = deeper;
+          }
+          if (!el || el === document.documentElement || el === document.body) el = null;
+          function box(e) { var r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }
+          var takes = 'input,textarea,select,button,a[href],label,summary,iframe,embed,object,video,audio,canvas,' +
+            '[contenteditable]:not([contenteditable="false"]),[role="button"],[role="link"],[role="textbox"],' +
+            '[role="searchbox"],[role="combobox"],[role="tab"],[role="menuitem"],[role="checkbox"],[role="switch"],' +
+            '[role="slider"],[draggable="true"],[onclick]';
+          if (el) {
+            var hit = el.closest(takes);
+            if (hit) return box(hit);
+            if (el.isContentEditable) return box(el);
+            for (var e = el; e && e !== document.body; e = e.parentElement) {
+              var c = getComputedStyle(e).cursor;
+              if (c && c !== 'auto' && c !== 'default') return box(e);
+            }
+          }
+          // Text: the character under the point, where it can be selected.
+          var caret = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+          var node = caret && caret.startContainer;
+          if (node && node.nodeType === 3 && /\\S/.test(node.data)) {
+            var holder = node.parentElement;
+            if (holder && getComputedStyle(holder).userSelect !== 'none' && getComputedStyle(holder).webkitUserSelect !== 'none') {
+              var span = document.createRange();
+              span.selectNodeContents(node);
+              var rects = span.getClientRects();
+              for (var i = 0; i < rects.length; i++) {
+                var r = rects[i];
+                if (x >= r.left - 1 && x <= r.right + 1 && y >= r.top - 1 && y <= r.bottom + 1) return [r.left, r.top, r.right, r.bottom];
+              }
+            }
+          }
+          return null;
+        })(\(x), \(y))
+        """
     }
 }
 

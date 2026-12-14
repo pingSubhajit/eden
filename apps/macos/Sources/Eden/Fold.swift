@@ -123,8 +123,11 @@ struct Fold: View {
     /// window's buttons alone: the menu bar and the title bar macOS brings
     /// down with it.
     static let fullScreenCorner: CGFloat = 60
-    /// The band along the top that is the title bar over the page.
-    private static let top: CGFloat = 8
+    /// The band along the top that is the title bar over the page. At 8
+    /// it was hard to find with the pointer; 12 is still under a page's
+    /// own first line of anything to click, and what a page does have to
+    /// press there is left to it (see DragStrip.overPage).
+    private static let top: CGFloat = 12
     /// How long the pointer rests on the edge before a column folded for
     /// good comes out. Long enough to cross the edge, short enough not to be
     /// waited for.
@@ -139,7 +142,8 @@ struct Fold: View {
             // to be in a page's way stands in for the title bar along the
             // whole top; the column lies over it with its own.
             if !browser.frontFillsHere {
-                DragStrip()
+                // Over the page, which keeps what it has to press there.
+                DragStrip(overPage: true)
                     .frame(height: Fold.top)
                     .frame(maxWidth: .infinity)
             }
