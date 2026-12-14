@@ -35,6 +35,9 @@ final class Float {
     /// Asked every half second while the window is up, for the line along the
     /// bottom edge.
     var onProgress: ((@escaping (Double, Bool) -> Void) -> Void)?
+    /// Asked every half second while the window is up: whether the video
+    /// has gone from its page (Isolate.gone), and the window with it.
+    var onGone: ((@escaping (Bool) -> Void) -> Void)?
 
     private var ticker: Timer?
 
@@ -89,6 +92,52 @@ final class Float {
     /// sliver to bring it back by.
     nonisolated static func docked(_ frame: NSRect, right: Bool, in area: NSRect, sliver: CGFloat = 10) -> NSPoint {
         NSPoint(x: right ? area.maxX - sliver : area.minX - frame.width + sliver, y: frame.minY)
+    }
+
+    /// Where a dragged window lands: wherever the pointer takes it, but held
+    /// inside `area`, so pulled at a side it stops flush against it instead
+    /// of slipping off the screen. Too big to fit, its top left stays in view.
+    nonisolated static func kept(_ frame: NSRect, in area: NSRect) -> NSPoint {
+        NSPoint(
+            x: max(area.minX, min(frame.minX, area.maxX - frame.width)),
+            y: min(area.maxY - frame.height, max(frame.minY, area.minY))
+        )
+    }
+
+    /// Where on a screen a dragged window may go: all of it but the menu
+    /// bar, `margin` in from the edges. The Dock is no wall: the window can
+    /// go behind it, as other windows do.
+    nonisolated static func room(frame: NSRect, visible: NSRect, margin: CGFloat = 6) -> NSRect {
+        NSRect(x: frame.minX, y: frame.minY, width: frame.width, height: visible.maxY - frame.minY)
+            .insetBy(dx: margin, dy: margin)
+    }
+
+    /// How far past where it is kept a window pulled `over` that far goes:
+    /// at once a little, then less and less, never past `reach`, the way a
+    /// scroll view gives at its end. Let go, it springs back.
+    nonisolated static func stretch(_ over: CGFloat, reach: CGFloat = 28) -> CGFloat {
+        guard over != 0 else { return 0 }
+        return copysign(reach * (1 - exp(-0.55 * abs(over) / reach)), over)
+    }
+
+    /// Whether a window dragged against the edge of `screen` is pushing
+    /// toward another display: one lies just past that edge, alongside the
+    /// window. `moved` is where the pointer would put it, `spot` where it
+    /// is kept on this screen. Then the drag goes over, rather than holding
+    /// it at the edge until the pointer crosses on its own.
+    nonisolated static func crossing(
+        _ moved: NSRect,
+        kept spot: NSPoint,
+        from screen: NSRect,
+        toward others: [NSRect]
+    ) -> Bool {
+        let dx = moved.minX - spot.x, dy = moved.minY - spot.y
+        var beyond: [NSRect] = []
+        if dx > 0 { beyond.append(NSRect(x: screen.maxX, y: moved.minY, width: 2, height: moved.height)) }
+        if dx < 0 { beyond.append(NSRect(x: screen.minX - 2, y: moved.minY, width: 2, height: moved.height)) }
+        if dy > 0 { beyond.append(NSRect(x: moved.minX, y: screen.maxY, width: moved.width, height: 2)) }
+        if dy < 0 { beyond.append(NSRect(x: moved.minX, y: screen.minY - 2, width: moved.width, height: 2)) }
+        return beyond.contains { strip in others.contains { $0 != screen && $0.intersects(strip) } }
     }
 
     /// Whether the window can go into that side of `area`, one of `screens`:
@@ -245,6 +294,13 @@ final class Float {
                 // pointer is over the window: asked then, not every half
                 // second for a page nobody is looking at.
                 if self.controls?.isNear == true { self.refreshControls() }
+
+                // A video that ended or went closes its window, rather than
+                // leave the page's black in it.
+                self.onGone? { [weak self] gone in
+                    guard gone, let self, self.panel != nil, self.page?.superview === ground else { return }
+                    self.onClose?()
+                }
             }
         }
     }
@@ -532,7 +588,19 @@ final class Float {
             grab = NSEvent.mouseLocation
             origin = window.frame
             stretching = atCorner(convert(event.locationInWindow, from: nil))
+            keptAt = nil
+            if !stretching {
+                // Read once a drag, not on every step of it.
+                rooms = (Float.benchScreens.map { $0.map { ($0, $0) } }
+                    ?? NSScreen.screens.map { ($0.frame, $0.visibleFrame) })
+                    .map { (screen: $0.0, area: Float.room(frame: $0.0, visible: $0.1)) }
+            }
         }
+
+        /// The screens a drag can take the window to, read as it starts.
+        private var rooms: [(screen: NSRect, area: NSRect)] = []
+        /// Where the drag keeps the window, short of how far it is stretched.
+        private var keptAt: NSPoint?
 
         override func mouseDragged(with event: NSEvent) {
             guard let window, !ignoringDrag else { return }
@@ -541,10 +609,78 @@ final class Float {
             let dy = now.y - grab.y
 
             guard stretching else {
-                window.setFrameOrigin(NSPoint(x: origin.minX + dx, y: origin.minY + dy))
+                let moved = origin.offsetBy(dx: dx, dy: dy)
+                // The screen the pointer is on holds it, so it follows the
+                // pointer from one display to the next.
+                guard let room = room(for: now) else {
+                    window.setFrameOrigin(moved.origin)
+                    return
+                }
+                let spot = Float.kept(moved, in: room.area)
+                if spot != moved.origin, rooms.count > 1,
+                   Float.crossing(moved, kept: spot, from: room.screen, toward: rooms.map(\.screen)) {
+                    return handOver(event, at: moved.origin)
+                }
+                keptAt = spot
+                window.setFrameOrigin(NSPoint(
+                    x: spot.x + Float.stretch(moved.minX - spot.x),
+                    y: spot.y + Float.stretch(moved.minY - spot.y)
+                ))
                 return
             }
             resize(to: origin.width + dx, from: origin)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            // Let go stretched past an edge: it springs back in, a little
+            // past where it stays, and settles.
+            if !stretching, let spot = keptAt, let window, window.frame.origin != spot {
+                glide(to: spot, bouncing: true)
+            }
+            keptAt = nil
+        }
+
+        /// The screen a drag at `pointer` belongs to: the one the pointer is
+        /// on, or else the one under the window's middle.
+        private func room(for pointer: NSPoint) -> (screen: NSRect, area: NSRect)? {
+            guard let window else { return nil }
+            let middle = NSPoint(x: window.frame.midX, y: window.frame.midY)
+            return rooms.first { NSMouseInRect(pointer, $0.screen, false) }
+                ?? rooms.first { $0.screen.contains(middle) }
+        }
+
+        /// Pushed at an edge with another display past it, the drag is the
+        /// system's from there on, as any window's dragged between displays
+        /// is: it follows the pointer over, the part on the display it isn't
+        /// on shows faintly, and it belongs to the one the pointer is on
+        /// when let go. Kept on its screen, it was held at the edge until
+        /// the pointer crossed on its own, and then jumped over.
+        private func handOver(_ event: NSEvent, at origin: NSPoint) {
+            guard let window else { return }
+            ignoringDrag = true
+            keptAt = nil
+            window.setFrameOrigin(origin)
+            window.performDrag(with: event)
+            landWhenLetGo()
+        }
+
+        /// The system's drag may still be going when it hands back.
+        private func landWhenLetGo() {
+            guard NSEvent.pressedMouseButtons & 1 == 0 else {
+                Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: false) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.landWhenLetGo() }
+                }
+                return
+            }
+            landAcross()
+        }
+
+        /// Let go across two displays: wholly onto the one the pointer is on,
+        /// with the spring a drag let go past an edge has.
+        private func landAcross() {
+            guard let window, let room = room(for: NSEvent.mouseLocation) else { return }
+            let spot = Float.kept(window.frame, in: room.area)
+            if spot != window.frame.origin { glide(to: spot, bouncing: true) }
         }
 
         /// Two fingers on the trackpad move the window. There is nothing to
@@ -1166,6 +1302,88 @@ enum Isolate {
         if (document.visibilityState === 'visible') stopped = new WeakSet();
       }, true);
       window.__officeFloatUnseen = function (v) { return v.paused && stopped.has(v); };
+      // The videos heard playing, for `real`: one muted since still counts.
+      var heard = new WeakSet();
+      function listen(e) {
+        var v = e.target;
+        if (v && v.tagName === 'VIDEO' && !v.paused && !v.muted && v.volume > 0) heard.add(v);
+      }
+      ['play', 'playing', 'volumechange'].forEach(function (name) {
+        document.addEventListener(name, listen, true);
+      });
+      window.__officeFloatHeard = function (v) { return heard.has(v) || (!v.muted && v.volume > 0); };
+    })();
+    """
+
+    /// Which videos float out on their own, set just before `on` looks
+    /// (Browser.lift, NativePiP.script): one somebody is watching, and not
+    /// whatever else plays on the page. A video site's home page plays a
+    /// muted preview of the thumbnail under the pointer, and leaving the tab
+    /// floated that, then a black window once the preview ended. A video
+    /// floats when it is heard, now or earlier and muted since by hand; big
+    /// enough to be watched; longer than a loop; and not a preview in a link
+    /// or a thumbnail. ⇧⌘P sets nothing and still lifts any video playing.
+    static let real = """
+    window.__officeFloatOnly = function (v) {
+      var heard = window.__officeFloatHeard ? window.__officeFloatHeard(v) : (!v.muted && v.volume > 0);
+      if (!heard) return false;
+      if (isFinite(v.duration) && v.duration > 0 && v.duration < 10) return false;
+      var b = v.getBoundingClientRect();
+      if (v.videoWidth > 0 && b.width > 0 && b.height > 0 && b.width * b.height < 320 * 180) return false;
+      for (var up = v; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+        if (up !== v && up.tagName === 'A' && up.hasAttribute('href')) return false;
+        var name = up.tagName + ' ' + (up.id || '') + ' ' + (typeof up.className === 'string' ? up.className : '');
+        if (/(^|[\\s_-])(preview|thumbnail)(?=$|[\\s_-])/i.test(name) || /(^|[\\s_-])(preview|thumbnail)[A-Z]/.test(name)) return false;
+      }
+      return true;
+    };
+    """
+
+    /// `on`, for a video floating out on its own: only one of the `real`.
+    static let quietly = real + on
+
+    /// Whether the floated video has gone: taken out of the page, emptied
+    /// of its source, hidden with its player, or ended a while ago with
+    /// nothing after it. A video site's preview ended and went, and the
+    /// window held the page's black. A second's grace for a player
+    /// swapping one video for the next (Isolate.on puts the mark back), and
+    /// ten after an end, for a player's "up next" to begin.
+    static let gone = """
+    (function () {
+      if (!document.documentElement.classList.contains('office-floating')) {
+        window.__officeFloatGone = null;
+        return false;
+      }
+      var art = !!window.__officeFloatArt;
+      function shows(v) {
+        return v.isConnected && !v.error && (v.currentSrc || v.srcObject) && v.readyState > 0
+          && (art || v.getClientRects().length > 0);
+      }
+      var v = document.querySelector('video[data-office-float]'), why = null;
+      if (!v || !shows(v)) why = 'gone';
+      else if (v.ended) why = 'ended';
+      // Another video playing takes its place, as a player's next one
+      // does, and the mark goes to it, which the watch otherwise leaves on
+      // the one that ended. Floated on its own, only one that would have
+      // floated on its own: a muted preview looping elsewhere on the page
+      // kept a window whose video had ended open for good.
+      var keep = window.__officeFloatKeep || function () { return true; };
+      if (why) {
+        var all = document.querySelectorAll('video');
+        for (var i = 0; i < all.length; i++) {
+          var one = all[i];
+          if (one !== v && !one.paused && !one.ended && one.readyState >= 2 && shows(one) && keep(one)) {
+            if (v) v.removeAttribute('data-office-float');
+            one.setAttribute('data-office-float', '');
+            why = null;
+            break;
+          }
+        }
+      }
+      var was = window.__officeFloatGone;
+      if (!why) { window.__officeFloatGone = null; return false; }
+      if (!was || was.why !== why) { window.__officeFloatGone = { why: why, since: Date.now() }; return false; }
+      return Date.now() - was.since >= (why === 'ended' ? 10000 : 1000);
     })();
     """
 
@@ -1177,12 +1395,76 @@ enum Isolate {
     (function () {
       var videos = document.querySelectorAll('video');
       var unseen = window.__officeFloatUnseen || function () { return false; };
-      var best = null, area = 0;
+      // Floating out on its own, only a video somebody watches (see real).
+      var only = window.__officeFloatOnly;
+      window.__officeFloatOnly = null;
+      // Kept for as long as the page is out: floated on its own, the mark
+      // put back after a player rebuilds itself, and the video that takes
+      // over from one that went (see gone), have to be heard too, or a
+      // muted preview looping elsewhere took the window. Its size isn't
+      // asked again: the page is laid out at the small window's by then.
+      window.__officeFloatKeep = only
+        ? (window.__officeFloatHeard || function (one) { return !one.muted && one.volume > 0; })
+        : null;
+      // A video with a picture to show, before one without: a music site
+      // plays a song through a video that is hidden, or has no picture at
+      // all, and shows the album's cover beside it. Floated as a video, the
+      // window showed whatever of the player was left, its buttons and tabs.
+      function pictured(v) {
+        var b = v.getBoundingClientRect();
+        return v.videoWidth > 0 && v.videoHeight > 0 && b.width > 0 && b.height > 0;
+      }
+      var best = null, area = 0, blind = null, most = 0;
       for (var i = 0; i < videos.length; i++) {
         var v = videos[i];
         if ((v.paused && !unseen(v)) || v.ended || v.readyState < 2) continue;
+        if (only && !only(v)) continue;
         var box = v.getBoundingClientRect();
-        if (box.width * box.height >= area) { area = box.width * box.height; best = v; }
+        if (!pictured(v)) {
+          if (box.width * box.height >= most) { most = box.width * box.height; blind = v; }
+        } else if (box.width * box.height >= area) { area = box.width * box.height; best = v; }
+      }
+      // Such a song floats as its cover: the one the page gives the system
+      // for Now Playing, or else the largest picture in its player. With
+      // neither there is nothing to show, and nothing floats.
+      var art = document.getElementById('office-float-art');
+      if (art) art.remove();
+      window.__officeFloatArt = null;
+      if (!best && blind) {
+        var cover = coverOf(blind);
+        if (!cover) return 'none';
+        best = blind;
+        art = document.createElement('img');
+        art.id = 'office-float-art';
+        art.alt = '';
+        art.src = cover;
+        document.body.appendChild(art);
+        window.__officeFloatArt = function () {
+          var now = coverOf(best);
+          if (now && art.getAttribute('src') !== now) art.src = now;
+        };
+      }
+      function coverOf(v) {
+        try {
+          var meta = navigator.mediaSession && navigator.mediaSession.metadata;
+          var list = meta && meta.artwork ? Array.prototype.slice.call(meta.artwork) : [];
+          var pick = null, side = -1;
+          for (var a = 0; a < list.length; a++) {
+            var n = parseInt(String(list[a].sizes || '0').split('x')[0], 10) || 0;
+            if (list[a].src && n > side) { side = n; pick = list[a].src; }
+          }
+          if (pick) return pick;
+        } catch (e) {}
+        for (var up = v.parentElement; up && up !== document.body && up !== document.documentElement; up = up.parentElement) {
+          var found = null, big = 64 * 64, imgs = up.querySelectorAll('img');
+          for (var k = 0; k < imgs.length; k++) {
+            var r = imgs[k].getBoundingClientRect(), s = getComputedStyle(imgs[k]);
+            if (!imgs[k].currentSrc || s.visibility !== 'visible' || s.opacity === '0') continue;
+            if (r.width * r.height >= big) { big = r.width * r.height; found = imgs[k].currentSrc; }
+          }
+          if (found) return found;
+        }
+        return null;
       }
       if (!best) return 'none';
 
@@ -1286,9 +1568,29 @@ enum Isolate {
         // The player's own controls would sit under ours, and two sets of
         // buttons on one small window is one set too many.
         'html.office-floating [data-office-float]::-webkit-media-controls {',
-        'display:none !important}'
+        'display:none !important}',
+        // A song's cover, over the whole window and whatever is under it.
+        'html.office-floating #office-float-art {',
+        'visibility:visible !important; display:block !important; position:fixed !important;',
+        'left:0 !important; top:0 !important; width:100vw !important; height:100vh !important;',
+        'margin:0 !important; padding:0 !important; border:0 !important; background:#000 !important;',
+        'object-fit:contain !important; opacity:1 !important; transform:none !important;',
+        'z-index:2147483647 !important; pointer-events:none !important}',
+        'html:not(.office-floating) #office-float-art { display:none !important}'
       ].join('');
       document.documentElement.classList.add('office-floating');
+
+      // And so does the page's own class list. A chat app writes the root's
+      // classes over whole as its window loses focus, which is as the video
+      // floats out: the mark went with them, nothing was hidden any more,
+      // and the small window showed the whole app. Put back the moment it
+      // goes, until the page lands (which unwatches before it takes the
+      // class away itself).
+      var keepRoot = new MutationObserver(function () {
+        var root = document.documentElement;
+        if (!root.classList.contains('office-floating')) root.classList.add('office-floating');
+      });
+      keepRoot.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
 
       // The mark has to be defended.
       //
@@ -1307,12 +1609,16 @@ enum Isolate {
       if (window.__officeFloatUnwatch) window.__officeFloatUnwatch();
       clearInterval(window.__officeFloatWatch);
       var remark = function () {
+        // The next song's cover, once the page has it.
+        if (window.__officeFloatArt) window.__officeFloatArt();
         if (document.querySelector('[data-office-float]')) return;
         var again = null, most = 0;
+        var keep = window.__officeFloatKeep;
         var all = document.querySelectorAll('video');
         for (var j = 0; j < all.length; j++) {
           var one = all[j];
           if (one.paused || one.ended || one.readyState < 2) continue;
+          if (keep && !keep(one)) continue;
           var shape = one.getBoundingClientRect();
           if (shape.width * shape.height >= most) {
             most = shape.width * shape.height;
@@ -1333,6 +1639,7 @@ enum Isolate {
       window.__officeFloatWatch = setInterval(remark, 2000);
       window.__officeFloatUnwatch = function () {
         changes.disconnect();
+        keepRoot.disconnect();
         clearTimeout(queued);
         document.removeEventListener('playing', remark, true);
         window.__officeFloatUnwatch = null;
@@ -1341,6 +1648,8 @@ enum Isolate {
       // Where the picture is once the rest of the page is out of the way,
       // as large as it goes whole and in the middle, for cutting it out of a
       // picture of the page taken then (Float.still, Browser.lift).
+      // A cover has no frame to cut out yet: the window's black until it is in.
+      if (window.__officeFloatArt) return { floating: true, page: [innerWidth, innerHeight] };
       var whole = shown[0] && shown[1] ? shown : [vw, vh];
       var by = Math.min(innerWidth / whole[0], innerHeight / whole[1]) || 0;
       var alone = [(innerWidth - whole[0] * by) / 2, (innerHeight - whole[1] * by) / 2, whole[0] * by, whole[1] * by];
@@ -1445,6 +1754,10 @@ enum Isolate {
         if (sheet) sheet.textContent = '';
         var video = document.querySelector('[data-office-float]');
         if (video) video.removeAttribute('data-office-float');
+        var art = document.getElementById('office-float-art');
+        if (art) art.remove();
+        window.__officeFloatArt = null;
+        window.__officeFloatKeep = null;
         settle(video);
         reopen();
         redraw(video);

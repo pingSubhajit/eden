@@ -494,7 +494,8 @@ enum SettingsIndex {
     /// section hides it otherwise; the find field shows it dimmed.
     @MainActor static func applies(_ item: SettingsItem, _ prefs: Preferences) -> Bool {
         switch item.id {
-        case "pages.dusk": return prefs.look != .light
+        // Shown while on whatever the look, so it can always be turned off.
+        case "pages.dusk": return prefs.look != .light || prefs.darkensPages
         case "inspector.dark": return prefs.look != .dark
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links": return prefs.usesSpaces

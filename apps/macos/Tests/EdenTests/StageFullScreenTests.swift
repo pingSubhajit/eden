@@ -26,6 +26,7 @@ private final class TestWindow: NSWindow {
 final class StageFullScreenTests: XCTestCase {
     private var ended = 0
     private var chromeBack = 0
+    private var fronted: [WKWebView] = []
 
     override class func setUp() {
         setenv("EDEN_PROBE", "stage-full-screen-\(getpid())", 1)
@@ -36,11 +37,14 @@ final class StageFullScreenTests: XCTestCase {
         LentPage(frame: .zero, configuration: WKWebViewConfiguration())
     }
 
-    private func stage() -> (StageView, TestWindow) {
+    private func stage(keepsWindow: Bool = false, away: @escaping () -> Bool = { false }) -> (StageView, TestWindow) {
         _ = NSApplication.shared
         let stage = StageView(frame: CGRect(x: 0, y: 0, width: 1000, height: 500))
         stage.endFullScreen = { [weak self] _ in self?.ended += 1 }
         stage.chromeBack = { [weak self] _ in self?.chromeBack += 1 }
+        stage.keepsWindow = { keepsWindow }
+        stage.bringFront = { [weak self] in self?.fronted.append($0) }
+        stage.anyPageAway = { _ in away() }
         let window = TestWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 1000, height: 500),
                                 styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -182,5 +186,63 @@ final class StageFullScreenTests: XCTestCase {
         XCTAssertEqual(ended, 0)
         XCTAssertEqual(chromeBack, 0)
         XCTAssertTrue(video.superview === stage)
+    }
+
+    /// With the window kept in use, the video's tab chosen again while its
+    /// video fills the screen in a Space of its own: the video's window is
+    /// brought to the front, nothing asks full screen to end, and the page
+    /// comes home to its placeholder, with the keys, once WebKit lets go.
+    func testChoosingTheVideoTabWithTheWindowKeptFrontsTheVideo() {
+        let elsewhere = NSView(frame: CGRect(x: 0, y: 0, width: 1000, height: 500))
+        let video = page()
+        let (stage, host) = stage(keepsWindow: true, away: { video.fullscreenState != .notInFullscreen })
+        defer { host.close() }
+        elsewhere.addSubview(video)
+        video.lent = .inFullscreen
+        let placeholder = FakeFullScreenPlaceholderView(frame: CGRect(x: 0, y: 0, width: 1000, height: 500))
+        stage.addSubview(placeholder)
+        let other = page()
+        stage.show(other)
+        stage.layoutSubtreeIfNeeded()
+        XCTAssertTrue(placeholder.superview === stage, "the placeholder stays under the tab in front")
+
+        stage.show(video)
+        turn()
+        XCTAssertEqual(fronted.count, 1)
+        XCTAssertTrue(fronted.first === video)
+        XCTAssertEqual(ended, 0)
+        XCTAssertEqual(chromeBack, 0)
+        XCTAssertTrue(video.superview === elsewhere)
+
+        // WebKit lets go: the page comes home where its placeholder was.
+        host.makeFirstResponder(nil)
+        stage.addSubview(video, positioned: .above, relativeTo: placeholder)
+        video.lent = .notInFullscreen
+        placeholder.removeFromSuperview()
+        stage.layoutSubtreeIfNeeded()
+        XCTAssertTrue(video.superview === stage)
+        XCTAssertEqual(video.frame, stage.bounds)
+        XCTAssertTrue(host.firstResponder === video)
+    }
+
+    /// With the window kept in use, a placeholder left by a page no longer
+    /// in full screen, as a tab closed while its video filled the screen
+    /// leaves one, goes with the next page shown; one for a page still
+    /// away stays.
+    func testAPlaceholderStandingForNothingGoes() {
+        var away = true
+        let (stage, host) = stage(keepsWindow: true, away: { away })
+        defer { host.close() }
+        let placeholder = FakeFullScreenPlaceholderView(frame: CGRect(x: 0, y: 0, width: 1000, height: 500))
+        stage.addSubview(placeholder)
+        stage.show(page())
+        stage.layoutSubtreeIfNeeded()
+        XCTAssertTrue(placeholder.superview === stage, "kept while a page is still away")
+
+        away = false
+        stage.show(page())
+        stage.layoutSubtreeIfNeeded()
+        XCTAssertNil(placeholder.superview, "a placeholder standing for nothing stayed under the next tab")
+        XCTAssertEqual(fronted.count, 0)
     }
 }

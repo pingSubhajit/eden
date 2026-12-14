@@ -1246,7 +1246,11 @@ final class Tab: ObservableObject, Identifiable {
 
         watch = [
             web.observe(\.title, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.titled(self?.built?.title ?? "") }
+                MainActor.assumeIsolated {
+                    self?.titled(self?.built?.title ?? "")
+                    // Its full-screen window keeps its name (FullScreenTitle.swift).
+                    if let page = self?.built, page.fullscreenState == .inFullscreen { FullScreenTitle.follow(page) }
+                }
             },
             web.observe(\.url, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
@@ -1307,8 +1311,13 @@ final class Tab: ObservableObject, Identifiable {
             web.observe(\.fullscreenState, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, let state = self.built?.fullscreenState else { return }
-                    let on = state == .enteringFullscreen || state == .inFullscreen
+                    // Not at .enteringFullscreen: the chrome going then moved
+                    // the page under WebKit as it measured where to zoom
+                    // from, and a frame of the page out of place flashed.
+                    let on = state == .inFullscreen
                     if self.immersed != on { self.immersed = on }
+                    // WebKit's full-screen window named, for screen-share pickers.
+                    if state == .inFullscreen, let page = self.built { FullScreenTitle.follow(page) }
                     // Home behind another tab: its stage puts it away.
                     if state == .notInFullscreen, Shared.prefs.keepsWindow { self.built?.superview?.needsLayout = true }
                 }
@@ -1339,14 +1348,31 @@ final class Tab: ObservableObject, Identifiable {
     }
 
     /// Between two fifths and three times, which is as far as a page is worth
-    /// pushing in either direction.
+    /// pushing in either direction. A PDF goes as far as WebKit's own bar
+    /// over it does, a fifth to six times: there the zoom is the PDF's scale,
+    /// where 1 is the paper's actual size, and on a wide window three times
+    /// that left the page not much wider than the window.
     func magnify(to value: CGFloat) {
-        let wanted = min(3, max(0.4, value))
+        let pdf = showsPDF
+        let wanted = pdf ? min(Tab.pdfZooms.upperBound, max(Tab.pdfZooms.lowerBound, value)) : min(3, max(0.4, value))
         guard abs(wanted - web.pageZoom) > 0.004 else { return }
         web.pageZoom = wanted
         zoom = wanted
-        rememberZoom()
+        // A PDF's scale says nothing about the size its site's pages are
+        // read at: kept for the site, 400% of a paper would open its
+        // pages at 300%.
+        if !pdf { rememberZoom() }
         onZoom?(self, wanted)
+    }
+
+    /// WebKit's own limits for a PDF's scale, which its bar's − and + stop
+    /// at.
+    static let pdfZooms: ClosedRange<CGFloat> = 0.2...6
+
+    /// Whether the page is a PDF that WebKit draws itself, its bar over it.
+    var showsPDF: Bool {
+        guard let web = built, web.responds(to: NSSelectorFromString("_isDisplayingPDF")) else { return false }
+        return (web.value(forKey: "_isDisplayingPDF") as? Bool) == true
     }
 
     func magnify(by factor: CGFloat) { magnify(to: web.pageZoom * factor) }
@@ -1354,7 +1380,8 @@ final class Tab: ObservableObject, Identifiable {
     /// ⌘0 undoes both kinds of zoom at once — whichever one you reached for —
     /// back to the size every site starts at.
     func resetZoom() {
-        magnify(to: Tab.defaultZoom)
+        // A PDF back to its actual size, as the PDF's own Actual Size does.
+        magnify(to: showsPDF ? 1 : Tab.defaultZoom)
         guard web.magnification != 1 else { return }
         web.magnification = 1
         onZoom?(self, 1)
@@ -1388,6 +1415,9 @@ final class Tab: ObservableObject, Identifiable {
             add(place, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
         add(Veiling.picker, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        // Every frame: one that loaded while hidden takes the page's zoom
+        // once shown (see FrameZoom.swift).
+        add(FrameZoom.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         add(FormRelay.script, .atDocumentEnd, mainFrameOnly: true, in: Web.world)
         // The form script looks at boxes for your card only with Fill in
         // your contact details on.
@@ -3343,7 +3373,7 @@ final class PageView: WKWebView {
     /// in once WebKit says there is something on it worth seeing.
     var unpainted: Bool { firstFrame != .shown }
 
-    private enum FirstFrame { case shown, held, presenting }
+    private enum FirstFrame { case shown, held, looking, presenting }
     private var firstFrame = FirstFrame.shown
 
     /// WebKit says when the first frame is only through names outside the
@@ -3358,13 +3388,36 @@ final class PageView: WKWebView {
         alphaValue = 0
     }
 
+    /// The first frame, shown once `look` has had it: dark pages (Dusk.swift)
+    /// look at a page on a site not measured yet before it comes in, so a
+    /// light one comes in already dark rather than white and then turned.
+    /// Never more than a moment: a page isn't kept from you for a measure.
+    /// A view not held still has `look` run, for what it does besides.
+    func showFirstFrame(after look: (@escaping () -> Void) -> Void) {
+        guard firstFrame == .held else { return look {} }
+        firstFrame = .looking
+        var done = false
+        let show = { [weak self] in
+            guard !done, let self, self.firstFrame == .looking else { return }
+            done = true
+            self.present()
+        }
+        look(show)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: show)
+    }
+
     /// In, quickly: the page is there, and the fade only covers the frame
     /// between WebKit laying it out and putting it on screen.
     ///
     /// It waits until that frame has reached the window. WebKit reports it a
     /// few frames earlier, and fading in then showed the view's blank white.
+    /// A view still being looked at (above) waits for that instead.
     func showFirstFrame() {
         guard firstFrame == .held else { return }
+        present()
+    }
+
+    private func present() {
         firstFrame = .presenting
         afterNextPresentation { [weak self] in
             guard let self else { return }
@@ -3413,6 +3466,25 @@ final class PageView: WKWebView {
     private var asked: Date?
     /// Already went somewhere, or was refused: nothing more this gesture.
     private var spent = false
+    /// The page said this gesture is its own, at any point — even after the
+    /// fingers lifted, which is when a busy page's word can arrive.
+    private var refused = false
+    /// When the page last said a sideways scroll was its own. A gesture
+    /// begun within a moment of that is the same scrolling going on (the
+    /// page repeats itself at most ten times a second, see Swipe.watch).
+    private var lastTaken: Date?
+    /// When the page last scrolled up or down under the fingers or in the
+    /// glide after them. A gesture begun within a moment of that is the same
+    /// scrolling going on: a fast flick down that drifts sideways at its
+    /// start went back a page.
+    private var scrolledDown: Date?
+    /// This gesture began while the page was still scrolling (scrolledDown):
+    /// only a plainly sideways one is a swipe, and never a mere flick.
+    private var afterScroll = false
+    /// The furthest the fingers have been this gesture. Letting go counts
+    /// only near it: drawn back `giveBack` from there, the swipe is off, so
+    /// taking it back is a shorter move than making it.
+    private var peak: CGFloat = 0
     private var armedNow = false
     private var showing = false
     private var going = false
@@ -3448,6 +3520,13 @@ final class PageView: WKWebView {
     /// this far, within `flickTime` of setting off.
     private static let flick: CGFloat = 30
     private static let flickTime: TimeInterval = 0.25
+    /// Drawn back this far from the furthest point, letting go goes nowhere.
+    private static let giveBack: CGFloat = 20
+    /// How long after the page last scrolled up or down a new gesture still
+    /// counts as that scrolling, and how much more sideways than up or down
+    /// it then has to set off to be a swipe.
+    private static let scrollingOn: TimeInterval = 0.4
+    private static let plainlySideways: CGFloat = 3
     /// Less than this and there is nothing to show yet — or nothing left to.
     private static let show: CGFloat = 6
 
@@ -3539,6 +3618,10 @@ final class PageView: WKWebView {
             Swipe.calm(self)
         }
         if went, event.momentumPhase != [] { return }
+        // Up or down, by hand or in the glide after it (see scrolledDown).
+        if axis == .down, event.phase == .changed || event.phase == .ended || event.momentumPhase != [] {
+            scrolledDown = Date()
+        }
         // The page gets every event first and scrolls as it always did. The
         // swipe is only read, never taken — except while its list is open,
         // when up and down are picking a page, not scrolling this one. The
@@ -3561,6 +3644,9 @@ final class PageView: WKWebView {
             free = nil
             asked = nil
             spent = false
+            refused = lastTaken.map { Date().timeIntervalSince($0) < 0.15 } ?? false
+            afterScroll = scrolledDown.map { Date().timeIntervalSince($0) < PageView.scrollingOn } ?? false
+            peak = 0
             armedNow = false
             showing = false
             holding?.cancel()
@@ -3584,15 +3670,17 @@ final class PageView: WKWebView {
                 gatheredY += abs(event.scrollingDeltaY)
                 sideways += event.scrollingDeltaX
                 guard gatheredX + gatheredY > 6 else { return }
-                axis = gatheredX > gatheredY * 1.3 ? .across : .down
+                axis = gatheredX > gatheredY * (afterScroll ? PageView.plainlySideways : 1.3) ? .across : .down
+                if axis == .down { scrolledDown = Date() }
                 if axis == .down {
                     spent = true
                     return
                 }
                 back = sideways > 0
-                // Nowhere to go that way: nothing to show, and nothing more
-                // to read from this gesture.
-                if back ? !canGoBack && leave == nil : !canGoForward {
+                // Nowhere to go that way, or the page was scrolling sideways
+                // a moment ago: nothing to show, and nothing more to read
+                // from this gesture.
+                if refused || (back ? !canGoBack && leave == nil : !canGoForward) {
                     spent = true
                     return
                 }
@@ -3615,6 +3703,10 @@ final class PageView: WKWebView {
 
     /// The page has said whether the swipe would scroll something.
     func answer(free yes: Bool) {
+        if !yes {
+            lastTaken = Date()
+            if axis != .down { refused = true }
+        }
         guard axis != .down, !spent else { return }
         guard yes else {
             free = false
@@ -3649,6 +3741,7 @@ final class PageView: WKWebView {
         guard free == true else { return }
 
         let travel = travel
+        peak = max(peak, travel)
         // Drawn all the way back, the disc goes; drawn out again, it returns.
         // Nothing is decided until the fingers lift.
         guard travel >= PageView.show else {
@@ -3656,7 +3749,9 @@ final class PageView: WKWebView {
             return
         }
 
-        let armed = travel >= PageView.arm
+        // Armed only near the furthest the fingers went: drawn back a little
+        // from there, it lets go of the page (the lighter tap says so).
+        let armed = travel >= PageView.arm && travel > peak - PageView.giveBack
         if PageView.holdsHistory, stops == nil, armed != armedNow {
             holding?.cancel()
             holding = nil
@@ -3723,14 +3818,36 @@ final class PageView: WKWebView {
         // Let go before the list came: it doesn't come now.
         holding?.cancel()
         holding = nil
-        let flicked = !spent && free == true && travel >= PageView.flick
+        let flicked = !spent && free == true && !afterScroll && travel >= PageView.flick && travel > peak - PageView.giveBack
             && (asked.map { Date().timeIntervalSince($0) <= PageView.flickTime } ?? false)
         guard !spent, free == true, armedNow || flicked || stops != nil else {
             settle(nil)
             return
         }
-        going = true
+        // The glide is not the page's either way (see `went`).
         went = true
+        let gesture = pulls
+        // The page has the last word. WebKit scrolls a sideways box before
+        // the page hears of the wheel event, and a page busy with each one —
+        // a large spreadsheet — answers long after the fingers have lifted:
+        // it was taken for a page with nothing to say, and the swipe went
+        // back instead of scrolling the grid. Asked once
+        // more, it answers after every wheel event it was sent, and says
+        // which were its own.
+        heard { [weak self] in
+            guard let self, pulls == gesture else { return }
+            guard !refused else {
+                // Its own after all: the rest of the glide is the page's.
+                went = false
+                settle(nil)
+                return
+            }
+            go()
+        }
+    }
+
+    private func go() {
+        going = true
         settle(Pull(back: back, travel: travel, armed: true, going: true, stops: stops, picked: picked, leaves: leaves))
         if stops != nil, items.indices.contains(picked) {
             let item = items[picked]
@@ -3749,6 +3866,24 @@ final class PageView: WKWebView {
             going = false
             settle(nil)
         }
+    }
+
+    /// Once the page has said all it has to about the wheel events it was
+    /// sent: its answers come back in order, ahead of this one. A page that
+    /// can't answer — a PDF, a page that failed — or that is stuck for a
+    /// second is not waited on longer.
+    private func heard(_ then: @escaping () -> Void) {
+        final class Once { var done = false }
+        let once = Once()
+        let finish = {
+            guard !once.done else { return }
+            once.done = true
+            then()
+        }
+        callAsyncJavaScript(Swipe.heard, arguments: [:], in: nil, in: Web.world) { _ in
+            MainActor.assumeIsolated { finish() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { finish() }
     }
 
     /// Pinched in, the sides still bounce (Swipe.calm), and a swipe back

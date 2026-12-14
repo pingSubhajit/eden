@@ -269,6 +269,14 @@ struct EdenApp: App {
                 Button("Inspect Element") { browser.inspectElement() }
                     .shortcut("view.inspect")
                     .disabled(!(browser.active?.isWeb ?? false))
+                // The system's own item, which replacing the toolbar group
+                // above took with it: ⌃⌘F did nothing. The key is the Mac's,
+                // never offered in Settings › Shortcuts.
+                Divider()
+                Button(browser.fullScreen ? "Exit Full Screen" : "Enter Full Screen") {
+                    (NSApp.keyWindow ?? browser.window)?.toggleFullScreen(nil)
+                }
+                .keyboardShortcut("f", modifiers: [.control, .command])
             }
             CommandMenu("Tabs") {
                 Button("Back") { browser.back() }

@@ -3,10 +3,11 @@ import WebKit
 import XCTest
 @testable import Eden
 
-/// A muted video whose window goes out of sight — another desktop comes
-/// forward — is paused by WebKit, as every silent video nobody can see is.
-/// Leaving the app still floats it, as it floats one with sound, and WebKit
-/// plays it again once it can be seen there. One paused by hand stays put.
+/// A video muted after it was heard, whose window goes out of sight — another
+/// desktop comes forward — is paused by WebKit, as every silent video nobody
+/// can see is. Leaving the app still floats it, as it floats one with sound,
+/// and WebKit plays it again once it can be seen there. One paused by hand
+/// stays put. One never heard doesn't float on its own at all (Isolate.real).
 @MainActor
 final class FloatUnseenTests: XCTestCase {
     override class func setUp() {
@@ -21,6 +22,7 @@ final class FloatUnseenTests: XCTestCase {
 
     func testMutedVideoStoppedOutOfSightFloats() async throws {
         try await withPlayer(style: .search) { browser, owner, tab, floating in
+            try await self.hearThenMute(tab)
             owner.orderOut(nil)
             try await waitForStop(tab)
             let stopped = try await paused(tab)
@@ -37,6 +39,7 @@ final class FloatUnseenTests: XCTestCase {
 
     func testMutedVideoStoppedOutOfSightGoesIntoPictureInPicture() async throws {
         try await withPlayer(style: .system) { browser, owner, tab, floating in
+            try await self.hearThenMute(tab)
             owner.orderOut(nil)
             try await waitForStop(tab)
             browser.appLeft()
@@ -72,6 +75,63 @@ final class FloatUnseenTests: XCTestCase {
             browser.appLeft()
             try await waitFor { floating() }
             XCTAssertFalse(floating(), "a video paused by hand out of sight doesn't float once it has been seen")
+        }
+    }
+
+    /// A page that writes its root's classes over whole while the video is
+    /// out, as a chat app does as its window loses focus, keeps the rest of
+    /// the page hidden: the class comes back, and goes once it lands.
+    func testPageRewritingItsRootClassStaysIsolated() async throws {
+        try await withPlayer(style: .search, audible: true) { browser, owner, tab, floating in
+            browser.appLeft()
+            try await waitFor { floating() }
+            XCTAssertTrue(floating(), "leaving the app floats the video")
+            _ = try await inPage(tab, "document.documentElement.className = 'theme-dark app-blurred'; true;")
+            try await waitFor {
+                try await self.inPage(tab, "document.documentElement.classList.contains('office-floating')") as? Bool == true
+            }
+            let kept = try await inPage(tab, "document.documentElement.classList.contains('office-floating') && document.documentElement.classList.contains('theme-dark')") as? Bool
+            XCTAssertEqual(kept, true, "the float's class is back beside the page's own")
+            browser.land(covering: false)
+            try await waitFor {
+                try await self.inPage(tab, "!document.documentElement.classList.contains('office-floating')") as? Bool == true
+            }
+            let gone = try await inPage(tab, "document.documentElement.classList.contains('office-floating')") as? Bool
+            XCTAssertEqual(gone, false, "landed, the page's classes are its own again")
+        }
+    }
+
+    /// Floated on its own, the watched video taken out of the page while a
+    /// muted preview loops beside it: the preview is never marked in its
+    /// place, and the window closes rather than showing it, or the black.
+    func testWatchedVideoGoneNeverHandsTheFloatToAMutedPreview() async throws {
+        try await withPlayer(style: .search, audible: true) { browser, owner, tab, floating in
+            _ = try await inPage(tab, """
+                var preview = document.createElement('video');
+                preview.id = 'preview';
+                preview.muted = true;
+                preview.loop = true;
+                preview.playsInline = true;
+                preview.style.cssText = 'width:320px;height:180px';
+                preview.srcObject = document.querySelector('canvas').captureStream(30);
+                document.body.appendChild(preview);
+                preview.play();
+                true;
+                """)
+            try await waitFor {
+                try await self.inPage(tab, "var p = document.getElementById('preview'); !p.paused && p.readyState >= 2") as? Bool == true
+            }
+            browser.appLeft()
+            try await waitFor { floating() }
+            XCTAssertTrue(floating(), "leaving the app floats the video heard")
+            let watched = try await inPage(tab, "document.querySelector('video').hasAttribute('data-office-float')") as? Bool
+            XCTAssertEqual(watched, true, "the video heard is the one floated, not the preview")
+
+            _ = try await inPage(tab, "document.querySelector('video').remove(); true;")
+            try await waitFor { !floating() }
+            XCTAssertFalse(floating(), "the window closes once its video has gone")
+            let marked = try await inPage(tab, "document.getElementById('preview').hasAttribute('data-office-float')") as? Bool
+            XCTAssertNotEqual(marked, true, "the muted preview was marked in the video's place")
         }
     }
 
@@ -183,6 +243,19 @@ final class FloatUnseenTests: XCTestCase {
                 done.resume(with: result.map { $0 as Any? })
             }
         }
+    }
+
+    /// Heard, then muted by hand, as somebody watching does: its sound
+    /// turned on while it plays (a script Eden runs counts as the click a
+    /// page needs), then off again once the page has noted it.
+    private func hearThenMute(_ tab: Tab) async throws {
+        _ = try await inPage(tab, "document.querySelector('video').muted = false; true;")
+        try await waitFor { try await self.inPage(tab, "var v = document.querySelector('video'); !v.paused && !v.muted") as? Bool == true }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        _ = try await inPage(tab, "document.querySelector('video').muted = true; true;")
+        try await waitFor { try await self.paused(tab) == false }
+        let heard = try await inPage(tab, "var v = document.querySelector('video'); v.muted && window.__officeFloatHeard(v)") as? Bool
+        XCTAssertEqual(heard, true, "the video was heard before it was muted")
     }
 
     private func paused(_ tab: Tab) async throws -> Bool? {

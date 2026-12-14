@@ -347,6 +347,28 @@ final class StageView: NSView {
         web.evaluateInSearch("if (document.fullscreenElement) document.exitFullscreen(); void 0")
     }
 
+    /// Settings › Keep the window in use during full screen. The tests' too.
+    var keepsWindow: () -> Bool = { Shared.prefs.keepsWindow }
+
+    /// How macOS is asked to go to the video's Space. The tests' too, which
+    /// can't go full screen.
+    var bringFront: (WKWebView) -> Void = { web in
+        web.window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Whether a tab of the browser in `window` has its page in, or on its
+    /// way into or out of, WebKit's full screen: the only time a placeholder
+    /// here stands for something. A closed tab's page is no tab's, and its
+    /// placeholder stood for nothing; another window's video says nothing
+    /// about this one's. The tests' too.
+    var anyPageAway: (NSWindow?) -> Bool = { window in
+        guard let window else { return false }
+        return Browsers.all.contains { browser in
+            browser.window === window
+                && (browser.tabs + browser.parkedTabs).contains { ($0.built?.fullscreenState ?? .notInFullscreen) != .notInFullscreen }
+        }
+    }
+
     /// How the window gets its column back from a page that fills the screen
     /// (see Tab.immersed). The tests' too.
     var chromeBack: (WKWebView) -> Void = { web in
@@ -469,7 +491,8 @@ final class StageView: NSView {
     /// once WebKit has let go of it, whenever that is.
     private func bringHome() {
         homecoming = nil
-        guard let web = stranded else { return }
+        let kept = keptAway
+        guard let web = stranded ?? kept else { return }
         homecoming = web.observe(\.fullscreenState, options: [.new]) { [weak self] web, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
@@ -483,14 +506,35 @@ final class StageView: NSView {
                     }
                 case .inFullscreen:
                     // Chosen while still on its way in: only now is it there
-                    // to come back from.
+                    // to come back from, or to be brought to the front.
                     self.release(web)
+                    self.front(web)
                 default:
                     break
                 }
             }
         }
-        release(web)
+        if web === kept { front(web) } else { release(web) }
+    }
+
+    /// The page wanted here, if WebKit's full-screen window has it and its
+    /// placeholder is kept here (Settings › Keep the window in use during
+    /// full screen): the video goes on full screen in its own Space.
+    private var keptAway: WKWebView? {
+        guard keepsWindow(), let web = wanted as? WKWebView, web.fullscreenState != .notInFullscreen,
+              web.superview !== self, subviews.contains(where: Self.isPlaceholder) else { return nil }
+        return web
+    }
+
+    /// With the window kept in use, choosing the video's tab showed only its
+    /// placeholder. Its full-screen window is made key instead, which takes
+    /// macOS to its Space while the video stays full screen; the page still
+    /// comes home to its placeholder whenever WebKit lets go of it.
+    private func front(_ web: WKWebView) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.keptAway === web, web.fullscreenState == .inFullscreen else { return }
+            self.bringFront(web)
+        }
     }
 
     /// The column back, after this layout. And full screen ended, if it was
@@ -522,7 +566,7 @@ final class StageView: NSView {
             // stood at its old size in a stage grown to the whole window,
             // with an empty band beside it where the column had been. Nor
             // the tab shown in front of it while it filled the screen.
-            if homecoming != nil || Shared.prefs.keepsWindow { clearUnwanted() }
+            if homecoming != nil || keepsWindow() { clearUnwanted() }
             return
         }
 
@@ -537,12 +581,18 @@ final class StageView: NSView {
     /// resize, it left the page shrunk beside nothing (#91).
     private func clearUnwanted() {
         let docked = inspecting
+        let keeps = keepsWindow()
+        // A placeholder is only kept for a page still on its way into, in or
+        // out of full screen. With none such it is a picture left behind, as
+        // a tab closed while its video filled the screen left one, under
+        // every tab after it until Eden was quit, and it goes.
+        let away = keeps && anyPageAway(window)
         for view in subviews where view !== wanted && !(docked && Self.isInspector(view)) {
             // Another tab in front while this page fills the screen: WebKit
             // brings the page home to its placeholder, so that stays, under
             // the tab in front, and so does the page on its way back.
-            if Shared.prefs.keepsWindow {
-                if Self.isPlaceholder(view) { continue }
+            if keeps {
+                if Self.isPlaceholder(view), away { continue }
                 if let page = view as? WKWebView, page.fullscreenState != .notInFullscreen { continue }
             }
             // Unseen, and still drawn: WebKit asks whether its view is in a

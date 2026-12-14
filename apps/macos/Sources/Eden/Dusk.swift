@@ -79,7 +79,7 @@ final class Dusk: ObservableObject {
     /// hasn't been measured yet (it is then taken for light, which is what
     /// gets it darkened).
     func choose(_ darkened: Bool, for host: String, native: Bool?) {
-        let measured = !(native ?? false)
+        let measured = !Dusk.leftAlone(host) && !(native ?? false)
         if darkened == measured { sites[host] = nil } else { sites[host] = darkened }
         Store.settings.set(sites, forKey: "dusk.sites")
         revision += 1
@@ -98,21 +98,30 @@ final class Dusk: ObservableObject {
     func wanted(_ host: String?) -> Bool {
         guard active, Dusk.frameIsDark, let host else { return false }
         if let chosen = sites[host] { return chosen }
-        return seen[host] == false
+        return !Dusk.leftAlone(host) && seen[host] == false
     }
 
     /// Whether a page on `host` is still to be looked at, from outside it
     /// (see look): on, Eden dark, and neither switched nor known light.
     func unsure(_ host: String?) -> Bool {
-        guard active, Dusk.frameIsDark, let host, sites[host] == nil else { return false }
+        guard active, Dusk.frameIsDark, let host, sites[host] == nil, !Dusk.leftAlone(host) else { return false }
         return seen[host] != false
     }
 
     /// For each new document on `host`, or nil. `light`: what the page up
     /// now was just seen to be, for a private tab, which keeps nothing.
     func script(for host: String?, light: Bool = false) -> String? {
-        guard let host, wanted(host) || light && active && Dusk.frameIsDark && sites[host] != false else { return nil }
+        guard let host, wanted(host) || light && active && Dusk.frameIsDark && sites[host] != false && !Dusk.leftAlone(host) else { return nil }
         return Dusk.page(config(for: host, light: light))
+    }
+
+    /// Whether `host` is left as its site made it unless ⇧⌘D darkens it: an
+    /// office suite's document, spreadsheet and slide editors. Their sheet
+    /// and page are a canvas the darkening can't reach, so it only ever
+    /// turned the bars around them dark, while the spreadsheet, darkened,
+    /// refused to edit a cell and asked to be reloaded.
+    nonisolated static func leftAlone(_ host: String) -> Bool {
+        host == "docs.google.com"
     }
 
     /// For the page up now: taking it over, or letting it go.
@@ -671,6 +680,9 @@ final class Dusk: ObservableObject {
       // a tab in the background gets none until it is shown, and should be
       // right when it is. The measuring after can wait for one.
       scheme.addEventListener('change', function () { themed = true; apply(); soon(); });
+      // Back or Forward to a page kept whole: the tab still holds what the
+      // page it left said, so this one says it again.
+      addEventListener('pageshow', function (event) { if (event.persisted) { told = null; tell(); } });
 
       window.__officeDusk = {
         update: function (next) { config = next; apply(); soon(); },

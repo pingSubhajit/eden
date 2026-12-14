@@ -3127,6 +3127,14 @@ final class Browser: NSObject, ObservableObject {
                 MainActor.assumeIsolated { answer((playing as? Bool) ?? true) }
             }
         }
+        floater.onGone = { [weak self] answer in
+            guard let self, let id = self.floating,
+                  let tab = (self.tabs + self.parkedTabs).first(where: { $0.id == id })
+            else { return }
+            tab.web.evaluateInSearch(Isolate.gone) { gone in
+                MainActor.assumeIsolated { answer((gone as? Bool) == true) }
+            }
+        }
         floater.onClose = { [weak self] in self?.land() }
     }
 
@@ -6984,9 +6992,43 @@ final class Browser: NSObject, ObservableObject {
             finished?(false)
             return
         }
+        // A PDF open in the tab is saved as itself, every page of it: drawn
+        // again, WebKit's viewer gives only the part on screen.
+        guard tab.showsPDF else {
+            drawPDF(tab, to: file, finished: finished)
+            return
+        }
+        Browser.displayedPDF(in: tab) { [weak self] data in
+            guard let self else { finished?(false); return }
+            if let data {
+                keep(.success(data), at: file, failed: "Couldn't export page", finished: finished)
+            } else {
+                drawPDF(tab, to: file, finished: finished)
+            }
+        }
+    }
+
+    /// The page as WebKit draws it, for Export as PDF….
+    private func drawPDF(_ tab: Tab, to file: URL, finished: ((Bool) -> Void)?) {
         tab.web.createPDF(configuration: WKPDFConfiguration()) { [weak self] result in
             guard let self else { finished?(false); return }
             keep(result, at: file, failed: "Couldn't export page", finished: finished)
+        }
+    }
+
+    /// The bytes of the PDF a tab shows in WebKit's own viewer, as they
+    /// came. WebKit hands them over outside its public framework, so it is
+    /// asked first; nil for a web page or a WebKit without it.
+    static func displayedPDF(in tab: Tab, then give: @escaping (Data?) -> Void) {
+        let web = tab.web
+        let ask = NSSelectorFromString("_getMainResourceDataWithCompletionHandler:")
+        guard tab.showsPDF, web.responds(to: ask) else { return give(nil) }
+        typealias Ask = @convention(c) (AnyObject, Selector, @escaping @convention(block) (NSData?, NSError?) -> Void) -> Void
+        let call = unsafeBitCast(web.method(for: ask), to: Ask.self)
+        call(web, ask) { data, _ in
+            // Only what really is a PDF: its first bytes say so.
+            let pdf = data.map { $0 as Data }.flatMap { $0.prefix(1024).range(of: Data("%PDF".utf8)) != nil ? $0 : nil }
+            DispatchQueue.main.async { give(pdf) }
         }
     }
 
@@ -7032,10 +7074,15 @@ final class Browser: NSObject, ObservableObject {
     /// one: a page's own print() in a frame prints that frame, as in Safari.
     /// The frame's printing is outside the public framework, so it is asked
     /// for first, and a WebKit without it prints the whole page.
+    ///
+    /// The job is left to WebKit: a copy of the shared settings, nothing
+    /// forced on it. WebKit lays the pages out, sizes its printing view and
+    /// places each page itself; the fit-to-width pagination, left alignment
+    /// and window-sized view that used to be forced on top of that cut off
+    /// the page's left side on macOS 27 and left Scale doing nothing, and
+    /// changing the shared settings carried them over to every later job.
     static func printing(_ web: WKWebView, frame: AnyObject? = nil) -> NSPrintOperation {
-        let info = NSPrintInfo.shared
-        info.horizontalPagination = .fit
-        info.isHorizontallyCentered = false
+        let info = (NSPrintInfo.shared.copy() as? NSPrintInfo) ?? NSPrintInfo()
         let forFrame = NSSelectorFromString("_printOperationWithPrintInfo:forFrame:")
         let job: NSPrintOperation
         if let frame, web.responds(to: forFrame) {
@@ -7044,7 +7091,6 @@ final class Browser: NSObject, ObservableObject {
         } else {
             job = web.printOperation(with: info)
         }
-        job.view?.frame = web.bounds
         return job
     }
 
@@ -7384,11 +7430,21 @@ final class Browser: NSObject, ObservableObject {
     /// its own video where it is rather than taking the window's place.
     @objc(_webViewFullscreenMayReturnToInline:)
     func webViewFullscreenMayReturnToInline(_ webView: WKWebView) {
-        guard let tab = tab(for: webView) else { return }
+        // The tab may be in a space put away since it went into picture in
+        // picture: that space comes back with it.
+        guard let tab = anyTab(for: webView) else { return }
+        if let space = parked.first(where: { $0.value.tabs.contains { $0 === tab } })?.key {
+            switchSpace(to: space)
+        }
+        guard tabs.contains(where: { $0 === tab }) else { return }
         if pictured == tab.id { pictured = nil }
         select(tab, floatPrevious: false)
         Browsers.show(self)
-        NSApp.activate()
+        // The button is pressed while another app is in front, which a
+        // polite activation leaves in front: Eden comes forward as it does
+        // for the floating window's own button. Never a test run's.
+        guard !Store.testing else { return }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Everything but the video goes out of the way, and the page it lives in
@@ -7469,7 +7525,7 @@ final class Browser: NSObject, ObservableObject {
                 all()
             }
         }
-        tab.web.evaluateInSearch(Isolate.on) { answer in
+        tab.web.evaluateInSearch(quietly ? Isolate.quietly : Isolate.on) { answer in
             MainActor.assumeIsolated {
                 found = .some(answer)
                 all()
@@ -8486,17 +8542,22 @@ final class Browser: NSObject, ObservableObject {
     /// is drawn (see Dusk.look). Light, and it is darkened now, and every
     /// page of the site after it from its first frame; dark, and it is left
     /// with nothing in it.
-    func duskLook(_ tab: Tab) {
+    /// `then` once it has its answer, and the page is darkened if it is going
+    /// to be; at once if there is nothing to look at.
+    func duskLook(_ tab: Tab, then: (() -> Void)? = nil) {
         guard let web = tab.built, let url = web.url, let host = Dusk.host(of: url),
-              Dusk.shared.unsure(host), !tab.dusked else { return }
+              Dusk.shared.unsure(host), !tab.dusked else { then?(); return }
         Dusk.look(at: web) { [weak self, weak tab] dark in
             MainActor.assumeIsolated {
-                guard let self, let tab, let dark, tab.built === web, web.url == url, Dusk.shared.unsure(host) else { return }
+                guard let self, let tab, let dark, tab.built === web, web.url == url, Dusk.shared.unsure(host) else {
+                    then?()
+                    return
+                }
                 tab.duskNative = dark
                 // A private tab remembers nothing, not even this.
                 if !tab.shy { Dusk.shared.saw(host, dark: dark) }
-                guard !dark, let script = Dusk.shared.script(for: host, light: true) else { return }
-                web.evaluateInSearch(script)
+                guard !dark, let script = Dusk.shared.script(for: host, light: true) else { then?(); return }
+                web.evaluateInSearch(script) { _ in then?() }
                 tab.arm(hiding: self.curtain.css(on: self.curtain.host(of: tab.address)))
             }
         }
@@ -9577,6 +9638,16 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             return
         }
         tab.didCommit()
+        // Dark pages: a view that has drawn before, now on a site not
+        // measured yet (a link followed from a results page), is held unseen
+        // again until its first frame has been looked at, as a new view is.
+        // Left showing, a light page stayed white until it had finished
+        // loading, half a second and more. No darkening came into this
+        // document, so it isn't darkened.
+        if Dusk.shared.unsure(Dusk.host(of: webView.url)), let page = webView as? PageView, !page.unpainted {
+            if tab.dusked { tab.dusked = false; Dusk.shared.heard() }
+            page.holdForFirstFrame()
+        }
         // A new document has a picker of its own, asleep: pointing ends with
         // the page it was in, even should the old page's word that it ended
         // never come. Left on, the hint stayed up over a page that took no
@@ -9639,9 +9710,14 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:renderingProgressDidChange:)
     func webView(_ webView: WKWebView, renderingProgressDidChange events: UInt) {
         guard events & PageView.firstFrame != 0 else { return }
-        (webView as? PageView)?.showFirstFrame()
-        // Dark pages: a page's first frame is what it looks like.
-        if let tab = tab(for: webView) { duskLook(tab) }
+        // Dark pages: a page's first frame is what it looks like, and it is
+        // shown once it has been looked at (PageView.showFirstFrame(after:)).
+        let tab = tab(for: webView)
+        let look: (@escaping () -> Void) -> Void = { [weak self] done in
+            guard let self, let tab else { return done() }
+            self.duskLook(tab, then: done)
+        }
+        if let page = webView as? PageView { page.showFirstFrame(after: look) } else { look {} }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
