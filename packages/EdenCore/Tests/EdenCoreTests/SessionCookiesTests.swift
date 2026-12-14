@@ -397,12 +397,13 @@ final class SessionCookiesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
-    /// Clear Website Data with a file that wouldn't go: the next look
-    /// removes it again, rather than taking the emptied jar for what the
-    /// file holds and putting the sign-ins back next launch.
+    /// Clear Website Data with a file that wouldn't go: a try waits by
+    /// itself, nothing in the file is put back meanwhile, even once the
+    /// network process starts over, and the try removes it once it can.
     func testAClearedFileThatWontGoIsTriedAgain() async throws {
+        let process = NetworkProcess(pid: 100)
         let store = WKWebsiteDataStore.nonPersistent()
-        let keeper = keeper()
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in process.pid })
         keeper.keep(store, as: "space", restoring: true)
         await store.httpCookieStore.setCookie(cookie("wide"))
         await keeper.flush()
@@ -412,9 +413,16 @@ final class SessionCookiesTests: XCTestCase {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
         keeper.cleared(store)
         for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
-        await keeper.flush()
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
-        XCTAssertTrue(keeper.unwritten, "a try waits")
+        XCTAssertTrue(keeper.unwritten, "a try waits, asked by nobody")
+
+        process.pid = 200
+        let went = expectation(description: "the page after the restart")
+        keeper.whenRestored(store) { went.fulfill() }
+        await fulfillment(of: [went], timeout: 5)
+        let names = await names(store)
+        XCTAssertEqual(names, [], "what was cleared isn't put back")
 
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
         await keeper.flush()

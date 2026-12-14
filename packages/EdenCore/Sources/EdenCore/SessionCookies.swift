@@ -70,6 +70,10 @@ public final class SessionCookies: NSObject {
         /// The network process its cookies were last seen in; 0 until one
         /// is seen.
         var network: Int32 = 0
+        /// Its site data cleared, and its file not yet known to be gone:
+        /// nothing in it is put back, even after a network process started
+        /// over, until a write takes its place.
+        var clearing = false
         /// Writes that failed in a row, and the one try waiting after them
         /// (Backoff).
         var failures = 0
@@ -156,8 +160,9 @@ public final class SessionCookies: NSObject {
     /// so pages never wait on what can't come.
     private func restore(_ one: Kept, again: Bool = false) {
         let source = file(one.name)
-        guard FileManager.default.fileExists(atPath: source.path) else {
-            one.written = []
+        // A cleared store's file, still there, holds what was cleared.
+        guard !one.clearing, FileManager.default.fileExists(atPath: source.path) else {
+            if !one.clearing { one.written = [] }
             restarted(one)
             return done(one)
         }
@@ -337,11 +342,21 @@ public final class SessionCookies: NSObject {
     public func cleared(_ store: WKWebsiteDataStore) {
         guard let one = kept(store) else { return }
         stop(one)
-        remove(file(one.name))
-        // Not known to be gone: the next look removes it again if it
-        // stayed, and keeps trying, rather than taking the emptied jar for
-        // what the file holds.
+        one.clearing = true
+        // Not known to be gone until it is: the emptied jar isn't taken for
+        // what the file holds, and a removal that failed is tried again, by
+        // a write of the jar as it is by then, emptied with the site data.
+        // Asked of the disk now, in its turn after any write already
+        // asked, and looked for once it is done.
         one.written = nil
+        let source = file(one.name)
+        remove(source)
+        let generation = one.generation
+        Task {
+            let gone = await onDisk { !FileManager.default.fileExists(atPath: source.path) }
+            guard one.generation == generation else { return }
+            if gone { one.clearing = false } else { retry(one) }
+        }
         done(one)
     }
 
@@ -441,6 +456,7 @@ public final class SessionCookies: NSObject {
             guard one.generation == generation else { return }
             if wrote {
                 one.written = session
+                one.clearing = false
                 one.failures = 0
             } else {
                 self.retry(one)
@@ -474,16 +490,7 @@ public final class SessionCookies: NSObject {
     /// next launch what was signed out of.
     private func save(_ session: [Saved], as name: String) async -> Bool {
         let destination = file(name)
-        guard !session.isEmpty else {
-            return await onDisk {
-                do {
-                    try FileManager.default.removeItem(at: destination)
-                    return true
-                } catch {
-                    return !FileManager.default.fileExists(atPath: destination.path)
-                }
-            }
-        }
+        guard !session.isEmpty else { return await removed(destination) }
         guard let plain = try? JSONEncoder().encode(session) else { return false }
         return await onDisk { [folder, key] in
             guard let key = key(), let sealed = try? AES.GCM.seal(plain, using: key).combined else { return false }
@@ -494,6 +501,18 @@ public final class SessionCookies: NSObject {
             let options: Data.WritingOptions = .atomic
             #endif
             return (try? sealed.write(to: destination, options: options)) != nil
+        }
+    }
+
+    /// `file` removed on the disk's queue, in its turn: whether it is gone.
+    private func removed(_ file: URL) async -> Bool {
+        await onDisk {
+            do {
+                try FileManager.default.removeItem(at: file)
+                return true
+            } catch {
+                return !FileManager.default.fileExists(atPath: file.path)
+            }
         }
     }
 
