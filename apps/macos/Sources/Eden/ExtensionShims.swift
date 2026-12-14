@@ -61,7 +61,7 @@ enum ExtensionShims {
     /// extensions prepared before are prepared again.
     nonisolated private static let preparation = "7"
     nonisolated static let version: String = {
-        SHA256.hash(data: Data((script + PasskeyRelay.page + preparation).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() + (Store.testing ? "-test" : "")
+        SHA256.hash(data: Data((script + PasskeyRelay.page + guardSource + preparation).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() + (Store.testing ? "-test" : "")
     }()
 
     /// `fresh`: a package just unpacked or copied in. What only Eden writes
@@ -85,7 +85,7 @@ enum ExtensionShims {
         try script.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
         try contentShim(script).write(to: folder.appendingPathComponent(contentFile), atomically: true, encoding: .utf8)
         try PasskeyRelay.page.write(to: folder.appendingPathComponent(passkeys), atomically: true, encoding: .utf8)
-        try (storageGuard + "\"\(guardMark)\";\n").write(to: folder.appendingPathComponent(guardFile), atomically: true, encoding: .utf8)
+        try guardSource.write(to: folder.appendingPathComponent(guardFile), atomically: true, encoding: .utf8)
 
         // Native messaging is how the shim reaches the browser; user scripts
         // are carried out through WebKit's registered content scripts, which
@@ -551,6 +551,17 @@ enum ExtensionShims {
     })();
     """#
 
+    /// The guard file: the storage guard, then a count of the times it ran
+    /// in this document's isolated world, by which the shim's executeScript
+    /// knows the files after it ran here (see `probe` in the script), and
+    /// last its mark, its answer to executeScript.
+    nonisolated static let guardSource = storageGuard + """
+
+        globalThis[Symbol.for("eden.guardRuns")] = (globalThis[Symbol.for("eden.guardRuns")] || 0) + 1;
+        "\(guardMark)";
+
+        """
+
     /// Defines only what is missing, so the day WebKit implements an API,
     /// WebKit's is the one used.
     nonisolated static let script = #"""
@@ -776,6 +787,12 @@ enum ExtensionShims {
       // calls sendResponse or returns true. So the extension's listeners are
       // gathered behind a single one of WebKit's that follows Chrome's rule.
       const worker = typeof ServiceWorkerGlobalScope !== "undefined" && root instanceof ServiceWorkerGlobalScope;
+      // When this worker, page or content script began: a worker WebKit
+      // started again begins afresh (see scripting.executeScript).
+      const shimStarted = Date.now();
+      // When its button, a line of its menu or one of its keys was last
+      // pressed here (the click events, `quick` in mendArgs).
+      let lastGesture = 0;
       // The extension's background, whichever WebKit runs: the worker, or a
       // page — it picks the page when a manifest names scripts as well.
       const background = worker || (!inContent && typeof document !== "undefined" && (() => {
@@ -3519,6 +3536,92 @@ enum ExtensionShims {
         const mark = "\#(guardMark)";
         const run = (injection) => Promise.resolve(executeScript({ ...injection, files: ["\#(guardFile)", ...injection.files] }))
           .then((results) => Array.isArray(results) ? results.filter((r) => !(r && r.result === mark)) : results);
+        // A worker that WebKit put to sleep and started again runs its
+        // start-up code again, and an extension that injects its files into
+        // every open page as it starts (a password manager's 1.8 MB
+        // autofill script, into every frame of every tab) sends them all
+        // once more. Chrome does the same, and the copy is soon gone. Here
+        // every copy goes on costing memory, counted against Eden, as long
+        // as the page is open: a tab left open for a day held 7.6 GB of
+        // them. So for the first half minute after a worker starts, a frame
+        // whose document already ran the same files, sent by an earlier
+        // worker of this load of the extension, is left out once: the
+        // start-up copy. Only files that gave nothing back there, as
+        // start-up code that sets a page up does; one that answered with
+        // something is reading the page, and runs every time, as a later
+        // call from the same worker does, since an extension may run a file
+        // again to read what the page has become. A small probe in the extension's own world of that frame
+        // says. The files are noted there only once they have run in that
+        // same document, so one that failed is sent again, and a frame that
+        // went to another page meanwhile isn't taken for one that ran them.
+        // Not when you have just used the extension (its button, its menu,
+        // its page), whose click may mean to run a file again; not in the
+        // page's own (MAIN) world, nor where the extension names the
+        // documents itself; and never past the first half minute.
+        const workerRun = shimStarted + ":" + Math.random();
+        // Asks whether an earlier worker's call ran `key`'s files in this
+        // document, giving nothing back; if so this worker takes them over,
+        // so its next call runs. Remembers how many times the guard file had
+        // run here as it asked. With `note`, notes the files as this
+        // worker's, and whether they gave nothing back (`quiet`), but only
+        // in the document that was asked and only if the guard file, which
+        // goes just before them, has run here since: a new page in the frame
+        // has a world of its own, with nothing asked in it, and is never
+        // noted.
+        const probe = function (key, by, note, quiet) {
+          const runs = globalThis[Symbol.for("eden.guardRuns")] || 0;
+          const slot = Symbol.for("eden.injectedFiles");
+          let state = globalThis[slot];
+          if (!state || !(state.ran instanceof Map) || !(state.asked instanceof Map)) {
+            state = { ran: new Map(), asked: new Map() };
+            try { Object.defineProperty(globalThis, slot, { value: state }); } catch (e) { return { key, had: false }; }
+          }
+          const last = state.ran.get(key);
+          const had = !!last && last.by !== by && last.quiet === true;
+          if (!note) {
+            state.asked.set(key, runs);
+            if (had) state.ran.set(key, { by, quiet: true });
+          } else if (state.asked.has(key) && runs > state.asked.get(key)) {
+            state.ran.set(key, { by, quiet: quiet === true });
+          }
+          return { key, had };
+        };
+        // Noted in the frames the files just ran in, during the worker's
+        // first half minute only, as the probe is asked then only. A file
+        // that threw doesn't reject the call: WebKit answers with an error
+        // in that frame's entry. Only a frame that answered, every entry
+        // without an error, is noted, so a script that failed in its setup
+        // is sent again on the next wake.
+        const noted = (injection, frameIds, key, results) => {
+          const entries = Array.isArray(results) ? results : [];
+          const of = (id) => entries.filter((r) => r && r.frameId === id);
+          const ran = frameIds.filter((id) => of(id).length && !of(id).some((r) => r.error !== undefined && r.error !== null));
+          const quiet = (id) => of(id).every((r) => r.result === undefined || r.result === null);
+          const note = (ids, isQuiet) => ids.length
+            ? executeScript({ target: { tabId: injection.target.tabId, frameIds: ids }, world: "ISOLATED", injectImmediately: true, func: probe, args: [key, workerRun, true, isQuiet] })
+              .catch(() => {})
+            : Promise.resolve();
+          return Promise.all([note(ran.filter(quiet), true), note(ran.filter((id) => !quiet(id)), false)]);
+        };
+        // The probe's answers, a frame each, or null to inject as asked.
+        const repeated = async (injection) => {
+          const target = injection.target;
+          if (!background || Date.now() - shimStarted > 30000 || Date.now() - lastGesture < 10000) return null;
+          if (!target || typeof target !== "object" || !Number.isInteger(target.tabId) || target.documentIds !== undefined) return null;
+          let load;
+          try { load = await native("scripting.repeat", []); } catch (e) { return null; }
+          if (typeof load !== "string" || !load) return null;
+          const key = load + "\n" + injection.files.map((f) => String(f).replace(/^\/+/, "")).join("\n");
+          const where = { tabId: target.tabId };
+          if (Array.isArray(target.frameIds)) where.frameIds = target.frameIds;
+          else if (target.allFrames) where.allFrames = true;
+          let answers;
+          try { answers = await executeScript({ target: where, world: "ISOLATED", injectImmediately: true, func: probe, args: [key, workerRun, false] }); }
+          catch (e) { return null; }
+          if (!Array.isArray(answers) || !answers.length) return null;
+          return answers.every((a) => a && Number.isInteger(a.frameId) && a.result && a.result.key === key && typeof a.result.had === "boolean")
+            ? { answers, key } : null;
+        };
         put(scripting, "executeScript", (...args) => {
           const injection = args[0];
           if (!injection || typeof injection !== "object" || !Array.isArray(injection.files) || !injection.files.length
@@ -3527,7 +3630,19 @@ enum ExtensionShims {
             return executeScript(...args);
           }
           const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
-          const p = run(injection);
+          const p = repeated(injection).then((found) => {
+            if (!found) return run(injection);
+            const { answers, key } = found;
+            const fresh = answers.filter((a) => !a.result.had).map((a) => a.frameId);
+            const skipped = answers.filter((a) => a.result.had)
+              .map((a) => a.documentId === undefined ? { frameId: a.frameId } : { frameId: a.frameId, documentId: a.documentId });
+            // Only what ran without throwing is noted: a call that fails is
+            // sent in full when it is made again.
+            if (!skipped.length) return run(injection).then((results) => noted(injection, fresh, key, results).then(() => results));
+            if (!fresh.length) return skipped;
+            return run({ ...injection, target: { tabId: injection.target.tabId, frameIds: fresh } })
+              .then((results) => noted(injection, fresh, key, results).then(() => [...(Array.isArray(results) ? results : []), ...skipped]));
+          });
           if (!callback) return p;
           p.then((r) => callback(r), (e) => withLastError(e, callback));
         });
@@ -3712,6 +3827,7 @@ enum ExtensionShims {
             const state = new Map();
             const w = function (...args) {
               if (skip && skip(args)) return;
+              if (quick) lastGesture = Date.now();
               const run = () => { if (told) told(args, state); return listener.apply(this, args); };
               const pending = mend(positions.map((i) => args[i]), quick);
               if (!pending && (quick || !held)) return run();
@@ -5450,6 +5566,16 @@ enum ExtensionShims {
             return nil
 
         // MARK: script injection and user scripts
+        // Which load of the extension a worker just started again belongs
+        // to, for the files it injects as it starts (see the shim's
+        // executeScript): a frame that ran them in this load isn't sent them
+        // again. Nil while you have just used the extension, whose click
+        // may mean to run a file once more, and once it is unloaded.
+        case "scripting.repeat":
+            let used = [Extensions.clicked[id], Extensions.pressed[id], Extensions.touched[id]].compactMap { $0 }.max()
+            guard owner.contexts[id] === context, context.isLoaded, used.map({ Date().timeIntervalSince($0) >= 10 }) ?? true,
+                  let loaded = owner.loadedAt[id] else { return nil }
+            return String(loaded.timeIntervalSinceReferenceDate)
         case "scripting.file":
             return try scriptingFile(first as? String ?? "", arguments: args.dropFirst().first as? [Any] ?? [], in: Extensions.folder(for: id))
         case "userScripts.file":
@@ -5539,7 +5665,7 @@ enum ExtensionShims {
                 if context.deniedPermissionMatchPatterns.keys.contains(where: { !$0.matchesAllHosts && $0.matches(pattern) }) { return true }
                 // WebKit can report a named pattern as requested even when a wildcard grants it.
                 return !context.currentPermissionMatchPatterns.contains { granted in
-                    granted.scheme == pattern.scheme && granted.path == pattern.path && granted.matches(pattern)
+                    Extensions.covers(granted, pattern)
                 }
             }
             guard !missing.isEmpty || !unreached.isEmpty else { return true }
