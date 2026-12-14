@@ -3127,6 +3127,14 @@ final class Browser: NSObject, ObservableObject {
                 MainActor.assumeIsolated { answer((playing as? Bool) ?? true) }
             }
         }
+        floater.onGone = { [weak self] answer in
+            guard let self, let id = self.floating,
+                  let tab = (self.tabs + self.parkedTabs).first(where: { $0.id == id })
+            else { return }
+            tab.web.evaluateInSearch(Isolate.gone) { gone in
+                MainActor.assumeIsolated { answer((gone as? Bool) == true) }
+            }
+        }
         floater.onClose = { [weak self] in self?.land() }
     }
 
@@ -7422,11 +7430,21 @@ final class Browser: NSObject, ObservableObject {
     /// its own video where it is rather than taking the window's place.
     @objc(_webViewFullscreenMayReturnToInline:)
     func webViewFullscreenMayReturnToInline(_ webView: WKWebView) {
-        guard let tab = tab(for: webView) else { return }
+        // The tab may be in a space put away since it went into picture in
+        // picture: that space comes back with it.
+        guard let tab = anyTab(for: webView) else { return }
+        if let space = parked.first(where: { $0.value.tabs.contains { $0 === tab } })?.key {
+            switchSpace(to: space)
+        }
+        guard tabs.contains(where: { $0 === tab }) else { return }
         if pictured == tab.id { pictured = nil }
         select(tab, floatPrevious: false)
         Browsers.show(self)
-        NSApp.activate()
+        // The button is pressed while another app is in front, which a
+        // polite activation leaves in front: Eden comes forward as it does
+        // for the floating window's own button. Never a test run's.
+        guard !Store.testing else { return }
+        NSApp.activate(ignoringOtherApps: true)
     }
 
     /// Everything but the video goes out of the way, and the page it lives in
@@ -7507,7 +7525,7 @@ final class Browser: NSObject, ObservableObject {
                 all()
             }
         }
-        tab.web.evaluateInSearch(Isolate.on) { answer in
+        tab.web.evaluateInSearch(quietly ? Isolate.quietly : Isolate.on) { answer in
             MainActor.assumeIsolated {
                 found = .some(answer)
                 all()
