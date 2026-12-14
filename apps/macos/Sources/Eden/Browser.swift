@@ -9114,6 +9114,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         decidePolicyFor response: WKNavigationResponse,
         decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void
     ) {
+        // What the page says its frames may do with passkeys, for one that
+        // asks to sign in (Passkeys.delegates), kept once the page shows.
+        if response.isForMainFrame { Passkeys.note(response.response, in: webView) }
         // A redirect (3xx) has nowhere to be shown and carries no content of
         // its own, but must be followed rather than downloaded — even if its
         // headers say `application/binary` or `application/octet-stream`, as
@@ -9615,6 +9618,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        Passkeys.pageCommitted(webView)
         SessionCookies.shared.active(webView.configuration.websiteDataStore)
         if websitePopup { cancelCapture() }
         popupTab(for: webView)?.popupGesture.clear()

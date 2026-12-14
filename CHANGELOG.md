@@ -10,6 +10,10 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, making a passkey on a site that asks for attestation brings up the Mac's passkey window, where macOS refused the request and nothing happened (#85).
+- On the Mac, with passkeys off, sites are told there are none rather than finding the passkey object gone, so a sign-in that checks for it goes on to the password, and a security key still works (#85).
+- On the Mac, Settings › Passwords asks macOS for passkey access while it hasn't been decided, as sign-in fields never ask (#85).
+- On the Mac, a frame of another site signs in with a passkey when the page allows it for that frame, and sites using the largeBlob passkey extension work (#85).
 - On the Mac, Apple Passwords asks for its six-digit code far less often: the Passwords helper is kept running while paired, where it was let go between uses and the next one needed a new code. Why a pairing ended is written to the log (#85).
 - On the Mac, Connect in Settings › Apple Passwords no longer makes its row jump on a start that fails at once, and says so when macOS won't let Eden run the Passwords helper (#85).
 - On the Mac, Continue Anyway on a site whose certificate isn't trusted lets through the certificate it showed, for this launch, where it let the whole site through: a different bad certificate on the same name is asked about again (#85).
