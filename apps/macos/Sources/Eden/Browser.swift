@@ -2356,6 +2356,8 @@ final class Browser: NSObject, ObservableObject {
     /// bar's (AddressBar), never the row's.
     @Published private(set) var editingTab: Tab.ID?
     @Published var tabDraft = ""
+    /// What the field started with, to tell a rename from one left alone.
+    private var tabDraftStart = ""
 
     /// Rename. The name the tab is wearing arrives selected, so typing
     /// replaces it; emptying the field gives the page its own title back.
@@ -2365,12 +2367,20 @@ final class Browser: NSObject, ObservableObject {
     func beginTabRename(_ tab: Tab) {
         if tab.pin != nil, !tab.listed { return editLetter(tab) }
         tabDraft = tab.label
+        tabDraftStart = tab.label
         editingTab = tab.id
     }
 
     func commitTabEdit() {
         guard let id = editingTab, let tab = tabs.first(where: { $0.id == id }) else { return }
         let typed = tabDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A tab with no name of its own, its page's title left as it was:
+        // still no name, so it goes on following its page. Kept, the title
+        // it showed then stayed its name for good.
+        if tab.name == nil, typed == tabDraftStart.trimmingCharacters(in: .whitespacesAndNewlines) {
+            cancelTabEdit()
+            return
+        }
         tab.name = typed.isEmpty ? nil : typed
         cancelTabEdit()
         writeSession(now: true)
@@ -2379,6 +2389,7 @@ final class Browser: NSObject, ObservableObject {
     func cancelTabEdit() {
         editingTab = nil
         tabDraft = ""
+        tabDraftStart = ""
     }
 
     // MARK: - saying so
