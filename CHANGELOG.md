@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, the address field, ⌘L and ⌘T no longer hold Eden up in a window with many tabs: macOS's guess at password fields, which walked every view in the window each time a field of Eden's own took the keyboard, is off (#75).
 - On the Mac, comparing two dates no longer crashes Eden on builds of macOS 27.2 that lack the system's own copy of that comparison, which the menu bar, tab sleep and much else ask for: Eden carries its own (#75).
 - A site that renews its sign-in as you use it no longer signs you out after Eden quits and opens again: a session cookie kept from the last run is put back only where the site holds nothing newer of the same name for the same pages, where it was set beside the newer one and the site took the old value for a stale session. A cookie a site set inside a frame of another is never kept, since it can't be put back where it was (#77).
 - On the Mac, sign-ins kept in session cookies outlast WebKit's network process starting over, after a crash or macOS taking it back for memory: they are put back before the next page loads, where a tab woken afterwards loaded signed out and the emptied cookies were saved over the ones kept for the next launch (#77).
