@@ -217,6 +217,8 @@ final class Links: NSObject, NSApplicationDelegate {
             Shared.prefs.followFile()
             // The address field from any app, once asked for (Launcher.swift).
             Launcher.shared.start()
+            // Back to a page's full screen after ⌘Tab (FullScreenReturn.swift).
+            FullScreenReturn.start()
         }
         // A click, a key or a scroll anywhere in Eden: what a page's own
         // fetch set meanwhile, which WebKit tells nobody, is read and kept

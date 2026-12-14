@@ -1246,7 +1246,11 @@ final class Tab: ObservableObject, Identifiable {
 
         watch = [
             web.observe(\.title, options: [.new]) { [weak self] _, _ in
-                MainActor.assumeIsolated { self?.titled(self?.built?.title ?? "") }
+                MainActor.assumeIsolated {
+                    self?.titled(self?.built?.title ?? "")
+                    // Its full-screen window keeps its name (FullScreenTitle.swift).
+                    if let page = self?.built, page.fullscreenState == .inFullscreen { FullScreenTitle.follow(page) }
+                }
             },
             web.observe(\.url, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
@@ -1307,8 +1311,13 @@ final class Tab: ObservableObject, Identifiable {
             web.observe(\.fullscreenState, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, let state = self.built?.fullscreenState else { return }
-                    let on = state == .enteringFullscreen || state == .inFullscreen
+                    // Not at .enteringFullscreen: the chrome going then moved
+                    // the page under WebKit as it measured where to zoom
+                    // from, and a frame of the page out of place flashed.
+                    let on = state == .inFullscreen
                     if self.immersed != on { self.immersed = on }
+                    // WebKit's full-screen window named, for screen-share pickers.
+                    if state == .inFullscreen, let page = self.built { FullScreenTitle.follow(page) }
                     // Home behind another tab: its stage puts it away.
                     if state == .notInFullscreen, Shared.prefs.keepsWindow { self.built?.superview?.needsLayout = true }
                 }
