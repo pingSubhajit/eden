@@ -1132,6 +1132,14 @@ enum ExtensionShims {
         const encode = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
         const decode = (text) => { const s = atob(text), bytes = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i); return bytes; };
         let sequence = 0;
+        // Whether this is the extension's popup page: its fetch then goes
+        // with the cookies of the window the popup was opened from.
+        let popupPage = false;
+        try {
+          const manifest = runtime.getManifest(), action = manifest.action || manifest.browser_action || {};
+          popupPage = !worker && typeof action.default_popup === "string" && !!action.default_popup
+            && root.location.pathname === new URL(action.default_popup, root.location.origin + "/").pathname;
+        } catch (e) {}
         // What may wait unread in a response's stream before it fails.
         const unreadLimit = 64 * 1024 * 1024;
         const fetch = function fetch(input, init) {
@@ -1149,7 +1157,22 @@ enum ExtensionShims {
             credentials = init && init.credentials !== undefined ? String(init.credentials)
               : (input instanceof Request ? input.credentials : "same-origin");
           } catch (e) { return original.apply(self, args); }
-          if (credentials !== "include" && (worker || credentials !== "same-origin")) return original.apply(self, args);
+          // From the worker, also any fetch to an app on this Mac (localhost,
+          // 127.0.0.1, [::1]): WebKit holds a worker's fetch to CORS even for
+          // a host the extension declares, and an app's local server sends
+          // no CORS headers, as Chrome never asks for them. The request got
+          // there and its answer was thrown away: "Load failed", and the
+          // app never heard. The browser still sends it only if the
+          // extension has been granted the address.
+          const loopback = () => {
+            try {
+              const u = new URL(input instanceof Request ? input.url : String(input), root.location.href);
+              return /^https?:$/.test(u.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+            } catch (e) { return false; }
+          };
+          if (credentials !== "include" && (worker || credentials !== "same-origin") && !(worker && loopback())) {
+            return original.apply(self, args);
+          }
           // A copy to read, so the page's own Request keeps its body for
           // WebKit's fetch if the browser passes.
           let request, url;
@@ -1163,7 +1186,7 @@ enum ExtensionShims {
             }
             const id = ++sequence + "-" + Math.random().toString(36).slice(2);
             const hello = { fetch: id, url: request.url, method: request.method, headers: [...request.headers], body,
-                            redirect: request.redirect, userAgent: navigator.userAgent };
+                            redirect: request.redirect, userAgent: navigator.userAgent, credentials, popup: popupPage };
             return await new Promise((resolve, reject) => {
               let port;
               try { port = connect("eden.fetch"); } catch (e) { resolve(original.apply(self, args)); return; }

@@ -38,6 +38,13 @@ final class ExtensionPopup: NSObject, WKUIDelegate, WKNavigationDelegate, NSPopo
     /// The popup's web view, while one is up — for the bench.
     var view: WKWebView? { web }
 
+    /// The window this extension's popup was opened from, while it is open:
+    /// the one WebKit is told it belongs to (PopupPage).
+    func browser(for id: String) -> Browser? {
+        guard extensionID == id, page != nil else { return nil }
+        return page?.browser ?? Extensions.shared.browser
+    }
+
     /// The popup asking for the camera or microphone: asked on the card of
     /// the window in front, named as the extension and remembered for it,
     /// as for any of its pages (see Browser.askedForCapture) — never
