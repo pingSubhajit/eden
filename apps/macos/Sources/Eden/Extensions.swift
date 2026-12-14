@@ -95,6 +95,9 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     let controller: WKWebExtensionController
+    /// When `controller` was made: WebKit counts its first five seconds as
+    /// the browser starting (see `installReason`).
+    private let controllerMade: Date
     @Published private(set) var installed: [Installed] = []
     /// The loaded ones, by id.
     @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
@@ -105,6 +108,11 @@ final class Extensions: NSObject, ObservableObject {
     /// Errors an extension's pages and worker ran into, newest last, a few
     /// dozen at most per extension.
     @Published private(set) var errors: [String: [String]] = [:]
+    /// Why each extension that is switched on isn't running: WebKit's own
+    /// words from the last time it was taken up, until it next starts or
+    /// is switched off. Settings › Extensions shows it in place of a row
+    /// that looked like any other.
+    @Published private(set) var notStarted: [String: String] = [:]
 
     func noteError(_ text: String, for id: String) {
         var list = errors[id] ?? []
@@ -256,6 +264,7 @@ final class Extensions: NSObject, ObservableObject {
         Web.backspaceStays(views.preferences)
         configuration.webViewConfiguration = views
         controller = WKWebExtensionController(configuration: configuration)
+        controllerMade = Date()
         super.init()
         controller.delegate = self
         let read = InstalledList.read(Extensions.list)
@@ -945,7 +954,10 @@ final class Extensions: NSObject, ObservableObject {
         // One installed from a folder before links were looked at.
         if item.source != nil {
             do { try await Task.detached(priority: .userInitiated) { try Extensions.unlinkOutside(folder) }.value }
-            catch { return false }
+            catch {
+                failed(item.id, ticket: ticket, because: error)
+                return false
+            }
         }
         let generation = ExtensionWorkerRecovery.shared.generation(for: item.id)
         try? await Task.detached(priority: .userInitiated) { try ExtensionShims.prepare(folder, workerGeneration: generation) }.value
@@ -996,8 +1008,9 @@ final class Extensions: NSObject, ObservableObject {
             do { try controller.load(context) }
             catch { undoRecovery(); throw error }
             watch(context)
-            if contexts[item.id] == nil, loadsThisRun.contains(item.id) { loadedBefore.insert(item.id) }
+            if contexts[item.id] == nil, loadsThisRun.contains(item.id) { loadedBefore.insert(item.id); installing.remove(item.id) }
             loadsThisRun.insert(item.id)
+            notStarted[item.id] = nil
             sessionRulesGiven.remove(item.id)
             sessionRulesSpilled.remove(item.id)
             loadedAt[item.id] = Date()
@@ -1010,13 +1023,43 @@ final class Extensions: NSObject, ObservableObject {
             return true
         } catch {
             NSLog("Extensions: couldn't load %@: %@", item.id, error.localizedDescription)
+            failed(item.id, ticket: ticket, because: error)
             return false
         }
+    }
+
+    /// Kept for Settings, unless another load or a switch-off came since.
+    private func failed(_ id: String, ticket: Int, because error: Error) {
+        guard loadTickets[id] == ticket, installed.contains(where: { $0.id == id && $0.enabled }) else { return }
+        notStarted[id] = Extensions.reason(error)
+    }
+
+    /// What an extension that runs can't do here, though it asked to: an
+    /// extension that blocks requests with "webRequestBlocking" (a Manifest
+    /// V2 ad blocker) starts, and its filters inside pages work, but WebKit
+    /// gives extensions no way to stop or change a request that way, so not
+    /// one request is blocked. Said in Settings and at install rather than
+    /// leaving a row that looked like any other.
+    static func cantDo(_ manifest: [String: Any]) -> String? {
+        let asked = (manifest["permissions"] as? [Any] ?? []).compactMap { $0 as? String }
+        // One that also has request rules blocks with those.
+        guard asked.contains("webRequestBlocking"), !asked.contains(where: { $0.hasPrefix("declarativeNetRequest") }) else { return nil }
+        return "Can’t block requests: WebKit doesn’t let extensions block them with webRequestBlocking. What it does inside pages still works."
+    }
+
+    /// WebKit's error in a line: the manifest problem it names, where it
+    /// names one, rather than its general "couldn't be loaded".
+    static func reason(_ error: Error) -> String {
+        let error = error as NSError
+        let under = (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.localizedDescription
+        let text = [error.localizedDescription, under].compactMap { $0 }.filter { !$0.isEmpty }
+        return text.isEmpty ? "unknown error" : text.joined(separator: " ")
     }
 
     @discardableResult
     private func unload(_ id: String, replacingContext: Bool = true) -> Bool {
         loadTickets[id, default: 0] += 1
+        notStarted[id] = nil
         guard let context = contexts[id] else { return false }
         var unloaded = false
         do { try controller.unload(context); unloaded = true } catch {}
@@ -1232,7 +1275,7 @@ final class Extensions: NSObject, ObservableObject {
             }
             guard let item = installed.first(where: { $0.id == id }), item.enabled else { return }
             let loaded = await load(item)
-            browser?.announce(loaded ? "\(item.name) reloaded" : "\(item.name) couldn't start — see Settings › Extensions",
+            browser?.announce(loaded ? "\(item.name) reloaded" : "\(item.name) couldn't start" + (notStarted[id].map { ": \($0)" } ?? " — see Settings › Extensions"),
                               look: loaded ? .done : .problem)
         }
     }
@@ -1251,7 +1294,26 @@ final class Extensions: NSObject, ObservableObject {
     /// Bumped by every load and unload of an id: a load lands only if its
     /// ticket is still the latest once it is done waiting.
     private var loadTickets: [String: Int] = [:]
-    private(set) var loadedBefore: Set<String> = []
+    private var loadedBefore: Set<String> = []
+    /// Installed in this run, its worker not yet told so.
+    private var installing: Set<String> = []
+
+    /// What runtime.onInstalled says, for an "install" WebKit reports. WebKit
+    /// doesn't go by whether it has seen the extension before: a load in the
+    /// controller's first five seconds is the browser starting (onStartup,
+    /// nothing installed), and any later load of the same version is an
+    /// "install". An extension that loaded later than that at launch, with
+    /// many installed, a slow Mac, or one switched on in Settings, was told
+    /// it had just been installed on every launch, and opened its welcome or
+    /// setup tab again. Eden knows which it is: "install" once, for one it
+    /// just installed; "update" for one taken up again in this run (a Reload,
+    /// a worker brought back), as Chrome says on a Reload; nothing at all
+    /// otherwise, as Chrome fires no onInstalled when the browser starts. A
+    /// new version WebKit reports as "update" itself.
+    func installReason(_ id: String) -> String? {
+        if installing.remove(id) != nil { return "install" }
+        return loadedBefore.contains(id) ? "update" : nil
+    }
 
     /// Session rules the shim keeps as dynamic ones (see "Session rules,
     /// kept" in the shim): the extensions that have given this load's set,
@@ -1323,6 +1385,7 @@ final class Extensions: NSObject, ObservableObject {
         // unload and load the same instance, keeping its prepared resources.
         do {
             loadedBefore.insert(id)
+            installing.remove(id)
             try controller.load(context)
             contexts[id] = context
             openAside(in: context)
@@ -1427,10 +1490,17 @@ final class Extensions: NSObject, ObservableObject {
         installed.removeAll { $0.id == id }
         installed.append(item)
         save()
+        // Loaded in WebKit's first five seconds, a new extension would be
+        // told the browser started, and never that it was installed.
+        let early = 5.5 - Date().timeIntervalSince(controllerMade)
+        if early > 0 { try? await Task.sleep(for: .seconds(early)) }
+        guard installed.contains(where: { $0.id == id }) else { return }
+        installing.insert(id)
         if await load(item) {
-            browser?.announce("\(name) is installed", look: .done)
+            let limit = contexts[id].flatMap { Extensions.cantDo($0.webExtension.manifest) }
+            browser?.announce("\(name) is installed" + (limit.map { ", but \($0.prefix(1).lowercased() + $0.dropFirst())" } ?? ""), look: .done)
         } else {
-            browser?.announce("\(name) is installed, but WebKit couldn't start it", look: .problem)
+            browser?.announce("\(name) is installed, but couldn't start" + (notStarted[id].map { ": \($0)" } ?? ""), look: .problem)
         }
     }
 
@@ -1442,6 +1512,7 @@ final class Extensions: NSObject, ObservableObject {
         Store.settings.removeObject(forKey: "extensions.granted.\(id)")
         loadsThisRun.remove(id)
         loadedBefore.remove(id)
+        installing.remove(id)
         Store.settings.removeObject(forKey: "extensions.newtab.\(id)")
         Store.settings.removeObject(forKey: "extensions.private.\(id)")
         Store.settings.removeObject(forKey: "extensions.kept.\(id)")
