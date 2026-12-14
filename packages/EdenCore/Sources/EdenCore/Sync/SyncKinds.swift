@@ -19,13 +19,19 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
         public var scroll: Double?
         /// Shown as its article (reading mode); nil when not.
         public var reading: Bool?
+        /// The tab group it is in on the device, one of `groups` by its id;
+        /// nil for none, and from an Eden from before groups went up, whose
+        /// pages all read as in none.
+        public var group: UUID?
 
-        public init(url: String, title: String, space: UUID? = nil, scroll: Double? = nil, reading: Bool? = nil) {
+        public init(url: String, title: String, space: UUID? = nil, scroll: Double? = nil, reading: Bool? = nil,
+                    group: UUID? = nil) {
             self.url = url
             self.title = title
             self.space = space
             self.scroll = scroll
             self.reading = reading
+            self.group = group
         }
 
         /// A reading position as it is sent: in twentieths, so reading down a
@@ -51,6 +57,22 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
         }
     }
 
+    /// A tab group on the device: its pages are those that name it.
+    public struct Group: Codable, Equatable, Sendable {
+        /// The same for as long as the group lasts there.
+        public var id: UUID
+        public var name: String
+        /// Its colour by name, as the Mac keeps it ("sage"); nil for the
+        /// plain one. A name this Eden doesn't know reads as plain.
+        public var colour: String?
+
+        public init(id: UUID, name: String, colour: String? = nil) {
+            self.id = id
+            self.name = name
+            self.colour = colour
+        }
+    }
+
     /// The device's id (the key it syncs under), name and kind.
     public var device: String
     public var name: String
@@ -66,13 +88,16 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
     /// Pages closed there in the last few minutes (DeviceTabs.closedLife),
     /// newest last.
     public var closed: [Closed]?
+    /// The tab groups its pages are in, in the order the pages first name
+    /// them; nil while none is in one, so the item reads as it did before.
+    public var groups: [Group]?
 
     public enum Kind: String, Codable, Sendable {
         case mac, iphone, ipad
     }
 
     public init(device: String, name: String, kind: Kind, tabs: [Page], at: Double,
-                front: Int? = nil, seen: Double? = nil, closed: [Closed]? = nil) {
+                front: Int? = nil, seen: Double? = nil, closed: [Closed]? = nil, groups: [Group]? = nil) {
         self.device = device
         self.name = name
         self.kind = kind
@@ -81,6 +106,7 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
         self.front = front
         self.seen = seen
         self.closed = closed
+        self.groups = groups
     }
 
     /// How long a closed page is offered to the other devices.
@@ -101,6 +127,27 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
         var same = other
         same.at = at
         return same == self
+    }
+
+    /// The groups that go up with `tabs`, out of `all` the device has: those
+    /// a page names, in the order the pages first name them, each once; nil
+    /// when there are none. A page naming a group not among them is in
+    /// none, so every group a page names is one the item says.
+    public static func grouping(_ tabs: [Page], in all: [Group]) -> (tabs: [Page], groups: [Group]?) {
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var seen = Set<UUID>()
+        var groups: [Group] = []
+        let pages = tabs.map { page -> Page in
+            guard let id = page.group else { return page }
+            guard let group = byID[id] else {
+                var loose = page
+                loose.group = nil
+                return loose
+            }
+            if seen.insert(id).inserted { groups.append(group) }
+            return page
+        }
+        return (pages, groups.isEmpty ? nil : groups)
     }
 
     /// The pages closed in the last few minutes, the oldest gone: what a
@@ -175,6 +222,49 @@ public enum Elsewhere {
             }
         }
         return out
+    }
+
+    /// A run of a device's pages as it shows them: those of one of its tab
+    /// groups, or pages in none.
+    public struct Section: Equatable, Sendable {
+        /// Nil for pages in no group.
+        public let group: DeviceTabs.Group?
+        public let pages: [DeviceTabs.Page]
+
+        public init(group: DeviceTabs.Group?, pages: [DeviceTabs.Page]) {
+            self.group = group
+            self.pages = pages
+        }
+    }
+
+    /// A device's pages by tab group, in their order: each group where its
+    /// first page is, holding all of its pages, and the pages in none in
+    /// runs between, as the device's own column has them. A page naming a
+    /// group `groups` doesn't have — an Eden from before says none — is in
+    /// none.
+    public static func byGroup(_ pages: [DeviceTabs.Page], groups: [DeviceTabs.Group]?) -> [Section] {
+        let known = Dictionary((groups ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var members: [UUID: [DeviceTabs.Page]] = [:]
+        for page in pages {
+            if let id = page.group, known[id] != nil { members[id, default: []].append(page) }
+        }
+        var sections: [Section] = []
+        var loose: [DeviceTabs.Page] = []
+        var placed = Set<UUID>()
+        for page in pages {
+            guard let id = page.group, let group = known[id] else {
+                loose.append(page)
+                continue
+            }
+            guard placed.insert(id).inserted else { continue }
+            if !loose.isEmpty {
+                sections.append(Section(group: nil, pages: loose))
+                loose = []
+            }
+            sections.append(Section(group: group, pages: members[id] ?? []))
+        }
+        if !loose.isEmpty { sections.append(Section(group: nil, pages: loose)) }
+        return sections
     }
 
     /// A device's pages by the space they are open in, in `order` — the

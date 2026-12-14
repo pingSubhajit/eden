@@ -79,6 +79,109 @@ final class ElsewhereTests: XCTestCase {
         XCTAssertEqual(row.elsewhere, found[0])
     }
 
+    // MARK: - tab groups
+
+    /// The item as an Eden from before tab groups went up reads it: the
+    /// same fields, groups unknown to it.
+    private struct BeforeGroups: Decodable, Equatable {
+        struct Page: Decodable, Equatable {
+            var url: String
+            var title: String
+            var space: UUID?
+            var scroll: Double?
+            var reading: Bool?
+        }
+        var device: String
+        var name: String
+        var tabs: [Page]
+        var at: Double
+        var front: Int?
+    }
+
+    private let reading = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
+    private let trip = DeviceTabs.Group(id: UUID(), name: "Trip")
+
+    private func page(_ path: String, in group: DeviceTabs.Group?) -> DeviceTabs.Page {
+        DeviceTabs.Page(url: "https://\(path).example/", title: path.capitalized, group: group?.id)
+    }
+
+    func testAnEdenFromBeforeReadsTheTabsOfAnItemWithGroupsAndPassesOverThem() throws {
+        let mac = DeviceTabs(device: "mac", name: "Mac", kind: .mac, tabs: [page("a", in: reading), page("b", in: nil)],
+                             at: now, front: 1, groups: [reading])
+        let text = try XCTUnwrap(SyncMerge.text(mac))
+        let old = try XCTUnwrap(SyncMerge.value(BeforeGroups.self, text))
+        XCTAssertEqual(old.tabs.map(\.url), ["https://a.example/", "https://b.example/"])
+        XCTAssertEqual(old.front, 1)
+        XCTAssertEqual(SyncMerge.value(DeviceTabs.self, text), mac, "and this one reads it whole")
+    }
+
+    func testAnItemWithNoGroupsIsWrittenAsBefore() throws {
+        let text = try XCTUnwrap(SyncMerge.text(device("mac", tabs: [page("a")])))
+        XCTAssertFalse(text.contains("group"), text)
+    }
+
+    func testAnItemFromBeforeGroupsShowsItsPagesInNone() throws {
+        let old = #"{"device":"mac","name":"Mac","kind":"mac","tabs":[{"url":"https://a.example/","title":"A"},{"url":"https://b.example/","title":"B"}],"at":5}"#
+        let read = try XCTUnwrap(SyncMerge.value(DeviceTabs.self, old))
+        XCTAssertNil(read.groups)
+        XCTAssertNil(read.tabs.first?.group)
+        XCTAssertEqual(Elsewhere.byGroup(read.tabs, groups: read.groups),
+                       [Elsewhere.Section(group: nil, pages: read.tabs)])
+    }
+
+    func testOnlyTheGroupsItsPagesNameGoUpInTheOrderTheyNameThem() {
+        let unknown = UUID()
+        let empty = DeviceTabs.Group(id: UUID(), name: "Empty")
+        var lost = page("c", in: nil)
+        lost.group = unknown
+        let sent = DeviceTabs.grouping([page("a", in: trip), page("b", in: reading), lost, page("d", in: trip)],
+                                       in: [reading, empty, trip])
+        XCTAssertEqual(sent.groups, [trip, reading], "each once, the empty one left out")
+        XCTAssertEqual(sent.tabs.map(\.group), [trip.id, reading.id, nil, trip.id], "a group not there is none")
+        XCTAssertNil(DeviceTabs.grouping([page("a", in: nil)], in: [reading]).groups, "none: as before groups")
+    }
+
+    func testADevicesPagesGroupWhereEachGroupFirstStands() {
+        let lost = DeviceTabs.Page(url: "https://x.example/", title: "X", group: UUID())
+        let pages = [page("a", in: nil), page("b", in: reading), page("c", in: nil), lost,
+                     page("d", in: trip), page("e", in: reading)]
+        let sections = Elsewhere.byGroup(pages, groups: [trip, reading])
+        XCTAssertEqual(sections.map(\.group), [nil, reading, nil, trip])
+        XCTAssertEqual(sections.map { $0.pages.map(\.title) }, [["A"], ["B", "E"], ["C", "X"], ["D"]],
+                       "a group holds all its pages; one naming a group not said is in none")
+    }
+
+    func testAGroupChangedIsANewItemAndTheNewerWinsWhole() throws {
+        let grouped = DeviceTabs(device: "mac", name: "Mac", kind: .mac, tabs: [page("a", in: reading)],
+                                 at: now, groups: [reading])
+        var renamed = grouped
+        renamed.groups = [DeviceTabs.Group(id: reading.id, name: "Later", colour: "sky")]
+        XCTAssertFalse(grouped.says(renamed))
+        var none = grouped
+        none.tabs = [page("a", in: nil)]
+        none.groups = nil
+        XCTAssertFalse(grouped.says(none))
+
+        // The Mac's item, carried by the phone, which speaks only for its
+        // own; then the Mac's groups gone, and the newer item replaces the
+        // older whole: nothing of the group is left behind.
+        let key = SyncItems.tabsKey("mac")
+        let first = try XCTUnwrap(SyncItems.tabs(grouped)[key])
+        let mac = SyncMerge.pass(current: [key: first], base: [:], theirs: [], device: "mac", now: now,
+                                 understood: SyncItems.understood)
+        let phone = SyncMerge.pass(current: [:], base: [:], theirs: [mac], device: "phone", now: now + 1,
+                                   understood: SyncItems.understood)
+        XCTAssertEqual(SyncMerge.live(phone)[key].flatMap { SyncMerge.value(DeviceTabs.self, $0) }, grouped)
+        let second = try XCTUnwrap(SyncItems.tabs(none)[key])
+        let later = SyncMerge.pass(current: [key: second], base: mac, theirs: [phone], device: "mac", now: now + 2,
+                                   understood: SyncItems.understood)
+        let merged = SyncMerge.pass(current: [:], base: phone, theirs: [later], device: "phone", now: now + 3,
+                                    understood: SyncItems.understood)
+        let read = try XCTUnwrap(SyncMerge.live(merged)[key].flatMap { SyncMerge.value(DeviceTabs.self, $0) })
+        XCTAssertEqual(read, none)
+        XCTAssertEqual(Elsewhere.byGroup(read.tabs, groups: read.groups).map(\.group), [nil])
+    }
+
     func testADevicesPagesGroupByTheSpacesThisDeviceHas() {
         let other = UUID()
         let pages = [page("a", space: work), page("b"), page("c", space: Space.firstID), page("d", space: other)]
