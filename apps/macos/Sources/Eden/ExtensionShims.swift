@@ -4003,16 +4003,21 @@ enum ExtensionShims {
       // (sharedKey, written by the worker, hidden from the extension), in
       // batches: a quarter of a second after the first change at most, and
       // as the page goes. A framed page takes that copy from the worker as
-      // it opens — and opens again if it had already read something older —
-      // and hears every change after, with the storage event it would get
-      // for one of its own. A page in a private tab, or one the worker
-      // doesn't answer, keeps its own.
+      // it opens — and opens again if that changed what it had, which it
+      // may already have read — and hears every change after, with the
+      // storage event it would get for one of its own. A page in a private
+      // tab, or one the worker doesn't answer, keeps its own.
       if (embedded && sharedArea && runtime && root.localStorage && root.Storage) {
         const ls = root.localStorage, proto = Storage.prototype;
         const real = { get: proto.getItem, set: proto.setItem, remove: proto.removeItem, clear: proto.clear };
         const send = (message) => Promise.resolve(Object.getPrototypeOf(runtime).sendMessage.call(runtime, message));
         const writer = Math.random().toString(36).slice(2);
-        const readEarly = new Set(), mine = new Map();
+        const mine = new Map();
+        // What this page's storage holds as far as the sharing knows: an
+        // item written as a property (`localStorage.token = …`, `delete
+        // localStorage.token`) goes by no method, and is found by comparing
+        // with this (see `notice`).
+        const known = new Map();
         const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
         let ready = false, off = false, queued = [], counted = [], timer = null;
         // Clears queued or on their way: till they are written, what other
@@ -4032,6 +4037,9 @@ enum ExtensionShims {
         };
         const share = (op) => {
           if (off) return;
+          if (op.clear) known.clear();
+          else if (op.value === null) known.delete(op.key);
+          else known.set(op.key, op.value);
           if (op.clear) {
             if (!queued.some((o) => o.clear)) clearing++;
             queued = [op];
@@ -4042,8 +4050,31 @@ enum ExtensionShims {
           }
           if (ready && !timer) timer = setTimeout(flush, 250);
         };
-        try { root.addEventListener("pagehide", flush); } catch (e) {}
-        proto.getItem = function (key) { if (this === ls && !ready) readEarly.add(String(key)); return real.get.apply(this, arguments); };
+        // What changed by no method since last looked: shared too, every
+        // two seconds and as the page goes. A sign-out written as a property
+        // never reached the shared copy, and the next page to open brought
+        // the token back. The page's own localStorage stays what it is: a
+        // stand-in for it would be no Storage to WebKit, and a storage event
+        // with it would never go.
+        const notice = () => {
+          if (!ready || off) return;
+          const now = new Map();
+          for (let i = 0; i < ls.length; i++) { const key = proto.key.call(ls, i); if (key !== null) now.set(key, real.get.call(ls, key)); }
+          for (const [key, value] of now) if (known.get(key) !== value) share({ key, value });
+          for (const key of [...known.keys()]) if (!now.has(key)) share({ key, value: null });
+        };
+        try {
+          root.addEventListener("pagehide", () => { notice(); flush(); });
+          // The same website's other tabs write here too, and are shared
+          // from there: what they wrote is known, not shared again.
+          root.addEventListener("storage", (event) => {
+            if (event.storageArea !== ls) return;
+            if (event.key === null) known.clear();
+            else if (event.newValue === null) known.delete(event.key);
+            else known.set(event.key, event.newValue);
+          });
+        } catch (e) {}
+        const looking = setInterval(notice, 2000);
         proto.setItem = function (key, value) {
           const result = real.set.apply(this, arguments);
           if (this === ls) share({ key: String(key), value: String(value) });
@@ -4059,55 +4090,26 @@ enum ExtensionShims {
           if (this === ls) share({ clear: true });
           return result;
         };
-        // An item read, written or deleted as a property —
-        // `localStorage.token = …`, `delete localStorage.token` — goes the
-        // same way as by its methods: written that way, a sign-out never
-        // reached the shared copy, and the next page to open brought it back.
-        // So the page's localStorage is the same storage seen through these,
-        // its methods bound to it, and anything else as it is.
-        const methods = new Map();
-        const named = (key) => typeof key === "string" && !(key in proto);
-        const seen = new Proxy(ls, {
-          get(target, key) {
-            if (named(key) && !ready) readEarly.add(key);
-            if (named(key) && real.get.call(ls, key) !== null) return real.get.call(ls, key);
-            const value = Reflect.get(ls, key, ls);
-            if (typeof value !== "function") return value;
-            if (!methods.has(value)) methods.set(value, value.bind(ls));
-            return methods.get(value);
-          },
-          set(target, key, value) {
-            if (!named(key)) return Reflect.set(ls, key, value, ls);
-            ls.setItem(key, value);
-            return true;
-          },
-          deleteProperty(target, key) {
-            if (!named(key)) return Reflect.deleteProperty(ls, key);
-            ls.removeItem(key);
-            return true;
-          },
-        });
-        try { Object.defineProperty(root, "localStorage", { configurable: true, enumerable: true, get: () => seen }); } catch (e) {}
         // Into this website's copy, as another page of the extension changed
         // it: a storage event for each key that differs.
         const take = (values, before) => {
           const changed = [];
           for (const key of Object.keys(before || {})) {
             if (!own(values, key) && !mine.has(key) && real.get.call(ls, key) !== null) {
-              const old = real.get.call(ls, key); real.remove.call(ls, key); changed.push([key, old, null]);
+              const old = real.get.call(ls, key); real.remove.call(ls, key); known.delete(key); changed.push([key, old, null]);
             }
           }
           for (const [key, value] of Object.entries(values)) {
             if (mine.has(key) || typeof value !== "string") continue;
             const old = real.get.call(ls, key);
-            if (old !== value) { real.set.call(ls, key, value); changed.push([key, old, value]); }
+            if (old !== value) { real.set.call(ls, key, value); known.set(key, value); changed.push([key, old, value]); }
           }
           return changed;
         };
-        const keepOwn = () => { off = true; queued = []; counted = []; mine.clear(); };
+        const keepOwn = () => { off = true; queued = []; counted = []; mine.clear(); known.clear(); clearInterval(looking); };
         const tell = (changed) => {
           for (const [key, old, value] of changed) {
-            try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: seen })); } catch (e) {}
+            try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: ls })); } catch (e) {}
           }
         };
         const resync = () => send({ __edenFramedStorage: { read: true } }).then((answer) => {
@@ -4135,10 +4137,13 @@ enum ExtensionShims {
               if (!mine.has(key)) share({ key, value: real.get.call(ls, key) });
             }
           }
+          for (const key of Object.keys(localKeys())) known.set(key, real.get.call(ls, key));
           ready = true;
-          // The page already read one of them as it was here: it opens again,
-          // with the extension's — once, should that keep happening.
-          if (changed.some(([key]) => readEarly.has(key))) {
+          // What it had changed under it, which it may have read already —
+          // by a method, as a property, or by asking whether it is there: it
+          // opens again with the extension's, once, should that keep
+          // happening.
+          if (changed.length) {
             let last = 0;
             try { last = Number(sessionStorage.getItem("__edenFramedReload")) || 0; } catch (e) {}
             if (Date.now() - last > 10000) {
