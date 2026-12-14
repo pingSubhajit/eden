@@ -48,6 +48,36 @@ struct Installed: Codable, Identifiable, Equatable {
     }
 }
 
+/// installed.json, the list of installed extensions, read at launch and
+/// written on every change. Read as empty when it didn't decode and saved
+/// over at the next change, it took every extension with it and left
+/// nothing on the disk to say which they had been. So one that is there but
+/// doesn't read is set aside first (Store.quarantine, as bookmarks are),
+/// and if it can't be moved it isn't written over for the rest of the run.
+enum InstalledList {
+    /// The extensions the file lists, and whether it may be written over.
+    /// No file at all, as on the first launch: none, and it may.
+    static func read(_ file: URL) -> (items: [Installed], writable: Bool) {
+        let files = FileManager.default
+        guard files.fileExists(atPath: file.path) else { return ([], true) }
+        if let data = try? Data(contentsOf: file), let items = try? JSONDecoder().decode([Installed].self, from: data) {
+            return (items, true)
+        }
+        NSLog("Extensions: installed.json didn't read; set aside")
+        Store.quarantine(file)
+        return ([], !files.fileExists(atPath: file.path))
+    }
+
+    static func write(_ items: [Installed], to file: URL, writable: Bool) {
+        guard writable else {
+            NSLog("Extensions: installed.json didn't read and couldn't be set aside; not written over")
+            return
+        }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(items).write(to: file, options: .atomic)
+    }
+}
+
 @available(macOS 15.4, *)
 @MainActor
 final class Extensions: NSObject, ObservableObject {
@@ -224,8 +254,14 @@ final class Extensions: NSObject, ObservableObject {
         controller = WKWebExtensionController(configuration: configuration)
         super.init()
         controller.delegate = self
-        installed = (try? JSONDecoder().decode([Installed].self, from: Data(contentsOf: Extensions.list))) ?? []
+        let read = InstalledList.read(Extensions.list)
+        installed = read.items
+        listWritable = read.writable
     }
+
+    /// False when installed.json was there but didn't read and couldn't be
+    /// set aside: nothing is written over it then (see InstalledList).
+    private var listWritable = true
 
     // MARK: - starting
 
@@ -1018,8 +1054,7 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     private func save() {
-        try? FileManager.default.createDirectory(at: Extensions.folder, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(installed).write(to: Extensions.list, options: .atomic)
+        InstalledList.write(installed, to: Extensions.list, writable: listWritable)
     }
 
     // MARK: - installing
