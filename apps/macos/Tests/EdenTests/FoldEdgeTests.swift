@@ -5,7 +5,8 @@ import XCTest
 /// With the column folded away, the page hears none of the pointer's moves
 /// on the edge that brings it out, nor while the column slides back in,
 /// where a page's own menu along that edge opened for a column on its way.
-/// Presses still reach the page there.
+/// Presses still reach the page there. And ⌘S itself: from the column out
+/// over the page, and what a page grown by it has yet to draw.
 @MainActor
 final class FoldEdgeTests: XCTestCase {
     override class func setUp() {
@@ -49,5 +50,35 @@ final class FoldEdgeTests: XCTestCase {
         }
         browser.columnGoneAt = 0
         XCTAssertFalse(browser.covers(page, at: inColumn), "gone, the page hears it again")
+    }
+
+    /// ⌘S with the column out over the folded page keeps it where it is,
+    /// beside the page, rather than putting it away and bringing it back.
+    func testFoldFromAPeekKeepsTheColumnOut() {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let browser = Browser(record: WindowRecord())
+        browser.welcoming = false
+        defer { browser.closeAll() }
+        browser.folded = true
+        browser.peeking = true
+        browser.toggleFold()
+        XCTAssertFalse(browser.folded)
+        XCTAssertFalse(browser.peeking)
+    }
+
+    /// What a page grown by ⌘S has yet to draw: past its old width, and
+    /// below its old height, which a flipped view counts from its top.
+    func testWhatAGrownPageHasYetToDraw() {
+        let page = NSView(frame: NSRect(x: 0, y: 0, width: 1000, height: 700))
+        XCTAssertEqual(Browser.undrawn(page, old: CGSize(width: 760, height: 700)),
+                       [CGRect(x: 760, y: 0, width: 240, height: 700)])
+        XCTAssertEqual(Browser.undrawn(page, old: CGSize(width: 1000, height: 700)), [])
+        XCTAssertEqual(Browser.undrawn(page, old: CGSize(width: 1000, height: 650)),
+                       [CGRect(x: 0, y: 0, width: 1000, height: 50)])
+        final class Flipped: NSView { override var isFlipped: Bool { true } }
+        let flipped = Flipped(frame: page.frame)
+        XCTAssertEqual(Browser.undrawn(flipped, old: CGSize(width: 1000, height: 650)),
+                       [CGRect(x: 0, y: 650, width: 1000, height: 50)])
     }
 }
