@@ -9331,20 +9331,32 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// blank page the flow ended on: nothing to look at, and nothing for
     /// reload to fetch, because there is no longer an address to fetch.
     func webViewDidClose(_ webView: WKWebView) {
-        guard let tab = tab(for: webView) else { return }
+        guard let tab = tab(for: webView) else {
+            // A small window's page is in no row: its window goes, as a
+            // popup window's does, and closing it closes the page, so the
+            // page that opened it sees it closed. Left alone, the window
+            // stayed on the blank page a sign-in ended on.
+            LittleWindow.all.first { $0.tab.built === webView }?.close()
+            return
+        }
         // A popup window is the one page it opened: when that
         // page closes itself (a sign-in, once done), the
-        // window goes too, as in Chrome, instead of staying on a blank tab.
+        // window goes too, instead of staying on a blank tab.
         if isPopup, tabs.count == 1 {
             window?.close()
             return
         }
+        // Only a tab a page opened is the page's to close, and never a pin.
+        // WebKit lets a page close any tab whose history is one page long:
+        // a tab you opened yourself, which a sign-in that comes back by
+        // redirects leaves exactly so, or a pin at its home. A site calling
+        // close() took either away, the pin unpinned first.
+        guard tab.opener != nil, tab.pin == nil else { return }
         // Back to whoever opened it, so you land where you started the sign-in
         // rather than wherever the row happens to put you.
         if let opener = tab.opener, let home = tabs.first(where: { $0.id == opener }) {
             select(home)
         }
-        tab.pin = nil
         close(tab)
     }
 
