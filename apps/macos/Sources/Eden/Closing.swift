@@ -69,13 +69,14 @@ extension Browser {
         }
     }
 
-    /// Asks each page whether it holds something typed, as sleeping does,
-    /// one after another, and closes them all only when none does. Then it
-    /// looks again: you may have gone back to one while they answered.
+    /// Asks each page, and its peek, whether it holds something typed, as
+    /// sleeping does, one after another, and closes them all only when none
+    /// does. Then it looks again: you may have gone back to one while they
+    /// answered.
     private func retire(_ together: [Tab], since: Date, asked: Int = 0) {
         guard asked == together.count else {
-            together[asked].unsaved { [weak self] typed in
-                guard let self, !typed else { return }
+            holdsTyped(together[asked]) { [weak self] typed in
+                guard let self, typed == nil else { return }
                 self.retire(together, since: since, asked: asked + 1)
             }
             return

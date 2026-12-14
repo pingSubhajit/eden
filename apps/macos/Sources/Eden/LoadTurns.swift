@@ -73,6 +73,11 @@ final class LoadTurns {
         next()
     }
 
+    /// Whether a load for `view` is waiting for its turn.
+    func waits(_ view: PageView) -> Bool {
+        waiting.contains { $0.view === view }
+    }
+
     /// The view came into sight: what it waits for, now, and the turn it
     /// held given to another.
     func shown(_ view: PageView) {

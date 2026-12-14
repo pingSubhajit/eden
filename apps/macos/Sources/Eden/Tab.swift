@@ -2643,8 +2643,16 @@ final class Tab: ObservableObject, Identifiable {
             return true
         }
     }
+    /// A peek's new document on its way, from the start of its load until
+    /// it arrives or fails (told by Browser): a peek set aside then is
+    /// stopped, where one whose page has arrived finishes fetching what it
+    /// shows (see setPeekAside). Its address alone can't say which: a
+    /// reload goes to the address it is on.
+    var arriving = false
+
     func stop() {
         loadGeneration &+= 1
+        arriving = false
         web.stopLoading()
     }
     /// Straight through, every time. A page that has to be fetched again is

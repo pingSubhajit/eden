@@ -1394,7 +1394,7 @@ private struct PinSquare: View, Equatable {
     private let selected: Bool
     /// Picked with ⌘ or ⇧ along with others: its press leaves the pick be.
     private let pickedAmongOthers: Bool
-    /// The peek opened from it, while it is up.
+    /// The peek it holds, up over it or waiting on it (Peek.swift).
     private let peek: Tab?
     /// Pressed and pointed at: not in another space's column passing by.
     private let interactive: Bool
@@ -1411,7 +1411,7 @@ private struct PinSquare: View, Equatable {
         lettering = browser.editingPin == tab.id
         selected = browser.selectedTabIDs.contains(tab.id)
         pickedAmongOthers = browser.isPickedAmongOthers(tab)
-        peek = browser.peekFrom == tab.id ? browser.peekTab : nil
+        peek = browser.peekPage(for: tab)
     }
 
     static func == (a: PinSquare, b: PinSquare) -> Bool {
@@ -1486,7 +1486,7 @@ private struct PinSquare: View, Equatable {
             }
         }
         .overlay(alignment: .topTrailing) {
-            // The peek opened from it, while it is up.
+            // The peek it holds, up or waiting.
             if let page = peek {
                 PeekBadge(page: page, size: scale * 16 / 34)
                     .offset(x: scale * 4 / 34, y: -scale * 4 / 34)
@@ -1572,7 +1572,7 @@ private struct SideRow: View, Equatable {
     private let selected: Bool
     /// Picked along with others: its press leaves the pick be.
     private let pickedAmongOthers: Bool
-    /// The peek opened from it, while it is up.
+    /// The peek it holds, up over it or waiting on it (Peek.swift).
     private let peek: Tab?
     /// Its cross is a minus: closing it puts its page away (Browser.putsAway).
     private let putsAway: Bool
@@ -1591,7 +1591,7 @@ private struct SideRow: View, Equatable {
         editing = browser.editingTab == tab.id
         selected = browser.selectedTabIDs.contains(tab.id)
         pickedAmongOthers = browser.isPickedAmongOthers(tab)
-        peek = browser.peekFrom == tab.id ? browser.peekTab : nil
+        peek = browser.peekPage(for: tab)
         putsAway = browser.putsAway(tab)
         grouped = browser.area(of: tab) == .kept
             ? browser.keptGroup(of: tab) != nil
@@ -1619,9 +1619,11 @@ private struct SideRow: View, Equatable {
     /// The speaker, just after the icon (Speaker), while the page plays or
     /// is muted.
     private var speaker: Bool { !editing && !tab.loading && (tab.noisy || tab.muted) }
-    /// A pinned row with a peek opened from it: the peek's icon at its end,
-    /// as on a square's corner.
+    /// A pinned row holding a peek: the peek's icon at its end, as on a
+    /// square's corner.
     private var peeking: Bool { !editing && tab.pin != nil && peek != nil }
+    /// A loose row holding a peek: a mark before its title (PeekMark).
+    private var peekMarked: Bool { !editing && tab.pin == nil && peek != nil }
     /// What the page warns of, on the row you're on: a glyph before its
     /// title (TabTitle).
     private var warning: AtRest? { live ? AtRest.warning(tab.restAddress) : nil }
@@ -1705,6 +1707,7 @@ private struct SideRow: View, Equatable {
                             .font(.system(size: 9))
                             .foregroundStyle(colour.opacity(0.7))
                     }
+                    if peekMarked { PeekMark(colour: colour) }
                     if tab.recording {
                         // An extension recording from this page (RecordingIndicator).
                         Image(systemName: "record.circle")
@@ -1806,6 +1809,7 @@ private struct SideRow: View, Equatable {
         .animation(Motion.quick, value: tab.blockedPopups.isEmpty)
         .animation(Motion.quick, value: tab.translation == nil)
         .animation(Motion.quick, value: peeking)
+        .animation(Motion.quick, value: peekMarked)
         // The slash opens its place on the row's spring, the title moving
         // with it (see `slash`).
         .animation(Motion.settle, value: away)

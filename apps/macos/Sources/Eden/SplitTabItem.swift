@@ -288,6 +288,8 @@ private struct SplitTabHalf: View {
                         .font(.system(size: 9))
                         .foregroundStyle(Palette.muted)
                 }
+                // A peek it holds, up or waiting, as a row marks it.
+                if browser.peekPage(for: tab) != nil { PeekMark() }
                 PopupSign(browser: browser, tab: tab)
                 TranslateSign(tab: tab)
                 // The page is asking something, over its half of the stage.
