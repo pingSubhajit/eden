@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, another device's tabs show by the tab group they are in there: in the column, inside that device's group, each of its groups has a heading in its colour, as yours do, and folds here as yours do; under History › Tabs on Other Devices, a group's pages are in a submenu of their own. Open All in Tab Group, in the heading's menu and the submenu, opens the group's pages here as a new tab group of the same name and colour, in the space you are in. Your Mac tells your other devices which group each tab is in; an Eden from before shows them as it always did (#98).
 - On the Mac, an Apple Passwords entry kept under a domain rather than a list of sites is offered under that site's sign-in boxes (#85).
 - On the Mac, ↓, ↑ and Return walk the accounts under a sign-in box, a long list scrolls, the list shows in a site's sized pop-up window, and it offers every account kept for the site, where it stopped at five (#85).
 - On the Mac, verification-code boxes in other languages, named only by the line over them, bare after a password, or named a second factor's are offered the Passwords app's codes, and a sign-in's code box gets those kept for the domain above its host, never a sibling host's (#85).

@@ -52,6 +52,8 @@ struct SideBar: View {
     /// Which of your other devices' groups are open (DeviceGroups): folded
     /// until opened, and as left while the window is open.
     @State private var elsewhereOpened: Set<String> = []
+    /// Your other devices' tab groups folded in this window's column.
+    @State private var elsewhereFolded: Set<DeviceTabGroupID> = []
     /// The group a tab is being carried out of, or the group being carried,
     /// drawn over the others so it passes above them.
     @State private var carryingGroup: UUID?
@@ -463,7 +465,7 @@ struct SideBar: View {
             keptHead: Self.head(of: kept),
             open: open,
             devices: devices.map { device in
-                (device.device, browser.pages(device.tabs, in: space).count, elsewhereOpened.contains(device.device))
+                (device.device, deviceLines(device, in: space), elsewhereOpened.contains(device.device))
             },
             line: showsLine(kept: squares + listed.count + groups.count + devices.count),
             newTabOnTop: newTabOnTop)
@@ -546,6 +548,14 @@ struct SideBar: View {
     }
 
     private var devicesHere: [DeviceTabs] { devices(in: browser.spaceID) }
+
+    /// The lines another device's pages in a space take in its group, its
+    /// tab groups' headings among them (DeviceRows.lines(of:folded:)).
+    private func deviceLines(_ device: DeviceTabs, in space: UUID) -> Int {
+        DeviceRows.lines(of: browser.sections(of: device, in: space)) { group in
+            elsewhereFolded.contains(DeviceTabGroupID(device: device.device, group: group))
+        }
+    }
 
     /// Your other devices with tabs open in a space, a group each under its
     /// pins (DeviceGroups). The column is drawn again whenever how many tabs
@@ -666,7 +676,7 @@ struct SideBar: View {
             keptHead: Self.head(of: kept),
             open: open,
             devices: devicesHere.map { device in
-                (device.device, browser.pages(device.tabs, in: browser.spaceID).count, elsewhereOpened.contains(device.device))
+                (device.device, deviceLines(device, in: browser.spaceID), elsewhereOpened.contains(device.device))
             },
             line: showsLine(kept: keptCount),
             newTabOnTop: newTabOnTop)
@@ -722,6 +732,7 @@ struct SideBar: View {
             if !laid.devices.isEmpty {
                 VStack(spacing: SideBar.gap) {
                     DeviceGroups(browser: browser, prefs: prefs, space: space, opened: $elsewhereOpened,
+                                 folded: $elsewhereFolded,
                                  gap: drawn.live ? carry.flatMap { carry in carry.device.map { ($0, carry.height) } } : nil,
                                  gapFrame: gapFrame)
                 }

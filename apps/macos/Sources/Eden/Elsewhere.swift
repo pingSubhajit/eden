@@ -30,17 +30,21 @@ final class OpenPages: ObservableObject {
     }
 }
 
-/// How many tabs each of your other devices has open in each space, said
-/// only when that changes: what the column needs to know to draw their
-/// groups, the line under them and room for their rows, without being
-/// drawn again for every title another device changes. By device as well as space: one group growing as
-/// another shrinks still changes the room they take.
+/// How many tabs each of your other devices has open in each space and
+/// each of its tab groups, said only when that changes: what the column
+/// needs to know to draw their groups, the line under them and room for
+/// their rows, without being drawn again for every title another device
+/// changes. By device as well as space: one group growing as another
+/// shrinks still changes the room they take; and by tab group, whose
+/// headings take room too.
 @MainActor
 final class ElsewherePresence: ObservableObject {
     struct Place: Hashable {
         let device: String
         /// Nil for tabs in no space, from a device without spaces.
         let space: UUID?
+        /// The tab group they are in there, nil for none.
+        let group: UUID?
     }
 
     @Published private(set) var counts: [Place: Int] = [:]
@@ -50,7 +54,11 @@ final class ElsewherePresence: ObservableObject {
     func set(_ devices: [DeviceTabs]) {
         var now: [Place: Int] = [:]
         for device in devices {
-            for page in device.tabs { now[Place(device: device.device, space: page.space), default: 0] += 1 }
+            let groups = Set((device.groups ?? []).map(\.id))
+            for page in device.tabs {
+                let group = page.group.flatMap { groups.contains($0) ? $0 : nil }
+                now[Place(device: device.device, space: page.space, group: group), default: 0] += 1
+            }
         }
         if now != counts { counts = now }
     }
@@ -226,6 +234,50 @@ extension Browser {
             page.space == space || (first && page.space.map { !known.contains($0) } ?? true)
         }
     }
+
+    /// Another device's pages in one of this window's spaces, by the tab
+    /// groups they are in there (Elsewhere.byGroup), for its group in the
+    /// column.
+    func sections(of device: DeviceTabs, in space: UUID) -> [Elsewhere.Section] {
+        Elsewhere.byGroup(pages(device.tabs, in: space), groups: device.groups)
+    }
+}
+
+/// One of another device's tab groups in this window's column, which folds
+/// here as one of yours does; where it is folded is this window's, as where
+/// that device's own group is opened is.
+struct DeviceTabGroupID: Hashable {
+    let device: String
+    let group: UUID
+}
+
+extension TabGroup {
+    /// As the other devices are told it: its id, name and colour.
+    var synced: DeviceTabs.Group {
+        DeviceTabs.Group(id: id, name: name, colour: colour == .stone ? nil : colour.rawValue)
+    }
+}
+
+extension GroupColour {
+    /// A colour as another device names it: none, or one this Eden doesn't
+    /// know, is Stone.
+    init(synced name: String?) {
+        self = name.flatMap(GroupColour.init(rawValue:)) ?? .stone
+    }
+}
+
+extension DeviceTabs.Group {
+    /// Its name as shown, never empty.
+    var title: String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? "Group" : name
+    }
+}
+
+extension Elsewhere.Section {
+    /// Its place among a device's sections: its group, or the first page
+    /// of a run in none — a device's pages are each there once.
+    var id: String { group?.id.uuidString ?? "loose " + (pages.first?.url ?? "") }
 }
 
 /// Your other devices' groups in one space's column, under its pins: a group
@@ -236,6 +288,8 @@ struct DeviceGroups: View {
     @ObservedObject var prefs: Preferences
     let space: UUID
     @Binding var opened: Set<String>
+    /// The devices' tab groups folded here.
+    @Binding var folded: Set<DeviceTabGroupID>
     /// A tab carried in the column onto one of these, by the device's id,
     /// and the room it needs: it opens there too (ColumnCarry.Target.device).
     /// Where each group is drawn is the column's layout's (ColumnLayout).
@@ -248,10 +302,10 @@ struct DeviceGroups: View {
         // Once for every group, whichever window changed (OpenPages).
         let open = browser.openHere
         ForEach(sync.devicesWithTabs, id: \.device) { device in
-            let here = browser.pages(device.tabs, in: space)
+            let here = browser.sections(of: device, in: space)
             if !here.isEmpty {
-                DeviceGroup(browser: browser, prefs: prefs, device: device, pages: here, open: open,
-                            opened: opened.contains(device.device),
+                DeviceGroup(browser: browser, prefs: prefs, device: device, sections: here, open: open,
+                            opened: opened.contains(device.device), folded: $folded,
                             gap: gap?.device == device.device ? gap?.height : nil, gapFrame: gapFrame) {
                     if !opened.insert(device.device).inserted { opened.remove(device.device) }
                 }
@@ -266,16 +320,18 @@ struct DeviceGroups: View {
 /// Another device's tabs in the column: a group like yours (SideGroup), in
 /// Stone, the device's symbol and name in its heading, folded until opened.
 /// The browser's, not yours: it can be opened, not renamed, coloured or
-/// closed.
+/// closed. Its tabs in a tab group there are under that group, drawn as
+/// one of yours is (DeviceTabGroup).
 struct DeviceGroup: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     let device: DeviceTabs
-    /// Its tabs in this space (Browser.pages(_:in:)).
-    let pages: [DeviceTabs.Page]
+    /// Its tabs in this space, by tab group (Browser.sections(of:in:)).
+    let sections: [Elsewhere.Section]
     /// The pages open in this profile's windows, by History.identity.
     let open: Set<String>
     let opened: Bool
+    @Binding var folded: Set<DeviceTabGroupID>
     /// A tab carried onto it: the room its page will take, at the end, the
     /// group lit and open to show it as a tab group shows one.
     var gap: CGFloat? = nil
@@ -287,6 +343,8 @@ struct DeviceGroup: View {
     /// Its symbol, name and chevron: a tab title's strength, up under the
     /// pointer, as a group's heading has them.
     private var ink: Color { hovering ? GroupColour.stone.lifted : GroupColour.stone.title }
+
+    private var pages: [DeviceTabs.Page] { sections.flatMap(\.pages) }
 
     var body: some View {
         SideGroup(colour: .stone, folded: !opened, lit: gap != nil,
@@ -315,19 +373,84 @@ struct DeviceGroup: View {
                 Button(opened ? "Collapse" : "Expand", action: toggle)
             }
         } rows: {
-            // By page, each once on its device, as your tabs' rows are by
-            // tab: one closed goes as a tab's does (sideRow).
-            ForEach(pages, id: \.url) { page in
-                ElsewhereRow(prefs: prefs, page: page, deviceName: device.name,
-                             openHere: URL(string: page.url).map { open.contains(History.identity(for: $0)) } ?? false,
-                             close: { Sync.shared.askToClose(page, on: device.device) },
-                             openInNewTab: { browser.openInNewTab(Elsewhere.Offer(device: device, page: page)) },
-                             copy: { browser.copy(addresses: [page.url]) }) {
-                    browser.open(Elsewhere.Offer(device: device, page: page))
+            ForEach(sections, id: \.id) { section in
+                if let group = section.group {
+                    let id = DeviceTabGroupID(device: device.device, group: group.id)
+                    DeviceTabGroup(browser: browser, prefs: prefs, device: device, group: group, pages: section.pages,
+                                   folded: folded.contains(id)) {
+                        if !folded.insert(id).inserted { folded.remove(id) }
+                    } row: { row($0) }
+                    .transition(.sideRow)
+                } else {
+                    ForEach(section.pages, id: \.url) { row($0) }
                 }
-                .transition(.sideRow)
             }
             if let gap { RowGapSlot(height: gap, frame: gapFrame) }
+        }
+    }
+
+    /// A page's row, by page, each once on its device, as your tabs' rows
+    /// are by tab: one closed goes as a tab's does (sideRow).
+    private func row(_ page: DeviceTabs.Page) -> some View {
+        ElsewhereRow(prefs: prefs, page: page, deviceName: device.name,
+                     openHere: URL(string: page.url).map { open.contains(History.identity(for: $0)) } ?? false,
+                     close: { Sync.shared.askToClose(page, on: device.device) },
+                     openInNewTab: { browser.openInNewTab(Elsewhere.Offer(device: device, page: page)) },
+                     copy: { browser.copy(addresses: [page.url]) }) {
+            browser.open(Elsewhere.Offer(device: device, page: page))
+        }
+        .transition(.sideRow)
+    }
+}
+
+/// One of another device's tab groups, in its group in the column: drawn as
+/// one of yours is (SideGroup, its heading in its colour, the first page's
+/// site icon standing for its icon), folding here as yours do, open until
+/// folded. Not yours to rename, colour or close: its menu opens its pages
+/// here as a tab group of your own, or copies their links.
+private struct DeviceTabGroup<Row: View>: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var prefs: Preferences
+    let device: DeviceTabs
+    let group: DeviceTabs.Group
+    let pages: [DeviceTabs.Page]
+    let folded: Bool
+    let toggle: () -> Void
+    @ViewBuilder let row: (DeviceTabs.Page) -> Row
+
+    @State private var hovering = false
+
+    private var colour: GroupColour { GroupColour(synced: group.colour) }
+
+    /// Its icon, name and chevron, as your group's heading has them.
+    private var ink: Color { hovering ? colour.lifted : colour.title }
+
+    var body: some View {
+        SideGroup(colour: colour, folded: folded) {
+            GroupLabel(row: prefs.sideRow, toggle: toggle) {
+                GroupIconView(icon: nil, ink: ink, size: prefs.sideMark) {
+                    let url = pages.first.flatMap { URL(string: $0.url) }
+                    Mark(icon: Favicons.shared.cached(for: url), letter: ElsewhereRow.letter(of: url), size: prefs.sideMark)
+                }
+            } title: {
+                GroupName(name: group.title, ink: ink, collapsed: folded, size: prefs.sideTitle)
+            } end: {
+                EmptyView()
+            }
+            .help("\(group.title), on \(device.name)")
+            .onHover { hovering = $0 }
+            .groupAccessibility(name: group.title, collapsed: folded, toggle: toggle)
+            .contextMenu {
+                // Groups off here, it couldn't be one.
+                if prefs.usesTabGroups {
+                    Button("Open All in Tab Group") { browser.openInTabGroup(pages, as: group, from: device.name) }
+                }
+                Button("Copy All Links") { browser.copy(links: pages.map(\.url)) }
+                Divider()
+                Button(folded ? "Expand" : "Collapse", action: toggle)
+            }
+        } rows: {
+            ForEach(pages, id: \.url) { row($0) }
         }
     }
 }
@@ -352,12 +475,17 @@ private struct ElsewhereRow: View {
 
     private var url: URL? { URL(string: page.url) }
     private var title: String { page.title.isEmpty ? (url.map(Address.pretty) ?? page.url) : page.title }
-    private var letter: String { String((url?.host().map(Address.withoutWWW) ?? "?").prefix(1)).uppercased() }
+
+    /// What stands for a page's site icon until it is in: its site's first
+    /// letter.
+    static func letter(of url: URL?) -> String {
+        String((url?.host().map(Address.withoutWWW) ?? "?").prefix(1)).uppercased()
+    }
 
     var body: some View {
         Button(action: open) {
             HStack(spacing: Metrics.rowSpacing) {
-                Mark(icon: Favicons.shared.cached(for: url), letter: letter, size: prefs.sideMark)
+                Mark(icon: Favicons.shared.cached(for: url), letter: Self.letter(of: url), size: prefs.sideMark)
                     .modifier(OpenHereDot(on: openHere, size: prefs.sideMark))
                 Text(title)
                     .font(.system(size: prefs.sideTitle))

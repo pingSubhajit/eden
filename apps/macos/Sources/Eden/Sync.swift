@@ -494,21 +494,30 @@ final class Sync: ObservableObject {
     private static var offered: DeviceTabs?
 
     /// This Mac's open tabs as its other devices see them: each page with
-    /// its space, how far down it is read and whether as an article; the one
-    /// in front; when Eden was last in use here; and what was closed a
-    /// moment ago. Stamped afresh only when that changed, or once a day so
-    /// they aren't taken for a Mac gone quiet: otherwise every pass would
-    /// save them.
+    /// its space, how far down it is read, whether as an article and the tab
+    /// group it is in; the one in front; when Eden was last in use here; and
+    /// what was closed a moment ago. Stamped afresh only when that changed,
+    /// or once a day so they aren't taken for a Mac gone quiet: otherwise
+    /// every pass would save them.
     static func openTabs(device: String, agreed: String?) -> DeviceTabs {
         var listed: [String: Int] = [:]
         var pages: [DeviceTabs.Page] = []
+        var groups: [DeviceTabs.Group] = []
         var front: Int?
         let windows = Browsers.all.filter { $0.profileID == Profile.personalID && !$0.isPopup }
         for browser in windows {
-            let rows = [(browser.spaceID, browser.tabs)] + browser.parked.map { ($0.key, $0.value.tabs) }
-            for (space, row) in rows {
+            let rows = [(browser.spaceID, browser.tabs, browser.tabGroups as [TabGroup]?)]
+                + browser.parked.map { ($0.key, $0.value.tabs, $0.value.groups) }
+            for (space, row, kept) in rows {
+                // Groups only while they are on: turned off, they sleep, and
+                // the tabs are shown loose here too.
+                let known = browser.prefs.usesTabGroups ? tabGroups(of: row, kept: kept, in: browser, space: space) : []
+                groups += known
+                let ids = Set(known.map(\.id))
                 for tab in row {
-                    guard let page = page(of: tab, in: space) else { continue }
+                    guard var page = page(of: tab, in: space) else { continue }
+                    // A pin's folder is kept with the pins, not a group of tabs.
+                    if tab.pin == nil, let id = tab.groupID, ids.contains(id) { page.group = id }
                     let inFront = browser === Browsers.front && space == browser.spaceID && tab.id == browser.activeID
                     // Each page once: the tab in front, when it is one of two.
                     if let at = listed[page.url] {
@@ -531,8 +540,9 @@ final class Sync: ObservableObject {
             DeviceTabs.Closed(url: ghost.url.absoluteString, title: ghost.title, space: ghost.space, at: ghost.at.timeIntervalSince1970)
         }
         let closed = DeviceTabs.recent(ghosts.filter { Continuity.page(URL(string: $0.url)) != nil }.sorted { $0.at < $1.at }, now: now)
-        var mine = DeviceTabs(device: device, name: macName, kind: .mac, tabs: pages, at: now,
-                              front: front, seen: seen, closed: closed.isEmpty ? nil : closed)
+        let grouped = DeviceTabs.grouping(pages, in: groups)
+        var mine = DeviceTabs(device: device, name: macName, kind: .mac, tabs: grouped.tabs, at: now,
+                              front: front, seen: seen, closed: closed.isEmpty ? nil : closed, groups: grouped.groups)
         let published = agreed.flatMap { SyncMerge.value(DeviceTabs.self, $0) }
         let kept = [published, offered].compactMap { $0 }
             .first { $0.says(mine) && now - $0.at < 24 * 60 * 60 }?.at
@@ -542,6 +552,14 @@ final class Sync: ObservableObject {
         mine.at = Sync.shared.stampTabs(kept: kept, published: published?.at, now: now)
         offered = mine
         return mine
+    }
+
+    /// The groups of one of a window's rows, as the other devices are told
+    /// them: `kept`, the row's own, or as its file has them when a parked
+    /// row doesn't know — read only if one of its tabs is in a group.
+    private static func tabGroups(of row: [Tab], kept: [TabGroup]?, in browser: Browser, space: UUID) -> [DeviceTabs.Group] {
+        guard row.contains(where: { $0.pin == nil && $0.groupID != nil }) else { return [] }
+        return (kept ?? browser.readRow(space).groups ?? []).map(\.synced)
     }
 
     /// A tab as the other devices are shown it: its page, title, space,
@@ -723,9 +741,11 @@ private final class ProfileScope: SyncScope {
 
 /// History › Tabs on Other Devices: each device with tabs open, newest
 /// first, a submenu of its tabs — under the spaces they are open in, while
-/// spaces are on. Choosing one brings it here: to its tab if it is open
-/// here already, else in its own space, as far down as it was read.
-/// Nothing while sync is off or no other device has any.
+/// spaces are on, and those in a tab group there in a submenu of the
+/// group's, which can open them all here as a tab group. Choosing one
+/// brings it here: to its tab if it is open here already, else in its own
+/// space, as far down as it was read. Nothing while sync is off or no other
+/// device has any.
 struct OtherTabsMenu: View {
     @ObservedObject private var sync = Sync.shared
     let browser: Browser
@@ -737,9 +757,9 @@ struct OtherTabsMenu: View {
                     Menu(device.name) {
                         ForEach(Array(groups(device).enumerated()), id: \.offset) { _, group in
                             if let title = group.title {
-                                Section(title) { pages(group.pages, of: device) }
+                                Section(title) { sections(group.pages, of: device) }
                             } else {
-                                pages(group.pages, of: device)
+                                sections(group.pages, of: device)
                             }
                         }
                     }
@@ -751,6 +771,28 @@ struct OtherTabsMenu: View {
     /// A device's first pages under this window's spaces (Browser.spaceGroups).
     private func groups(_ device: DeviceTabs) -> [(title: String?, pages: [DeviceTabs.Page])] {
         browser.spaceGroups(Array(device.tabs.prefix(60)))
+    }
+
+    /// Pages by the tab groups they are in on the device (Elsewhere.byGroup),
+    /// each group a submenu in its place among them.
+    @ViewBuilder private func sections(_ pages: [DeviceTabs.Page], of device: DeviceTabs) -> some View {
+        ForEach(Elsewhere.byGroup(pages, groups: device.groups), id: \.id) { section in
+            if let group = section.group {
+                Menu(group.title) {
+                    self.pages(section.pages, of: device)
+                    // Groups off here, it couldn't be one. All of the group's
+                    // pages, not only those among the first the menu lists.
+                    if browser.prefs.usesTabGroups {
+                        Divider()
+                        Button("Open All in Tab Group") {
+                            browser.openInTabGroup(device.tabs.filter { $0.group == group.id }, as: group, from: device.name)
+                        }
+                    }
+                }
+            } else {
+                self.pages(section.pages, of: device)
+            }
+        }
     }
 
     @ViewBuilder private func pages(_ pages: [DeviceTabs.Page], of device: DeviceTabs) -> some View {

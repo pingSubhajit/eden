@@ -1,3 +1,4 @@
+import EdenCore
 import XCTest
 @testable import Eden
 
@@ -242,6 +243,21 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(opened.devices.first.map { span($0.frame) }, 0...58, "opened to show where it goes")
         XCTAssertEqual(opened.devices.first.flatMap { span($0.gap) }, 27...55)
         XCTAssertEqual(span(row(a, in: opened.kept)), 150...178, "and the kept area under it moves down as far")
+    }
+
+    /// A device's tab groups in its group in the column: a heading's line
+    /// each, its pages under it until it is folded here, the pages in none
+    /// a line each.
+    func testADevicesTabGroupsTakeTheirHeadingsLines() {
+        let trip = DeviceTabs.Group(id: UUID(), name: "Trip"), work = DeviceTabs.Group(id: UUID(), name: "Work")
+        func page(_ name: String, _ group: DeviceTabs.Group?) -> DeviceTabs.Page {
+            DeviceTabs.Page(url: "https://\(name).example/", title: name, group: group?.id)
+        }
+        let sections = Elsewhere.byGroup([page("a", nil), page("b", trip), page("c", trip), page("d", work)],
+                                         groups: [trip, work])
+        XCTAssertEqual(DeviceRows.lines(of: sections) { _ in false }, 1 + (1 + 2) + (1 + 1))
+        XCTAssertEqual(DeviceRows.lines(of: sections) { $0 == trip.id }, 1 + 1 + (1 + 1), "folded: its heading alone")
+        XCTAssertEqual(DeviceRows.lines(of: Elsewhere.byGroup([page("a", nil)], groups: nil)) { _ in false }, 1)
     }
 
     /// A folded device's group shows its pages once a tab is carried onto
