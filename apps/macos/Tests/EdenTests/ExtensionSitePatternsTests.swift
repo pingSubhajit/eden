@@ -214,9 +214,10 @@ final class ExtensionSitePatternsTests: XCTestCase {
         let shops = (1...30).map { "https://shop\($0).example/*" } + (1...10).map { "http://shop\($0).example/*" }
         let starShops = (1...30).map { "*://shop\($0).example/*" }
         let storePaths = (1...30).map { "https://store.example.net/app\($0)/*" }
-        // `fence` holds <all_urls> as *://*/* as well (see AllURLsRemovalTests).
+        // `fence` adds *://*/* only where its refusals took <all_urls>, which
+        // still held reaches every website (see AllURLsRemovalTests).
         let cases: [(String, [String], [[String]], Set<String>)] = [
-            ("<all_urls> with 40 shop patterns", ["<all_urls>"], [shops], ["<all_urls>", "*://*/*"]),
+            ("<all_urls> with 40 shop patterns", ["<all_urls>"], [shops], ["<all_urls>"]),
             ("*://*/* with 40 shop patterns", ["*://*/*"], [shops], ["*://*/*"]),
             ("http://*/* + https://*/* with 30 *:// shop patterns", ["http://*/*", "https://*/*"], [starShops], ["http://*/*", "https://*/*"]),
             ("*://*.example.net/* with 30 https:// store paths", ["*://*.example.net/*"], [storePaths], ["*://*.example.net/*"]),
