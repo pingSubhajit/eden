@@ -154,9 +154,14 @@ final class Tab: NSObject, Identifiable {
         watch(view)
         if let pending {
             self.pending = nil
-            // Signed in as it was: its store's sessions back first (SessionCookies).
-            SessionCookies.shared.whenRestored(configuration.websiteDataStore) { [weak view] in
-                view?.load(URLRequest(url: pending))
+            // Not before the blocker's list is ready, at launch
+            // (Shield.whenReady), and signed in as it was: its store's
+            // sessions back first (SessionCookies).
+            let store = configuration.websiteDataStore
+            Shield.shared.whenReady { [weak view] in
+                SessionCookies.shared.whenRestored(store) { [weak view] in
+                    view?.load(URLRequest(url: pending))
+                }
             }
         }
         return view
@@ -173,8 +178,14 @@ final class Tab: NSObject, Identifiable {
         self.url = url
         if let built {
             Shield.shared.tune(configuration.userContentController, for: url.host())
-            SessionCookies.shared.whenRestored(configuration.websiteDataStore) { [weak built] in
-                built?.load(URLRequest(url: url))
+            // Not before the blocker's list is ready, at launch
+            // (Shield.whenReady): sent somewhere else meanwhile, it goes there.
+            let store = configuration.websiteDataStore
+            Shield.shared.whenReady { [weak self, weak built] in
+                guard self?.url == url else { return }
+                SessionCookies.shared.whenRestored(store) { [weak built] in
+                    built?.load(URLRequest(url: url))
+                }
             }
         } else {
             pending = url
@@ -259,6 +270,14 @@ final class Tab: NSObject, Identifiable {
     /// One of Eden's scripts run on the page showing, in Eden's world.
     func run(_ script: String) {
         built?.evaluateJavaScript(script, in: nil, in: Tab.world)
+    }
+
+    /// A function body of Eden's run on the page showing, in Eden's world,
+    /// with `arguments` as its named parameters: what it returns, or nil
+    /// with no page or for an error.
+    @MainActor func call(_ body: String, arguments: [String: Any]) async -> Any? {
+        guard let built else { return nil }
+        return try? await built.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: Tab.world)
     }
 
     /// The page as it shows now: kept small as its card (`snapshot`), and

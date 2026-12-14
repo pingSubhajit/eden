@@ -755,7 +755,7 @@ final class Tab: ObservableObject, Identifiable {
     }
 
     /// What the page hands back when you point at something and click it.
-    var onPick: ((Tab, String, String, String) -> Void)?
+    var onPick: ((Tab, VeilMessage.Choice) -> Void)?
     /// The page has a sign-in on it; the page has just sent one.
     var onSignIn: ((Tab) -> Void)?
     /// The caret has entered or left one of the sign-in boxes; where the box
@@ -1319,7 +1319,7 @@ final class Tab: ObservableObject, Identifiable {
         veils_.received = { [weak self] said, _ in
             guard let self else { return }
             switch said {
-            case .picked(let choice): self.picked(selector: choice.selector, label: choice.label, note: choice.note)
+            case .picked(let choice): self.picked(choice)
             case .ended: self.pickingEnded()
             case .trouble(let reason): self.pickingFailed(reason)
             // Offering is the touch picker's; the Mac's pointer hides at once.
@@ -1459,6 +1459,10 @@ final class Tab: ObservableObject, Identifiable {
         // (see YouTubeAds.swift). Every frame; each script does nothing in a
         // frame that isn't YouTube's.
         scripts += YouTubeAds.scripts(for: Dusk.host(of: url ?? pageAddress))
+        // The few sites whose ad-blocker test Shield answers (AdWalls).
+        if let wall = AdWalls.script(for: Dusk.host(of: url ?? pageAddress)) {
+            add(wall, .atDocumentStart, mainFrameOnly: true, in: .page)
+        }
         if !css.isEmpty {
             add(Veiling.style(css), .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
@@ -1473,6 +1477,16 @@ final class Tab: ObservableObject, Identifiable {
     /// The same stylesheet, for the page that is already up.
     func applyVeils(_ css: String) {
         built?.evaluateInSearch(Veiling.style(css))
+    }
+
+    /// Whether what `veil` names is still on screen once its stylesheet is
+    /// on (Veiling.stillShows). Asked after `applyVeils`, which the page runs
+    /// first. No page: nothing shows.
+    func stillShows(_ veil: Veil, then: @escaping (Bool) -> Void) {
+        guard let built else { return then(false) }
+        built.callInSearch(Veiling.stillShows, arguments: Veiling.stillShowsArguments(veil)) { shows in
+            then(shows as? Bool ?? false)
+        }
     }
 
     func startPicking() { web.evaluateInSearch(Veiling.on(touch: false)) }
@@ -1670,8 +1684,8 @@ final class Tab: ObservableObject, Identifiable {
         return "\(scheme)://\(bracketed)" + (port.map { ":\($0)" } ?? "")
     }
 
-    func picked(selector: String, label: String, note: String) {
-        onPick?(self, selector, label, note)
+    func picked(_ choice: VeilMessage.Choice) {
+        onPick?(self, choice)
     }
 
     /// Show one hidden thing while the pointer rests on its row in the list.
@@ -1741,9 +1755,15 @@ final class Tab: ObservableObject, Identifiable {
         cover = nil
         adoptIcon()
         loadGeneration &+= 1
-        web.open(url)
-        // Back, from a page that came out of one of Eden's own, goes there.
-        steps()
+        // Not before the blocker's list is ready, at launch (Shield.whenReady):
+        // a page sent somewhere meanwhile goes there instead.
+        let token = loadGeneration
+        Shield.shared.whenReady { [weak self] in
+            guard let self, self.loadGeneration == token else { return }
+            self.web.open(url)
+            // Back, from a page that came out of one of Eden's own, goes there.
+            self.steps()
+        }
     }
 
     /// Brought back from the last session: everything the row needs to draw it,
@@ -2126,7 +2146,10 @@ final class Tab: ObservableObject, Identifiable {
         loadGeneration &+= 1
         let token = loadGeneration
         let view = web
-        continueLoadAndVerify(url, state: state, view: view, token: token, waited: false)
+        // Not before the blocker's list is ready, at launch (Shield.whenReady).
+        Shield.shared.whenReady { [weak self] in
+            self?.continueLoadAndVerify(url, state: state, view: view, token: token, waited: false)
+        }
     }
 
     private func continueLoadAndVerify(_ url: URL, state: Any?, view: PageView, token: UInt64, waited: Bool) {

@@ -60,19 +60,32 @@ public enum Address {
         guard !head.contains("@") else { return nil }   // an email address
         // This Mac by its IPv6 address, [::1]:3000, is a place too.
         if head.hasPrefix("[::1]") { return URL(string: "http://" + text) }
-        let host = head.split(separator: ":").first.map(String.init) ?? String(head)
+        // Names are the same in any case: LOCALHOST:3000 is this Mac too.
+        // Only the test is lowered; what was typed goes as it was.
+        let host = (head.split(separator: ":").first ?? head).lowercased()
         guard looksLikeHost(host) else { return nil }
 
         // A local server almost never has a certificate, so https there is a
         // connection failure rather than a page. The same goes for a device
-        // on the network by its name, printer.local or homeassistant.local.
+        // on the network by its name, printer.local or nas.lan.
         let local = host == "localhost"
             || host.hasSuffix(".localhost")
-            || host.hasSuffix(".local")
+            || homeNetwork(host)
             || host == "127.0.0.1"
             || host == "0.0.0.0"
             || privateRange(host)
         return URL(string: (local ? "http://" : "https://") + text)
+    }
+
+    /// The endings only a home or office network gives a name: Bonjour's
+    /// .local, and what routers hand out. No certificate authority names
+    /// them, so https there is a failure, not a page.
+    private static let homeNetworkEndings = ["local", "lan", "home", "home.arpa", "localdomain", "internal"]
+
+    /// A name that only means something on a home or office network, in
+    /// lower case: umbrel.local, nas.lan, router.home.arpa.
+    static func homeNetwork(_ host: String) -> Bool {
+        homeNetworkEndings.contains { host == $0 || host.hasSuffix("." + $0) }
     }
 
     /// The private ranges, where Docker and many offices put their machines.

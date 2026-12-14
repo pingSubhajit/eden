@@ -16,6 +16,17 @@ private func expect(_ typed: String, _ wanted: String?) {
 // certificate: plain http.
 expect("localhost:3000", "http://localhost:3000")
 expect("printer.local", "http://printer.local")
+// In any case: a name is the same name, and what was typed goes as it was.
+expect("LOCALHOST:3000/Status?item=ABC#Top", "http://LOCALHOST:3000/Status?item=ABC#Top")
+expect("Dev.LocalHost:3000/Dashboard", "http://Dev.LocalHost:3000/Dashboard")
+expect("Printer.LOCAL:8080/Status", "http://Printer.LOCAL:8080/Status")
+// The names a home network's router hands out.
+expect("umbrel.lan", "http://umbrel.lan")
+expect("nas.home:5000", "http://nas.home:5000")
+expect("router.home.arpa", "http://router.home.arpa")
+expect("pi.localdomain", "http://pi.localdomain")
+expect("wiki.internal/x", "http://wiki.internal/x")
+expect("NAS.Lan", "http://NAS.Lan")
 expect("127.0.0.1:8080", "http://127.0.0.1:8080")
 expect("0.0.0.0:8080", "http://0.0.0.0:8080")
 expect("10.0.0.1", "http://10.0.0.1")
@@ -26,6 +37,10 @@ expect("172.31.255.254", "http://172.31.255.254")
 
 // A website, whatever its name looks like: https.
 expect("example.com", "https://example.com")
+expect("Example.COM/Status", "https://Example.COM/Status")
+expect("lan.example.com", "https://lan.example.com")
+expect("homework.com", "https://homework.com")
+expect("local.dev", "https://local.dev")
 expect("172.15.0.1", "https://172.15.0.1")
 expect("172.32.0.1", "https://172.32.0.1")
 // 10.io, 10.ai and 10.org are registered domains, and a name whose first

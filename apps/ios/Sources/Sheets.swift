@@ -113,6 +113,8 @@ struct HistorySheet: View {
                     browser.history.forget()
                     SiteIcons.shared.forgetAll()
                     CardPictures.shared.forgetAll()
+                    // A write cut short holds the same rows (Disk.sweep).
+                    Disk.sweep()
                     reread()
                 }
             } message: {

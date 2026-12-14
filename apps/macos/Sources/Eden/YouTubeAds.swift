@@ -21,8 +21,9 @@ import WebKit
 // documented; no code is taken from another blocker.
 //
 // What the page-world script can reach, for Security: only the page's own
-// JSON.parse, Response.prototype.json and two window properties
-// (ytInitialPlayerResponse, ytInitialData), all of which the page itself can
+// JSON.parse, Response.prototype.json and three window properties
+// (ytInitialPlayerResponse, ytInitialData, and ytcfg, whose set() it wraps
+// to turn one experiment flag off), all of which the page itself can
 // already rewrite. It carries no handler, no message, no Eden name or
 // global, sends nothing anywhere and runs nothing it is given (no eval,
 // no Function). A WKUserScript is injected by WebKit, so a page's CSP doesn't
@@ -31,9 +32,11 @@ import WebKit
 //
 // A second script, in Eden's own world (pages can't see it), is the
 // fallback when an ad plays all the same: while YouTube's player says
-// `ad-showing`, the video is muted and played at 16×, and its sound and speed
-// are put back the moment the ad is over. It never seeks: an ad stitched into
-// the video itself would make a jump to "the end" the end of the video.
+// `ad-showing`, the video is muted, and its sound is put back the moment the
+// ad is over. It doesn't speed the ad up: the player times each pre-roll and
+// takes one that plays in well under its length for a blocker, which at 16×
+// it always was. It never seeks either: an ad stitched into the video itself
+// would make a jump to "the end" the end of the video.
 //
 // Both go into a tab only while Shield is on and not paused for the site the
 // tab is on (Settings' "Block on youtube.com" turns them off there), and each
@@ -128,6 +131,53 @@ enum YouTubeAds {
               });
             }
           } catch (e) {}
+          // YouTube's player can be told, by an experiment flag, to count a
+          // pre-roll the server streams as a blocker when the player's own
+          // data has no pre-roll in its schedule, which is what taking the
+          // schedule out above leaves. The flag is turned off where
+          // YouTube's own config holds it, so the player skips that check
+          // rather than failing it. Nothing else in the config is touched.
+          var sabr = 'html5_enable_t1_enf_on_sabr';
+          function quiet(d) {
+            try {
+              var configs = plain(d) && d.WEB_PLAYER_CONTEXT_CONFIGS;
+              if (plain(configs)) {
+                for (var k in configs) {
+                  var c = configs[k];
+                  if (plain(c) && typeof c.serializedExperimentFlags === 'string' &&
+                      c.serializedExperimentFlags.indexOf(sabr + '=true') >= 0) {
+                    c.serializedExperimentFlags = c.serializedExperimentFlags.split(sabr + '=true').join(sabr + '=false');
+                  }
+                }
+              }
+              var flags = plain(d) && d.EXPERIMENT_FLAGS;
+              if (plain(flags) && flags[sabr] === true) flags[sabr] = false;
+            } catch (e) {}
+          }
+          // The page's `var ytcfg = {d, get, set}` goes through this setter;
+          // its set() is wrapped so each value set is looked at once set.
+          try {
+            if (!apply(owns, window, ['ytcfg'])) {
+              var cfg;
+              define(window, 'ytcfg', {
+                get: function () { return cfg; },
+                set: function (value) {
+                  cfg = value;
+                  try {
+                    if (plain(value) && typeof value.set === 'function' && typeof value.d === 'function') {
+                      var set = value.set, d = value.d;
+                      value.set = ({ set() {
+                        var result = apply(set, this, arguments);
+                        try { quiet(apply(d, value, [])); } catch (e) {}
+                        return result;
+                      } }).set;
+                    }
+                  } catch (e) {}
+                },
+                enumerable: true, configurable: true
+              });
+            }
+          } catch (e) {}
           // The first page's data is a script's `var ytInitial… = {…}`: a
           // setter already there is what that assignment goes through.
           ['ytInitialPlayerResponse', 'ytInitialData'].forEach(function (name) {
@@ -145,8 +195,8 @@ enum YouTubeAds {
         """
     }
 
-    /// In Eden's world: an ad that plays all the same goes by muted and
-    /// fast, and the video comes back as it was.
+    /// In Eden's world: an ad that plays all the same goes by muted, at its
+    /// own speed, and the video's sound comes back as it was.
     static func skipper(hosts: [String]) -> String {
         """
         (function () {
@@ -162,14 +212,11 @@ enum YouTubeAds {
             try {
               if (ad) {
                 if (!was) {
-                  was = { muted: video.muted, rate: video.playbackRate };
-                  held.set(video, was);
+                  held.set(video, { muted: video.muted });
                   video.muted = true;
                 }
-                if (video.playbackRate !== 16) video.playbackRate = 16;
               } else if (was) {
                 held.delete(video);
-                video.playbackRate = was.rate;
                 video.muted = was.muted;
               }
             } catch (e) {}
