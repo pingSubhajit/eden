@@ -17,14 +17,16 @@ const scripting = state.root.chrome.scripting;
 scripting.registerContentScripts([
   { id: 'isolated', js: ['page.js'] },
   { id: 'main', js: ['page.js'], world: 'MAIN' },
-  { id: 'again', js: ['eden-shim.js', 'page.js'] },
+  { id: 'again', js: ['eden-shim-content.js', 'page.js'] },
+  { id: 'older', js: ['eden-shim.js', 'page.js'] },
 ]);
 scripting.updateContentScripts([{ id: 'plain', js: ['page.js'] }]);
 const js = (name) => seen.find((entry) => entry[0] === name)[1].map((script) => script.js);
 assert.equal(JSON.stringify(js('register')), JSON.stringify([
-  ['eden-shim.js', 'page.js'],
+  ['eden-shim-content.js', 'page.js'],
   ['eden-passkeys.js', 'page.js'],
-  ['eden-shim.js', 'page.js'],
+  ['eden-shim-content.js', 'page.js'],
+  ['eden-shim-content.js', 'page.js'],
 ]));
-assert.equal(JSON.stringify(js('update')), JSON.stringify([['eden-passkeys.js', 'eden-shim.js', 'page.js']]));
-console.log('PASS runtime content scripts get the shim, and the page world gets only the passkey patch');
+assert.equal(JSON.stringify(js('update')), JSON.stringify([['eden-passkeys.js', 'eden-shim-content.js', 'page.js']]));
+console.log('PASS runtime content scripts get the content shim, and the page world gets only the passkey patch');
