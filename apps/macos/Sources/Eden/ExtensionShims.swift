@@ -2236,7 +2236,9 @@ enum ExtensionShims {
               const write = sharedWrites.then(async () => {
                 const kept = await readShared();
                 const values = Object.assign(Object.create(null), (kept && kept.values) || {});
-                let changed = false;
+                // With no copy yet, any batch makes one, a clear an empty
+                // one: a page that opens later then takes that, not its own.
+                let changed = !kept;
                 for (const op of ops) {
                   if (op && op.clear) { for (const key of Object.keys(values)) { delete values[key]; changed = true; } }
                   else if (op && typeof op.key === "string") {
@@ -4010,17 +4012,27 @@ enum ExtensionShims {
         const readEarly = new Set(), mine = new Map();
         const own = (o, key) => Object.prototype.hasOwnProperty.call(o, key);
         let ready = false, off = false, queued = [], counted = [], timer = null;
+        // Clears queued or on their way: till they are written, what other
+        // pages change isn't taken here — it would bring back what this page
+        // cleared — and once they are, the shared copy is read afresh.
+        let clearing = 0;
         const flush = () => {
           clearTimeout(timer); timer = null;
           if (!ready || off || !queued.length) return;
-          const ops = queued, keys = counted;
+          const ops = queued, keys = counted, cleared = ops.some((op) => op.clear);
           queued = []; counted = [];
-          const settle = () => { for (const key of keys) { const n = mine.get(key) - 1; if (n > 0) mine.set(key, n); else mine.delete(key); } };
+          const settle = () => {
+            for (const key of keys) { const n = mine.get(key) - 1; if (n > 0) mine.set(key, n); else mine.delete(key); }
+            if (cleared && --clearing === 0) resync();
+          };
           send({ __edenFramedStorage: { by: writer, ops } }).then(settle, settle);
         };
         const share = (op) => {
           if (off) return;
-          if (op.clear) queued = [op];
+          if (op.clear) {
+            if (!queued.some((o) => o.clear)) clearing++;
+            queued = [op];
+          }
           else {
             queued = queued.filter((o) => o.key !== op.key); queued.push(op);
             mine.set(op.key, (mine.get(op.key) || 0) + 1); counted.push(op.key);
@@ -4061,6 +4073,15 @@ enum ExtensionShims {
           return changed;
         };
         const keepOwn = () => { off = true; queued = []; counted = []; mine.clear(); };
+        const tell = (changed) => {
+          for (const [key, old, value] of changed) {
+            try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: ls })); } catch (e) {}
+          }
+        };
+        const resync = () => send({ __edenFramedStorage: { read: true } }).then((answer) => {
+          if (!answer || !answer.kept || !answer.values || off || clearing) return;
+          tell(take(answer.values, localKeys()));
+        }, () => {});
         const localKeys = () => {
           const keys = {};
           for (let i = 0; i < ls.length; i++) { const key = ls.key(i); if (key !== null) keys[key] = true; }
@@ -4097,14 +4118,12 @@ enum ExtensionShims {
         if (chrome.storage.onChanged) {
           Object.getPrototypeOf(chrome.storage.onChanged).addListener.call(chrome.storage.onChanged, (changes, area) => {
             const change = area === "session" && changes && changes[sharedKey];
-            if (!change || !ready || off) return;
+            if (!change || !ready || off || clearing) return;
             // The copy gone (the extension cleared its session storage) is
             // not every key removed: this page keeps what it has.
             const now = change.newValue, before = change.oldValue || { values: {} };
             if (!now || now.by === writer) return;
-            for (const [key, old, value] of take(now.values || {}, before.values || {})) {
-              try { root.dispatchEvent(new StorageEvent("storage", { key, oldValue: old, newValue: value, url: location.href, storageArea: ls })); } catch (e) {}
-            }
+            tell(take(now.values || {}, before.values || {}));
           });
         }
       }
