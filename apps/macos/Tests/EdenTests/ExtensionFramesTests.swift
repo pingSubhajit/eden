@@ -41,14 +41,11 @@ final class ExtensionFramesTests: XCTestCase {
     /// only once both have nothing.
     func testTheFirstRealAnswerWins() throws {
         let js = try context(from: "const firstReply = ", to: "if (channel) {", prelude: "const peers = new Set(['page']);")
-        let relayed = { (answer: String) in "{ answer: \(answer), alone() { globalThis.alone = true; }, cancel() {} }" }
+        let relayed = { (answer: String) in "{ answer: \(answer), cancel() {} }" }
         XCTAssertEqual(settle(js, "return firstReply(Promise.resolve(undefined), \(relayed("Promise.resolve('relayed')")));"), #""relayed""#)
         XCTAssertEqual(settle(js, "return firstReply(Promise.resolve('webkit'), \(relayed("new Promise(() => {})")));"), #""webkit""#)
         XCTAssertEqual(settle(js, "return firstReply(Promise.resolve(undefined), \(relayed("Promise.resolve(undefined)")));"), "null")
         XCTAssertEqual(settle(js, "return firstReply(Promise.reject(new Error('gone')), \(relayed("Promise.resolve('relayed')")));"), #""relayed""#)
-        // With no other page there, an empty answer is the answer at once.
-        XCTAssertEqual(settle(js, "peers.clear(); return firstReply(Promise.resolve(undefined), \(relayed("new Promise(() => {})")));"), "null")
-        XCTAssertEqual(js.evaluateScript("globalThis.alone")?.toBool(), true)
     }
 
     /// A blob is read in chunks, by a reader only its own extension's pages
@@ -104,5 +101,47 @@ final class ExtensionFramesTests: XCTestCase {
         """)?.toString()
         XCTAssertNil(js.exception?.toString())
         XCTAssertEqual(read, #"["https://site.example/app.js","webkit-masked-url://hidden/","webkit-extension://x/bundle.js"]"#)
+    }
+
+    /// A relayed copy's answer, from a page the sender doesn't know of (the
+    /// worker knows none): taken when it comes, and nothing only once the
+    /// pages have been quiet a moment.
+    func testARelayedAnswerReachesASenderThatKnowsNoPage() throws {
+        let prelude = """
+        const me = "worker", inContent = false, peers = new Set(), location = { href: "" };
+        const relayKey = (m) => JSON.stringify(m);
+        const posted = [];
+        const channel = { postMessage: (m) => posted.push(m) };
+        let now = 0; const timers = [];
+        const setTimeout = (f, ms) => { const t = { at: now + ms, f }; timers.push(t); return t; };
+        const clearTimeout = (t) => { const i = timers.indexOf(t); if (i >= 0) timers.splice(i, 1); };
+        const advance = async (ms) => {
+          const end = now + ms;
+          for (;;) {
+            await null; await null;
+            timers.sort((a, b) => a.at - b.at);
+            const t = timers[0];
+            if (!t || t.at > end) break;
+            timers.shift(); now = t.at; t.f();
+          }
+          now = end; await null; await null;
+        };
+        """
+        let js = try context(from: "const relayReplies = new Map()", to: "if (channel) {", prelude: prelude)
+        XCTAssertEqual(settle(js, """
+            const answer = firstReply(Promise.resolve(undefined), relay({ ask: 1 }));
+            await advance(100);
+            relayReplies.get(posted[0].replyTo).reply("from the page", "page");
+            await advance(10);
+            return answer;
+            """), #""from the page""#)
+        XCTAssertEqual(settle(js, """
+            let told = "pending";
+            firstReply(Promise.resolve(undefined), relay({ ask: 2 })).then((v) => { told = v === undefined ? "nothing" : v; });
+            await advance(200);
+            const early = told;
+            await advance(200);
+            return [early, told];
+            """), #"["pending","nothing"]"#)
     }
 }

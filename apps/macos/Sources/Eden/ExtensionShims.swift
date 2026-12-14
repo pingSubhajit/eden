@@ -712,6 +712,7 @@ enum ExtensionShims {
       };
       put(area, "get", waiting(get));
       if (typeof area.getKeys === "function") put(area, "getKeys", waiting(area.getKeys.bind(area)));
+      return ready;
     }
     """#
 
@@ -1930,7 +1931,7 @@ enum ExtensionShims {
         if (!channel || inContent) return null;
         const id = me + ":" + (++relaySequence);
         const key = relayKey(message);
-        let finish, timer = null, held = false, settled = false, expected = null;
+        let finish, timer = null, quiet = null, held = false, settled = false, expected = null;
         const emptyFrom = new Set();
         const answer = new Promise((resolve) => { finish = resolve; });
         // An empty reply is not an answer: another page may still be holding
@@ -1941,20 +1942,30 @@ enum ExtensionShims {
           if (settled) return;
           settled = true;
           clearTimeout(timer);
-          timer = null;
+          clearTimeout(quiet);
+          timer = quiet = null;
           relayReplies.delete(id);
           finish(value);
         };
         const countDown = () => { if (!settled && !timer) timer = setTimeout(() => settle(undefined), 10000); };
-        const everyEmpty = () => expected && [...expected].every((peer) => emptyFrom.has(peer));
+        // With no page known here — the worker hears no page's hello, and a
+        // page may open after the last roll — the pages that took the copy
+        // are known only by their replies, which come within a moment of
+        // it: nothing for a third of a second after the last says nothing.
+        const hush = () => {
+          clearTimeout(quiet);
+          quiet = setTimeout(() => { if (!held) settle(undefined); }, 300);
+        };
+        const everyEmpty = () => expected && expected.size > 0 && [...expected].every((peer) => emptyFrom.has(peer));
         relayReplies.set(id, {
           key,
-          held: () => { held = true; clearTimeout(timer); timer = null; },
+          held: () => { held = true; clearTimeout(timer); clearTimeout(quiet); timer = quiet = null; },
           reply: (value, from) => {
             if (value !== undefined) settle(value);
             else {
               if (from) emptyFrom.add(from);
               if (everyEmpty()) settle(undefined);
+              else if (expected && !expected.size) hush();
               else countDown();
             }
           },
@@ -1962,13 +1973,14 @@ enum ExtensionShims {
         countDown();
         Promise.resolve().then(() => {
           expected = new Set(peers);
-          if (expected.size === 0 || everyEmpty()) settle(undefined);
+          if (!expected.size) hush();
+          else if (everyEmpty()) settle(undefined);
         });
         try {
           const value = JSON.parse(JSON.stringify(message));
           channel.postMessage({ relay: value, from: me, url: location.href, replyTo: id });
         } catch (e) { settle(undefined); }
-        return { answer, cancel: () => settle(undefined), alone: () => { if (!held) settle(undefined); } };
+        return { answer, cancel: () => settle(undefined) };
       };
       // The first answer that says something, from WebKit or from a page
       // that took the relayed copy; nothing only once both have nothing.
@@ -1978,13 +1990,7 @@ enum ExtensionShims {
           let left = 2, failure, done = false;
           const win = (value) => { if (!done) { done = true; resolve(value); } };
           const none = () => { if (--left === 0) failure ? reject(failure) : win(undefined); };
-          original.then((value) => {
-            if (value !== undefined) win(value);
-            // No other page joined, and the worker had nothing to say:
-            // the relay has nobody left to ask.
-            else if (peers.size === 0) { relayed.alone(); win(undefined); }
-            else none();
-          }, (error) => { failure = error; none(); });
+          original.then((value) => value !== undefined ? win(value) : none(), (error) => { failure = error; none(); });
           relayed.answer.then((value) => value !== undefined ? win(value) : none());
         }).finally(relayed.cancel);
       };
@@ -2226,7 +2232,7 @@ enum ExtensionShims {
             if (!fromOwnPages(sender) || (!read && !Array.isArray(ops))) { respond(false); return; }
             inPrivateTab(sender.tab).then((shy) => {
               if (shy) return read ? { private: true } : false;
-              if (read) return readShared().then((kept) => ({ values: (kept && kept.values) || {} }));
+              if (read) return readShared().then((kept) => ({ values: (kept && kept.values) || {}, kept: !!kept }));
               const write = sharedWrites.then(async () => {
                 const kept = await readShared();
                 const values = Object.assign(Object.create(null), (kept && kept.values) || {});
@@ -2504,12 +2510,17 @@ enum ExtensionShims {
       // cover); gone when Eden quits, until a page writes again. Hidden
       // from the extension too, so this comes before content scripts return.
       const sharedKey = "__edenFramedLocalStorage";
+      // Settled once a worker's session storage is back from before a
+      // restart (see sessionKeeper, set by the worker below).
+      let sessionRestored = Promise.resolve();
       const sharedArea = chrome.storage && chrome.storage.session;
       // The copy itself, for the worker only (see `__edenFramedStorage`).
       let readShared = async () => undefined;
       if (sharedArea && typeof sharedArea.get === "function") {
         const get = sharedArea.get.bind(sharedArea);
-        readShared = () => Promise.resolve(get(sharedKey)).then((all) => all ? all[sharedKey] : undefined);
+        // After session storage is given back from before a restart (see
+        // sessionKeeper), so a batch never writes over what comes back.
+        readShared = () => sessionRestored.then(() => get(sharedKey)).then((all) => all ? all[sharedKey] : undefined);
         const answer = (p, callback) => {
           if (typeof callback !== "function") return p;
           p.then(callback, (error) => withLastError(error, callback));
@@ -4050,9 +4061,25 @@ enum ExtensionShims {
           return changed;
         };
         const keepOwn = () => { off = true; queued = []; counted = []; mine.clear(); };
+        const localKeys = () => {
+          const keys = {};
+          for (let i = 0; i < ls.length; i++) { const key = ls.key(i); if (key !== null) keys[key] = true; }
+          return keys;
+        };
         send({ __edenFramedStorage: { read: true } }).then((answer) => {
           if (!answer || answer.private || !answer.values) { keepOwn(); return; }
-          const changed = take(answer.values, null);
+          // Cleared before the worker answered: this page's own is already
+          // what it means to have, and its clear goes on to the others.
+          // Else, with a shared copy, this page's becomes the same — keys
+          // taken away elsewhere go here too; with none yet (Eden quit
+          // since), the shared copy starts from this page's.
+          let changed = [];
+          if (!queued.some((op) => op.clear)) {
+            if (answer.kept) changed = take(answer.values, localKeys());
+            else for (const key of Object.keys(localKeys())) {
+              if (!mine.has(key)) share({ key, value: real.get.call(ls, key) });
+            }
+          }
           ready = true;
           // The page already read one of them as it was here: it opens again,
           // with the extension's — once, should that keep happening.
@@ -6094,7 +6121,7 @@ enum ExtensionShims {
       // back here, by the new worker itself, so the worker's own writes are
       // in order with it (sessionKeeper).
       if (worker && chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === "function") {
-        (\#(sessionKeeper))(chrome.storage.session, () => native("background.sessionKept", []), put, withLastError);
+        sessionRestored = (\#(sessionKeeper))(chrome.storage.session, () => native("background.sessionKept", []), put, withLastError) || Promise.resolve();
       }
 
       // A worker may add listeners only while it starts; WebKit throws for
