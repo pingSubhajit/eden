@@ -385,6 +385,13 @@ final class Favicons {
         failed = []
         for tab in tabs {
             guard let url = tab.address else { continue }
+            // One its own page drew, or is drawing, stays its own: drawn
+            // again in this look from what the page wears now, for this tab
+            // alone.
+            if tab.keepsLiveIcon() || tab.drawsOwnIcon {
+                if tab.built != nil, !tab.loading { fetch(for: tab, changed: true) }
+                continue
+            }
             // One not kept for this look yet: the page's own in the other
             // stays on until it comes. Another page's would be a guess.
             let page = Favicons.page(url)
@@ -413,7 +420,8 @@ final class Favicons {
 
     /// Asks the page which icon it wants to be known by, fetches it, and keeps
     /// it. Nothing happens if this page's icon is on disk and fresh — unless
-    /// the page has just changed its icon (`changed`), which is asked again.
+    /// the page has just changed its icon (`changed`), which is asked again
+    /// for its own tab alone (Tab.liveIcon).
     ///
     /// What the page shows is kept under the look it was asked in: a page
     /// follows Eden's light or dark look, and a site that swaps its icon
@@ -434,34 +442,70 @@ final class Favicons {
 
         let page = Favicons.page(url)
         let dark = Favicons.dark
+        // A page that has changed its icon since it came draws its own from
+        // then on, whoever asks: an ordinary ask would read what it drew,
+        // keep it for the page and put it on every tab of the site, the
+        // moment before its own answer came.
+        let own = changed || tab.drawsOwnIcon
+        if own { tab.drawsOwnIcon = true }
+        // Wearing what its own page drew: that stays until the page changes it.
+        if !own, tab.keepsLiveIcon() { return }
         // Fresh and right for this look: nothing to do.
-        if !changed, let kept = (tab.shy ? shyPages[site]?[page] : nil) ?? pages[site]?[page], kept.seen > 0,
+        if !own, let kept = (tab.shy ? shyPages[site]?[page] : nil) ?? pages[site]?[page], kept.seen > 0,
            let ident = dark ? kept.dark : kept.light, Favicons.fresh(ident), let known = known(ident) {
             tab.icon = known
             return
         }
-        let busyKey = site + page
-        guard !busy.contains(busyKey), changed || !missing.contains(busyKey) else { return }
-        busy.insert(busyKey)
+        let ordinary = Favicons.busyKey(site: site, page: page, live: nil)
+        guard own || (!busy.contains(ordinary) && !missing.contains(ordinary)) else { return }
+        // Numbered as it is made, ordinary or not: two tabs of one page,
+        // each drawing its own count, are two questions, a count drawn
+        // while the last is still on its way is a newer one, and an ask
+        // that turns out to be the page's own change takes its place in
+        // the order it was made, not the order it was answered.
+        tab.iconAsks += 1
+        let number = tab.iconAsks
+        let asked = Favicons.busyKey(site: site, page: page, live: own ? LiveAsk(tab: tab, number: number) : nil)
+        busy.insert(asked)
 
         let shy = tab.shy
-        tab.web.evaluateJavaScript(Favicons.probe) { [weak self] answer, error in
+        let generation = tab.documentGeneration
+        // Asked in Eden's own world, where IconRelay's watch marks the page
+        // the moment it changes its icon: a page can change it as it loads
+        // and finish loading before the change is told, and this ordinary
+        // ask would then read the changed icon and put it on every tab.
+        tab.web.evaluateJavaScript(Favicons.probe, in: nil, in: Web.world) { [weak self, weak tab] answer in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.busy.remove(asked)
                 // The tab may have gone on to another page before WebKit ran
                 // the probe: what that page declares is not this one's, and
                 // was kept under this page's site. Its own fetch comes as it
                 // arrives. A probe that failed still falls back to this
                 // site's favicon.ico.
-                let result = answer as? [String: Any]
+                let result = try? answer.get() as? [String: Any]
                 let document = (result?["url"] as? String).flatMap(URL.init(string:))
-                guard error != nil || document.map({ Favicons.site($0) == site && Favicons.page($0) == page }) == true else {
-                    self.busy.remove(busyKey)
-                    return
+                guard result == nil || document.map({ Favicons.site($0) == site && Favicons.page($0) == page }) == true
+                else { return }
+                var live: LiveAsk?
+                if own {
+                    // Closed since it asked: what its page drew was its
+                    // own, and goes on no other tab.
+                    guard let tab else { return }
+                    live = LiveAsk(tab: tab, number: number)
+                } else if result?["changed"] as? Bool == true {
+                    // Changed since it came: the tab's own from now on,
+                    // asked as its own change is. Only for the document
+                    // that answered: one come since, at the same address,
+                    // is another, with an icon of its own.
+                    guard let tab, tab.documentGeneration == generation else { return }
+                    tab.drawsOwnIcon = true
+                    live = LiveAsk(tab: tab, number: number)
                 }
+                self.busy.insert(Favicons.busyKey(site: site, page: page, live: live))
                 let declared = (result?["icons"] as? [[String: String]]) ?? []
                 let candidates = Favicons.rank(declared, page: url, dark: dark)
-                Task { await self.download(candidates, site: site, page: page, dark: dark, shy: shy) }
+                Task { await self.download(candidates, site: site, page: page, dark: dark, shy: shy, live: live) }
             }
         }
     }
@@ -478,8 +522,18 @@ final class Favicons {
         return .any
     }
 
-    func download(_ candidates: [URL], site: String, page: String, dark: Bool, shy: Bool, again: Bool = true) async {
-        let busyKey = site + page
+    /// A page's change of icon, asked for by its own tab: the tab, and which
+    /// of its asks this is (Tab.iconAsks).
+    struct LiveAsk {
+        let tab: Tab
+        let number: Int
+    }
+
+    /// `live`: the ask of a tab whose page changed its icon, which alone puts
+    /// on what comes (Tab.liveIcon).
+    func download(_ candidates: [URL], site: String, page: String, dark: Bool, shy: Bool, again: Bool = true,
+                  live: LiveAsk? = nil) async {
+        let busyKey = Favicons.busyKey(site: site, page: page, live: live)
         defer { busy.remove(busyKey) }
         let session = URLSession(configuration: {
             let config = URLSessionConfiguration.ephemeral
@@ -501,7 +555,7 @@ final class Favicons {
             let other = Favicons.ident(candidate.absoluteString + (dark ? " light" : " dark"))
             // Another page of the site wears the same file, and it is fresh.
             if !shy, let ident = [drawn, plain].first(where: Favicons.fresh), let image = known(ident) {
-                wear(ident, image, site: site, page: page, dark: dark, shy: shy)
+                wear(ident, image, site: site, page: page, dark: dark, shy: shy, live: live)
                 return
             }
             // The other look was drawn from an SVG kept beside it, and is
@@ -535,6 +589,12 @@ final class Favicons {
                 failed.insert(candidate)
                 continue
             }
+            // A page's own change is its tab's alone: kept nowhere another
+            // tab could find it, in memory or on disk.
+            if live != nil {
+                wear(ident, image, site: site, page: page, dark: dark, shy: shy, live: live)
+                return
+            }
             remember(image, as: ident)
             absent.remove(ident)
             let sent = ident == drawn && kept == nil
@@ -542,7 +602,7 @@ final class Favicons {
                 if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                    let png = rep.representation(using: .png, properties: [:]) { shyImages[ident] = png }
             } else { keep(image, for: ident, svg: sent ? data : nil) }
-            wear(ident, image, site: site, page: page, dark: dark, shy: shy)
+            wear(ident, image, site: site, page: page, dark: dark, shy: shy, live: live)
             return
         }
         // Unreachable once more, a moment later: the first requests an app
@@ -552,14 +612,15 @@ final class Favicons {
         if !unanswered.isEmpty {
             if again {
                 try? await Task.sleep(for: .seconds(3))
-                await download(candidates, site: site, page: page, dark: dark, shy: shy, again: false)
+                await download(candidates, site: site, page: page, dark: dark, shy: shy, again: false, live: live)
             } else {
                 for candidate in unanswered { unreachable[candidate] = Date() + Favicons.backoff }
             }
             return
         }
-        // Every candidate skipped: nothing new is known about the site.
-        guard asked else { return }
+        // Every candidate skipped: nothing new is known about the site. A
+        // page's own change that came to nothing says nothing of the page.
+        guard asked, live == nil else { return }
         // Not asked again this session: hammering a site for an icon it
         // doesn't have is exactly the kind of thing a quiet browser doesn't do.
         missing.insert(busyKey)
@@ -581,7 +642,29 @@ final class Favicons {
         return (data, response)
     }
 
-    private func wear(_ ident: String, _ image: NSImage, site: String, page: String, dark: Bool, shy: Bool) {
+    /// What is being fetched: a site's page, or, for a page that changed its
+    /// icon, that page in that tab.
+    private static func busyKey(site: String, page: String, live: LiveAsk?) -> String {
+        site + page + (live.map { " \($0.tab.id.uuidString) \($0.number)" } ?? "")
+    }
+
+    private func wear(_ ident: String, _ image: NSImage, site: String, page: String, dark: Bool, shy: Bool,
+                      live: LiveAsk? = nil) {
+        // A page's own change is its tab's alone, and not kept for the page:
+        // every profile's and space's mailbox is the same page, and the icon
+        // kept for it went on every tab of the site, so one account's unread
+        // count showed on another's tabs and pins. Worn only if it is still
+        // the tab's latest ask, and the tab is still on the page that drew
+        // it: a slower answer for a page it has left, or an older count,
+        // would take the place of the one that is.
+        if let live {
+            guard live.number == live.tab.iconAsks, let address = live.tab.address,
+                  Favicons.site(address) == site, Favicons.page(address) == page
+            else { return }
+            live.tab.liveIcon = Tab.LiveIcon(site: site, page: page, image: image)
+            live.tab.keepsLiveIcon()
+            return
+        }
         // One that stood for the whole site goes once a page says otherwise.
         let before = (shy ? shyPages : pages)[site]?[page]
         var kept = before.flatMap { $0.seen > 0 ? $0 : nil } ?? Page(seen: 0)
@@ -752,7 +835,7 @@ final class Favicons {
           media: (l.getAttribute('media') || '').toLowerCase()
         });
       }
-      return { url: document.URL, icons: out };
+      return { url: document.URL, icons: out, changed: window.__officeIconChanged === true };
     })();
     """
 }
@@ -829,27 +912,52 @@ final class IconRelay: NSObject, WKScriptMessageHandler {
         }
     }
 
+    ///
+    /// Watched from the document's start, before any of the page's own
+    /// script has run, so an icon it changes as it loads is seen too. What
+    /// the page does to its icons, not what it declares: the parser only
+    /// adds, so a link added while the document is still being read is its
+    /// markup, and one taken away or changed at any time, or added once the
+    /// document has been read, is the page's own doing.
     static let script = """
     (function () {
-      if (window.top !== window || !document.head) return;
+      if (window.top !== window) return;
       var timer = null, last = 0;
       var icon = function (n) {
         return n && n.nodeType === 1 && n.tagName === 'LINK' && /icon/i.test(n.getAttribute('rel') || '');
       };
-      var touched = function (r) {
-        if (icon(r.target)) return true;
-        for (var i = 0; i < r.addedNodes.length; i++) if (icon(r.addedNodes[i])) return true;
+      var changed = function (r) {
+        if (r.type === 'attributes') {
+          return icon(r.target) || (r.attributeName === 'rel' && /icon/i.test(r.oldValue || ''));
+        }
         for (var j = 0; j < r.removedNodes.length; j++) if (icon(r.removedNodes[j])) return true;
+        if (document.readyState === 'loading') return false;
+        for (var i = 0; i < r.addedNodes.length; i++) if (icon(r.addedNodes[i])) return true;
         return false;
       };
-      new MutationObserver(function (records) {
-        if (!records.some(touched)) return;
+      var watch = new MutationObserver(function (records) {
+        if (!records.some(changed)) return;
+        // Marked at once, for Favicons.fetch's probe in this world: the
+        // page's icon is its own tab's from now on.
+        window.__officeIconChanged = true;
         clearTimeout(timer);
         timer = setTimeout(function () {
           last = Date.now();
           try { webkit.messageHandlers.officeIcon.postMessage(1); } catch (e) {}
         }, Math.max(500, 2000 - (Date.now() - last)));
-      }).observe(document.head, { childList: true, subtree: true, attributes: true, attributeFilter: ['href', 'rel', 'media'] });
+      });
+      var start = function () {
+        watch.observe(document.head, { childList: true, subtree: true, attributes: true, attributeOldValue: true,
+                                       attributeFilter: ['href', 'rel', 'media'] });
+      };
+      if (document.head) return start();
+      // The head comes a moment after the start, and before any script in
+      // it runs: watched from then.
+      new MutationObserver(function (records, waiting) {
+        if (!document.head) return;
+        waiting.disconnect();
+        start();
+      }).observe(document, { childList: true, subtree: true });
     })();
     """
 }

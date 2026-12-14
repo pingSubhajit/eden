@@ -491,6 +491,16 @@ final class Tab: ObservableObject, Identifiable {
         if let built { Passkeys.shared.forget(built) }
         // Its videos too: the new one says when one of its own plays.
         playingVideo = false
+        // And the icon it drew, at the same address or not: a mailbox
+        // reloaded with nothing unread shows its plain icon, not the old
+        // count. An answer still on its way for the old one is not this
+        // one's either (Favicons.LiveAsk).
+        iconAsks += 1
+        drawsOwnIcon = false
+        if liveIcon != nil {
+            liveIcon = nil
+            adoptIcon()
+        }
         // about:blank too: a document another page wrote into (an opener
         // sending its window there, then writing) is that page's, not the
         // one before it, and is offered nothing that belonged to it.
@@ -715,11 +725,51 @@ final class Tab: ObservableObject, Identifiable {
     }
 
     func adoptIcon() {
+        // Its own page's, while it is on that page: not the one another tab
+        // of the site has just drawn.
+        if page == nil, keepsLiveIcon() { return }
         // Set only when it is another picture: each setting draws this tab's
         // row again, and an icon arriving for a site sets it on every tab of
         // that site in every window.
         let new = page.map(\.glyph) ?? Favicons.shared.cached(for: address, shy: shy)
         if icon !== new { icon = new }
+    }
+
+    /// An icon this tab's own page changed to after it loaded, and the site
+    /// and page it was drawn on (Favicons.fetch, `changed`).
+    struct LiveIcon {
+        let site: String
+        let page: String
+        let image: NSImage
+    }
+
+    /// The icon this tab's page drew for itself after loading, worn by this
+    /// tab alone and kept nowhere else. A webmail page draws its unread
+    /// count into its icon, at the same address in every profile and space:
+    /// the count is this tab's account's, not the site's, and put on every
+    /// tab of the site it showed one account's count on another's tabs and
+    /// pins.
+    var liveIcon: LiveIcon?
+    /// How many times this tab's icon has been asked for, and new
+    /// documents come: of a page's own changed icon, only the answer to the
+    /// latest ask, from the document on screen, is worn (Favicons.LiveAsk).
+    var iconAsks = 0
+    /// The page on screen has changed its icon since it came: every icon
+    /// asked for it from then on is this tab's alone (Favicons.fetch).
+    var drawsOwnIcon = false
+
+    /// Whether the tab is still on the page its live icon was drawn on, and
+    /// so wears it. One gone to another page lets it go.
+    @discardableResult
+    func keepsLiveIcon() -> Bool {
+        guard let live = liveIcon, let address, Favicons.site(address) == live.site,
+              Favicons.page(address) == live.page
+        else {
+            liveIcon = nil
+            return false
+        }
+        if icon !== live.image { icon = live.image }
+        return true
     }
 
     /// True while the caret is in something on the page that takes typing.
@@ -1534,7 +1584,7 @@ final class Tab: ObservableObject, Identifiable {
         if FormRelay.contacts {
             add(FormRelay.contactsOn, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
-        add(IconRelay.script, .atDocumentEnd, mainFrameOnly: true, in: Web.world)
+        add(IconRelay.script, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         if AutoScroll.on {
             add(AutoScroll.script, .atDocumentEnd, mainFrameOnly: true, in: Web.world)
         }
