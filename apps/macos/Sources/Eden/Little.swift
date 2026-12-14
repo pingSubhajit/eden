@@ -173,6 +173,9 @@ final class LittleWindow: NSObject, NSWindowDelegate {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isReleasedWhenClosed = false
+        // No picture of it for macOS's state restoration (see ContentView's
+        // dress): a small window is never brought back that way.
+        window.disableSnapshotRestoration()
         window.minSize = Self.smallest
         if let frame = Self.remembered {
             window.setFrame(frame, display: false)
