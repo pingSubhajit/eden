@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a window closed for good stops looking for tabs to put to sleep, where it kept waking every minute, and on every memory warning, for as long as Eden ran (#75).
 - On the Mac, reload on a page that has stopped answering ends its page process and loads the page again in a new one, where the reload went to a process that never read it and only quitting Eden brought the page back (#75).
 - On the Mac, a page process still running flat out ten seconds after its tab was closed or put to sleep is ended, where one caught in a loop kept a core busy for good with no tab to show for it. Only a WebKit page process no other tab uses is ended, and never an extension's (#75).
 - On the Mac, closing tabs still loading with ⌘W no longer crashes Eden: a closed tab's page is closed at once, where it went whenever WebKit let go of its view, which could be in the middle of drawing its next frame. A tab put to sleep or moved to another space ends its page process too, two seconds on, even when something still holds its page, where a page that never answered kept its process running with no tab (#75).
