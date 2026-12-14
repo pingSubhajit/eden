@@ -305,6 +305,50 @@ final class SessionCookiesTests: XCTestCase {
         XCTAssertEqual(names, ["wide"])
     }
 
+    /// The network process ended while they were being put back, and took
+    /// them with it: they are put back again in the next one before the
+    /// page goes.
+    func testAProcessThatEndsWhileTheyGoInHasThemPutBackAgain() async throws {
+        let before = WKWebsiteDataStore.nonPersistent()
+        let first = keeper()
+        first.keep(before, as: "space", restoring: true)
+        let wide = cookie("wide")
+        await before.httpCookieStore.setCookie(wide)
+        await first.flush()
+
+        let after = WKWebsiteDataStore.nonPersistent()
+        var asked = 0
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in
+            asked += 1
+            // Asked once they are in: it has ended, and they with it.
+            if asked == 2 { after.httpCookieStore.delete(wide, completionHandler: nil) }
+            return asked >= 2 ? 200 : 100
+        })
+        keeper.keep(after, as: "space", restoring: true)
+        let back = expectation(description: "back")
+        keeper.whenRestored(after) { back.fulfill() }
+        await fulfillment(of: [back], timeout: 5)
+        let names = await names(after)
+        XCTAssertEqual(names, ["wide"])
+    }
+
+    /// A write that failed is tried again by itself, nobody asking.
+    func testAFailedWriteIsTriedAgainByItself() async throws {
+        try Data().write(to: folder)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        try FileManager.default.removeItem(at: folder)
+        let file = folder.appendingPathComponent("space.sealed")
+        let until = Date.now + 8
+        while !FileManager.default.fileExists(atPath: file.path), Date.now < until {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "written by the try five seconds on")
+    }
+
     /// The same process all along: a page goes at once.
     func testTheSameNetworkProcessHoldsNothingUp() async throws {
         let store = WKWebsiteDataStore.nonPersistent()

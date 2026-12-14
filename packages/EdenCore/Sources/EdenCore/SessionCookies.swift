@@ -70,6 +70,10 @@ public final class SessionCookies: NSObject {
         /// The network process its cookies were last seen in; 0 until one
         /// is seen.
         var network: Int32 = 0
+        /// How many times its cookies began to be put back again: a read of
+        /// the jar begun before one is of the jar the process emptied, and
+        /// is never written, however late it comes back.
+        var restores = 0
         /// Its site data cleared, and its file not yet known to be gone:
         /// nothing in it is put back, even after a network process started
         /// over, until a write takes its place.
@@ -158,7 +162,7 @@ public final class SessionCookies: NSObject {
     /// would hold up the launch. A file that won't open with the device's
     /// protected data closed waits for it; any other that won't is let go,
     /// so pages never wait on what can't come.
-    private func restore(_ one: Kept, again: Bool = false) {
+    private func restore(_ one: Kept, again: Bool = false, tries: Int = 0) {
         let source = file(one.name)
         // A cleared store's file, still there, holds what was cleared.
         guard !one.clearing, FileManager.default.fileExists(atPath: source.path) else {
@@ -186,12 +190,23 @@ public final class SessionCookies: NSObject {
             let jar = one.store.httpCookieStore
             let present = await jar.allCookies()
             guard one.generation == generation else { return }
+            // The process they go into, noted before they do: one that ends
+            // while they are being set takes them with it, and they are put
+            // back again in the next, a few times at most.
+            restarted(one)
             await Self.set(Self.missing(saved.compactMap(\.cookie), from: present), in: jar)
             guard one.generation == generation else { return }
-            restarted(one)
+            if restarted(one), tries < Self.restoreTries {
+                one.restores += 1
+                return restore(one, tries: tries + 1)
+            }
             done(one)
         }
     }
+
+    /// How many times in a row cookies are put back into a network process
+    /// that ended while they went in, before pages are let go without them.
+    private static let restoreTries = 3
 
     /// `cookies` set in `jar` all at once, returning once every one is in:
     /// one round trip to the network process, not one a cookie.
@@ -273,6 +288,7 @@ public final class SessionCookies: NSObject {
     private func restoreAgain(_ one: Kept) {
         guard one.restored else { return }
         one.restored = false
+        one.restores += 1
         one.settling?.cancel()
         one.settling = nil
         restore(one)
@@ -447,8 +463,9 @@ public final class SessionCookies: NSObject {
         let before = one.writing
         let task = Task { [weak self] in
             await before?.value
+            let restores = one.restores
             let all = await one.store.httpCookieStore.allCookies()
-            guard let self, one.generation == generation, one.restored else { return }
+            guard let self, one.generation == generation, one.restored, one.restores == restores else { return }
             if self.restarted(one) { return self.restoreAgain(one) }
             let session = Self.keeping(all)
             guard session != one.written else { return }
