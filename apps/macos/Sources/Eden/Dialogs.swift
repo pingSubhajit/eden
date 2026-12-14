@@ -457,8 +457,13 @@ extension Browser {
 
     private func pageProcessEnded(_ webView: WKWebView, _ end: PageEnd) {
         cancelDisplay(for: webView)
-        guard let tab = tab(for: webView) else { return }
+        // A peek's, a small window's and another space's page too
+        // (popupTab), not only this space's row, or those stayed white.
+        guard let tab = popupTab(for: webView) else { return }
         dropQuestions(for: tab.id)
+        // Questions held for when it's shown went with the page; shown later,
+        // a dead page's confirm() would come up over the reloaded one.
+        heldDialogs.removeValue(forKey: tab.id)?.forEach { $0.dismiss() }
         let host = tab.address?.host() ?? ""
         // Ended by a reload of a page that had stopped answering, which is
         // loading it again already: nothing to recover, and no crash to count.
@@ -469,8 +474,13 @@ extension Browser {
         // On screen, either half of a pair: straight back, a reload beats a
         // white page with a button on it — unless it keeps dying (see
         // recoverFromCrash). Behind another tab: the moment you come back to it.
+        // A small window is on screen whenever it's open, and a peek whenever
+        // it isn't hidden behind another tab (peekInFront; followPeek brings
+        // a hidden one back when it's in front again).
+        let onScreen = visibleTabIDs.contains(tab.id)
+            || (anyTab(for: webView) == nil && (tab !== peekTab || peekInFront))
         let outcome: String
-        if visibleTabIDs.contains(tab.id), !tab.isBlank {
+        if onScreen, !tab.isBlank {
             outcome = tab.recoverFromCrash(end) ? "loaded again" : "kept dying, left for Try again"
         } else {
             tab.stale = true
