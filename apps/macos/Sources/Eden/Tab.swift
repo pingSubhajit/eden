@@ -1733,10 +1733,11 @@ final class Tab: ObservableObject, Identifiable {
     /// already waits for a frame before it says anything.
     func scrolled(to y: Double, of ceiling: Double, screens: Double? = nil) {
         if let screens { self.screens = (max(1, screens) * 10).rounded() / 10 }
-        // In hundredths, and only when that changes. The page reports once a
-        // frame while it scrolls — 120 times a second on a 120 Hz screen — and
-        // each new value had the window redraw the tab's fill, a third of a
-        // core on the thread WebKit needs to put the scrolled page on screen.
+        // In hundredths, and only when that changes. The page reported once a
+        // frame while it scrolled — 120 times a second on a 120 Hz screen —
+        // and each new value had the window redraw the tab's fill, a third of
+        // a core on the thread WebKit needs to put the scrolled page on
+        // screen. It reports ten times a second now (ScrollRelay.script).
         let fraction = ceiling > 0 ? (min(1, max(0, y / ceiling)) * 100).rounded() / 100 : 0
         if fraction != reading { reading = fraction }
     }
@@ -3987,11 +3988,15 @@ final class ScrollRelay: NSObject, WKScriptMessageHandler {
         MainActor.assumeIsolated { tab?.scrolled(to: y, of: ceiling, screens: screens) }
     }
 
-    /// Reports at most once a frame, and passively, so a page that scrolls
-    /// smoothly without us keeps scrolling smoothly with us.
+    /// Reports passively, and at most ten times a second while the page
+    /// scrolls, with the last place always told once it stops. Once a
+    /// frame, it woke the page's script, read the page's height (a layout,
+    /// on a page that had just changed) and sent a message to the app's
+    /// main thread 60 to 120 times a second, for a reading fill that moves
+    /// in hundredths and eases over 0.15 s anyway.
     static let script = """
     (function () {
-      var waiting = false;
+      var waiting = false, last = 0;
       function tell() {
         var root = document.documentElement;
         var y = window.scrollY || root.scrollTop || 0;
@@ -4002,7 +4007,10 @@ final class ScrollRelay: NSObject, WKScriptMessageHandler {
       window.addEventListener('scroll', function () {
         if (waiting) return;
         waiting = true;
-        requestAnimationFrame(function () { waiting = false; tell(); });
+        var wait = Math.max(0, 100 - (Date.now() - last));
+        setTimeout(function () {
+          requestAnimationFrame(function () { waiting = false; last = Date.now(); tell(); });
+        }, wait);
       }, { passive: true });
       tell();
     })();
