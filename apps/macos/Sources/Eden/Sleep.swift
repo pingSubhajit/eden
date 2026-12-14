@@ -371,9 +371,13 @@ enum KeptPlace {
                 // Yours, not one the page made up.
                 const person = (e) => { if (e.isTrusted) stop(); };
                 for (const t of kinds) addEventListener(t, person, true);
+                // By its place, unless something else of its kind now
+                // stands there (the page laid out again): then by its tag
+                // and classes, when only one element has them.
                 const find = () => {
                   let el = null;
                   try { el = document.querySelector(path); } catch (e) {}
+                  try { if (el && like && !el.matches(like)) el = null; } catch (e) {}
                   if (!el && like) { try { const all = document.querySelectorAll(like); if (all.length === 1) el = all[0]; } catch (e) {} }
                   return el;
                 };
