@@ -4584,12 +4584,14 @@ enum ExtensionShims {
       // stayed open, the clipper waited, and every clip asked to sign in
       // again. So for a listener held to a window or a tab, WebKit's word on
       // a main frame and the tab's own that it finished loading
-      // (tabs.onUpdated, "complete") are paired, whichever comes first, a
-      // quarter of a second apart at most, into one event at the address
-      // the tab ended on, held to the listener's filter. A tab's word alone
-      // makes an event of its own, only for a site the extension has been
-      // granted and not for a page just told; WebKit's alone goes as it
-      // came. tabs.onUpdated is heard only in a worker whose code mentions
+      // (tabs.onUpdated, "complete") are paired into one event at the
+      // address the tab ended on, held to the listener's filter. WebKit's
+      // comes first, as the page's own answer ends, and waits for the tab's,
+      // which comes once all the page has loaded: five seconds at most, then
+      // it goes as it came, and the tab's word for that load adds nothing.
+      // The tab's word alone, not met by WebKit's within a quarter of a
+      // second, makes an event of its own, only for a site the extension
+      // has been granted. tabs.onUpdated is heard only in a worker whose code mentions
       // it (see the end of the script), as the clipper's does.
       const viaTabs = new Map();
       // onCompleted's own wrapper, apart from chromeLine's: a function also
@@ -4601,10 +4603,11 @@ enum ExtensionShims {
             || (filter.windowId === undefined && filter.tabId === undefined)
             || (Array.isArray(filter.types) && !filter.types.includes("main_frame"))
             || !tabs || !tabs.onUpdated || typeof tabs.onUpdated.addListener !== "function") return heard;
-        const pairing = 250;
+        const nativeWaits = 5000, tabWaits = 250;
         // By tab: WebKit's word waiting for the tab's, the tab's waiting
-        // for WebKit's, and the page last told, with when.
-        const waitingNative = new Map(), waitingTab = new Map(), lastTold = new Map();
+        // for WebKit's, and when WebKit's last went alone, its load's own
+        // "complete" still to come.
+        const waitingNative = new Map(), waitingTab = new Map(), toldAlone = new Map();
         const matches = (address) => {
           let url;
           try { url = new URL(address); } catch (e) { return false; }
@@ -4617,7 +4620,6 @@ enum ExtensionShims {
           const deliver = (address) => {
             const told = address && address !== details.url ? { ...details, url: address } : details;
             if (!listening() || (told !== details && !matches(told.url))) return;
-            lastTold.set(tabId, { url: told.url, at: Date.now() });
             heard.call(self, told, ...rest);
           };
           const tab = waitingTab.get(tabId);
@@ -4625,22 +4627,24 @@ enum ExtensionShims {
           // An earlier page's word still waiting goes as it came.
           const earlier = waitingNative.get(tabId);
           if (earlier) { clearTimeout(earlier.timer); earlier.deliver(null); }
+          toldAlone.delete(tabId);
           const entry = { deliver, timer: setTimeout(() => {
-            if (waitingNative.get(tabId) === entry) { waitingNative.delete(tabId); deliver(null); }
-          }, pairing) };
+            if (waitingNative.get(tabId) !== entry) return;
+            waitingNative.delete(tabId);
+            toldAlone.set(tabId, Date.now());
+            deliver(null);
+          }, nativeWaits) };
           waitingNative.set(tabId, entry);
         };
         completedLine.set(listener, native);
         const alone = (tabId, tab) => {
-          const last = lastTold.get(tabId);
-          if (!matches(tab.url) || (last && last.url === tab.url && Date.now() - last.at < 2000)) return;
+          if (!matches(tab.url)) return;
           let origin;
           try { origin = new URL(tab.url).origin; } catch (e) { return; }
           const granted = chrome.permissions && typeof chrome.permissions.contains === "function"
             ? chrome.permissions.contains({ origins: [origin + "/*"] }) : false;
           Promise.resolve(granted).then((yes) => {
             if (!yes || viaTabs.get(listener) !== onTab) return;
-            lastTold.set(tabId, { url: tab.url, at: Date.now() });
             const details = { requestId: "tab-" + tabId + "-" + Date.now(), url: tab.url, method: "GET", frameId: 0, parentFrameId: -1,
                               tabId, windowId: tab.windowId, type: "main_frame", timeStamp: Date.now(), fromCache: false };
             if (Array.isArray(spec) && spec.includes("responseHeaders")) details.responseHeaders = [];
@@ -4653,11 +4657,15 @@ enum ExtensionShims {
           if (filter.windowId !== undefined && filter.windowId !== tab.windowId) return;
           const held = waitingNative.get(tabId);
           if (held) { waitingNative.delete(tabId); clearTimeout(held.timer); held.deliver(tab.url); return; }
+          // The load WebKit's word went alone for, finished at last: told.
+          const alreadyTold = toldAlone.get(tabId);
+          toldAlone.delete(tabId);
+          if (alreadyTold !== undefined && Date.now() - alreadyTold < 60000) return;
           const earlier = waitingTab.get(tabId);
           if (earlier) clearTimeout(earlier.timer);
           const entry = { url: tab.url, timer: setTimeout(() => {
             if (waitingTab.get(tabId) === entry) { waitingTab.delete(tabId); alone(tabId, tab); }
-          }, pairing) };
+          }, tabWaits) };
           waitingTab.set(tabId, entry);
         };
         viaTabs.set(listener, onTab);
