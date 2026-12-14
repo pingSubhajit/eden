@@ -712,7 +712,6 @@ enum ExtensionShims {
       };
       put(area, "get", waiting(get));
       if (typeof area.getKeys === "function") put(area, "getKeys", waiting(area.getKeys.bind(area)));
-      return ready;
     }
     """#
 
@@ -2514,24 +2513,19 @@ enum ExtensionShims {
         }
       }
       // Where framed pages share their localStorage (see below, at
-      // `embedded && sharedArea`): the extension's session storage, which
-      // WebKit keeps to its own pages and worker, away from its content
-      // scripts in a website's process (unless the extension itself opens
-      // it to them with setAccessLevel, which WebKit won't let the shim
-      // cover); gone when Eden quits, until a page writes again. Hidden
-      // from the extension too, so this comes before content scripts return.
+      // `embedded && sharedArea`): the extension's local storage, kept from
+      // one launch to the next as each website's own localStorage is, so a
+      // page that opens after a quit takes what its others left, keys taken
+      // away included. Written by the worker only, and hidden from the
+      // extension wherever it reads its storage, its content scripts too:
+      // so this comes before content scripts return.
       const sharedKey = "__edenFramedLocalStorage";
-      // Settled once a worker's session storage is back from before a
-      // restart (see sessionKeeper, set by the worker below).
-      let sessionRestored = Promise.resolve();
-      const sharedArea = chrome.storage && chrome.storage.session;
+      const sharedArea = chrome.storage && chrome.storage.local;
       // The copy itself, for the worker only (see `__edenFramedStorage`).
       let readShared = async () => undefined;
       if (sharedArea && typeof sharedArea.get === "function") {
         const get = sharedArea.get.bind(sharedArea);
-        // After session storage is given back from before a restart (see
-        // sessionKeeper), so a batch never writes over what comes back.
-        readShared = () => sessionRestored.then(() => get(sharedKey)).then((all) => all ? all[sharedKey] : undefined);
+        readShared = () => Promise.resolve(get(sharedKey)).then((all) => all ? all[sharedKey] : undefined);
         const answer = (p, callback) => {
           if (typeof callback !== "function") return p;
           p.then(callback, (error) => withLastError(error, callback));
@@ -2568,7 +2562,7 @@ enum ExtensionShims {
             let w = wrapped.get(listener);
             if (!w) {
               w = (changes, area) => {
-                if (changes && sharedKey in changes && (!withArea || area === "session")) {
+                if (changes && sharedKey in changes && (!withArea || area === "local")) {
                   changes = { ...changes }; delete changes[sharedKey];
                   if (!Object.keys(changes).length) return;
                 }
@@ -4005,7 +3999,7 @@ enum ExtensionShims {
       // extensions are written to expect: WebKit keeps a framed page's
       // storage per website, so an extension that keeps its sign-in there
       // was signed in on one site and signed out on every other. What such a
-      // page writes is kept in the extension's session storage too
+      // page writes is kept in the extension's local storage too
       // (sharedKey, written by the worker, hidden from the extension), in
       // batches: a quarter of a second after the first change at most, and
       // as the page goes. A framed page takes that copy from the worker as
@@ -4101,8 +4095,10 @@ enum ExtensionShims {
           // Cleared before the worker answered: this page's own is already
           // what it means to have, and its clear goes on to the others.
           // Else, with a shared copy, this page's becomes the same — keys
-          // taken away elsewhere go here too; with none yet (Eden quit
-          // since), the shared copy starts from this page's.
+          // taken away elsewhere go here too; with none yet (the first time,
+          // or the extension cleared its storage), the shared copy starts
+          // from what this page has, if anything: an empty page can't tell
+          // a sign-out from a site it was never used on.
           let changed = [];
           if (!queued.some((op) => op.clear)) {
             if (answer.kept) changed = take(answer.values, localKeys());
@@ -4126,9 +4122,9 @@ enum ExtensionShims {
         }, keepOwn);
         if (chrome.storage.onChanged) {
           Object.getPrototypeOf(chrome.storage.onChanged).addListener.call(chrome.storage.onChanged, (changes, area) => {
-            const change = area === "session" && changes && changes[sharedKey];
+            const change = area === "local" && changes && changes[sharedKey];
             if (!change || !ready || off || clearing) return;
-            // The copy gone (the extension cleared its session storage) is
+            // The copy gone (the extension cleared its local storage) is
             // not every key removed: this page keeps what it has.
             const now = change.newValue, before = change.oldValue || { values: {} };
             if (!now || now.by === writer) return;
@@ -6149,7 +6145,7 @@ enum ExtensionShims {
       // back here, by the new worker itself, so the worker's own writes are
       // in order with it (sessionKeeper).
       if (worker && chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === "function") {
-        sessionRestored = (\#(sessionKeeper))(chrome.storage.session, () => native("background.sessionKept", []), put, withLastError) || Promise.resolve();
+        (\#(sessionKeeper))(chrome.storage.session, () => native("background.sessionKept", []), put, withLastError);
       }
 
       // A worker may add listeners only while it starts; WebKit throws for
