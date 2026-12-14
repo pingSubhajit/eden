@@ -2583,6 +2583,9 @@ final class Tab: ObservableObject, Identifiable {
     func leaving() {
         quiet?.invalidate()
         quiet = nil
+        // The count that would have slowed its timers again went with it:
+        // silent, the page that comes next starts slowed.
+        if !noisy { fullPace(false) }
         media.forget()
         stilled = false
     }
