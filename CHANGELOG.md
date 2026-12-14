@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a page process still running flat out ten seconds after its tab was closed or put to sleep is ended, where one caught in a loop kept a core busy for good with no tab to show for it. Only a WebKit page process no other tab uses is ended, and never an extension's (#75).
 - On the Mac, closing tabs still loading with ⌘W no longer crashes Eden: a closed tab's page is closed at once, where it went whenever WebKit let go of its view, which could be in the middle of drawing its next frame. A tab put to sleep or moved to another space ends its page process too, two seconds on, even when something still holds its page, where a page that never answered kept its process running with no tab (#75).
 - On the Mac, a pin or tab put down, put to sleep or moved to another space while its page is still loading stops spinning, where its row's spinner went on until it was woken (#75).
 - On the Mac, saving the windows while last time's are still being brought back writes each window once, where it wrote them all again after the windows open, so the file doubled up from save to save and a window could come back twice at the next launch (#75).
