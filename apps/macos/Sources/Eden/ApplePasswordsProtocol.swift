@@ -386,6 +386,7 @@ enum AppleCommand: Int {
     case handshake = 2
     case loginNames = 4
     case password = 5
+    case tabEvent = 8
     case passwordsDisabled = 9
     case reloginNeeded = 10
     case hello = 14
@@ -429,6 +430,13 @@ enum AppleMessages {
     static func hello() -> [String: Any] { ["cmd": AppleCommand.hello.rawValue] }
 
     static func end() -> [String: Any] { ["cmd": AppleCommand.end.rawValue] }
+
+    /// A tab came to the front: what Apple's extension tells the helper on
+    /// every tab switch and window focus, unsealed, its answer ignored.
+    /// Nothing about the page goes with it.
+    static func tabEvent(tab: Int) -> [String: Any] {
+        ["cmd": AppleCommand.tabEvent.rawValue, "tabId": tab, "event": 1]
+    }
 
     /// The opening of a pairing: the helper puts its code on screen.
     static func start(_ client: SRPClient) -> [String: Any] {
@@ -552,10 +560,28 @@ enum AppleMessages {
         return answer
     }
 
-    /// The entries of an answer: under "Entries", or as Entry_0, Entry_1…
+    /// The entries of an answer: under "Entries", or as Entry_0, Entry_1…,
+    /// in the helper's order, counted as numbers (Entry_10 after Entry_9).
     private static func entries(_ answer: [String: Any]) -> [[String: Any]] {
         if let list = answer["Entries"] as? [[String: Any]] { return list }
-        return answer.keys.filter { $0.hasPrefix("Entry_") }.sorted().compactMap { answer[$0] as? [String: Any] }
+        return answer.keys.compactMap { key in key.hasPrefix("Entry_") ? Int(key.dropFirst(6)).map { ($0, key) } : nil }
+            .sorted { $0.0 < $1.0 }.compactMap { answer[$0.1] as? [String: Any] }
+    }
+
+    /// The sites an entry is kept for, as the helper says: its `sites`, or,
+    /// with none listed, its `highLevelDomain` (the registrable domain the
+    /// Passwords app files it under, which the helper sends beside them).
+    /// `sites` lists only where an account was used; an entry whose list
+    /// came back empty was dropped by every filter (`belongs`) though the
+    /// helper had answered for this very site. The domain reaches as far as
+    /// `wide` does already (a host sharing it), and no further: a box that
+    /// only might be a sign-in's still needs the host itself.
+    static func sites(of entry: [String: Any]) -> [String] {
+        let listed = entry["sites"] as? [String] ?? []
+        guard !listed.contains(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty }),
+              let domain = (entry["highLevelDomain"] as? String)?.trimmingCharacters(in: .whitespaces), !domain.isEmpty
+        else { return listed }
+        return [domain]
     }
 
     /// Names only. The helper's marker for a site you told never to save is
@@ -565,7 +591,7 @@ enum AppleMessages {
         case 0:
             return entries(answer).compactMap { entry in
                 guard let user = entry["USR"] as? String, user != "Passwords not saved" else { return nil }
-                return AppleLogin(user: user, sites: entry["sites"] as? [String] ?? [])
+                return AppleLogin(user: user, sites: sites(of: entry))
             }
         case 3: return []
         case let status: throw ApplePasswordsError.status(status ?? -1)
@@ -580,7 +606,7 @@ enum AppleMessages {
                 guard let name = entry["USR"] as? String, name == user,
                       let password = entry["PWD"] as? String, !password.isEmpty, password != "Not Included"
                 else { continue }
-                return (name, password, entry["sites"] as? [String] ?? [])
+                return (name, password, sites(of: entry))
             }
             return nil
         case 3: return nil
