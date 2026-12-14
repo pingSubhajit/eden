@@ -472,6 +472,251 @@ final class SessionCookiesTests: XCTestCase {
         await keeper.flush()
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
+
+    // MARK: - one site cleared
+
+    /// What a later run puts back from the file in `folder` under "space".
+    private func putBack() async -> [String] {
+        let after = WKWebsiteDataStore.nonPersistent()
+        let next = keeper()
+        next.keep(after, as: "space", restoring: true)
+        let back = expectation(description: "back")
+        next.whenRestored(after) { back.fulfill() }
+        await fulfillment(of: [back], timeout: 5)
+        return spelled(await after.httpCookieStore.allCookies()).sorted()
+    }
+
+    /// Clear Site Data: the site's session cookies leave the file as well
+    /// as the store, before WebKit is done, and the other sites' stay kept.
+    /// A write asked for meanwhile, a quit's among them, never puts the
+    /// site's back in the file.
+    func testClearingASiteTakesOnlyItsCookiesFromTheFile() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(made("sid", domain: ".site.test"))
+        await store.httpCookieStore.setCookie(made("auth", domain: "accounts.site.test"))
+        await store.httpCookieStore.setCookie(made("other", domain: ".elsewhere.test"))
+        await keeper.flush()
+
+        var during: [String] = []
+        await keeper.clearing(store, matching: { $0.hasSuffix("site.test") }) {
+            await keeper.flush()
+            during = await putBack()
+            for cookie in await store.httpCookieStore.allCookies() where cookie.domain.hasSuffix("site.test") {
+                await store.httpCookieStore.deleteCookie(cookie)
+            }
+        }
+        XCTAssertEqual(during, ["other@.elsewhere.test/"], "gone from the file before WebKit is done")
+        await keeper.flush()
+        let after = await putBack()
+        XCTAssertEqual(after, ["other@.elsewhere.test/"])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(keeper.unwritten, "nothing left waiting to be tried again")
+    }
+
+    /// A site whose cookies were all the file held: the file goes.
+    func testClearingTheOnlySiteTakesTheFile() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(made("sid", domain: ".site.test"))
+        await keeper.flush()
+        let file = folder.appendingPathComponent("space.sealed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        await keeper.clearing(store, matching: { $0.hasSuffix("site.test") }) {
+            for cookie in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(cookie) }
+        }
+        await keeper.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// A write of the jar already on its way to the disk, the site's cookie
+    /// in it, when the site is cleared: the file is read after it, as it
+    /// is, not as this run last wrote it, and the cookie leaves it.
+    func testClearingASiteReadsTheFileAfterAWriteUnderWay() async throws {
+        let gate = Gate()
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = SessionCookies(folder: folder, key: { [key] in gate.pass(); return key })
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(made("other", domain: ".elsewhere.test"))
+        await keeper.flush()
+
+        gate.close()
+        await store.httpCookieStore.setCookie(made("sid", domain: ".site.test"))
+        keeper.loaded(store)
+        try await Task.sleep(for: .milliseconds(800))
+        let clearing = Task {
+            await keeper.clearing(store, matching: { $0.hasSuffix("site.test") }) {
+                for cookie in await store.httpCookieStore.allCookies() where cookie.domain.hasSuffix("site.test") {
+                    await store.httpCookieStore.deleteCookie(cookie)
+                }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        gate.open()
+        let kept = await clearing.value
+        XCTAssertTrue(kept)
+        await keeper.flush()
+        let after = await putBack()
+        XCTAssertEqual(after, ["other@.elsewhere.test/"])
+    }
+
+    /// Two sites cleared at once in one store go one after the other: the
+    /// second never writes back the file the first had taken its site from.
+    func testTwoSitesClearedAtOnceGoInTurn() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(made("a", domain: ".one.test"))
+        await store.httpCookieStore.setCookie(made("b", domain: ".two.test"))
+        await store.httpCookieStore.setCookie(made("other", domain: ".elsewhere.test"))
+        await keeper.flush()
+
+        func remove(_ site: String) async {
+            for cookie in await store.httpCookieStore.allCookies() where cookie.domain.hasSuffix(site) {
+                await store.httpCookieStore.deleteCookie(cookie)
+            }
+        }
+        var steps: [String] = []
+        var duringSecond: [String] = []
+        let first = Task {
+            await keeper.clearing(store, matching: { $0.hasSuffix("one.test") }) {
+                steps.append("one began")
+                await remove("one.test")
+                try? await Task.sleep(for: .milliseconds(200))
+                steps.append("one done")
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        let second = Task {
+            await keeper.clearing(store, matching: { $0.hasSuffix("two.test") }) {
+                steps.append("two began")
+                await remove("two.test")
+                await keeper.flush()
+                duringSecond = await self.putBack()
+            }
+        }
+        let firstKept = await first.value
+        let secondKept = await second.value
+        XCTAssertTrue(firstKept && secondKept)
+        XCTAssertEqual(steps, ["one began", "one done", "two began"])
+        XCTAssertEqual(duringSecond, ["other@.elsewhere.test/"])
+        await keeper.flush()
+        let after = await putBack()
+        XCTAssertEqual(after, ["other@.elsewhere.test/"])
+    }
+
+    /// WebKit's network process starting over while a site is cleared, its
+    /// file not yet filtered: the restore that follows reads the file as it
+    /// was, and puts back the other sites' cookies, never the cleared one's.
+    func testARestartWhileASiteIsClearedNeverPutsItBack() async throws {
+        let gate = Gate()
+        let process = NetworkProcess(pid: 100)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = SessionCookies(folder: folder, key: { [key] in gate.pass(); return key },
+                                    networkProcess: { _ in process.pid })
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(made("sid", domain: ".site.test"))
+        await store.httpCookieStore.setCookie(made("other", domain: ".elsewhere.test"))
+        await keeper.flush()
+
+        gate.close()
+        let clearing = Task {
+            await keeper.clearing(store, matching: { $0.hasSuffix("site.test") }) {
+                for cookie in await store.httpCookieStore.allCookies() where cookie.domain.hasSuffix("site.test") {
+                    await store.httpCookieStore.deleteCookie(cookie)
+                }
+            }
+        }
+        try await Task.sleep(for: .milliseconds(100))
+        // The process started over, its jar emptied, and a page loading.
+        for cookie in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(cookie) }
+        process.pid = 200
+        let went = expectation(description: "the page after the restart")
+        keeper.whenRestored(store) { went.fulfill() }
+        gate.open()
+        let kept = await clearing.value
+        await fulfillment(of: [went], timeout: 5)
+        XCTAssertTrue(kept)
+        let names = await names(store)
+        XCTAssertEqual(names, ["other"])
+        await keeper.flush()
+        let after = await putBack()
+        XCTAssertEqual(after, ["other@.elsewhere.test/"])
+    }
+
+    /// A file that couldn't be changed: the clear says so, and the site's
+    /// cookies still in it aren't put back after a restart, until a write
+    /// without them reaches the disk.
+    func testAFileThatCantBeChangedKeepsTheClearedSiteOut() async throws {
+        let process = NetworkProcess(pid: 100)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in process.pid })
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(made("sid", domain: ".site.test"))
+        await store.httpCookieStore.setCookie(made("other", domain: ".elsewhere.test"))
+        await keeper.flush()
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        let kept = await keeper.clearing(store, matching: { $0.hasSuffix("site.test") }) {
+            for cookie in await store.httpCookieStore.allCookies() where cookie.domain.hasSuffix("site.test") {
+                await store.httpCookieStore.deleteCookie(cookie)
+            }
+        }
+        XCTAssertFalse(kept, "said, so the sign-in coming back isn't a surprise")
+
+        for cookie in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(cookie) }
+        process.pid = 200
+        let went = expectation(description: "the page after the restart")
+        keeper.whenRestored(store) { went.fulfill() }
+        await fulfillment(of: [went], timeout: 5)
+        let names = await names(store)
+        XCTAssertEqual(names, ["other"])
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await keeper.flush()
+        let after = await putBack()
+        XCTAssertEqual(after, ["other@.elsewhere.test/"])
+    }
+
+    /// The store forgotten, its space deleted, while one clear runs and two
+    /// more wait their turn: every one of them still clears and returns.
+    func testClearsWaitingTheirTurnGoOnOnceTheStoreIsForgotten() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        var cleared: [String] = []
+        let ended = expectation(description: "all three ended")
+        ended.expectedFulfillmentCount = 3
+        Task {
+            await keeper.clearing(store, matching: { _ in false }) {
+                try? await Task.sleep(for: .milliseconds(200))
+                cleared.append("one")
+            }
+            ended.fulfill()
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        for site in ["two", "three"] {
+            Task {
+                await keeper.clearing(store, matching: { _ in false }) { cleared.append(site) }
+                ended.fulfill()
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        keeper.forget(store)
+        await fulfillment(of: [ended], timeout: 5)
+        XCTAssertEqual(Set(cleared), ["one", "two", "three"])
+    }
+
+    /// A store not kept here, a private window's: only WebKit's data goes.
+    func testClearingAStoreNotKeptOnlyClears() async {
+        var cleared = false
+        await keeper().clearing(.nonPersistent(), matching: { _ in true }) { cleared = true }
+        XCTAssertTrue(cleared)
+    }
 }
 
 /// A network process whose pid a test changes, as WebKit's starting over.
@@ -479,6 +724,20 @@ final class SessionCookiesTests: XCTestCase {
 private final class NetworkProcess {
     var pid: Int32
     init(pid: Int32) { self.pid = pid }
+}
+
+/// A disk held up: the key, asked for on the disk's queue, waits while it
+/// is closed, and everything queued after it waits too.
+private final class Gate: @unchecked Sendable {
+    private let token = DispatchSemaphore(value: 1)
+
+    func pass() {
+        token.wait()
+        token.signal()
+    }
+
+    func close() { token.wait() }
+    func open() { token.signal() }
 }
 
 /// A key not to be had until the device is unlocked.
