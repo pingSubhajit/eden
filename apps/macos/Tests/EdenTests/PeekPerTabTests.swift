@@ -114,6 +114,36 @@ final class PeekPerTabTests: XCTestCase {
         try await until("up again, it asks again") { server.requests.filter { $0 == "/slow" }.count == 2 }
     }
 
+    /// A peek whose load is still waiting its turn (LoadTurns) when it is
+    /// set aside doesn't load out of sight once a turn is free; up again,
+    /// it does.
+    func testAWaitingPeekWhoseLoadWasQueuedDoesNotLoadOutOfSight() async throws {
+        let (server, browser) = try start()
+        let turns = LoadTurns.shared.at
+        defer { LoadTurns.shared.at = turns; server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        try await until("the tab loads") { server.requests.contains("/") }
+        LoadTurns.shared.at = 0
+        browser.peek(server.url("/one"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        _ = peek.web
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(server.requests.contains("/one"), "queued, with no turn free")
+
+        _ = try XCTUnwrap(open(server.url("/two"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        // A turn free, and something else asking for one, runs the queue.
+        LoadTurns.shared.at = turns
+        _ = browser.benchOpen(server.url("/"))
+        try await until("the queue moves on") { server.requests.contains("/two") }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(server.requests.contains("/one"), "not loaded out of sight")
+
+        browser.select(a)
+        XCTAssertTrue(browser.peekTab === peek)
+        try await until("up again, it loads") { server.requests.contains("/one") }
+    }
+
     func testClosingATabClosesItsWaitingPeekAndNoOther() async throws {
         let (server, browser) = try start()
         defer { server.stop(); browser.closeAll() }

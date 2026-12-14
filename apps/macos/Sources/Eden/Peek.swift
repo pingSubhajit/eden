@@ -105,14 +105,17 @@ extension Browser {
     }
 
     /// The peek up set aside, waiting on its tab: its page stays open and
-    /// scrolled where it was, held still. Still loading, it is stopped
-    /// rather than left loading out of sight, and loads again when it is
-    /// back (bringBackPeek). A camera or microphone question up for it is
+    /// scrolled where it was, held still. Still loading, or not arrived yet
+    /// (its load waiting its turn, LoadTurns), it is stopped rather than
+    /// left to load out of sight, and loads again when it is back
+    /// (bringBackPeek). A camera or microphone question up for it is
     /// answered no: left over the tab in front, it would pass for that
     /// tab's.
     private func setPeekAside() {
         guard let page = peekTab, let from = peekFrom else { return }
-        let cut = page.loading
+        // Stopping moves the page's load on, so a load still waiting for
+        // its turn finds it isn't wanted any more.
+        let cut = page.loading || page.hollow
         if cut { page.stop() }
         if let web = page.built {
             web.setAllMediaPlaybackSuspended(true) {}
@@ -261,7 +264,10 @@ extension Browser {
         for (id, waiting) in waitingPeeks where now.timeIntervalSince(waiting.since) >= wait && busy(waiting.page) == nil {
             let page = waiting.page
             page.unsaved { [weak self, weak page] typed in
-                guard !typed, let self, let page, self.waitingPeeks[id]?.page === page else { return }
+                // Asked a moment ago: put up and set aside again meanwhile,
+                // it has waited no time at all.
+                guard !typed, let self, let page, let still = self.waitingPeeks[id], still.page === page,
+                      Date().timeIntervalSince(still.since) >= wait else { return }
                 self.waitingPeeks[id] = nil
                 self.letGo(page)
             }
