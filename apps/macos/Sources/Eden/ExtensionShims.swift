@@ -450,54 +450,51 @@ enum ExtensionShims {
     }
 
     /// The request-header rules of each ruleset a manifest declares, by its
-    /// id, with the allow rules that can outrank them, from whichever of its
-    /// rulesets they are in: what the shim hands over with the extension's
-    /// own fetches the browser sends (see currentHeaderRules there). A
-    /// ruleset's file is read only when it has the word in it, so a
-    /// blocker's lists of tens of megabytes cost a search, not a parse; with
-    /// no header rule anywhere, nothing is. An allow rule below every header
-    /// rule's priority can't outrank one and is left out, and past
-    /// ExtensionFetch.mostHeaderRules the lowest priority go.
+    /// id: what the shim hands over, with the extension's other header
+    /// rules, with its own fetches the browser sends (see
+    /// currentHeaderRules there). A ruleset's file is read only when it has
+    /// the word in it, so a blocker's lists of tens of megabytes cost a
+    /// search, not a parse.
     nonisolated static func staticHeaderRules(_ manifest: [String: Any], in folder: URL) -> [String: [[String: Any]]] {
+        staticRules(manifest, in: folder, word: "requestHeaders") {
+            ($0["action"] as? [String: Any])?["type"] as? String == "modifyHeaders" && ($0["action"] as? [String: Any])?["requestHeaders"] is [Any]
+        }
+    }
+
+    /// The allow rules of each ruleset a manifest declares, by its id, the
+    /// highest priority first: those that can outrank a header rule are
+    /// handed over beside them (see "dnr.staticAllowRules"). Read only for
+    /// an extension that has a header rule somewhere.
+    nonisolated static func staticAllowRules(_ manifest: [String: Any], in folder: URL) -> [String: [[String: Any]]] {
+        staticRules(manifest, in: folder, word: "\"allow\"") { ($0["action"] as? [String: Any])?["type"] as? String == "allow" }
+            .mapValues { $0.sorted { rulePriority($0) > rulePriority($1) } }
+    }
+
+    nonisolated static func rulePriority(_ rule: [String: Any]) -> Int { rule["priority"] as? Int ?? 1 }
+
+    /// The rules of each ruleset a manifest declares that `takes`, from the
+    /// files with `word` in them; a ruleset with none is left out.
+    nonisolated private static func staticRules(_ manifest: [String: Any], in folder: URL, word: String,
+                                                takes: ([String: Any]) -> Bool) -> [String: [[String: Any]]] {
         guard let dnr = manifest["declarative_net_request"] as? [String: Any],
               let resources = dnr["rule_resources"] as? [[String: Any]] else { return [:] }
-        let files: [(set: String, url: URL)] = resources.compactMap { resource in
-            guard let set = resource["id"] as? String, let name = resource["path"] as? String,
-                  let url = inside(name, of: folder) else { return nil }
-            return (set, url)
-        }
-        let typed = { (rule: [String: Any]) in (rule["action"] as? [String: Any])?["type"] as? String }
-        let priority = { (rule: [String: Any]) in rule["priority"] as? Int ?? 1 }
-        // The rules of a file that has `word` in it.
-        let rules = { (url: URL, word: String) -> [[String: Any]] in
-            guard let data = try? Data(contentsOf: url), data.range(of: Data(word.utf8)) != nil,
-                  let all = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
-            return all.compactMap { $0 as? [String: Any] }
-        }
-        var headers: [(set: String, rule: [String: Any])] = []
-        for file in files {
-            headers += rules(file.url, "requestHeaders").filter {
-                typed($0) == "modifyHeaders" && ($0["action"] as? [String: Any])?["requestHeaders"] is [Any]
-            }.map { (file.set, $0) }
-        }
-        guard let lowest = headers.map({ priority($0.rule) }).min() else { return [:] }
-        var allows: [(set: String, rule: [String: Any])] = []
-        for file in files {
-            allows += rules(file.url, "\"allow\"").filter { typed($0) == "allow" && priority($0) >= lowest }.map { (file.set, $0) }
-        }
-        // Past the most the browser takes, the lowest priority go, an allow
-        // rule kept ahead of its equals: what is left out can't outrank
-        // anything kept (as the shim does).
-        let rank = { (rule: [String: Any]) in priority(rule) * 2 + (typed(rule) == "allow" ? 1 : 0) }
         var sets: [String: [[String: Any]]] = [:]
-        for entry in (headers + allows).sorted(by: { rank($0.rule) > rank($1.rule) }).prefix(ExtensionFetch.mostHeaderRules) {
-            sets[entry.set, default: []].append(entry.rule)
+        for resource in resources {
+            guard let set = resource["id"] as? String, let name = resource["path"] as? String,
+                  let url = inside(name, of: folder),
+                  let data = try? Data(contentsOf: url), data.range(of: Data(word.utf8)) != nil,
+                  let all = (try? JSONSerialization.jsonObject(with: data)) as? [Any]
+            else { continue }
+            let kept = all.compactMap { $0 as? [String: Any] }.filter(takes)
+            if !kept.isEmpty { sets[set] = kept }
         }
         return sets
     }
 
-    /// staticHeaderRules for each extension, read once per version.
+    /// staticHeaderRules and staticAllowRules for each extension, read once
+    /// per version.
     private static var staticHeaders: [String: (version: String, sets: [String: [[String: Any]]])] = [:]
+    private static var staticAllows: [String: (version: String, sets: [String: [[String: Any]]])] = [:]
 
     nonisolated private static let scriptTagExpression = try! NSRegularExpression(pattern: #"<script\b([^>]*)>\s*</script>"#, options: [.caseInsensitive])
     nonisolated private static let moduleTypeExpression = try! NSRegularExpression(pattern: #"\btype\s*=\s*["']?module\b"#, options: [.caseInsensitive])
@@ -3835,7 +3832,7 @@ enum ExtensionShims {
       // patterns come back marked `groupsInChoices` then, and a redirect
       // that counts groups isn't split.
       const expandRegex = (source, limit = 24) => {
-        let i = 0, opened = 0, groupsInChoices = false;
+        let i = 0, opened = 0, groupsInChoices = false, lazy = false;
         // The groups the pieces have beyond the pattern's, by number.
         const added = [];
         // An atom repeated a counted number of times, a{2,4}, written out
@@ -3846,6 +3843,9 @@ enum ExtensionShims {
           const least = Number(m[1]), most = m[2] === undefined ? least : m[3] === "" ? null : Number(m[3]);
           if (most === null || most < least || most > 12) return null;
           i += m[0].length;
+          // A lazy count written out takes as much as it can: the same
+          // addresses match, but a redirect's groups split them elsewhere.
+          if (source[i] === "?") lazy = true;
           return atom.repeat(least) + (atom + "?").repeat(most - least);
         };
         const alternatives = () => {
@@ -3923,7 +3923,8 @@ enum ExtensionShims {
         };
         const out = alternatives();
         if (out === null || i !== source.length) return null;
-        out.groupsInChoices = groupsInChoices;
+        // Either way, a redirect that counts groups isn't split.
+        out.groupsInChoices = groupsInChoices || lazy;
         out.added = added;
         return out;
       };
@@ -4097,23 +4098,44 @@ enum ExtensionShims {
         return typeof regex !== "string" || (regex.length <= 2048 && !/\\[1-9]|\\k<|\(\?<?[=!]/.test(regex));
       };
       const declaresRulesets = !!((manifest && manifest.declarative_net_request) || {}).rule_resources;
+      const priorityOf = (rule) => Number.isInteger(rule.priority) ? rule.priority : 1;
       let staticHeaderSets = null;
+      // The manifest's allow rules asked for lately, by what was asked: they
+      // don't change while the extension is loaded.
+      const staticAllows = new Map();
       if (dnr) currentHeaderRules = () => {
-        const readStatic = async () => {
-          if (!declaresRulesets || typeof dnr.getEnabledRulesets !== "function") return [];
+        const enabledSets = () => declaresRulesets && typeof dnr.getEnabledRulesets === "function"
+          ? Promise.resolve(dnr.getEnabledRulesets()).catch(() => []) : Promise.resolve([]);
+        const headerSets = () => {
+          if (!declaresRulesets) return Promise.resolve({});
           if (!staticHeaderSets) staticHeaderSets = native("dnr.staticHeaderRules", []).catch(() => { staticHeaderSets = null; return {}; });
-          const [sets, enabled] = await Promise.all([staticHeaderSets, Promise.resolve(dnr.getEnabledRulesets()).catch(() => [])]);
-          return (enabled || []).flatMap((set) => (sets && sets[set]) || []);
+          return staticHeaderSets;
+        };
+        const allowsFor = (enabled, lowest) => {
+          const key = JSON.stringify([enabled, lowest]);
+          if (!staticAllows.has(key)) {
+            if (staticAllows.size > 20) staticAllows.clear();
+            staticAllows.set(key, native("dnr.staticAllowRules", [enabled, lowest]).catch(() => { staticAllows.delete(key); return []; }));
+          }
+          return staticAllows.get(key);
         };
         const read = Promise.all([
           rawGet.updateSessionRules ? rawGet.updateSessionRules().catch(() => []) : [],
           rawGet.updateDynamicRules ? rawGet.updateDynamicRules().catch(() => []) : [],
-          readStatic().catch(() => []),
-        ]).then((lists) => {
-          const all = lists.flat().filter((rule) => headerKind(rule) && countable(rule));
-          if (!all.some((rule) => rule.action.type === "modifyHeaders")) return undefined;
-          const rank = (rule) => (Number.isInteger(rule.priority) ? rule.priority : 1) * 2 + (rule.action.type === "allow" ? 1 : 0);
-          return all.sort((a, b) => rank(b) - rank(a)).slice(0, 1000);
+          headerSets(), enabledSets(),
+        ]).then(async ([session, dynamic, sets, enabled]) => {
+          const set = (enabled || []).filter((name) => typeof name === "string").sort();
+          const own = session.concat(dynamic).filter((rule) => headerKind(rule) && countable(rule));
+          const headers = own.filter((rule) => rule.action.type === "modifyHeaders")
+            .concat(set.flatMap((name) => (sets && sets[name]) || []).filter(countable));
+          if (!headers.length) return undefined;
+          // The allow rules that can outrank one of them: at the lowest
+          // header rule's priority or above, from wherever they are.
+          const lowest = Math.min(...headers.map(priorityOf));
+          const allows = own.filter((rule) => rule.action.type === "allow" && priorityOf(rule) >= lowest)
+            .concat(set.length ? ((await allowsFor(set, lowest)) || []).filter(countable) : []);
+          const rank = (rule) => priorityOf(rule) * 2 + (rule.action.type === "allow" ? 1 : 0);
+          return headers.concat(allows).sort((a, b) => rank(b) - rank(a)).slice(0, 1000);
         });
         const late = new Promise((resolve) => setTimeout(() => resolve(undefined), 2000));
         return Promise.race([late, read]);
@@ -7028,14 +7050,30 @@ enum ExtensionShims {
         // The request-header rules of its manifest's rulesets, by ruleset
         // (see staticHeaderRules); the shim keeps those of the enabled ones.
         case "dnr.staticHeaderRules":
-            let manifest = context.webExtension.manifest
             let version = context.webExtension.version ?? ""
             if let kept = staticHeaders[id], kept.version == version { return kept.sets }
+            nonisolated(unsafe) let manifest = context.webExtension.manifest
             let folder = Extensions.folder(for: id)
-            nonisolated(unsafe) let given = manifest
-            let sets = await Task.detached { staticHeaderRules(given, in: folder) }.value
+            let sets = await Task.detached { staticHeaderRules(manifest, in: folder) }.value
             staticHeaders[id] = (version, sets)
             return sets
+        // The allow rules of the rulesets named (the enabled ones) at the
+        // priority given or above, the lowest of the extension's header
+        // rules: those that can outrank one. The highest first, as many as
+        // a fetch carries.
+        case "dnr.staticAllowRules":
+            let named = Set((first as? [Any] ?? []).compactMap { $0 as? String })
+            let lowest = args.dropFirst().first as? Int ?? 1
+            let version = context.webExtension.version ?? ""
+            var sets: [String: [[String: Any]]]
+            if let kept = staticAllows[id], kept.version == version { sets = kept.sets } else {
+                nonisolated(unsafe) let manifest = context.webExtension.manifest
+                let folder = Extensions.folder(for: id)
+                sets = await Task.detached { staticAllowRules(manifest, in: folder) }.value
+                staticAllows[id] = (version, sets)
+            }
+            let taken = sets.filter { named.contains($0.key) }.values.joined().filter { rulePriority($0) >= lowest }
+            return Array(taken.sorted { rulePriority($0) > rulePriority($1) }.prefix(ExtensionFetch.mostHeaderRules))
         case "memory.rulesBuilt":
             Trim.rulesBuilt()
             return nil

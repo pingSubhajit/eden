@@ -268,9 +268,9 @@ final class ExtensionRuleShapesTests: XCTestCase {
 
     // MARK: - a manifest's header rules
 
-    /// A manifest's rulesets give their header rules, with the allow rules
-    /// beside them; a ruleset with no header rule gives nothing.
-    func testStaticHeaderRules() throws {
+    /// A manifest's rulesets give their header rules, and apart, their
+    /// allow rules, the highest first, from whichever ruleset holds them.
+    func testStaticHeaderAndAllowRules() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("eden-static-headers-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -279,9 +279,12 @@ final class ExtensionRuleShapesTests: XCTestCase {
             ["id": 2, "priority": 2, "action": ["type": "allow"], "condition": ["urlFilter": "||example.com/open"]],
             ["id": 3, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "||ads.example"]],
         ]
-        let blocks: [[String: Any]] = [["id": 1, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "||ads.example"]]]
+        let allows: [[String: Any]] = [
+            ["id": 8, "priority": 3, "action": ["type": "allow"], "condition": ["urlFilter": "||example.com/x"]],
+            ["id": 9, "priority": 1, "action": ["type": "block"], "condition": ["urlFilter": "||ads.example"]],
+        ]
         try JSONSerialization.data(withJSONObject: headers).write(to: folder.appendingPathComponent("rules.json"))
-        try JSONSerialization.data(withJSONObject: blocks).write(to: folder.appendingPathComponent("blocks.json"))
+        try JSONSerialization.data(withJSONObject: allows).write(to: folder.appendingPathComponent("blocks.json"))
         let manifest: [String: Any] = ["declarative_net_request": ["rule_resources": [
             ["id": "rules", "enabled": true, "path": "rules.json"],
             ["id": "blocks", "enabled": true, "path": "blocks.json"],
@@ -289,16 +292,17 @@ final class ExtensionRuleShapesTests: XCTestCase {
         ]]]
         let sets = ExtensionShims.staticHeaderRules(manifest, in: folder)
         XCTAssertEqual(Array(sets.keys), ["rules"])
-        XCTAssertEqual(sets["rules"]?.compactMap { $0["id"] as? Int }.sorted(), [1, 2], "the header rule and the allow beside it")
+        XCTAssertEqual(sets["rules"]?.compactMap { $0["id"] as? Int }, [1])
+        let allowed = ExtensionShims.staticAllowRules(manifest, in: folder)
+        XCTAssertEqual(allowed["rules"]?.compactMap { $0["id"] as? Int }, [2])
+        XCTAssertEqual(allowed["blocks"]?.compactMap { $0["id"] as? Int }, [8], "an allow rule in another ruleset counts too")
+    }
 
-        // An allow rule in another ruleset outranks them as well; one below
-        // every header rule can't.
-        let allows: [[String: Any]] = [
-            ["id": 8, "priority": 3, "action": ["type": "allow"], "condition": ["urlFilter": "||example.com/x"]],
-            ["id": 9, "priority": 0, "action": ["type": "allow"], "condition": ["urlFilter": "||example.com/y"]],
-        ]
-        try JSONSerialization.data(withJSONObject: allows).write(to: folder.appendingPathComponent("blocks.json"))
-        let again = ExtensionShims.staticHeaderRules(manifest, in: folder)
-        XCTAssertEqual(again["blocks"]?.compactMap { $0["id"] as? Int }, [8])
+    /// A redirect whose pattern has a lazy count is left whole: written
+    /// out, the count would take as much as it could and move its groups.
+    func testALazyCountLeavesACountingRedirectWhole() throws {
+        let out = try XCTUnwrap(try expand(#"^https://source\.example/(a{1,3}?)(.*)$"#))
+        XCTAssertTrue(out.renumbered)
+        XCTAssertFalse(try XCTUnwrap(try expand(#"^https://source\.example/(a{1,3})(.*)$"#)).renumbered)
     }
 }
