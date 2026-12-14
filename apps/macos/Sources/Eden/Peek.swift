@@ -27,8 +27,9 @@ struct WaitingPeek {
     /// Its page was still loading when it was set aside, and was stopped
     /// there: it loads again when it is back.
     let cut: Bool
-    /// Where its page asked to go by itself while it waited (a script, a
-    /// refresh), turned down then: it goes there when it is back.
+    /// Where its page was on its way to as it was set aside, or asked to go
+    /// by itself while it waited (a script, a refresh), turned down then:
+    /// it goes there when it is back.
     var goes: URL? = nil
 }
 
@@ -120,6 +121,11 @@ extension Browser {
         // its turn finds it isn't wanted any more.
         let queued = page.built.map(LoadTurns.shared.waits) ?? false
         let cut = page.loading || page.built?.isLoading == true || page.hollow || queued
+        // On its way to another page, not there yet: that page is where it
+        // goes when it is back, as a reload would load the one it left. Not
+        // a form, which isn't sent again unseen as a plain visit.
+        let leaving = page.built?.backForwardList.currentItem?.url
+        let going = cut && !page.askedForm ? page.built?.url.flatMap { $0 == leaving ? nil : $0 } : nil
         if cut { page.stop() }
         if let web = page.built {
             web.setAllMediaPlaybackSuspended(true) {}
@@ -131,7 +137,7 @@ extension Browser {
         // out of sight.
         if let web = page.built { cancelDisplay(for: web) }
         withAnimation(Motion.quick) {
-            waitingPeeks[from] = WaitingPeek(page: page, since: Date(), cut: cut)
+            waitingPeeks[from] = WaitingPeek(page: page, since: Date(), cut: cut, goes: going)
             peekTab = nil
             peekFrom = nil
         }

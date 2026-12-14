@@ -203,6 +203,30 @@ final class PeekPerTabTests: XCTestCase {
         XCTAssertEqual(peek.web.backForwardList.backList.count, 1, "and no new page on top of the history")
     }
 
+    /// Set aside on its way from one page to another, a peek goes on to the
+    /// page it was going to when it is back, not the one it left.
+    func testAPeekLeftOnItsWayGoesOnWhenBack() async throws {
+        let (server, browser) = try start(["/slow": .init(type: "text/html", body: "", hangs: true)])
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        let window = hold(peek.web)
+        defer { window.close() }
+        try await until("the peek loads") { await self.title(peek.web) == "Tall" && !peek.loading && !peek.web.isLoading }
+        _ = try await peek.web.evaluateJavaScript("location.href = '/slow'; 0")
+        try await until("on its way") { server.requests.contains("/slow") && peek.web.isLoading }
+
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        try await until("set aside, it stops") { !peek.web.isLoading }
+        let left = server.requests.filter { $0 == "/one" }.count
+
+        browser.select(a)
+        try await until("back, it goes on") { server.requests.filter { $0 == "/slow" }.count == 2 }
+        XCTAssertEqual(server.requests.filter { $0 == "/one" }.count, left, "not the page it left")
+    }
+
     func testClosingATabClosesItsWaitingPeekAndNoOther() async throws {
         let (server, browser) = try start()
         defer { server.stop(); browser.closeAll() }
