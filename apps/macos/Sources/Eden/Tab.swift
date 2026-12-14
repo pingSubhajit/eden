@@ -1459,6 +1459,10 @@ final class Tab: ObservableObject, Identifiable {
         // (see YouTubeAds.swift). Every frame; each script does nothing in a
         // frame that isn't YouTube's.
         scripts += YouTubeAds.scripts(for: Dusk.host(of: url ?? pageAddress))
+        // The few sites whose ad-blocker test Shield answers (AdWalls).
+        if let wall = AdWalls.script(for: Dusk.host(of: url ?? pageAddress)) {
+            add(wall, .atDocumentStart, mainFrameOnly: true, in: .page)
+        }
         if !css.isEmpty {
             add(Veiling.style(css), .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }

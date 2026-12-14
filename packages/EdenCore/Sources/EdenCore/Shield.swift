@@ -125,6 +125,10 @@ public final class Shield: ObservableObject {
         "mixpanel.com", "amplitude.com", "segment.com", "segment.io",
         "branch.io", "appsflyer.com", "adjust.com", "analytics.tiktok.com",
         "connect.facebook.net", "ads-twitter.com", "analytics.twitter.com",
+        // An ad server behind a broadcaster's banners, floor ad and video
+        // ads, and an audience measurer: whole-domain blocks in the common
+        // ad and tracker lists.
+        "smartclip.net", "imrworldwide.com",
     ]
 
     /// The few slots that are reliably an advertisement and nothing else. Kept
@@ -180,6 +184,8 @@ public final class Shield: ObservableObject {
         ])
         // YouTube's ad reports and ad paths (see YouTubeRules.swift).
         rules += YouTubeRules.rules
+        // SoundCloud's audio ads and banner boxes (see SoundCloudRules.swift).
+        rules += SoundCloudRules.rules
         rules += Shield.slotsBySite.map { entry in
             [
                 "trigger": ["url-filter": ".*", "if-domain": entry.sites],
