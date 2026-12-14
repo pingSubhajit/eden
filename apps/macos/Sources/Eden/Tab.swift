@@ -1629,6 +1629,12 @@ final class Tab: ObservableObject, Identifiable {
         if let external = ExtensionExternal.script {
             add(external, .atDocumentStart, mainFrameOnly: false, in: .page)
         }
+        // Every frame, in the page's own world: an extension's script there
+        // reads its own address, not masked (see ExtensionPageAddress). Only
+        // with an extension that makes a file web-accessible.
+        if let unmask = ExtensionPageAddress.script {
+            add(unmask, .atDocumentStart, mainFrameOnly: false, in: .page)
+        }
         // Passkeys stand in the page's own world — they replace the page's
         // functions — and reach Eden through a bridge in Eden's, off or on:
         // an extension's page script can carry the patch either way (see
