@@ -27,6 +27,9 @@ struct WaitingPeek {
     /// Its page was still loading when it was set aside, and was stopped
     /// there: it loads again when it is back.
     let cut: Bool
+    /// Where its page asked to go by itself while it waited (a script, a
+    /// refresh), turned down then: it goes there when it is back.
+    var goes: URL? = nil
 }
 
 extension Browser {
@@ -144,7 +147,23 @@ extension Browser {
             peekFrom = id
         }
         // A page that crashed meanwhile loads again in followPeek.
-        if waiting.cut, !waiting.page.stale { waiting.page.reload() }
+        guard !waiting.page.stale else { return }
+        if let url = waiting.goes { waiting.page.go(to: url) } else if waiting.cut { waiting.page.reload() }
+    }
+
+    /// Whether a navigation a page asked for is turned down because it is a
+    /// peek waiting on its tab, which loads nothing out of sight. Where its
+    /// own page was going (a plain GET in its main frame) is kept for when
+    /// it is back. A frame within it keeps what it shows, rather than the
+    /// whole page loading again on the way back for an advert that turned
+    /// over; a form a script sends unseen isn't sent.
+    func holdsBack(_ webView: WKWebView, _ action: WKNavigationAction) -> Bool {
+        guard let id = waitingPeeks.first(where: { $0.value.page.built === webView })?.key else { return false }
+        if action.targetFrame?.isMainFrame == true, (action.request.httpMethod ?? "GET").uppercased() == "GET",
+           let url = action.request.url {
+            waitingPeeks[id]?.goes = url
+        }
+        return true
     }
 
     /// Out of the way before a new peek opens over `tab`: one up over it, or

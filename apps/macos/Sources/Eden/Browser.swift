@@ -8793,6 +8793,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        // A peek waiting on a tab that isn't on screen loads nothing, even
+        // where its own page asks to (see holdsBack).
+        if holdsBack(webView, action) { return decisionHandler(.cancel, preferences) }
         // A form WebKit is about to send again, with what was filled in: a
         // reload of the page one brought, or a step back or forward to it,
         // in any frame. Asked first, over a page you can see; one out of

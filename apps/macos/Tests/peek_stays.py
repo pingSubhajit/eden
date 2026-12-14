@@ -218,20 +218,20 @@ try:
     select(home)
     t.ok("on: and isn't asked again over it", probe()["asking"] == "", probe()["asking"])
 
-    # Hidden, it goes on to another site, which WebKit may give a process of
-    # its own: that page's media is held too. It doesn't load, and a play()
-    # is refused, until the peek is back in front.
+    # Waiting, its page asks to go on to another site: nothing loads out of
+    # sight, and it goes there when it is back, where its media plays when
+    # the page asks.
     elsewhere = MEDIA.replace("127.0.0.1", "localhost")
     def ready(): return in_peek("(document.getElementById('a') || {}).readyState || 0") or 0
     select(away)
-    in_peek(f"location.href = '{elsewhere}'; 0")
-    t.ok("on: hidden, it went on to another site",
-         until(lambda: (in_peek("location.host + '|' + document.readyState") or "").startswith("localhost") and
-               (in_peek("document.readyState") == "complete"), 8), in_peek("location.href"))
-    in_peek("document.getElementById('a').play().catch(function () {}); 0"); time.sleep(1.5)
-    t.ok("on: the new page's media is held while hidden", played() < 0.2 and ready() < 2, (played(), ready()))
+    in_peek(f"location.href = '{elsewhere}'; 0"); time.sleep(1.5)
+    t.ok("on: waiting, it doesn't go on to another site",
+         (in_peek("location.host") or "").startswith("127.0.0.1"), in_peek("location.href"))
     select(home)
-    t.ok("on: back in front, it loads", until(lambda: ready() >= 2, 6), ready())
+    t.ok("on: back in front, it goes there",
+         until(lambda: (in_peek("location.host + '|' + document.readyState") or "").startswith("localhost|complete"), 8),
+         in_peek("location.href"))
+    t.ok("on: and its media loads", until(lambda: ready() >= 2, 6), ready())
     in_peek("document.getElementById('a').play(); 0")
     t.ok("on: and plays when the page asks", until(lambda: played() > 0.5, 5), played())
 

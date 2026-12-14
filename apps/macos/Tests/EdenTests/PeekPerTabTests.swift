@@ -171,6 +171,28 @@ final class PeekPerTabTests: XCTestCase {
         try await until("up again, it loads") { server.requests.filter { $0 == "/one" }.count > asked }
     }
 
+    /// A waiting peek's own page going elsewhere by itself (a script, a
+    /// refresh) doesn't load out of sight: it goes there when it is back.
+    func testAWaitingPeekGoesWhereItsPageAskedOnlyWhenBack() async throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        try await until("the peek loads") { await self.title(peek.web) == "Tall" && !peek.loading && !peek.web.isLoading }
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+
+        _ = try await peek.web.evaluateJavaScript("location.href = '/two'; 0")
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(server.requests.contains("/two"), "not loaded out of sight")
+        XCTAssertEqual(peek.web.url?.path, "/one")
+
+        browser.select(a)
+        XCTAssertTrue(browser.peekTab === peek)
+        try await until("back, it goes where its page asked") { server.requests.contains("/two") && peek.web.url?.path == "/two" }
+    }
+
     func testClosingATabClosesItsWaitingPeekAndNoOther() async throws {
         let (server, browser) = try start()
         defer { server.stop(); browser.closeAll() }
