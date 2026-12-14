@@ -468,12 +468,19 @@ public final class SessionCookies: NSObject {
     /// Sealed and written on the disk's queue, after anything asked of it
     /// before; a store cleared since asks for its removal after this, so
     /// what was cleared stays gone. True once the file holds `session`, or
-    /// nothing is kept and the file is asked to go.
+    /// holds nothing and is gone: a file that stayed would put back at the
+    /// next launch what was signed out of.
     private func save(_ session: [Saved], as name: String) async -> Bool {
         let destination = file(name)
         guard !session.isEmpty else {
-            remove(destination)
-            return true
+            return await onDisk {
+                do {
+                    try FileManager.default.removeItem(at: destination)
+                    return true
+                } catch {
+                    return !FileManager.default.fileExists(atPath: destination.path)
+                }
+            }
         }
         guard let plain = try? JSONEncoder().encode(session) else { return false }
         return await onDisk { [folder, key] in

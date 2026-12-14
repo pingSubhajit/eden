@@ -371,6 +371,31 @@ final class SessionCookiesTests: XCTestCase {
         XCTAssertFalse(keeper.unwritten)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("space.sealed").path))
     }
+
+    /// Signed out of the last of them: a file that couldn't be removed
+    /// isn't taken as gone, or it would put the sign-in back next launch.
+    func testAFileThatWontGoIsTriedAgain() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        let file = folder.appendingPathComponent("space.sealed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
+        // A folder nothing can be removed from.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        await keeper.flush()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(keeper.unwritten, "a try waits")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await keeper.flush()
+        XCTAssertFalse(keeper.unwritten)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
 }
 
 /// A network process whose pid a test changes, as WebKit's starting over.
