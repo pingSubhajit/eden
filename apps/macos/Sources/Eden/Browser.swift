@@ -5233,14 +5233,39 @@ final class Browser: NSObject, ObservableObject {
             } else if provider.canLoadObject(ofClass: String.self) {
                 took = true
                 _ = provider.loadObject(ofClass: String.self) { text, _ in
-                    guard let text, let url = Address.url(from: text),
-                          !["javascript", "chrome-extension", "webkit-extension"].contains(url.scheme?.lowercased() ?? "")
-                    else { return }
-                    DispatchQueue.main.async { self.open(url, foreground: true) }
+                    guard let text else { return }
+                    DispatchQueue.main.async {
+                        guard let url = self.dropped(text) else { return }
+                        self.open(url, foreground: true)
+                    }
                 }
             }
         }
         return took
+    }
+
+    /// Where text dropped on the column goes: an address that looks like
+    /// one opens, and any other words are searched for with the default
+    /// engine, where they were let go of. Never script or an extension's
+    /// page, which are searched for as words at most, and never text that
+    /// is only an id (see ownDrag).
+    func dropped(_ text: String) -> URL? {
+        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !words.isEmpty, !Browser.ownDrag(words) else { return nil }
+        if let url = Address.url(from: words),
+           !["javascript", "chrome-extension", "webkit-extension"].contains(url.scheme?.lowercased() ?? "") {
+            return url
+        }
+        return searchURL(for: words)
+    }
+
+    /// An id, as a row dragged out of an app carries it: a bare UUID, or
+    /// one after a word and a colon ("tab:", "group:"). Let go over the
+    /// column on its way somewhere else, it is nothing to search for.
+    nonisolated static func ownDrag(_ text: String) -> Bool {
+        let id = text.split(separator: ":", maxSplits: 1).last.map(String.init) ?? text
+        guard UUID(uuidString: id) != nil else { return false }
+        return id == text || text.dropLast(id.count + 1).allSatisfy { $0.isLetter || $0 == "-" }
     }
 
     /// ⌘⇧T. Back into the row at the place it left.
