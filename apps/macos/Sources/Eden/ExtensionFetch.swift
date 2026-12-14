@@ -345,7 +345,7 @@ enum ExtensionFetch {
     /// What the rules that match this request do to its headers, in the
     /// order the extension API gives them: the highest priority first; an allow rule at the same
     /// or a higher priority than a header rule cancels it; for each header
-    /// the first rule decides — a set or a remove ends it, an append lets
+    /// the first rule decides — a remove ends it, a set or an append lets
     /// only later appends add to it. Nothing for a request to an app on this
     /// Mac may touch its Origin or Sec-* headers: local apps go by Origin.
     /// Matching stops at `deadline` (nothing is changed then); nil if so.
@@ -376,7 +376,7 @@ enum ExtensionFetch {
                 if operation != "remove" {
                     guard let value, !breaksLine(value) else { continue }
                 }
-                if let decided = first[key], decided != "append" || operation != "append" { continue }
+                if let decided = first[key], decided == "remove" || operation != "append" { continue }
                 if first[key] == nil { first[key] = operation }
                 changes.append(HeaderChange(name: name, operation: operation, value: value))
             }

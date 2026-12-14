@@ -78,8 +78,8 @@ final class ExtensionHeaderRulesTests: XCTestCase {
     }
 
     /// An allow rule at the same or a higher priority cancels a header
-    /// rule; per header the first rule decides, and after an append only
-    /// appends.
+    /// rule; per header the first rule decides, and after a set or an
+    /// append only appends, after a remove nothing.
     func testHeaderRulePrecedence() throws {
         let address = try url("https://api.example.com/x")
         let set: [[String: Any]] = [["header": "X-A", "operation": "set", "value": "set"]]
@@ -89,7 +89,9 @@ final class ExtensionHeaderRulesTests: XCTestCase {
         XCTAssertEqual(names([rule(1, 3, "modifyHeaders", set), rule(2, 2, "allow")]), ["set set"], "a lower allow rule doesn't")
         XCTAssertEqual(names([rule(1, 3, "modifyHeaders", append), rule(2, 2, "modifyHeaders", set)]), ["append more"], "after an append, no set")
         XCTAssertEqual(names([rule(1, 3, "modifyHeaders", append), rule(2, 2, "modifyHeaders", append)]), ["append more", "append more"])
-        XCTAssertEqual(names([rule(1, 3, "modifyHeaders", set), rule(2, 2, "modifyHeaders", append)]), ["set set"])
+        XCTAssertEqual(names([rule(1, 3, "modifyHeaders", set), rule(2, 2, "modifyHeaders", append)]), ["set set", "append more"])
+        let remove: [[String: Any]] = [["header": "X-A", "operation": "remove"]]
+        XCTAssertEqual(names([rule(1, 3, "modifyHeaders", remove), rule(2, 2, "modifyHeaders", append)]), ["remove "], "after a remove, nothing")
     }
 
     /// A request to an app on this Mac keeps its Origin and Sec-* headers:

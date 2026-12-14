@@ -4624,12 +4624,12 @@ enum ExtensionShims {
             if (!listening() || (told !== details && !matches(told.url))) return;
             heard.call(self, told, ...rest);
           };
+          const load = loads.get(tabId) || 0;
           const tab = waitingTab.get(tabId);
-          if (tab) { waitingTab.delete(tabId); clearTimeout(tab.timer); deliver(tab.url); return; }
+          if (tab && tab.load === load) { waitingTab.delete(tabId); clearTimeout(tab.timer); deliver(tab.url); return; }
           // An earlier page's word still waiting goes as it came.
           const earlier = waitingNative.get(tabId);
           if (earlier) { clearTimeout(earlier.timer); earlier.deliver(null); }
-          const load = loads.get(tabId) || 0;
           const entry = { deliver, timer: setTimeout(() => {
             if (waitingNative.get(tabId) !== entry) return;
             waitingNative.delete(tabId);
@@ -4660,10 +4660,13 @@ enum ExtensionShims {
           if (change.status === "loading") {
             // Another load: what WebKit said of the last one, still
             // waiting for its "complete", goes as it came.
+            // So does the tab's word on the last one, alone.
             loads.set(tabId, (loads.get(tabId) || 0) + 1);
             toldAlone.delete(tabId);
             const held = waitingNative.get(tabId);
             if (held) { waitingNative.delete(tabId); clearTimeout(held.timer); held.deliver(null); }
+            const pending = waitingTab.get(tabId);
+            if (pending) { waitingTab.delete(tabId); clearTimeout(pending.timer); alone(tabId, pending.tab); }
             return;
           }
           if (change.status !== "complete" || typeof tab.url !== "string") return;
@@ -4675,7 +4678,7 @@ enum ExtensionShims {
           if (alreadyTold !== undefined && alreadyTold === (loads.get(tabId) || 0)) return;
           const earlier = waitingTab.get(tabId);
           if (earlier) clearTimeout(earlier.timer);
-          const entry = { url: tab.url, timer: setTimeout(() => {
+          const entry = { url: tab.url, tab, load: loads.get(tabId) || 0, timer: setTimeout(() => {
             if (waitingTab.get(tabId) === entry) { waitingTab.delete(tabId); alone(tabId, tab); }
           }, tabWaits) };
           waitingTab.set(tabId, entry);
