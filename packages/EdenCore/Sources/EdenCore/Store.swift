@@ -374,6 +374,10 @@ public enum Disk {
     /// The turn of the newest write that didn't land, by file: cleared when
     /// a later write of it does.
     nonisolated(unsafe) private static var failed: [URL: Int] = [:]
+    /// The names of the files being written beside their own right now,
+    /// which a sweep leaves alone (Disk.sweep). By name, which each write's
+    /// turn makes its own, so a folder reached by another path is no matter.
+    nonisolated(unsafe) private static var inFlight: Set<String> = []
     /// A write that failed, for Console (subsystem com.subhajit.eden.beta,
     /// category Disk): the file's name and why, never where it is.
     private static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "Disk")
@@ -420,6 +424,14 @@ public enum Disk {
             // background — the whole history, say.
             let folder = file.deletingLastPathComponent()
             let aside = folder.appendingPathComponent(".\(file.lastPathComponent).\(turn).writing")
+            lock.lock()
+            inFlight.insert(aside.lastPathComponent)
+            lock.unlock()
+            defer {
+                lock.lock()
+                inFlight.remove(aside.lastPathComponent)
+                lock.unlock()
+            }
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             do {
                 try data.write(to: aside)
@@ -459,6 +471,34 @@ public enum Disk {
             defer { lock.unlock() }
             guard newest[file] == turn else { return }
             try? FileManager.default.removeItem(at: file)
+        }
+    }
+
+    /// A write cut short before its rename, by a crash or a quit, leaves its
+    /// `.<name>.<turn>.writing` beside the file, holding the same rows, and
+    /// nothing else ever takes it away: so at launch, and with Clear History,
+    /// those in `folder` and the folders inside it go, whatever their age, a
+    /// crash a moment ago included. Never one this run is writing now
+    /// (`inFlight`), which would lose the write. On the writes' own queue, so
+    /// it comes after the writes asked for before it.
+    public static func sweep(_ folder: URL = Store.folder) {
+        queue.async { sweepStrays(in: folder) }
+    }
+
+    /// The same, at once on the calling thread, for the tests.
+    static func sweepStrays(in folder: URL) {
+        let files = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey]
+        guard let all = files.enumerator(at: folder, includingPropertiesForKeys: keys) else { return }
+        for case let url as URL in all {
+            let name = url.lastPathComponent
+            guard name.hasPrefix("."), name.hasSuffix(".writing"),
+                  (try? url.resourceValues(forKeys: Set(keys)))?.isRegularFile == true else { continue }
+            lock.lock()
+            let writing = inFlight.contains(name)
+            lock.unlock()
+            guard !writing else { continue }
+            try? files.removeItem(at: url)
         }
     }
 

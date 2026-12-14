@@ -1846,6 +1846,8 @@ final class Browser: NSObject, ObservableObject {
         for browser in Browsers.all where browser.profileID == profileID { browser.forgetClosed() }
         if !Browsers.all.contains(where: { $0 === self }) { forgetClosed() }
         Browsers.forgetClosed(profile: profileID)
+        // A write cut short holds the same rows (Disk.sweep).
+        Disk.sweep()
         announce("History cleared", look: .done)
     }
 
@@ -2911,6 +2913,8 @@ final class Browser: NSObject, ObservableObject {
         if first {
             Shield.shared.enabled = prefs.shielded
             Shield.shared.compile()
+            // What a write cut short by the last run left (Disk.sweep).
+            Disk.sweep()
             if #available(macOS 15.4, *) { Extensions.shared.start(for: self) }
             if prefs.bench {
                 Bench.shared.start(for: self)

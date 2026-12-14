@@ -24,6 +24,8 @@ struct EdenApp: App {
         _browser = State(initialValue: made)
         // Pictures of pages not seen for a month (PagePictures).
         PagePictures.shared.prune()
+        // What a write cut short by the last run left (Disk.sweep).
+        Disk.sweep()
     }
 
     var body: some Scene {
