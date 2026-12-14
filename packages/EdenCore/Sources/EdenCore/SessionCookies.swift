@@ -78,6 +78,17 @@ public final class SessionCookies: NSObject {
         /// nothing in it is put back, even after a network process started
         /// over, until a write takes its place.
         var clearing = false
+        /// One site's data being cleared (clearing(_:matching:_:)): its
+        /// jar is not written meanwhile, since a read of it before WebKit
+        /// is done would put the site's cookies back in the file. The
+        /// clears waiting their turn behind it, in the order asked.
+        var siteClearing = false
+        var sitesWaiting: [() -> Void] = []
+        /// The sites cleared, by a cookie's domain, whose cookies the file
+        /// may still hold: never put back, by a restore begun at any point
+        /// of a clear or after a file update that failed, until a write
+        /// that leaves them out reaches the disk.
+        var unkept: [(String) -> Bool] = []
         /// Writes that failed in a row, and the one try waiting after them
         /// (Backoff).
         var failures = 0
@@ -194,7 +205,8 @@ public final class SessionCookies: NSObject {
             // while they are being set takes them with it, and they are put
             // back again in the next, a few times at most.
             restarted(one)
-            await Self.set(Self.missing(saved.compactMap(\.cookie), from: present), in: jar)
+            let back = saved.filter { cookie in !one.unkept.contains { $0(cookie.domain) } }
+            await Self.set(Self.missing(back.compactMap(\.cookie), from: present), in: jar)
             guard one.generation == generation else { return }
             if restarted(one), tries < Self.restoreTries {
                 one.restores += 1
@@ -376,6 +388,68 @@ public final class SessionCookies: NSObject {
         done(one)
     }
 
+    /// One site's data cleared from `store`: `clear` takes it from WebKit,
+    /// and the site's session cookies leave the store's file before it
+    /// does, so a quit or a crash meanwhile can't bring its sign-in back at
+    /// the next launch. `matches` says by a cookie's domain whether it is
+    /// the site's; the other sites' cookies stay kept. From the start none
+    /// of the site's is put back, by the restore at launch or one after
+    /// WebKit's network process starts over, until a write without them
+    /// is on the disk; the jar is written once WebKit is done. One store's
+    /// clears go one at a time: two at once each filtered the file as it
+    /// stood before the other, and the later put back what the earlier had
+    /// taken out. False when the file couldn't be read or written: the
+    /// site's sign-in may come back at the next launch.
+    @discardableResult
+    public func clearing(_ store: WKWebsiteDataStore, matching matches: @escaping (String) -> Bool,
+                         _ clear: () async -> Void) async -> Bool {
+        guard let one = kept(store) else {
+            await clear()
+            return true
+        }
+        one.unkept.append(matches)
+        while kept(store) === one, !one.restored || one.siteClearing {
+            await withCheckedContinuation { (turn: CheckedContinuation<Void, Never>) in
+                if one.restored { one.sitesWaiting.append { turn.resume() } } else { one.waiting.append { turn.resume() } }
+            }
+        }
+        guard kept(store) === one else {
+            await clear()
+            return true
+        }
+        one.siteClearing = true
+        // A write that has read the jar already, the site's cookies in it,
+        // is dropped rather than written after the file below. One past
+        // that point has its file queued on the disk already, and the
+        // file is read after it, as it is, never as this run last knew it.
+        stop(one)
+        let generation = one.generation
+        var kept = true
+        if !one.clearing {
+            let reading = await onDisk { [key, source = file(one.name)] () -> Reading? in
+                FileManager.default.fileExists(atPath: source.path) ? Self.read(source, key: key) : nil
+            }
+            if one.generation == generation {
+                switch reading {
+                case .cookies(let saved):
+                    let rest = saved.filter { !matches($0.domain) }
+                    if rest != saved { kept = await save(rest, as: one.name) }
+                    if one.generation == generation { one.written = kept ? rest : nil }
+                case .shut:
+                    kept = false
+                    one.written = nil
+                case nil:
+                    one.written = []
+                }
+            }
+        }
+        await clear()
+        one.siteClearing = false
+        if self.kept(store) === one { write(one) }
+        if !one.sitesWaiting.isEmpty { one.sitesWaiting.removeFirst()() }
+        return kept
+    }
+
     /// A store no longer kept, and its file gone: its space or profile
     /// deleted.
     public func forget(_ store: WKWebsiteDataStore) {
@@ -389,6 +463,11 @@ public final class SessionCookies: NSObject {
             stop(one)
             one.store.httpCookieStore.remove(self)
             done(one)
+            // Clears waiting their turn go now, each finding its store
+            // forgotten: one would otherwise wait on a turn never passed.
+            let waiting = one.sitesWaiting
+            one.sitesWaiting = []
+            waiting.forEach { $0() }
         }
         polls.disarm(name)
         remove(file(name))
@@ -465,14 +544,20 @@ public final class SessionCookies: NSObject {
             await before?.value
             let restores = one.restores
             let all = await one.store.httpCookieStore.allCookies()
-            guard let self, one.generation == generation, one.restored, one.restores == restores else { return }
+            guard let self, one.generation == generation, one.restored, one.restores == restores,
+                  !one.siteClearing else { return }
             if self.restarted(one) { return self.restoreAgain(one) }
             let session = Self.keeping(all)
-            guard session != one.written else { return }
+            // The file holds the jar as it is, cleared sites and all.
+            guard session != one.written else {
+                one.unkept = []
+                return
+            }
             let wrote = await self.save(session, as: one.name)
             guard one.generation == generation else { return }
             if wrote {
                 one.written = session
+                one.unkept = []
                 one.clearing = false
                 one.failures = 0
             } else {

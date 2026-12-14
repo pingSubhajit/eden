@@ -1561,10 +1561,77 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     func setPinned(_ id: String, _ on: Bool) {
-        guard let index = installed.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = installed.firstIndex(where: { $0.id == id }), (installed[index].pinned ?? false) != on else { return }
+        let order = Extensions.pinning(id, on, pinned: pinnedIDs)
         installed[index].pinned = on
         save()
-        actionsChanged += 1
+        pinnedOrder = order
+    }
+
+    // MARK: - the order of the pinned ones
+
+    /// The pinned extensions in the order they were put in on the address
+    /// bar, kept apart from `installed`, whose order is the order they load
+    /// in and which one's new tab page wins. This Mac's alone, as the
+    /// extensions are. One pinned before there was an order goes last.
+    private static let pinnedOrderKey = "extensions.pinnedOrder"
+
+    private var pinnedOrder: [String] {
+        get { Store.settings.stringArray(forKey: Extensions.pinnedOrderKey) ?? [] }
+        set {
+            Store.settings.set(newValue, forKey: Extensions.pinnedOrderKey)
+            actionsChanged += 1
+        }
+    }
+
+    /// Every pinned one, in order, whether or not it has a button now.
+    var pinnedIDs: [String] {
+        Extensions.ordered(installed.filter { $0.pinned == true }.map(\.id), by: pinnedOrder)
+    }
+
+    /// The pinned buttons, in their order on the address bar.
+    var pinnedButtons: [Button] {
+        let pressable = Dictionary(buttons.filter(\.pinned).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return pinnedIDs.compactMap { pressable[$0] }
+    }
+
+    /// `id` carried to `index` among the pinned buttons on the bar.
+    func movePinned(_ id: String, to index: Int) {
+        let order = Extensions.moving(id, to: index, shown: pinnedButtons.map(\.id), all: pinnedIDs)
+        if order != pinnedOrder { pinnedOrder = order }
+    }
+
+    /// The order as it stood when a carry began, put back as it is called
+    /// off with Escape.
+    func putPinnedBack(_ order: [String]) {
+        if order != pinnedOrder { pinnedOrder = order }
+    }
+
+    /// `ids` in the order `order` gives them, those it doesn't name after,
+    /// as they came.
+    nonisolated static func ordered(_ ids: [String], by order: [String]) -> [String] {
+        let pinned = Set(ids)
+        var seen = Set<String>()
+        let listed = order.filter { pinned.contains($0) && seen.insert($0).inserted }
+        return listed + ids.filter { !seen.contains($0) }
+    }
+
+    /// `all` with `id` moved to `index` of the ones `shown`: a pinned one
+    /// with nothing to press now, or past the bar's room, keeps its place.
+    nonisolated static func moving(_ id: String, to index: Int, shown: [String], all: [String]) -> [String] {
+        guard let from = shown.firstIndex(of: id), shown.indices.contains(index), from != index else { return all }
+        var now = shown
+        now.remove(at: from)
+        now.insert(id, at: index)
+        let moved = Set(shown)
+        var next = now.makeIterator()
+        return all.map { moved.contains($0) ? next.next() ?? $0 : $0 }
+    }
+
+    /// The order once `id` is pinned, at the end, or unpinned.
+    nonisolated static func pinning(_ id: String, _ on: Bool, pinned: [String]) -> [String] {
+        let others = pinned.filter { $0 != id }
+        return on ? others + [id] : others
     }
 
     /// Reads what was unpacked, asks, and — on yes — moves it into place and
@@ -1619,6 +1686,7 @@ final class Extensions: NSObject, ObservableObject {
         Store.settings.removeObject(forKey: "extensions.private.\(id)")
         Store.settings.removeObject(forKey: "extensions.kept.\(id)")
         ExtensionPopup.forget(id)
+        if pinnedOrder.contains(id) { pinnedOrder.removeAll { $0 == id } }
         installed.removeAll { $0.id == id }
         save()
         try? FileManager.default.removeItem(at: Extensions.folder(for: id))
@@ -3076,15 +3144,28 @@ final class ExtensionWindow: NSObject, WKWebExtensionWindow {
 
 /// The pinned extensions, on the column's address bar (AddressBar), as
 /// many as `room` leaves; the rest are in the site's controls. Nothing
-/// below macOS 15.4 or with nothing pinned.
+/// below macOS 15.4 or with nothing pinned. Carried along the bar, one
+/// takes a new place among them, the others making way as the column's
+/// pinned squares do (PinCarried), and keeps it; Escape puts it back.
+/// `carrying` is held while one is in hand, so the bar keeps its buttons
+/// showing however far the hand goes.
 struct PinnedExtensions: View {
     let browser: Browser
     let room: Int
+    @Binding var carrying: Bool
 
     var body: some View {
         if #available(macOS 15.4, *) {
-            PinnedExtensionButtons(browser: browser, extensions: .shared, room: room)
+            PinnedExtensionButtons(browser: browser, extensions: .shared, room: room, carrying: $carrying)
         }
+    }
+
+    /// One button is 26 points, with 2 between them.
+    static let step: CGFloat = 26 + 2
+
+    /// Where each of `count` buttons sits, in the row's own space.
+    static func cells(_ count: Int) -> [CGRect] {
+        (0..<count).map { CGRect(x: CGFloat($0) * step, y: 0, width: 26, height: 26) }
     }
 }
 
@@ -3093,15 +3174,24 @@ private struct PinnedExtensionButtons: View {
     let browser: Browser
     @ObservedObject var extensions: Extensions
     let room: Int
+    @Binding var carrying: Bool
 
     var body: some View {
-        HStack(spacing: 2) {
-            ForEach(extensions.buttons.filter(\.pinned).prefix(room)) { button in
+        let pinned = Array(extensions.pinnedButtons.prefix(room))
+        let cells = PinnedExtensions.cells(pinned.count)
+        HStack(spacing: PinnedExtensions.step - 26) {
+            ForEach(Array(pinned.enumerated()), id: \.element.id) { index, button in
                 ActionButton(button: button) { extensions.press(button.id, in: browser) }
                     .background(ExtensionAnchor(id: button.id, browser: browser))
                     .contextMenu { ExtensionActions(id: button.id, name: button.name, extensions: extensions) }
+                    .modifier(PinCarried(index: index, cells: cells,
+                                         keep: { let order = extensions.pinnedIDs; return { extensions.putPinnedBack(order) } },
+                                         button: true, lifted: { carrying = $0 }) {
+                        extensions.movePinned(button.id, to: $0)
+                    })
             }
         }
+        .coordinateSpace(name: "pins")
     }
 
     private struct ActionButton: View {

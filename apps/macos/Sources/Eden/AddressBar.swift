@@ -22,13 +22,16 @@ struct AddressBar: View {
     @State private var frame: CGRect = .zero
     /// How much of the bar its buttons take while they show.
     @State private var controlsWidth: CGFloat = 0
+    /// A pinned extension in hand, carried to a new place among them.
+    @State private var carrying = false
 
     private var tab: Tab? { browser.active }
     private var web: Bool { tab?.isWeb == true }
     /// The buttons show under the pointer, and stay while what they opened
-    /// is open, or their tick is up. Whatever is in front, a website or
-    /// not: the extensions are reached from here.
-    private var showing: Bool { hovering || browser.siteControlsShown || copied }
+    /// is open, or their tick is up, or one of them is being carried.
+    /// Whatever is in front, a website or not: the extensions are reached
+    /// from here.
+    private var showing: Bool { hovering || browser.siteControlsShown || copied || carrying }
 
     /// Drawn again as the tab in front changes, not only as another comes
     /// to the front: its address, a website or not, what a drag carries.
@@ -108,7 +111,7 @@ struct AddressBar: View {
     /// to hang from.
     private var controls: some View {
         HStack(spacing: 2) {
-            PinnedExtensions(browser: browser, room: room)
+            PinnedExtensions(browser: browser, room: room, carrying: $carrying)
             if web, let tab {
                 Door(icon: copied ? "checkmark" : "link", help: Self.help("Copy Address", "tabs.copyAddress")) {
                     browser.copyAddresses(of: [tab], quietly: true)
@@ -131,10 +134,9 @@ struct AddressBar: View {
     }
 
     /// How many pinned extensions fit beside the buttons that stay, leaving
-    /// the site at least a short word's room. Every button is 26 points,
-    /// with 2 between them.
+    /// the site at least a short word's room.
     private var room: Int {
-        let button: CGFloat = 26 + 2
+        let button = PinnedExtensions.step
         let free = frame.width - 12 - 64 - CGFloat(web ? 2 : 1) * button - 4
         return max(0, Int((free / button).rounded(.down)))
     }
