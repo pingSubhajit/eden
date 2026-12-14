@@ -323,6 +323,109 @@ final class SpeedBenchTests: XCTestCase {
         record("openingWithSpaces", ["ms": median(times)])
     }
 
+    // MARK: - the column at length
+
+    /// A column of 50 tabs: the everyday one, for the longer two to be read
+    /// against.
+    func testColumn50() async throws { try await column(tabs: 50) }
+
+    /// A column of 300 tabs.
+    func testColumn300() async throws { try await column(tabs: 300) }
+
+    /// A column of 1,000 tabs.
+    func testColumn1000() async throws { try await column(tabs: 1000) }
+
+    /// A column of `count` tabs, in a window of an everyday height: a tenth
+    /// of them pinned rows, half of the rest in groups of ten, one of those
+    /// folded. Timed, each with the window laid out and drawn after it: the
+    /// column's first layout, going from the top tab to the last and back,
+    /// a tab added, and the column scrolled down a step at a time. Counted:
+    /// the rows built for each.
+    private func column(tabs count: Int) async throws {
+        // Whatever an earlier test left in this process's world, its pins
+        // above all, is not this column's (CleanWorld).
+        CleanWorld.reset()
+        // Each new tab after the last, so the tabs are made in order.
+        Shared.prefs.newTabPlace = .end
+        let browser = makeBrowser(tabs: count)
+        defer {
+            for tab in browser.tabs where tab.pin != nil { browser.unpin(tab) }
+            browser.prefs.usesTabGroups = false
+            browser.prefs.newTabPlace = .end
+            CleanWorld.reset()
+        }
+        browser.prefs.usesTabGroups = true
+        let tabs = browser.tabs
+        XCTAssertEqual(tabs.count, count, "only this column's tabs")
+        let pins = count / 10
+        for tab in tabs.prefix(pins) { browser.pin(tab, listed: true) }
+        let loose = Array(tabs.dropFirst(pins))
+        var groups: [UUID] = []
+        for start in stride(from: 0, to: loose.count / 2, by: 10) {
+            let group = browser.addTabGroup(containing: loose[start])
+            for tab in loose[(start + 1)..<min(start + 10, loose.count / 2)] { browser.move(tab, toGroup: group) }
+            groups.append(group)
+        }
+        browser.editingGroupID = nil
+        if let folded = groups.dropFirst().first { browser.toggleTabGroup(folded) }
+        let first = try XCTUnwrap(loose.first)
+        let last = try XCTUnwrap(loose.last)
+        browser.select(first)
+
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: browser.prefs.sideWidth, height: 900),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.orderFrontRegardless()
+        windows.append(window)
+        browser.window = window
+        Bench.bodies = [:]
+        let start = CACurrentMediaTime()
+        window.contentView = NSHostingView(rootView: SideBar(browser: browser, prefs: browser.prefs))
+        // Twice: what the first drawing sets going is drawn the next turn.
+        drain()
+        drain()
+        let firstLayout = (CACurrentMediaTime() - start) * 1000
+        let firstRows = Double(Bench.bodies["row"] ?? 0)
+        try await settle()
+
+        var values: [String: Double] = ["firstLayoutMs": firstLayout, "firstLayoutRows": firstRows]
+        func keep(_ name: String, _ cost: [String: Double]) {
+            for key in ["ms", "rowsPerStep"] { values[name + "." + key] = cost[key] }
+        }
+        // To the last tab and back, a turn later scrolled to it.
+        keep("switch", try await measure(browser, steps: 20, label: "switch") { i in
+            browser.select(i.isMultiple(of: 2) ? last : first)
+            drain()
+        })
+        try await settle()
+        // Beside the top tab, so every row under it moves down a place.
+        browser.prefs.newTabPlace = .next
+        keep("newTab", try await measure(browser, steps: 20, label: "newTab") { _ in
+            browser.newTab()
+        })
+        try await settle()
+        browser.select(first)
+        try await settle()
+        let scroll = try XCTUnwrap(scrollView(in: window), "the column's scroll view")
+        keep("scroll", try await measure(browser, steps: 60, label: "scroll") { i in
+            let clip = scroll.contentView
+            clip.scroll(to: NSPoint(x: 0, y: CGFloat(i + 1) * 40))
+            scroll.reflectScrolledClipView(clip)
+        })
+        values["documentHeight"] = scroll.documentView?.frame.height ?? 0
+        record("column\(count)", values)
+    }
+
+    /// The scroll view holding the rows: the tallest document in the window.
+    private func scrollView(in window: NSWindow) -> NSScrollView? {
+        func scrolls(in view: NSView) -> [NSScrollView] {
+            (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(scrolls)
+        }
+        return window.contentView.map(scrolls)?.max {
+            ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0)
+        }
+    }
+
     // MARK: - helpers
 
     private func record(_ name: String, _ values: [String: Double]) {

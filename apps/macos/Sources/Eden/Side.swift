@@ -73,6 +73,12 @@ struct SideBar: View {
     /// A tab or a group just let go into a gap, settling from the hand into
     /// its place.
     @State private var settling: RowLanding?
+    /// The tab or group in hand: built wherever it goes, so the carry
+    /// isn't let go of as it leaves what is in sight (ColumnSight).
+    @State private var inHand: SideItemID?
+    /// What the column's scroll shows, for the lines built (InSight). Held,
+    /// not watched: a scroll moves only what is built.
+    @State private var inSight = RowsInSight()
     /// Whether another device has tabs open, for their groups above the
     /// line (devices(in:)). Only that, not sync's every change.
     @ObservedObject private var elsewherePresence = Sync.shared.presence
@@ -103,10 +109,12 @@ struct SideBar: View {
     }
 
     var body: some View {
-        ZStack(alignment: .top) {
+        // The column at rest, laid out once for all that reads it here.
+        let rest = layout(carrying: nil)
+        return ZStack(alignment: .top) {
             // Not under the card for a new space: it isn't made of views that
             // would take the click first.
-            DragStrip(below: browser.makingSpace ? .greatestFiniteMagnitude : rowsEnd, onDoubleClick: browser.newTab,
+            DragStrip(below: browser.makingSpace ? .greatestFiniteMagnitude : rowsEnd(rest), onDoubleClick: browser.newTab,
                       menu: columnMenu)
 
             // The band the lights sit in is the window's title bar: the
@@ -141,7 +149,7 @@ struct SideBar: View {
                 // The spaces side by side, as pages: two fingers sideways move
                 // the one on screen and the next one together, the next one
                 // coming in as this one goes, with nothing between them.
-                pages
+                pages(rest)
 
                 Spacer(minLength: 0)
             }
@@ -250,22 +258,22 @@ struct SideBar: View {
         browser.makingSpace ? browser.spaces.count : (browser.spaces.firstIndex { $0.id == browser.spaceID } ?? 0)
     }
 
-    private var pages: some View {
+    private func pages(_ rest: ColumnLayout<Tab>) -> some View {
         let width = self.width
         let swipe = browser.spaceSwipeSide
         let offset = browser.spaceSwipeOffset
         let at = spaceAt
         return ZStack(alignment: .topLeading) {
-            page(at)
+            page(at, rest: rest)
                 .modifier(SwipeShift(offset: offset))
             // Only while the fingers are bringing one in: the one they are
             // bringing, a page's width away.
             if swipe > 0, at > 0 {
-                page(at - 1)
+                page(at - 1, rest: rest)
                     .modifier(SwipeShift(offset: offset, by: -width))
             }
             if swipe < 0, browser.drawsPage(after: at) {
-                page(at + 1)
+                page(at + 1, rest: rest)
                     .modifier(SwipeShift(offset: offset, by: width))
             }
         }
@@ -280,9 +288,10 @@ struct SideBar: View {
     }
 
     /// One space's page: the rows on screen, another space's rows as they
-    /// were left, or past the last the card for a new one.
+    /// were left, or past the last the card for a new one. `rest`: the
+    /// space on screen's column at rest.
     @ViewBuilder
-    private func page(_ index: Int) -> some View {
+    private func page(_ index: Int, rest: ColumnLayout<Tab>) -> some View {
         Group {
             if index == browser.spaces.count {
                 VStack(spacing: 0) {
@@ -314,15 +323,20 @@ struct SideBar: View {
                     // was built again on every change of layout in the one it
                     // did, every row of it each time the pointer crossed a
                     // row (Bench "hoversweep": 22 rows a crossing, not 2).
-                    let needed = rowsHeight
+                    let needed = rowsHeight(rest)
                     ScrollViewReader { proxy in
                         // Without scroll indicators: the tab column stays quiet
                         // and distraction-free, matching other vertical-tab browsers.
                         // The wheel and the trackpad still scroll smoothly.
                         ScrollView(.vertical, showsIndicators: false) {
-                            rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                            rows(rest).onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                                 room.drawn = $0
                                 refit()
+                            }
+                            // What the scroll shows, for the lines built
+                            // round it (InSight).
+                            .onGeometryChange(for: CGRect.self, of: { $0.bounds(of: .scrollView) ?? .zero }) {
+                                [inSight, space = browser.spaceID] seen in inSight.saw(seen, in: space)
                             }
                         }
                         // While the rows fit: still, and only as tall as they
@@ -331,6 +345,9 @@ struct SideBar: View {
                         // grow past the room (a group opened) are moved, not
                         // built again, and keep their animation and place.
                         .scrollDisabled(fits)
+                        // The rows round the tab in front built for it, on
+                        // their own and at once (RowsInSight.front).
+                        .onChange(of: frontRow, initial: true) { _, id in inSight.follow(id) }
                         .fixedSize(horizontal: false, vertical: fits)
                         // The tab you go to is the tab you see — ⌘1–⌘9,
                         // ⇧⌘], a link opening beside the one on screen.
@@ -378,6 +395,7 @@ struct SideBar: View {
                     .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         room.height = $0
+                        inSight.measured(room: $0)
                         refit()
                     }
                     .onChange(of: needed, initial: true) { _, needed in
@@ -437,8 +455,12 @@ struct SideBar: View {
                 }
                 .padding(.bottom, 10)
             }
+            // From its top, which is all of it that shows while it passes:
+            // as much as the window could show, its room being its own, not
+            // the space on screen's, whose squares may take more of it.
             column(parkedLayout(row, space: space),
-                   drawn: Drawn(tabs: row.tabs, splits: row.splits, active: row.active, live: false), space: space)
+                   drawn: Drawn(tabs: row.tabs, splits: row.splits, active: row.active, live: false), space: space,
+                   sight: ColumnSight(bands: [ColumnSight.top(room: browser.window?.frame.height ?? inSight.room)]))
         }
         .allowsHitTesting(false)
     }
@@ -477,18 +499,18 @@ struct SideBar: View {
     /// Where the rows stop and the window's own drag area starts. Added up
     /// from what was drawn rather than measured: a measurement would arrive a
     /// frame late, and for one frame the whole column would drag the window.
-    private var rowsEnd: CGFloat {
+    private func rowsEnd(_ rest: ColumnLayout<Tab>) -> CGFloat {
         let pins = browser.squarePins.count
         let pinBlock = pins == 0 ? 0 : (pinCells(pins).map(\.maxY).max() ?? 0) + 10
-        return top + pinBlock + rowsHeight
+        return top + pinBlock + rowsHeight(rest)
     }
 
     /// The column under the squares as laid out at rest, the New Tab row
     /// with it, and a few points to spare: what decides whether it scrolls.
     /// At rest, so a gap opened mid-carry never turns the scroll on or off
     /// under the hand.
-    private var rowsHeight: CGFloat {
-        layout(carrying: nil).height + 8
+    private func rowsHeight(_ rest: ColumnLayout<Tab>) -> CGFloat {
+        rest.height + 8
     }
 
     @ViewBuilder
@@ -528,6 +550,16 @@ struct SideBar: View {
     private var pinnedTabs: [Tab] { browser.squarePins }
     private var looseTabs: [Tab] {
         browser.displayedTabs.filter { $0.pin == nil && (!prefs.usesTabGroups || browser.group(of: $0) == nil) }
+    }
+
+    /// Whether any tab is in no group, for Clear: asked on every drawing of
+    /// the column, so it stops at the first, and knows the groups by a set
+    /// rather than looking each tab's up among them all (Browser.group(of:)).
+    private var hasLooseTabs: Bool {
+        let groups = prefs.usesTabGroups ? Set(browser.tabGroups.map(\.id)) : []
+        return browser.displayedTabs.contains { tab in
+            tab.pin == nil && !(tab.groupID.map(groups.contains) ?? false)
+        }
     }
 
     /// The one line between what is kept and what comes and goes (#6), with
@@ -670,8 +702,9 @@ struct SideBar: View {
     /// (ColumnLayout): what is drawn, and where every drop reads. With
     /// `carry`, the gap open for what is carried and its own place closed.
     private func layout(carrying carry: ColumnCarry?) -> ColumnLayout<Tab> {
-        let kept = browser.keptItems().map(shown)
-        let open = runItems.map(shown)
+        let visible = browser.visibleTabsOfGroups()
+        let kept = browser.keptItems().map { shown($0, visible) }
+        let open = runItems.map { shown($0, visible) }
         let shape = ColumnLayout<Tab>.Shape(
             kept: kept,
             keptHead: Self.head(of: kept),
@@ -687,10 +720,11 @@ struct SideBar: View {
     }
 
     /// An item with what it shows: a folded group only the tab in front, if
-    /// it is one of its own, in either area.
-    private func shown(_ item: SideItem) -> SideItem {
+    /// it is one of its own, in either area (`visible`, from
+    /// Browser.visibleTabsOfGroups).
+    private func shown(_ item: SideItem, _ visible: (TabGroup) -> [Tab]) -> SideItem {
         guard case .group(let group, _) = item else { return item }
-        return .group(group, browser.visibleTabs(in: group))
+        return .group(group, visible(group))
     }
 
     /// How many of the kept area's first items are rows every space shows.
@@ -702,20 +736,51 @@ struct SideBar: View {
     }
 
     /// The column under the squares, which scrolls as one: laid out once
-    /// and drawn from that, the gap a carry opened and all.
-    private var rows: some View {
-        let laid = layout(carrying: carry)
+    /// and drawn from that, the gap a carry opened and all. `rest`: as it
+    /// is laid out with nothing carried, which it is drawn from while
+    /// nothing is.
+    private func rows(_ rest: ColumnLayout<Tab>) -> some View {
+        let laid = carry == nil ? rest : layout(carrying: carry)
         if Store.testing {
             if browser.drawsKeptGroups { SideBar.drawnPinLines = laid.keptLines.map(\.described) }
             SideBar.lineLaid = laid.line?.minY
         }
-        return column(laid, drawn: Drawn(tabs: browser.tabs, splits: browser.splits, active: browser.liveID, live: true),
-                      space: browser.spaceID)
+        let drawn = Drawn(tabs: browser.tabs, splits: browser.splits, active: browser.liveID, live: true)
+        let space = browser.spaceID
+        return InSight(rows: inSight, space: space) { seen in
+            column(laid, drawn: drawn, space: space, sight: sight(of: laid, seen: seen))
+        }
             // Every line measured in one space, the whole column's, for a
             // tab or a group carried from one to another.
             .coordinateSpace(name: "rows")
             .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("column")) }) { [frames] in frames.rows = $0 }
             .onChange(of: carry) { _, now in if Store.testing { SideBar.shownGap = now } }
+    }
+
+    /// The tab in front's row, by the tab's id (a pair's by its first
+    /// page), as the column's scroll finds it (proxy.scrollTo).
+    private var frontRow: Tab.ID? {
+        browser.activeSplit?.left ?? browser.activeID
+    }
+
+    /// What of the space on screen's column is built (ColumnSight): the
+    /// band the scroll shows, or its top until it says, and the rows round
+    /// the tab in front; what is carried, a name being typed and a row
+    /// settling into place wherever they are; every group's heading with
+    /// keyboard navigation on; with VoiceOver on, or in a column only a few
+    /// rooms tall, all of it.
+    private func sight(of laid: ColumnLayout<Tab>, seen: RowsInSight.Seen) -> ColumnSight {
+        guard !seen.all, !ColumnSight.whole(height: laid.height, room: seen.room) else { return .all }
+        var bands = [seen.band ?? ColumnSight.top(room: seen.room)]
+        if let front = seen.front.flatMap(laid.frame(ofRow:)) { bands.append(ColumnSight.around(front, room: seen.room)) }
+        var keep = Set<UUID>()
+        for item in [inHand, carry?.carried].compactMap({ $0 }) {
+            switch item {
+            case .tab(let id), .group(let id): keep.insert(id)
+            }
+        }
+        for id in [browser.editingTab, browser.editingGroupID, settling?.tab].compactMap({ $0 }) { keep.insert(id) }
+        return ColumnSight(bands: bands, keep: keep, headings: seen.headings)
     }
 
     /// The column under the squares as laid out: your other devices'
@@ -725,8 +790,12 @@ struct SideBar: View {
     /// where new tabs come in, at the top of your tabs and groups or under
     /// them all. Both areas drawn by the same code, a group above the line
     /// as one under it.
-    private func column(_ laid: ColumnLayout<Tab>, drawn: Drawn, space: UUID) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+    ///
+    /// Each line at its place in the layout (ColumnPlaces), the column as
+    /// tall as all of it, and only the lines `sight` takes in built: your
+    /// other devices' groups, the line and the New Tab row always.
+    private func column(_ laid: ColumnLayout<Tab>, drawn: Drawn, space: UUID, sight: ColumnSight) -> some View {
+        ColumnPlaces(height: laid.height) {
             // Your other devices' tabs first, under the squares: groups of
             // the browser's own, above what you keep, as Dia's Pull Requests
             // has (Elsewhere.swift).
@@ -737,46 +806,57 @@ struct SideBar: View {
                                  gap: drawn.live ? carry.flatMap { carry in carry.device.map { ($0, carry.height) } } : nil,
                                  gapFrame: gapFrame)
                 }
-                .padding(.bottom, SideBar.gap)
+                .lineTop(laid.devices.first?.frame.minY ?? 0)
             }
-            VStack(spacing: SideBar.gap) {
-                pieces(laid.kept, in: laid, drawn: drawn)
-            }
-            .padding(.bottom, laid.kept.pieces.isEmpty ? 0 : SideBar.gap)
-            VStack(spacing: SideBar.gap) {
-                if laid.line != nil {
-                    KeepLine(clears: drawn.live && !looseTabs.isEmpty) { if drawn.live { browser.clearTabs() } }
-                        .overlay { if drawn.live { GroupMenuArea(menu: columnMenu) } }
-                        .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("rows")).minY }) { top in
-                            if Store.testing, drawn.live { SideBar.lineDrawn = top }
-                        }
-                }
-                if newTabOnTop { newTab }
-                if !laid.open.pieces.isEmpty {
-                    VStack(spacing: SideBar.gap) {
-                        pieces(laid.open, in: laid, drawn: drawn)
+            pieces(laid.kept, in: laid, drawn: drawn, sight: sight)
+            if let line = laid.line {
+                KeepLine(clears: drawn.live && hasLooseTabs) { if drawn.live { browser.clearTabs() } }
+                    .overlay { if drawn.live { GroupMenuArea(menu: columnMenu) } }
+                    .onGeometryChange(for: CGFloat.self, of: { $0.frame(in: .named("rows")).minY }) { top in
+                        if Store.testing, drawn.live { SideBar.lineDrawn = top }
                     }
-                }
+                    .lineTop(line.minY)
             }
-            if !newTabOnTop { newTab.padding(.top, SideBar.gap) }
+            // In the order they stand, which is the order VoiceOver and the
+            // keyboard go through them in.
+            if newTabOnTop { newTab.lineTop(laid.newTab.minY) }
+            pieces(laid.open, in: laid, drawn: drawn, sight: sight)
+            if !newTabOnTop { newTab.lineTop(laid.newTab.minY) }
+            // Where the tab in front's row is, built or not, for the
+            // column's scroll to go to: named by the tab's id, as the row
+            // was before it could be left unbuilt.
+            if drawn.live, let id = frontRow, let front = laid.frame(ofRow: id) {
+                Color.clear
+                    .frame(height: front.height)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .id(id)
+                    .lineTop(front.minY)
+            }
         }
     }
 
     /// An area's tabs in no group and its groups, and the gap open among
     /// them, as laid out: in either area, a tab carried along them by hand
-    /// as one is, a group by its heading.
-    private func pieces(_ area: ColumnLayout<Tab>.Area, in laid: ColumnLayout<Tab>, drawn: Drawn) -> some View {
+    /// as one is, a group by its heading. Only those `sight` takes in are
+    /// built, each at its place.
+    private func pieces(_ area: ColumnLayout<Tab>.Area, in laid: ColumnLayout<Tab>, drawn: Drawn,
+                        sight: ColumnSight) -> some View {
         let steps = laid.steps(in: area.area)
         let places = Self.places(area.pieces)
-        return ForEach(area.pieces) { piece in
-            switch piece {
-            case .gap(let rect):
-                RowGapSlot(height: rect.height, frame: gapFrame)
-            case .row(let row):
-                tabRow(row, run: ColumnRun(area: area.area), index: places[piece.id] ?? 0, steps: steps, drawn: drawn)
-            case .group(let held):
-                groupView(held, in: area.area, index: places[piece.id] ?? 0, steps: steps, laid: laid, drawn: drawn)
+        return ForEach(area.pieces.filter(sight.builds)) { piece in
+            Group {
+                switch piece {
+                case .gap(let rect):
+                    RowGapSlot(height: rect.height, frame: gapFrame)
+                case .row(let row):
+                    tabRow(row, run: ColumnRun(area: area.area), index: places[piece.id] ?? 0, steps: steps, drawn: drawn)
+                case .group(let held):
+                    groupView(held, in: area.area, index: places[piece.id] ?? 0, steps: steps, laid: laid, drawn: drawn,
+                              sight: sight)
+                }
             }
+            .lineTop(piece.frame.minY)
         }
     }
 
@@ -801,13 +881,10 @@ struct SideBar: View {
     @ViewBuilder
     private func tabRow(_ row: ColumnLayout<Tab>.Row, run: ColumnRun, index: Int, steps: [CGFloat], drawn: Drawn) -> some View {
         let tab = row.member
-        // Named by its tab, for the column's scroll to find the tab you go
-        // to (proxy.scrollTo, by the tab's id): the pieces around it are
-        // named by the layout's own kind of id, which wraps the tab's and
-        // so never matches it.
+        // Not named by its tab: the column's scroll finds the tab you go to
+        // by a mark at its place, built whether its row is or not (column).
         let item = rowItem(tab, tabs: drawn.tabs, splits: drawn.splits, activeID: drawn.active,
                            interactive: drawn.live, close: { browser.closeTab(tab) })
-            .id(tab.id)
         if drawn.live {
             let open = run.area == .open
             item
@@ -820,6 +897,7 @@ struct SideBar: View {
                                   land: { landOnSquares(tab, $0) }, faded: crossing?.tab == tab.id,
                                   holding: { held in
                                       carryingGroup = held ? run.group : nil
+                                      inHand = held ? .tab(tab.id) : nil
                                       lifting = held
                                       if !held { putDown() }
                                   },
@@ -837,7 +915,7 @@ struct SideBar: View {
     /// way, and across the line, where the other area parts for it.
     @ViewBuilder
     private func groupView(_ held: ColumnLayout<Tab>.Group, in area: ColumnArea, index: Int, steps: [CGFloat],
-                           laid: ColumnLayout<Tab>, drawn: Drawn) -> some View {
+                           laid: ColumnLayout<Tab>, drawn: Drawn, sight: ColumnSight) -> some View {
         let group = held.group
         let run = ColumnRun(area: area, group: group.id)
         let rowSteps = laid.steps(of: held)
@@ -850,16 +928,24 @@ struct SideBar: View {
                                 indent: GroupLook.indent) {
             GroupHeading(browser: browser, group: group, interactive: drawn.live)
         } rows: {
-            VStack(spacing: SideBar.gap) {
-                ForEach(held.rows) { piece in
-                    switch piece {
-                    case .gap(let rect):
-                        RowGapSlot(height: rect.height, frame: gapFrame)
-                    case .row(let row):
-                        tabRow(row, run: run, index: places[piece.id] ?? 0, steps: rowSteps, drawn: drawn)
-                    case .group:
-                        EmptyView()
+            // Its rows each at its place under the heading, only those in
+            // sight built, as at the top of an area; all of them while it is
+            // carried, drawn under the hand wherever it was laid out.
+            let stack = laid.rows(of: held)
+            let rowsSight = sight.keep.contains(group.id) ? ColumnSight.all : sight
+            ColumnPlaces(height: stack.height) {
+                ForEach(held.rows.filter(rowsSight.builds)) { piece in
+                    Group {
+                        switch piece {
+                        case .gap(let rect):
+                            RowGapSlot(height: rect.height, frame: gapFrame)
+                        case .row(let row):
+                            tabRow(row, run: run, index: places[piece.id] ?? 0, steps: rowSteps, drawn: drawn)
+                        case .group:
+                            EmptyView()
+                        }
                     }
+                    .lineTop(piece.frame.minY - stack.top)
                 }
             }
         }
@@ -869,6 +955,7 @@ struct SideBar: View {
                 .modifier(Carried(index: index, steps: steps, space: "rows",
                                   holding: { now in
                                       carryingGroup = now ? group.id : nil
+                                      inHand = now ? .group(group.id) : nil
                                       lifting = now
                                       if !now { putDown() }
                                   },
@@ -1323,7 +1410,7 @@ struct SideBar: View {
     /// What a right-click on the column's own places offers: the New Tab
     /// row, the line and the room under the tabs (ColumnMenu).
     private func columnMenu() -> NSMenu {
-        ColumnMenu.make(for: browser, clears: !looseTabs.isEmpty)
+        ColumnMenu.make(for: browser, clears: hasLooseTabs)
     }
 
     /// One small door at the bottom: the settings.

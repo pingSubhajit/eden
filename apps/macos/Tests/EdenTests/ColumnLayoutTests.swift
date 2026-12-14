@@ -362,4 +362,68 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(column.aim(for: .tab(d), from: nil, at: CGPoint(x: 70, y: 2), holding: nil, heading: true) { _ in true },
                        .place(ColumnPlace(area: .kept, index: 0)))
     }
+
+    // MARK: - built in sight
+
+    /// A row is found where it is laid out, at the top of an area or in a
+    /// group, and a group's rows stand a gap under its heading.
+    func testARowIsFoundWhereverItIsLaidOut() {
+        let column = laid()
+        XCTAssertEqual(span(column.frame(ofRow: a)), 0...28)
+        XCTAssertEqual(span(column.frame(ofRow: c)), 87...115, "in a kept group")
+        XCTAssertEqual(span(column.frame(ofRow: e)), 197...225, "in an open group")
+        XCTAssertNil(column.frame(ofRow: UUID()), "none for a tab with no row")
+        let held = try? XCTUnwrap(group(kept.id, in: column.kept))
+        let rows = held.map { column.rows(of: $0) }
+        XCTAssertEqual(rows?.top, 57, "the first row's top")
+        XCTAssertEqual(rows?.height, 58, "two rows and the gap between")
+    }
+
+    /// Only the lines meeting a band are built, and those kept wherever
+    /// they are; a gap always; a group with a row kept, whole.
+    func testOnlyTheLinesInSightAreBuilt() {
+        let column = laid()
+        let top = ColumnSight(bands: [0...40])
+        XCTAssertTrue(top.builds(column.kept.pieces[0]), "a, in the band")
+        XCTAssertTrue(top.builds(column.kept.pieces[1]), "Kept, which starts in it")
+        XCTAssertFalse(top.builds(column.open.pieces[0]), "d, under it")
+        XCTAssertFalse(top.builds(column.open.pieces[1]), "Open, under it")
+        XCTAssertTrue(ColumnSight.all.builds(column.open.pieces[1]), "all of it")
+
+        let keeping = ColumnSight(bands: [0...40], keep: [d, e])
+        XCTAssertTrue(keeping.builds(column.open.pieces[0]), "d, kept wherever it is")
+        XCTAssertTrue(keeping.builds(column.open.pieces[1]), "Open, holding e")
+        XCTAssertTrue(ColumnSight(bands: [0...40], keep: [open.id]).builds(column.open.pieces[1]), "Open, kept itself")
+        XCTAssertTrue(ColumnSight(bands: [0...40], headings: true).builds(column.open.pieces[1]),
+                      "Open, with every group's heading built")
+        XCTAssertFalse(ColumnSight(bands: [0...40], headings: true).builds(column.open.pieces[0]), "but not d")
+
+        let carried = laid(carry: ColumnCarry(carried: .tab(a), target: .place(ColumnPlace(area: .open, index: 1)), height: 28))
+        let gap = try? XCTUnwrap(carried.open.pieces.first { if case .gap = $0 { return true } else { return false } })
+        XCTAssertEqual(gap.map { ColumnSight(bands: [0...10]).builds($0) }, true, "a gap, wherever it is")
+    }
+
+    /// The band built round what the scroll shows: half a room more either
+    /// side, its ends a sixth of a room apart, so a small scroll leaves it
+    /// as it was.
+    func testTheBandMovesASixthOfARoomAtATime() {
+        let room: CGFloat = 600
+        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 0, width: 200, height: 600), room: room), -300...900)
+        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 30, width: 200, height: 600), room: room), -300...1000,
+                       "the foot a step on, the top where it was")
+        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 99, width: 200, height: 600), room: room), -300...1000,
+                       "within the step: the same band")
+        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 100, width: 200, height: 600), room: room), -200...1000)
+        XCTAssertEqual(ColumnSight.around(CGRect(x: 0, y: 2000, width: 200, height: 28), room: room), 1400...2628,
+                       "a room either side of the tab in front")
+        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 0, width: 200, height: 100), room: 100).lowerBound, -200,
+                       "never less room than a column just made is given")
+    }
+
+    /// A column a few rooms tall is built whole, as it always was.
+    func testAShortColumnIsBuiltWhole() {
+        XCTAssertTrue(ColumnSight.whole(height: 2400, room: 600))
+        XCTAssertFalse(ColumnSight.whole(height: 2401, room: 600))
+        XCTAssertTrue(ColumnSight.whole(height: 1600, room: 100), "a room not yet measured counts as the least there is")
+    }
 }

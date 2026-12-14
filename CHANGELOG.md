@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a column of hundreds of tabs stays quick: it builds only the rows in sight and some either side, so going to a tab, opening one and scrolling cost about what they do with fifty, and the column is first drawn in a fraction of the time (#114).
 - On the Mac, a message an extension's page sends keeps its answer when another of its pages answers the copy Eden relays, where the reply was lost to an empty one (#107).
 - On the Mac, an extension's page in a frame inside an empty frame loads, where it was refused and its panel never opened (#107).
 - On the Mac, an extension's pages framed in websites share one localStorage, kept across launches, so a sign-in or sign-out there holds on every site; a page in a private tab keeps its own (#107).

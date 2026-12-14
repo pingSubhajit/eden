@@ -59,9 +59,37 @@ final class ColumnScrollToTests: XCTestCase {
         XCTAssertLessThan(scroll.contentView.bounds.minY, 40, "back up at the first")
     }
 
+    /// A column far longer than its window builds only the rows in sight
+    /// and round them (InSight), and still goes to a tab whose row isn't
+    /// built: down to the last, which is built there, and back up to the
+    /// first.
+    func testALongColumnGoesToRowsItHasNotBuilt() async throws {
+        let (browser, tabs, window) = try await setUpColumn(tabs: 300, height: 600)
+        let scroll = try XCTUnwrap(column(in: window), "the column's scroll view")
+        let content = try XCTUnwrap(scroll.documentView).frame.height
+        let visible = scroll.contentView.bounds.height
+        XCTAssertGreaterThan(content, 300 * 28, "as long as every row, built or not")
+        let first = tabs[0], last = tabs[tabs.count - 1]
+        XCTAssertNotNil(Bench.hoverRows[first.id], "the top row built")
+        XCTAssertNil(Bench.hoverRows[last.id], "the last not")
+        XCTAssertLessThan(tabs.filter { Bench.hoverRows[$0.id] != nil }.count, 150, "far from every row built")
+
+        browser.select(last)
+        try await until { scroll.contentView.bounds.minY + visible >= content - 40 && Bench.hoverRows[last.id] != nil }
+        XCTAssertGreaterThanOrEqual(scroll.contentView.bounds.minY + visible, content - 40, "down at the last tab")
+        XCTAssertNotNil(Bench.hoverRows[last.id], "its row built there")
+        try await until { Bench.hoverRows[first.id] == nil }
+        XCTAssertNil(Bench.hoverRows[first.id], "the top's let go")
+
+        browser.select(first)
+        try await until { scroll.contentView.bounds.minY < 40 && Bench.hoverRows[first.id] != nil }
+        XCTAssertLessThan(scroll.contentView.bounds.minY, 40, "back up at the first")
+        XCTAssertNotNil(Bench.hoverRows[first.id], "built again")
+    }
+
     // MARK: - helpers
 
-    private func setUpColumn() async throws -> (Browser, [Eden.Tab], NSWindow) {
+    private func setUpColumn(tabs count: Int = 30, height: CGFloat = 400) async throws -> (Browser, [Eden.Tab], NSWindow) {
         _ = NSApplication.shared
         activationPolicy = NSApp.activationPolicy()
         NSApp.setActivationPolicy(.prohibited)
@@ -81,15 +109,15 @@ final class ColumnScrollToTests: XCTestCase {
         browser.prefs.roomyTabs = false
         // Each new tab after the last, so the last made is the last row.
         browser.prefs.newTabPlace = .next
-        for number in 1...30 {
+        for number in 1...count {
             if browser.tabs.last?.isBlank != true { browser.newTab() }
             browser.tabs.last?.restore(url: URL(string: "about:blank#\(number)")!, title: "Tab \(number)")
         }
         let tabs = browser.tabs
-        XCTAssertEqual(tabs.count, 30, "only this test's tabs")
+        XCTAssertEqual(tabs.count, count, "only this test's tabs")
         XCTAssertTrue(tabs.allSatisfy { $0.pin == nil }, "no pins")
         browser.select(tabs[0])
-        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: browser.prefs.sideWidth, height: 400),
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: browser.prefs.sideWidth, height: height),
                               styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = NSHostingView(rootView: SideBar(browser: browser, prefs: browser.prefs))
