@@ -1522,6 +1522,9 @@ final class Tab: ObservableObject, Identifiable {
         add(FrameZoom.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         // Every frame: one typed in says so (PageDrafts.swift).
         add(PageDrafts.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
+        // Every frame: the Return that picks a composed word (Chinese,
+        // Japanese input) isn't a page's "send" (CompositionReturn.swift).
+        add(CompositionReturn.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         // Every frame: one of the page's own origin offers its sign-in's
         // boxes the page's accounts; any other returns at once (see the
         // script's first lines).
@@ -3305,6 +3308,35 @@ final class PageView: WKWebView {
         return took
     }
 
+    override func resignFirstResponder() -> Bool {
+        // The page keeps its selection when the keys go elsewhere in the
+        // window, as a page in a window behind keeps it. WebKit's default
+        // clears it, and when the keys come back it puts the caret at the
+        // very start of the box being written in: a document beside another
+        // page in Split View jumped up, or to its top, when clicked again
+        // after copying from the other one. WebKit forgets the setting on a
+        // new page, so it is said each time.
+        if let keep = Self.keepSelection, let page = Self.pageRef(of: self) { keep(page, true) }
+        return super.resignFirstResponder()
+    }
+
+    private typealias PageRef = @convention(c) (AnyObject, Selector) -> UnsafeRawPointer?
+    private typealias KeepSelection = @convention(c) (UnsafeRawPointer, Bool) -> Void
+
+    /// WKPageSetMaintainsInactiveSelection, WebKit's C call for it; nil if
+    /// it's gone, and pages clear their selection as before.
+    private static let keepSelection: KeepSelection? = {
+        guard let webkit = dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW),
+              let symbol = dlsym(webkit, "WKPageSetMaintainsInactiveSelection") else { return nil }
+        return unsafeBitCast(symbol, to: KeepSelection.self)
+    }()
+
+    private static func pageRef(of web: WKWebView) -> UnsafeRawPointer? {
+        let selector = NSSelectorFromString("_pageRefForTransitionToWKWebView")
+        guard web.responds(to: selector), let method = class_getMethodImplementation(type(of: web), selector) else { return nil }
+        return unsafeBitCast(method, to: PageRef.self)(web, selector)
+    }
+
     override func mouseDown(with event: NSEvent) {
         // A press that reaches the page under a peek is a press beside the
         // panel, which puts the peek away (see Peek.swift); under the column
@@ -3418,6 +3450,30 @@ final class PageView: WKWebView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if let window, newWindow !== window { DragStrip.Strip.releaseForPage(window) }
         super.viewWillMove(toWindow: newWindow)
+    }
+
+    /// WebKit draws the page in a view of its own, sized with this one, and
+    /// AppKit rounds a view it sizes to the screen's pixels as it is seen at
+    /// that moment. A peek is sized as it grows in, seen a little smaller,
+    /// so that view stayed a fraction of a pixel off once the peek was full
+    /// size, and the page's text was soft until the window next changed
+    /// size. Sized while seen scaled, a view meant to fill this one, off by
+    /// no more than that rounding, is given this one's bounds, as at full
+    /// size. Seen at its own size, AppKit's rounding is kept: it puts a side
+    /// of a split half a point wide on whole pixels.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        for view in subviews where view.autoresizingMask.contains([.width, .height]) && view.frame != bounds {
+            let off = [view.frame.minX - bounds.minX, view.frame.minY - bounds.minY,
+                       view.frame.maxX - bounds.maxX, view.frame.maxY - bounds.maxY]
+            if off.allSatisfy({ abs($0) < 1.5 }), seenScaled { view.frame = bounds }
+        }
+    }
+
+    /// Seen at another size than its own, as in a peek growing into place.
+    private var seenScaled: Bool {
+        let seen = convert(bounds, to: nil).size
+        return abs(seen.width - bounds.width) > 0.01 || abs(seen.height - bounds.height) > 0.01
     }
 
     override func viewDidMoveToWindow() {

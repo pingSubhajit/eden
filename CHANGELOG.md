@@ -10,6 +10,13 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, the Return that picks a word being composed, in Chinese or Japanese input, stays with the input method, where some sites took it as Send and posted half a message (#82).
+- On the Mac, a page in Split View keeps its caret and selection when you click into the other page and back, where a document's caret went to its start and the page jumped up to it (#82).
+- On the Mac, autocorrect switched off in Edit › Spelling and Grammar stays off in every page, where it could come back on in pages while the menu said off (#82).
+- On the Mac, the fields of a site's sign-in prompt keep a long name or password on one line, scrolling, where it wrapped onto lines that couldn't be seen (#82).
+- On the Mac, ⌘V pastes into the field that has the keyboard in Settings, where it could do nothing (#82).
+- On the Mac, a page in a peek is as sharp as in a tab, where its text stayed a little soft after the peek grew into place (#82).
+- On the Mac, Escape answers a camera or microphone question over a pop-up window again, where the question stayed up and the next one waited behind it (#82).
 - On the Mac, a page whose answer comes back empty, as when its site's service worker wakes as it arrives, is asked for once more and shown, where it was saved into Downloads as an `.html` file (#82).
 - On the Mac, a download into a folder Eden can't write to asks where to save it, and keeps the folder picked as the downloads folder, where it failed at zero KB as "Cannot create file". When macOS keeps downloads out of the folder though Eden may write there, the first refused asks once and the others refused with it follow (#82).
 - On the Mac, a download that failed writing its file offers Retry, which starts it afresh, where it offered Resume, which failed again (#82).

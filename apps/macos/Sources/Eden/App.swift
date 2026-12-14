@@ -154,8 +154,8 @@ struct EdenApp: App {
                         ))
                     }
                 }
-                // Moved here from Settings, as Safari has it. WebKit reads it
-                // once, so it counts from the next page on.
+                // Moved here from Settings: every page, open or to come
+                // (Preferences.switchWebKit).
                 Menu("Spelling and Grammar") {
                     Toggle("Correct Spelling Automatically", isOn: Binding(
                         get: { browser.prefs.autocorrect },
@@ -1334,6 +1334,13 @@ struct ContentView: View {
     /// (see `forget`), and they no longer hold its browser.
     private static var monitors: [ObjectIdentifier: Any] = [:]
 
+    /// The browser whose monitor takes a pop-up window's keys: the window
+    /// in front if it listens, else the newest that isn't a pop-up and does.
+    private static var popupKeys: Browser? {
+        if let front = Browsers.front, monitors[ObjectIdentifier(front)] != nil { return front }
+        return Browsers.all.last { !$0.isPopup && monitors[ObjectIdentifier($0)] != nil }
+    }
+
     static func forget(_ browser: Browser) {
         let id = ObjectIdentifier(browser)
         if let monitor = monitors.removeValue(forKey: id) { NSEvent.removeMonitor(monitor) }
@@ -1343,8 +1350,11 @@ struct ContentView: View {
     /// Whether a key is this window's to act on.
     private func mine(_ event: NSEvent) -> Bool {
         if let window = event.window, let owner = Browsers.browser(for: window) {
-            // Popup hosts have no ContentView monitor of their own.
-            return owner.isPopup ? Browsers.acting === browser : window === self.window
+            // Pop-up hosts have no ContentView monitor of their own: a window
+            // behind takes their keys. Not `acting`, which is the pop-up
+            // itself once it has come to the front, so no monitor took them
+            // and Escape left its camera question up.
+            return owner.isPopup ? ContentView.popupKeys === browser : window === self.window
         }
         return Browsers.acting === browser
     }
@@ -1842,6 +1852,13 @@ struct ContentView: View {
             browser.recalling = true
         case "j" where shifted:
             browser.showDownloads()
+        case "v" where !shifted:
+            // Edit's Paste asks AppKit for a target, and a field in Settings
+            // could be passed over. The event's window already knows which
+            // field editor has the keyboard.
+            guard let editor = event.window?.firstResponder as? NSTextView,
+                  editor.isFieldEditor, editor.isEditable else { return false }
+            return editor.tryToPerform(#selector(NSText.paste(_:)), with: nil)
         case "v" where shifted:
             // In a text field this key is paste without formatting — a Google
             // Doc, a form, the address field. It only means Paste and Go when
