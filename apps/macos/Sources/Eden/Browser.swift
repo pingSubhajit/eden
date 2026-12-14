@@ -518,6 +518,11 @@ final class Browser: NSObject, ObservableObject {
     /// not, and what is in it.
     @Published var sidePanelShown = false
     @Published var sidePanel: SidePanelContent?
+    /// How far down each Settings tab's sections were read, for the tab to
+    /// open there again when it is gone back to: only the tab on screen is
+    /// drawn, and it came back at the top of its section. Not published:
+    /// only the panel reads it, as it appears.
+    var settingsScrolls: [String: CGFloat] = [:]
     /// The Settings page it opens on next.
     var settingsPage: SettingsPanel.Page {
         get {
