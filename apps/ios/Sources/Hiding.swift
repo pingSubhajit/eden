@@ -41,7 +41,8 @@ struct PickingSession: Equatable {
 
 /// A private tab's own changes to what is hidden, per site, for as long as it
 /// is open: shared with the windows it opens, as its cookies are, and never
-/// kept. One change per site and thing, merged over what is kept by selector.
+/// kept. One change per site and thing, merged over what is kept by its id
+/// (Veil.id).
 @Observable
 final class PrivateHiding {
     enum Change: Equatable {
@@ -51,8 +52,8 @@ final class PrivateHiding {
         case shown
     }
 
-    /// By site, then selector.
-    private(set) var changes: [String: [String: Change]] = [:]
+    /// By site, then thing (Veil.id).
+    private(set) var changes: [String: [Veil.ID: Change]] = [:]
 
     /// The sites with changes.
     var hosts: Set<String> { Set(changes.keys) }
@@ -61,29 +62,38 @@ final class PrivateHiding {
     /// and what is hidden here alone, in the order it was.
     func veils(over kept: [Veil], on host: String) -> [Veil] {
         guard let mine = changes[host] else { return kept }
-        let keptSelectors = Set(kept.map(\.selector))
+        let keptIDs = Set(kept.map(\.id))
         let added = mine.values.compactMap { change -> Veil? in
-            guard case .hidden(let veil) = change, !keptSelectors.contains(veil.selector) else { return nil }
+            guard case .hidden(let veil) = change, !keptIDs.contains(veil.id) else { return nil }
             return veil
         }
-        return kept.filter { mine[$0.selector] != .shown } + added.sorted { $0.date < $1.date }
+        return kept.filter { mine[$0.id] != .shown } + added.sorted { $0.date < $1.date }
     }
 
     func hide(_ veil: Veil, on host: String) {
-        changes[host, default: [:]][veil.selector] = .hidden(veil)
+        changes[host, default: [:]][veil.id] = .hidden(veil)
+    }
+
+    /// The change made here to one thing, if any.
+    func change(for id: Veil.ID, on host: String) -> Change? { changes[host]?[id] }
+
+    /// One thing's change here set as it was, or none.
+    func put(_ change: Change?, for id: Veil.ID, on host: String) {
+        changes[host, default: [:]][id] = change
+        if changes[host]?.isEmpty == true { changes[host] = nil }
     }
 
     /// One thing shown again here. `kept`: whether what is kept hides it — it
     /// then stays shown here, whatever is kept; otherwise it is simply no
     /// longer hidden here.
-    func restore(_ selector: String, on host: String, kept: Bool) {
-        changes[host, default: [:]][selector] = kept ? .shown : nil
+    func restore(_ id: Veil.ID, on host: String, kept: Bool) {
+        changes[host, default: [:]][id] = kept ? .shown : nil
         if changes[host]?.isEmpty == true { changes[host] = nil }
     }
 
     /// Everything shown again here: what is kept on `host` included.
     func restoreAll(on host: String, kept: [Veil]) {
-        changes[host] = kept.isEmpty ? nil : Dictionary(kept.map { ($0.selector, .shown) }) { first, _ in first }
+        changes[host] = kept.isEmpty ? nil : Dictionary(kept.map { ($0.id, .shown) }) { first, _ in first }
     }
 }
 
@@ -237,21 +247,45 @@ extension Browser {
 
     // MARK: - changing what is hidden
 
-    /// One thing hidden on `host`: kept, or a private tab's own.
+    /// One thing hidden on `host`: kept, or a private tab's own. Said once
+    /// the page shows it gone, not before: a page can keep a thing on screen
+    /// with its own `style="… !important"`, and one that didn't take is
+    /// neither kept nor listed.
     func hide(_ choice: VeilMessage.Choice, on host: String, in tab: Tab) {
-        guard !veils(on: host, in: tab.privateHiding).contains(where: { $0.selector == choice.selector }) else { return }
+        let veil = Veil(choice)
+        guard !veils(on: host, in: tab.privateHiding).contains(where: { $0.id == veil.id }) else { return }
+        // A private tab's own word on it before, put back should the hide
+        // not take: one shown here though kept stays shown.
+        let before = tab.privateHiding?.change(for: veil.id, on: host)
         if let own = tab.privateHiding {
-            own.hide(Veil(selector: choice.selector, label: choice.label, note: choice.note, date: Date()), on: host)
+            own.hide(veil, on: host)
         } else {
-            curtain.hide(choice.selector, label: choice.label, note: choice.note, on: host)
+            curtain.hide(veil, on: host)
         }
         rulesChanged(in: tab.privateHiding)
-        announce("Hidden", look: .done)
+        Task { [weak self, weak tab] in
+            guard let tab, let shows = await tab.call(Veiling.stillShows, arguments: Veiling.stillShowsArguments(veil)) else { return }
+            guard let self else { return }
+            guard shows as? Bool == true else { return announce("Hidden", look: .done) }
+            undoHide(veil, on: host, in: tab, back: before)
+            announce("The page keeps that on screen. Try Bigger", look: .problem)
+        }
+    }
+
+    /// One thing just hidden, taken back: what was there before it, as it
+    /// was. `back`: a private tab's own change for it before, if any.
+    private func undoHide(_ veil: Veil, on host: String, in tab: Tab, back: PrivateHiding.Change?) {
+        if let own = tab.privateHiding {
+            own.put(back, for: veil.id, on: host)
+        } else {
+            curtain.restore(veil, on: host)
+        }
+        rulesChanged(in: tab.privateHiding)
     }
 
     func restore(_ veil: Veil, on host: String, in tab: Tab) {
         if let own = tab.privateHiding {
-            own.restore(veil.selector, on: host, kept: curtain.veils(on: host).contains { $0.selector == veil.selector })
+            own.restore(veil.id, on: host, kept: curtain.veils(on: host).contains { $0.id == veil.id })
         } else {
             curtain.restore(veil, on: host)
         }
@@ -269,7 +303,7 @@ extension Browser {
 
     /// One hidden thing shown again on the page, outlined and scrolled to.
     func peek(_ veil: Veil, on tab: Tab) {
-        tab.run(Veiling.peek(veil.selector, keeping: css(for: tab, without: veil.selector)))
+        tab.run(Veiling.peek(veil.target, keeping: css(for: tab, without: veil.id)))
     }
 
     func unpeek(_ tab: Tab) { tab.run(Veiling.unpeek(css(for: tab))) }
@@ -344,7 +378,7 @@ struct HiddenSheet: View {
             List {
                 ForEach(veils) { veil in
                     Button {
-                        shown = veil.selector
+                        shown = veil.id
                         browser.peek(veil, on: tab)
                     } label: {
                         HStack {
@@ -355,7 +389,7 @@ struct HiddenSheet: View {
                                 }
                             }
                             Spacer(minLength: 8)
-                            if shown == veil.selector {
+                            if shown == veil.id {
                                 Image(systemName: "eye").foregroundStyle(.secondary).accessibilityLabel("Shown on the page")
                             }
                         }
@@ -392,7 +426,7 @@ struct HiddenSheet: View {
     }
 
     private func restore(_ veil: Veil) {
-        if shown == veil.selector { shown = nil }
+        if shown == veil.id { shown = nil }
         if let host { browser.restore(veil, on: host, in: tab) }
     }
 }

@@ -8,7 +8,9 @@ import WebKit
 // it goes, and it is still gone next time. Everything is remembered by site, as
 // a list of selectors (Curtain, hidden.json), and put back on by a stylesheet
 // injected before the page has drawn a single frame (Veiling.style), so
-// nothing is ever seen appearing and vanishing. Choosing what to hide is the
+// nothing is ever seen appearing and vanishing. A thing named by where it sat,
+// rather than by a name of its own, is kept with what it was, and hidden on a
+// later visit only once it is seen to be that thing again (Veiling.marks). Choosing what to hide is the
 // picker's (Veiling.picker): pointing and clicking on the Mac; on a touch
 // screen a tap offers the element, which can be widened to what holds it,
 // and a second word hides it. Each app keeps its own controls.
@@ -23,14 +25,73 @@ public struct Veil: Codable, Identifiable, Equatable, Sendable {
     /// the same; they rarely have the same shape in the same corner.
     public var note: String?
     public var date: Date
+    /// What it was, in words: its kind, the picture it carried, what it said
+    /// (Veiling.marks). Kept for a thing named by where it sat, or by an id
+    /// the site gives its products, and checked on every later visit before
+    /// it is hidden: on a page built by script after it loads, the same place
+    /// held another thing, and that was hidden instead. Nil for a thing with
+    /// an id of its own or a site's test hook, and for everything hidden
+    /// before, which are worn as they always were.
+    public var likeness: String?
+    /// Where else to look for it when its place holds something else: its
+    /// kind and steady classes, with no place (`div.card.promo`). Only a
+    /// thing alike word for word, and only one, is hidden there.
+    public var family: String?
 
-    public var id: String { selector }
+    /// Which thing it is: its selector, and for one that is checked what it
+    /// was too. Two things hidden one after another can be named by the same
+    /// place, the second having come to the first's place once the first was
+    /// found elsewhere; by selector alone the second was taken for the first
+    /// and never kept.
+    public var id: String { likeness.map { selector + "\n" + $0 } ?? selector }
 
-    public init(selector: String, label: String, note: String?, date: Date) {
+    public init(selector: String, label: String, note: String?, date: Date,
+                likeness: String? = nil, family: String? = nil) {
         self.selector = selector
         self.label = label
         self.note = note
         self.date = date
+        self.likeness = likeness
+        self.family = family
+    }
+
+    /// What the picker chose, hidden now.
+    public init(_ choice: VeilMessage.Choice, date: Date = Date()) {
+        self.init(selector: choice.selector, label: choice.label, note: choice.note, date: date,
+                  likeness: choice.likeness, family: choice.family)
+    }
+
+    /// The name the page's marks give it (data-office-veiled), the same from
+    /// one launch to the next.
+    var key: String {
+        var hash: UInt32 = 2_166_136_261
+        for byte in (selector + "\n" + (likeness ?? "")).utf8 {
+            hash = (hash ^ UInt32(byte)) &* 16_777_619
+        }
+        return "v" + String(hash, radix: 36)
+    }
+
+    /// What finds it on the page as hidden: the mark for one that is checked,
+    /// the selector for one that isn't.
+    public var target: String { likeness == nil ? selector : "[data-office-veiled~=\"\(key)\"]" }
+
+    /// What the page script reads to check one (Veiling.marks).
+    private struct Guard: Encodable {
+        let k: String
+        let s: String
+        let p: String
+        let f: String
+    }
+
+    /// Its rule in the site's stylesheet. One that is checked hides only what
+    /// the page script marked as it, and carries what to check in a comment
+    /// the script reads from the same stylesheet.
+    public var rule: String {
+        guard let likeness else { return Curtain.rule(selector) }
+        let check = Guard(k: key, s: selector, p: likeness, f: family ?? "")
+        // JSONEncoder writes "/" as "\/", so no "*/" ends the comment early.
+        let json = (try? JSONEncoder().encode(check)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+        return "/*office-guard \(json)*/\n" + Curtain.rule(target)
     }
 }
 
@@ -58,17 +119,17 @@ public final class Curtain: ObservableObject {
         return byHost[host] ?? []
     }
 
-    public func hide(_ selector: String, label: String, note: String, on host: String) {
+    public func hide(_ veil: Veil, on host: String) {
         var list = byHost[host] ?? []
-        guard !list.contains(where: { $0.selector == selector }) else { return }
-        list.append(Veil(selector: selector, label: label, note: note, date: Date()))
+        guard !list.contains(where: { $0.id == veil.id }) else { return }
+        list.append(veil)
         byHost[host] = list
         save()
     }
 
     /// Put one back.
     public func restore(_ veil: Veil, on host: String) {
-        byHost[host] = (byHost[host] ?? []).filter { $0.selector != veil.selector }
+        byHost[host] = (byHost[host] ?? []).filter { $0.id != veil.id }
         if byHost[host]?.isEmpty == true { byHost[host] = nil }
         save()
     }
@@ -90,8 +151,8 @@ public final class Curtain: ObservableObject {
     /// The stylesheet for a site. Each selector stands alone in its own rule:
     /// one selector the browser can't parse would otherwise take the whole
     /// list down with it.
-    /// One selector may be left out — that is how a row in the list shows you
-    /// what it is offering to bring back, without bringing it back.
+    /// One thing may be left out, by its id — that is how a row in the list
+    /// shows you what it is offering to bring back, without bringing it back.
     public func css(on host: String?, without spared: String? = nil) -> String {
         Curtain.css(for: veils(on: host), without: spared)
     }
@@ -99,9 +160,21 @@ public final class Curtain: ObservableObject {
     /// The stylesheet for these veils (a private tab's own, say).
     public static func css(for veils: [Veil], without spared: String? = nil) -> String {
         veils
-            .filter { $0.selector != spared }
-            .map { "\($0.selector) { display: none !important; }" }
+            .filter { $0.id != spared }
+            .map(\.rule)
             .joined(separator: "\n")
+    }
+
+    /// One thing taken off. A page that wants its banner seen says so with
+    /// `!important` too, and the more particular of two such rules wins:
+    /// `#consent #banner { display: block !important }` kept `#banner` on
+    /// screen while the list said it was hidden. Three ids no element has
+    /// lift this rule above any a page is likely to write; only a page's own
+    /// `style="… !important"` still outranks it. `:is()` keeps what was
+    /// picked whole, and one it can't read matches nothing rather than taking
+    /// the rule down.
+    nonisolated public static func rule(_ selector: String) -> String {
+        ":is(\(selector)):not(#office-veiled):not(#office-veiled):not(#office-veiled) { display: none !important; }"
     }
 
     // MARK: - the file
@@ -130,11 +203,17 @@ public enum VeilMessage: Equatable, Sendable {
         public var selector: String
         public var label: String
         public var note: String
+        /// What it is, for one named by where it sits (Veil.likeness).
+        public var likeness: String?
+        /// Its kind and classes, where else to look for it (Veil.family).
+        public var family: String?
 
-        public init(selector: String, label: String, note: String) {
+        public init(selector: String, label: String, note: String, likeness: String? = nil, family: String? = nil) {
             self.selector = selector
             self.label = label
             self.note = note
+            self.likeness = likeness
+            self.family = family
         }
     }
 
@@ -159,8 +238,11 @@ public enum VeilMessage: Equatable, Sendable {
         } else if body["withdrawn"] as? Bool == true {
             self = .withdrawn
         } else if let selector = body["selector"] as? String, !selector.isEmpty {
+            let likeness = body["likeness"] as? String, family = body["family"] as? String
             let choice = Choice(selector: selector, label: body["label"] as? String ?? selector,
-                                note: body["note"] as? String ?? "")
+                                note: body["note"] as? String ?? "",
+                                likeness: likeness?.isEmpty == false ? likeness : nil,
+                                family: family?.isEmpty == false ? family : nil)
             self = body["offered"] as? Bool == true ? .offered(choice) : .picked(choice)
         } else {
             return nil
@@ -198,7 +280,7 @@ public enum Veiling {
     public static func style(_ css: String) -> String {
         "(function () {\n" +
         "  var css = \(literal(css));\n" +
-        "\(sheet)" +
+        "\(sheets)\n\(marks)\n\(wear)" +
         "})();"
     }
 
@@ -216,22 +298,199 @@ public enum Veiling {
         "  var rules = \(map);\n" +
         "  var host = location.hostname.toLowerCase().replace(/^www\\./, '');\n" +
         "  var css = Object.prototype.hasOwnProperty.call(rules, host) ? rules[host] : '';\n" +
-        "\(sheet)" +
+        "\(sheets)\n\(marks)\n\(wear)" +
         "})();"
     }
 
-    /// The page's one hiding stylesheet set to `css`, made only when there is
-    /// something to put in it.
-    private static let sheet = """
-          var sheet = document.getElementById('office-veil');
-          if (!sheet) {
-            if (!css) return;
-            sheet = document.createElement('style');
-            sheet.id = 'office-veil';
-            (document.head || document.documentElement).appendChild(sheet);
-          }
-          sheet.textContent = css;
+    /// The page's hiding stylesheet set to `css`, and what it checks checked.
+    private static let wear = """
+          window.__officeSheet('office-veil', css);
+          window.__officeGuard(css);
 
+        """
+
+    /// `__officeSheet(id, css)`: puts `css` in the sheet named `id`, made only
+    /// when there is something to put in it. A sheet made by script and
+    /// adopted by the document, not a <style> element: a site whose security
+    /// policy limits styles turned the element away, and everything hidden
+    /// stayed on the page while Eden said it was gone. The element is kept
+    /// only for a WebKit without adopted sheets.
+    static let sheets = """
+        if (!window.__officeSheet) window.__officeSheet = function (id, css) {
+          var all = window.__officeSheets || (window.__officeSheets = {});
+          try {
+            var made = all[id];
+            if (!made) {
+              if (!css) return;
+              made = new CSSStyleSheet();
+            }
+            made.replaceSync(css);
+            all[id] = made;
+            var adopted = document.adoptedStyleSheets;
+            if (adopted.indexOf(made) < 0) document.adoptedStyleSheets = adopted.concat([made]);
+            return;
+          } catch (e) {}
+          var s = document.getElementById(id);
+          if (!s) {
+            if (!css) return;
+            s = document.createElement('style');
+            s.id = id;
+            (document.head || document.documentElement).appendChild(s);
+          }
+          s.textContent = css;
+        };
+        """
+
+    /// What a thing is, and the marks that say which things on the page are
+    /// the ones hidden. A thing named by where it sat, or by an id a site
+    /// gives its products, is hidden only once it is seen to be the same
+    /// thing: what it says close enough at the same place, or word for word,
+    /// the only one, elsewhere among its kind. Checked again whenever the
+    /// page changes, before it is drawn (an observer's turn comes before the
+    /// frame), so a list built after load, or in another order, gets neither
+    /// a hidden card back nor another thing hidden in its stead. Nothing the
+    /// same enough, nothing hidden: a missed hide is put right with one more
+    /// pick, a wrong one hides what you came for.
+    static let marks = """
+        if (!window.__officeLikeness) {
+          // Its kind, the picture it carries, and what it says, from the
+          // document rather than the screen, so a hidden thing reads the same.
+          // The picture whole, every address it may show: its src, its
+          // srcset and those of the <picture> around it, uncut and resolved
+          // against the page, as /image?product=A and ?product=B, two
+          // products sharing a fallback, or hero.jpg under /a/ and under
+          // /b/, are two things. A picture whose address changes on each
+          // visit is only missed, put right with one more pick.
+          var resolved = function (address) {
+            if (!address) return '';
+            try { return new URL(address, document.baseURI).href; } catch (e) { return address; }
+          };
+          var candidates = function (srcset) {
+            return (srcset || '').split(',').map(function (c) {
+              var bits = c.trim().split(/\\s+/);
+              return bits[0] ? [resolved(bits[0])].concat(bits.slice(1)).join(' ') : '';
+            }).filter(function (c) { return c; }).join(', ');
+          };
+          var picture = function (media) {
+            var said = [resolved(media.getAttribute('src')), candidates(media.getAttribute('srcset'))];
+            var frame = media.parentElement;
+            if (frame && frame.tagName === 'PICTURE') {
+              Array.prototype.forEach.call(frame.querySelectorAll('source'), function (s) {
+                said.push(candidates(s.getAttribute('srcset')));
+              });
+            }
+            return said.join(' ').replace(/\\s+/g, ' ').trim();
+          };
+          // Where it leads, for a thing that is a link or holds one: a card
+          // the page reuses for another product keeps its words and picture
+          // but not its link. Its site and path only: a promo's link carries
+          // a click id in its query that is new on every visit, and counting
+          // it would leave the promo hidden once and never again.
+          var link = function (el) {
+            var a = el.tagName === 'A' ? el : el.querySelector('a[href]');
+            var href = a && a.getAttribute('href');
+            if (!href) return '';
+            try {
+              var to = new URL(href, document.baseURI);
+              return to.origin + to.pathname;
+            } catch (e) { return href.split(/[?#]/)[0]; }
+          };
+          // The second of its lines, what it shows and where it leads, is
+          // the same or it is another thing (alike).
+          window.__officeLikeness = function (el) {
+            var media = /^(IMG|VIDEO|IFRAME)$/.test(el.tagName) ? el : el.querySelector('img,video,iframe');
+            var src = ((media ? picture(media) : '') + ' ' + link(el)).trim();
+            var text = (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 160);
+            return el.tagName.toLowerCase() + '\\n' + src + '\\n' + text;
+          };
+          var parts = function (likeness) {
+            var at = likeness.indexOf('\\n'), next = likeness.indexOf('\\n', at + 1);
+            return { tag: likeness.slice(0, at), src: likeness.slice(at + 1, next), text: likeness.slice(next + 1) };
+          };
+          var words = function (text) {
+            var set = {};
+            text.toLowerCase().split(' ').forEach(function (w) { if (w) set[w] = true; });
+            return Object.keys(set);
+          };
+          // The same thing at the same place: of the same kind, with the same
+          // picture and link or none as it had none, and three quarters of its words
+          // in common (a price or a date may move), or no words as it had
+          // none.
+          var alike = function (el, likeness) {
+            var was = parts(likeness), now = parts(window.__officeLikeness(el));
+            if (was.tag !== now.tag) return false;
+            // Another picture or link is another thing, whatever it says,
+            // and so is one gained or lost: a card reading Shop now is not
+            // the one hidden for its picture, nor for where it led.
+            if (was.src !== now.src) return false;
+            if (!was.text || !now.text) return !was.text && !now.text;
+            var a = words(was.text), b = words(now.text), shared = 0;
+            a.forEach(function (w) { if (b.indexOf(w) >= 0) shared++; });
+            return shared / (a.length + b.length - shared) >= 0.75;
+          };
+          var guards = [], seen = null;
+          var mark = function (el, key, on) {
+            var list = (el.getAttribute('data-office-veiled') || '').split(' ').filter(function (k) { return k && k !== key; });
+            if (on) list.push(key);
+            if (list.length) el.setAttribute('data-office-veiled', list.join(' '));
+            else el.removeAttribute('data-office-veiled');
+          };
+          var pass = function () {
+            guards.forEach(function (g) {
+              var found = [];
+              try {
+                found = Array.prototype.filter.call(document.querySelectorAll(g.s), function (el) { return alike(el, g.p); });
+              } catch (e) {}
+              // Not at its place: word for word, and the only one, among its kind.
+              var said = parts(g.p).text;
+              if (!found.length && g.f && said.length >= 4) {
+                try {
+                  var kin = document.querySelectorAll(g.f);
+                  for (var i = 0; i < kin.length && i < 1000; i++) {
+                    if (window.__officeLikeness(kin[i]) === g.p) found.push(kin[i]);
+                  }
+                } catch (e) {}
+              }
+              if (found.length !== 1) found = [];
+              document.querySelectorAll('[data-office-veiled~="' + g.k + '"]').forEach(function (el) {
+                if (found.indexOf(el) < 0) mark(el, g.k, false);
+              });
+              found.forEach(function (el) { mark(el, g.k, true); });
+            });
+          };
+          // The attributes a change of which can make a thing another: its
+          // picture's and link's, the page's <base> they are read against, its
+          // classes and id, and any its saved names read
+          // (data-product-id, say), so a card the page reuses for another
+          // product is looked at again. Only those: a page busy changing
+          // styles never runs the checks.
+          var watched = '';
+          var attributesOf = function () {
+            var names = { src: true, srcset: true, href: true, 'class': true, id: true };
+            guards.forEach(function (g) {
+              var re = /\\[([\\w-]+)[~|^$*]?=/g, m;
+              while ((m = re.exec(g.s + ' ' + g.f))) names[m[1].toLowerCase()] = true;
+            });
+            return Object.keys(names).sort();
+          };
+          // The things to check, read from the comments in the site's sheet.
+          window.__officeGuard = function (css) {
+            guards = [];
+            var re = /\\/\\*office-guard (.*?)\\*\\//g, m;
+            while ((m = re.exec(css))) {
+              try { guards.push(JSON.parse(m[1])); } catch (e) {}
+            }
+            var filter = guards.length ? attributesOf() : [];
+            if (guards.length && filter.join(' ') !== watched) {
+              if (seen) seen.disconnect();
+              seen = seen || new MutationObserver(function () { if (guards.length) pass(); });
+              seen.observe(document, { childList: true, subtree: true, characterData: true,
+                                       attributes: true, attributeFilter: filter });
+              watched = filter.join(' ');
+            }
+            pass();
+          };
+        }
         """
 
     /// Picking on: by touch (a tap offers) or by pointer (a press hides).
@@ -258,6 +517,24 @@ public enum Veiling {
 
     public static func unpeek(_ css: String) -> String { call("unpeek", literal(css)) }
 
+    /// A function body, called with `selector` (a Veil's target) and
+    /// `picked` (its selector) once its stylesheet is on: whether what was
+    /// picked is still on screen. A page can keep a thing there with its own
+    /// `style="… !important"`, and Hidden was said of it all the same. A thing
+    /// that is checked but wasn't marked as itself is still there too.
+    /// Nothing matching either is not "still there".
+    public static let stillShows = """
+        try {
+          var el = document.querySelector(selector) || document.querySelector(picked);
+          return !!el && getComputedStyle(el).display !== 'none';
+        } catch (e) { return false; }
+        """
+
+    /// The arguments `stillShows` is called with, for `veil`.
+    public static func stillShowsArguments(_ veil: Veil) -> [String: Any] {
+        ["selector": veil.target, "picked": veil.selector]
+    }
+
     private static func call(_ method: String, _ arguments: String...) -> String {
         "window.__officeVeil && window.__officeVeil.\(method)(\(arguments.joined(separator: ", ")))"
     }
@@ -278,16 +555,12 @@ public enum Veiling {
       // widened to what holds it and is hidden only when confirmed; with a
       // pointer, a press hides what it is over at once.
       var frame = null, tag = null, target = null, live = false, touch = false, session = null;
+      // What the pointer is over, and the things ↓ steps back into once ↑
+      // has made the outline wider than that.
+      var pointed = null, trail = [];
 
-      function sheet(id) {
-        var s = document.getElementById(id);
-        if (!s) {
-          s = document.createElement('style');
-          s.id = id;
-          (document.head || document.documentElement).appendChild(s);
-        }
-        return s;
-      }
+      \(sheets)
+      \(marks)
 
       function chrome() {
         if (frame) return frame;
@@ -360,56 +633,145 @@ public enum Veiling {
                !/^(css|sc|jsx|emotion|svelte|styles?)-/.test(c);
       }
 
-      function unique(sel) {
-        try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; }
+      // Its steady classes, at most six.
+      function classes(el) {
+        return (typeof el.className === 'string' ? el.className.trim().split(/\\s+/) : [])
+          .filter(steady).slice(0, 6);
       }
 
-      function selectorFor(el) {
-        if (el.id && unique('#' + CSS.escape(el.id))) return '#' + CSS.escape(el.id);
+      // What the selector names must be this one thing, now: not one like
+      // it, and not several (a list of cards, one of them picked).
+      function only(sel, el) {
+        try {
+          var all = document.querySelectorAll(sel);
+          return all.length === 1 && all[0] === el;
+        } catch (e) { return false; }
+      }
 
-        var hooks = ['data-testid', 'data-test', 'data-qa', 'data-cy', 'aria-label', 'name', 'role'];
-        for (var i = 0; i < hooks.length; i++) {
-          var v = el.getAttribute && el.getAttribute(hooks[i]);
-          if (v) {
-            var s = el.tagName.toLowerCase() + '[' + hooks[i] + '="' + CSS.escape(v) + '"]';
-            if (unique(s)) return s;
-          }
-        }
+      // An id a person gave it, not one a framework counted out.
+      function steadyId(id) {
+        return /^[a-zA-Z][\\w-]{0,59}$/.test(id) && !/\\d{3,}/.test(id);
+      }
 
-        var classes = (el.className && typeof el.className === 'string')
-          ? el.className.trim().split(/\\s+/).filter(steady) : [];
-        if (classes.length) {
-          var byClass = el.tagName.toLowerCase() + '.' + classes.map(CSS.escape).join('.');
-          if (unique(byClass)) return byClass;
-        }
+      // Its place among its parent's children of its kind, always written
+      // out: a step without it would match every one of its kind that a
+      // later visit brings.
+      function step(node) {
+        var tagName = node.tagName.toLowerCase(), parent = node.parentElement;
+        if (!parent) return tagName;
+        var kin = Array.prototype.filter.call(parent.children, function (c) {
+          return c.tagName === node.tagName;
+        });
+        return tagName + ':nth-of-type(' + (kin.indexOf(node) + 1) + ')';
+      }
 
-        // Last resort: a path, anchored on the nearest thing with a name.
+      // A path of such steps from the nearest thing with a steady id of its
+      // own (or from the body), the picked thing's own step with its first
+      // steady classes too: it names one element at most, and on a later
+      // visit laid out otherwise it names none rather than the wrong one.
+      function path(el, anchored) {
         var parts = [], node = el;
         while (node && node.nodeType === 1 && node !== document.documentElement) {
-          if (node.id && unique('#' + CSS.escape(node.id))) {
+          if (node === document.body) { parts.unshift('body'); break; }
+          if (anchored && node !== el && node.id && steadyId(node.id) && only('#' + CSS.escape(node.id), node)) {
             parts.unshift('#' + CSS.escape(node.id));
             break;
           }
-          var tagName = node.tagName.toLowerCase();
-          var parent = node.parentElement;
-          if (!parent) { parts.unshift(tagName); break; }
-          var kin = Array.prototype.filter.call(parent.children, function (c) {
-            return c.tagName === node.tagName;
-          });
-          parts.unshift(kin.length > 1
-            ? tagName + ':nth-of-type(' + (kin.indexOf(node) + 1) + ')'
-            : tagName);
-          node = parent;
+          var here = step(node);
+          if (node === el) {
+            var own = classes(el).slice(0, 2);
+            if (own.length) here = here.replace(/:nth-of-type/, '.' + own.map(CSS.escape).join('.') + ':nth-of-type');
+          }
+          parts.unshift(here);
+          node = node.parentElement;
         }
         return parts.join(' > ');
+      }
+
+      // Its kind and every steady class, with no place: where to look for it
+      // when its place holds something else. Every class, not the first few,
+      // which every product of a list may share. None without a class, which
+      // would be every element of its kind.
+      function family(el) {
+        var own = classes(el);
+        return own.length ? el.tagName.toLowerCase() + '.' + own.map(CSS.escape).join('.') : '';
+      }
+
+      // A data-* attribute that names the thing itself (a product's id, a
+      // SKU) rather than a state or a place.
+      var identities = /(^|-)(id|sku|ean|gtin|ref|product|item|offer)(-|$)/i;
+
+      // The most particular name that still holds on the page's next visit:
+      // its own steady id; a hook the site put there for its own tests; the
+      // product id it carries; else its place. Each checked to name exactly
+      // this element, or none is given and nothing is hidden. Words a page
+      // reuses (a role, a label, a class on its own) once named the only one
+      // there was, and on a later visit every one of them. The last two come
+      // with what the thing is, and are hidden on a later visit only once
+      // they are seen to be that thing again (Veiling.marks).
+      function selectorFor(el) {
+        if (el.id && steadyId(el.id) && only('#' + CSS.escape(el.id), el)) return { s: '#' + CSS.escape(el.id) };
+
+        var tagName = el.tagName.toLowerCase();
+        var hooks = ['data-testid', 'data-test', 'data-qa', 'data-cy'];
+        for (var i = 0; i < hooks.length; i++) {
+          var v = el.getAttribute && el.getAttribute(hooks[i]);
+          if (v) {
+            var s = tagName + '[' + hooks[i] + '="' + CSS.escape(v) + '"]';
+            if (only(s, el)) return { s: s };
+          }
+        }
+
+        var likeness = window.__officeLikeness(el);
+        var attributes = el.attributes || [];
+        for (var j = 0; j < attributes.length; j++) {
+          var a = attributes[j];
+          if (a.name.indexOf('data-') !== 0 || !identities.test(a.name.slice(5))) continue;
+          if (!a.value || a.value.length > 80) continue;
+          var named = tagName + '[' + a.name + '="' + CSS.escape(a.value) + '"]';
+          if (only(named, el)) return { s: named, p: likeness };
+        }
+
+        var anchored = path(el, true);
+        if (only(anchored, el)) return { s: anchored, p: likeness, f: family(el) };
+        var whole = path(el, false);
+        return only(whole, el) ? { s: whole, p: likeness, f: family(el) } : null;
       }
 
       function onMove(e) {
         if (!live) return;
         var el = document.elementFromPoint(e.clientX, e.clientY);
         if (!el || el === frame || el === document.documentElement || el === document.body) return;
+        // Still over the same thing: a wider choice made with ↑ stays, drawn
+        // again where it is now.
+        if (el === pointed && target) return place(target);
+        pointed = el;
+        trail = [];
         target = el;
         place(el);
+      }
+
+      // ↑ the thing around the one outlined, ↓ back in again. The pointer
+      // lands on what is innermost, the words of a cookie banner rather than
+      // the banner, and hiding those left the banner where it was.
+      function onKey(e) {
+        if (!live || touch || !target || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.key === 'ArrowUp') {
+          var up = target.parentElement;
+          if (plain(up)) {
+            trail.push(target);
+            target = up;
+            place(target);
+          }
+        } else if (e.key === 'ArrowDown') {
+          if (trail.length) {
+            target = trail.pop();
+            place(target);
+          }
+        } else {
+          return;
+        }
+        swallow(e);
       }
 
       // Everything a press can be, swallowed. Real pages act on pointerdown or
@@ -422,8 +784,15 @@ public enum Veiling {
         e.stopImmediatePropagation();
       }
 
+      // What it is, to hide it by; thrown for a thing with no name of its
+      // own on this page, which is then never hidden.
       function choice(el) {
-        return { selector: selectorFor(el), label: name(el), note: shape(el) };
+        var named = selectorFor(el);
+        if (!named) throw 'it has no name of its own on this page';
+        var said = { selector: named.s, label: name(el), note: shape(el) };
+        if (named.p) said.likeness = named.p;
+        if (named.f) said.family = named.f;
+        return said;
       }
 
       // Everything said to the app carries the session it is for.
@@ -559,6 +928,8 @@ public enum Veiling {
         if (!el || el === frame || el === document.documentElement || el === document.body) return;
         report(el, false);
         target = null;
+        pointed = null;
+        trail = [];
         if (frame) frame.style.display = 'none';
       }
 
@@ -602,6 +973,7 @@ public enum Veiling {
           root.style.cursor = 'crosshair';
           listen(document, 'mousemove', onMove, true);
           listen(document, 'pointermove', onMove, true);
+          listen(document, 'keydown', onKey, true);
           ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click',
            'dblclick', 'contextmenu', 'touchstart'].forEach(function (kind) {
             listen(document, kind, kind === 'pointerdown' ? onPress : swallow, true);
@@ -621,6 +993,8 @@ public enum Veiling {
         live = false;
         touch = false;
         target = null;
+        pointed = null;
+        trail = [];
         if (frame) frame.style.display = 'none';
         document.documentElement.style.cursor = '';
         uncover();
@@ -671,17 +1045,19 @@ public enum Veiling {
         // fighting it with another rule, so the element comes back with the
         // layout it actually had.
         peek: function (css, sel) {
-          sheet('office-veil').textContent = css;
-          sheet('office-peek').textContent = sel +
-            ' { outline: 2px solid rgba(23,23,23,.9) !important; outline-offset: 2px !important; }';
+          window.__officeSheet('office-veil', css);
+          window.__officeGuard(css);
+          window.__officeSheet('office-peek', sel +
+            ' { outline: 2px solid rgba(23,23,23,.9) !important; outline-offset: 2px !important; }');
           try {
             var el = document.querySelector(sel);
             if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
           } catch (e) {}
         },
         unpeek: function (css) {
-          sheet('office-veil').textContent = css;
-          sheet('office-peek').textContent = '';
+          window.__officeSheet('office-veil', css);
+          window.__officeGuard(css);
+          window.__officeSheet('office-peek', '');
         }
       };
     })();

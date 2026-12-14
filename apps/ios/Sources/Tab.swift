@@ -272,6 +272,14 @@ final class Tab: NSObject, Identifiable {
         built?.evaluateJavaScript(script, in: nil, in: Tab.world)
     }
 
+    /// A function body of Eden's run on the page showing, in Eden's world,
+    /// with `arguments` as its named parameters: what it returns, or nil
+    /// with no page or for an error.
+    @MainActor func call(_ body: String, arguments: [String: Any]) async -> Any? {
+        guard let built else { return nil }
+        return try? await built.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: Tab.world)
+    }
+
     /// The page as it shows now: kept small as its card (`snapshot`), and
     /// handed back as drawn, for the page to shrink into that card. Nil with
     /// no page on screen.

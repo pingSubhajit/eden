@@ -202,7 +202,7 @@ struct HidingTests {
 
     private func browser() -> (Browser, Curtain) {
         let curtain = Curtain(file: folder.appendingPathComponent("hidden.json"))
-        curtain.hide("#kept", label: "Kept", note: "", on: site)
+        curtain.hide(Veil(selector: "#kept", label: "Kept", note: "", date: Date()), on: site)
         let name = "eden-tests-\(UUID().uuidString)"
         let browser = Browser(history: History(file: "history-\(UUID().uuidString).json", read: { _ in nil }),
                               bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
@@ -230,7 +230,7 @@ struct HidingTests {
         browser.restoreAll(on: site, in: shy)
         #expect(browser.veils(on: site, in: shy.privateHiding).isEmpty)
         #expect(curtain.veils(on: site).map(\.selector) == ["#kept"], "what is kept, untouched")
-        #expect(browser.stylesheets(in: shy.privateHiding)["other.example"] == "#elsewhere { display: none !important; }")
+        #expect(browser.stylesheets(in: shy.privateHiding)["other.example"] == Curtain.rule("#elsewhere"))
         #expect(browser.stylesheets(in: shy.privateHiding)[site] == "")
     }
 

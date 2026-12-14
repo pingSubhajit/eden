@@ -788,6 +788,11 @@ final class Browser: NSObject, ObservableObject {
         veiling = true
         picking = tab
         tab.startPicking()
+        // The keyboard to the page, for ↑ and ↓ (Veiling.picker): left in
+        // the address field or the column, they would never reach it.
+        if let web = tab.built, let window = web.window, window.firstResponder !== web {
+            window.makeFirstResponder(web)
+        }
     }
 
     private func stopHiding() {
@@ -797,32 +802,31 @@ final class Browser: NSObject, ObservableObject {
     }
 
     /// What a private tab took off its page, kept for that page only.
-    private var passingVeils: [Tab.ID: [String]] = [:]
+    private var passingVeils: [Tab.ID: [Veil]] = [:]
 
     private func passingCSS(_ id: Tab.ID) -> String {
-        (passingVeils[id] ?? []).map { "\n\($0) { display: none !important; }" }.joined()
+        (passingVeils[id] ?? []).map { "\n" + $0.rule }.joined()
     }
+
+    /// Said when the page keeps what was picked on screen whatever its
+    /// stylesheet says. ↑ is usually the way past it: the thing around it.
+    static let keptOnScreen = "The page keeps that on screen. Try ↑ for what's around it"
 
     /// What a "Hidden" toast offers: that one thing back, on the page it was
     /// taken off, whichever tab is in front when it is clicked.
-    private func undoHidingOffer(_ selector: String, on host: String, in tab: Tab) -> Toast.Action {
+    private func undoHidingOffer(_ id: Veil.ID, on host: String, in tab: Tab) -> Toast.Action {
         Toast.Action("Undo") { [weak self, weak tab] in
             guard let self, let tab else { return }
-            // The tab dressed again only while it is still on that site: gone
-            // on to another, its page wears that one's.
-            let stillThere = curtain.host(of: tab.address) == host
             if tab.shy {
-                passingVeils[tab.id]?.removeAll { $0 == selector }
-                if stillThere { tab.applyVeils(curtain.css(on: host) + passingCSS(tab.id)) }
+                passingVeils[tab.id]?.removeAll { $0.id == id }
+                // The tab dressed again only while it is still on that site:
+                // gone on to another, its page wears that one's.
+                if curtain.host(of: tab.address) == host { tab.applyVeils(curtain.css(on: host) + passingCSS(tab.id)) }
                 return announce("It's back", look: .done)
             }
-            guard let veil = curtain.veils(on: host).first(where: { $0.selector == selector }) else { return }
+            guard let veil = curtain.veils(on: host).first(where: { $0.id == id }) else { return }
             curtain.restore(veil, on: host)
-            if stillThere {
-                let css = curtain.css(on: host)
-                tab.arm(hiding: css)
-                tab.applyVeils(css)
-            }
+            reveil(host)
             announce("\(veil.label) is back", look: .done)
         }
     }
@@ -846,7 +850,7 @@ final class Browser: NSObject, ObservableObject {
     /// outlined, and scrolls the page to it.
     func peek(_ veil: Veil) {
         guard let tab = active else { return }
-        tab.peek(veil.selector, keeping: curtain.css(on: hereHost, without: veil.selector))
+        tab.peek(veil.target, keeping: curtain.css(on: hereHost, without: veil.id))
     }
 
     func stopPeeking() {
@@ -867,12 +871,32 @@ final class Browser: NSObject, ObservableObject {
         announce("Everything is back", look: .done)
     }
 
-    /// Both the page in front of you and the one that loads next time.
+    /// Every open page of the site in front, and the next page each loads.
     private func redress() {
-        guard let tab = active else { return }
-        let css = curtain.css(on: hereHost)
-        tab.arm(hiding: css)
-        tab.applyVeils(css)
+        guard let host = hereHost else { return }
+        reveil(host)
+    }
+
+    /// A site's hidden things as they now stand, into every open page of it
+    /// and the next page each loads: this window's tabs and other windows',
+    /// a site's pop-up window, a small window's, a peek's. Only the page they
+    /// were picked on took them, and the same site elsewhere kept showing
+    /// them until it was reloaded. A private tab keeps what it took off for
+    /// itself as well.
+    private func reveil(_ host: String) {
+        let css = curtain.css(on: host)
+        let browsers = Browsers.all + (Browsers.all.contains { $0 === self } ? [] : [self])
+        func dress(_ tab: Tab) {
+            guard curtain.host(of: tab.address) == host else { return }
+            tab.arm(hiding: css)
+            guard tab.built != nil else { return }
+            let passing = browsers.lazy.map { $0.passingCSS(tab.id) }.first { !$0.isEmpty } ?? ""
+            tab.applyVeils(css + passing)
+        }
+        for browser in browsers {
+            for tab in browser.tabs + browser.parkedTabs + [browser.peekTab].compactMap({ $0 }) { dress(tab) }
+        }
+        for little in LittleWindow.all { dress(little.tab) }
     }
 
     // MARK: - passwords
@@ -7557,21 +7581,43 @@ final class Browser: NSObject, ObservableObject {
             guard let self, prefs.showsLinks, visibleTabIDs.contains(tab.id) else { return }
             linkStatus.show(address, over: tab.built)
         }
-        tab.onPick = { [weak self] tab, selector, label, note in
+        tab.onPick = { [weak self] tab, choice in
             guard let self, let host = curtain.host(of: tab.address) else { return }
+            let veil = Veil(choice)
+            let id = veil.id
             // A private tab writes nothing down, hidden.json included: taken
             // off this page only.
             if tab.shy {
-                passingVeils[tab.id, default: []].append(selector)
+                passingVeils[tab.id, default: []].append(veil)
                 tab.applyVeils(curtain.css(on: host) + passingCSS(tab.id))
-                announce("Hidden on this page", look: .done, action: undoHidingOffer(selector, on: host, in: tab))
+                tab.stillShows(veil) { [weak self, weak tab] shows in
+                    guard let self, let tab else { return }
+                    guard shows else {
+                        return announce("Hidden on this page", look: .done, action: undoHidingOffer(id, on: host, in: tab))
+                    }
+                    passingVeils[tab.id]?.removeAll { $0.id == id }
+                    tab.applyVeils(curtain.css(on: host) + passingCSS(tab.id))
+                    announce(Self.keptOnScreen, look: .problem)
+                }
                 return
             }
-            curtain.hide(selector, label: label, note: note, on: host)
-            let css = curtain.css(on: host)
-            tab.arm(hiding: css)
-            tab.applyVeils(css)
-            announce("Hidden", look: .done, action: undoHidingOffer(selector, on: host, in: tab))
+            curtain.hide(veil, on: host)
+            reveil(host)
+            // Said once the page shows it gone, not before: a rule the page
+            // outranks was said to be hidden, and listed, while the thing
+            // stayed in front of you. One that didn't take is neither kept
+            // nor listed.
+            tab.stillShows(veil) { [weak self, weak tab] shows in
+                guard let self, let tab else { return }
+                guard shows else {
+                    return announce("Hidden", look: .done, action: undoHidingOffer(id, on: host, in: tab))
+                }
+                if let kept = curtain.veils(on: host).first(where: { $0.id == id }) {
+                    curtain.restore(kept, on: host)
+                }
+                reveil(host)
+                announce(Self.keptOnScreen, look: .problem)
+            }
         }
         tab.onPickEnd = { [weak self] tab in
             guard let self, picking === tab else { return }
@@ -8678,8 +8724,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         }
 
         // The next document gets this site's stylesheet of hidden things,
-        // decided here because here is the last moment before it loads.
-        if action.targetFrame?.isMainFrame ?? true, let tab = tab(for: webView) {
+        // decided here because here is the last moment before it loads. A
+        // peek's or a small window's page as well, which is in no row:
+        // tab(for:) left it without them, and without the blocker's say for
+        // the site, until something else armed it again.
+        if action.targetFrame?.isMainFrame ?? true, let tab = popupTab(for: webView) {
             let host = curtain.host(of: url)
             tab.arm(hiding: curtain.css(on: host), to: url)
             // And the blocker, on or off for where it is going.
@@ -9528,6 +9577,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             return
         }
         tab.didCommit()
+        // A new document has a picker of its own, asleep: pointing ends with
+        // the page it was in, even should the old page's word that it ended
+        // never come. Left on, the hint stayed up over a page that took no
+        // picks, and the next ⇧⌘H put away what seemed not there.
+        if picking === tab { stopHiding() }
         // A page that went somewhere else starts a new run of links.
         if linkRun?.opener == tab.id { linkRun = nil }
         tab.extensionReturn.finished(navigation)
