@@ -8447,6 +8447,23 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        // Not before the sites' sessions are in the store: at once, unless
+        // WebKit's network process started over and took them with it, and
+        // they are being put back (SessionCookies.whenRestored). A reload, or
+        // a step back or forward, goes out signed in as any load does.
+        SessionCookies.shared.whenRestored(webView.configuration.websiteDataStore) { [weak self, weak webView] in
+            guard let self, let webView else { return decisionHandler(.cancel, preferences) }
+            self.deciding(webView, action, preferences: preferences, decisionHandler: decisionHandler)
+        }
+    }
+
+    /// The navigation asked about, its store's sessions in it.
+    private func deciding(
+        _ webView: WKWebView,
+        _ action: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
         // A form WebKit is about to send again, with what was filled in: a
         // reload of the page one brought, or a step back or forward to it,
         // in any frame. Asked first, over a page you can see; one out of
