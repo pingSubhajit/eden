@@ -144,11 +144,32 @@ final class ExtensionSessionRulesTests: XCTestCase {
             #"[[96,["script"],null,["sign.example"]],[127,["sub_frame"],["sign.example"],null],[128,["sub_frame"],["a.example"],null]]"#)
         run(first, "globalThis.session = await chrome.declarativeNetRequest.getSessionRules();")
         XCTAssertEqual(first.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[3,4]", "the frame part stays out of sight")
+        // Read back as written, so a rule read and given again keeps its frames.
+        XCTAssertEqual(first.evaluateScript("""
+            JSON.stringify(session.sort((a, b) => a.id - b.id).map((r) => [r.condition.resourceTypes, r.condition.excludedInitiatorDomains || r.condition.initiatorDomains]))
+            """)?.toString(), #"[[["script","sub_frame"],["sign.example"]],[["sub_frame"],["a.example"]]]"#)
         quit(first)
 
         let second = try launch()
         run(second, "await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(frames) });")
         XCTAssertEqual(second.evaluateScript("webkit.compiles")?.toInt32(), 0)
+    }
+
+    /// A dynamic rule for frames read back and given again keeps its frame
+    /// part: nothing of it is lost on the way round.
+    func testADynamicFrameRuleReadAndGivenAgainKeepsItsFrames() throws {
+        let js = try launch()
+        run(js, """
+        await chrome.declarativeNetRequest.updateDynamicRules({ addRules: [{ id: 5, priority: 1, action: { type: "block" },
+          condition: { urlFilter: "||x.example^", initiatorDomains: ["a.example"], resourceTypes: ["script", "sub_frame"] } }] });
+        const [rule] = await chrome.declarativeNetRequest.getDynamicRules();
+        globalThis.read = rule;
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [5], addRules: [rule] });
+        """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(read.condition.resourceTypes)")?.toString(), #"["script","sub_frame"]"#)
+        XCTAssertEqual(js.evaluateScript("""
+            JSON.stringify(webkit.dynamic.map((r) => [r.id > 1000000000 ? r.id - 1000000000 - 5 * 32 : r.id, r.condition.resourceTypes, r.condition.domains || null]))
+            """)?.toString(), #"[[5,["script"],null],[31,["sub_frame"],["a.example"]]]"#)
     }
 
     func testClearingRulesOneByOneBeforeTheSetCompilesNothing() throws {

@@ -457,7 +457,7 @@ enum ExtensionShims {
     /// blocker's lists of tens of megabytes cost a search, not a parse; with
     /// no header rule anywhere, nothing is. An allow rule below every header
     /// rule's priority can't outrank one and is left out, and past
-    /// ExtensionFetch.mostHeaderRules the lowest go.
+    /// ExtensionFetch.mostHeaderRules the lowest priority go.
     nonisolated static func staticHeaderRules(_ manifest: [String: Any], in folder: URL) -> [String: [[String: Any]]] {
         guard let dnr = manifest["declarative_net_request"] as? [String: Any],
               let resources = dnr["rule_resources"] as? [[String: Any]] else { return [:] }
@@ -474,21 +474,24 @@ enum ExtensionShims {
                   let all = (try? JSONSerialization.jsonObject(with: data)) as? [Any] else { return [] }
             return all.compactMap { $0 as? [String: Any] }
         }
-        var sets: [String: [[String: Any]]] = [:]
+        var headers: [(set: String, rule: [String: Any])] = []
         for file in files {
-            let headers = rules(file.url, "requestHeaders").filter {
+            headers += rules(file.url, "requestHeaders").filter {
                 typed($0) == "modifyHeaders" && ($0["action"] as? [String: Any])?["requestHeaders"] is [Any]
-            }
-            if !headers.isEmpty { sets[file.set] = headers }
+            }.map { (file.set, $0) }
         }
-        guard let lowest = sets.values.joined().map(priority).min() else { return [:] }
+        guard let lowest = headers.map({ priority($0.rule) }).min() else { return [:] }
         var allows: [(set: String, rule: [String: Any])] = []
         for file in files {
             allows += rules(file.url, "\"allow\"").filter { typed($0) == "allow" && priority($0) >= lowest }.map { (file.set, $0) }
         }
-        let room = max(0, ExtensionFetch.mostHeaderRules - sets.values.map(\.count).reduce(0, +))
-        for allow in allows.sorted(by: { priority($0.rule) > priority($1.rule) }).prefix(room) {
-            sets[allow.set, default: []].append(allow.rule)
+        // Past the most the browser takes, the lowest priority go, an allow
+        // rule kept ahead of its equals: what is left out can't outrank
+        // anything kept (as the shim does).
+        let rank = { (rule: [String: Any]) in priority(rule) * 2 + (typed(rule) == "allow" ? 1 : 0) }
+        var sets: [String: [[String: Any]]] = [:]
+        for entry in (headers + allows).sorted(by: { rank($0.rule) > rank($1.rule) }).prefix(ExtensionFetch.mostHeaderRules) {
+            sets[entry.set, default: []].append(entry.rule)
         }
         return sets
     }
@@ -3635,13 +3638,19 @@ enum ExtensionShims {
           const ch = re[i];
           if (ch === "\\" && i + 1 < re.length) {
             const n = re[i + 1];
-            const sub = n === "d" ? (inClass ? "0-9" : "[0-9]") : n === "w" ? (inClass ? "A-Za-z0-9_" : "[A-Za-z0-9_]") : "\\" + n;
+            // An escape is one atom however long: `\x41`, `\cJ`, `A`,
+            // `\u{41}`. Counted on its first two characters, `\x41{2}`
+            // became `\x411`.
+            const size = n === "x" ? 4 : n === "c" ? 3
+              : n === "u" ? (re[i + 2] === "{" ? Math.max(re.indexOf("}", i) + 1 - i, 2) : 6) : 2;
+            const written = n === "d" || n === "w";
+            const sub = n === "d" ? (inClass ? "0-9" : "[0-9]") : n === "w" ? (inClass ? "A-Za-z0-9_" : "[A-Za-z0-9_]") : re.slice(i, i + size);
             if (!inClass) { last = out.length; lastGroup = false; }
-            out += sub; i += 2;
+            out += sub; i += written ? 2 : sub.length;
             // `[\w-%]`: the hyphen after a class escape is a hyphen, but
             // after its members written out it would make a range. It goes
             // last in the class, where it is a hyphen again.
-            if (inClass && sub !== "\\" + n && re[i] === "-" && re[i + 1] !== "]") { hyphen = true; i++; }
+            if (inClass && written && re[i] === "-" && re[i + 1] !== "]") { hyphen = true; i++; }
             continue;
           }
           if (inClass) {
@@ -3660,7 +3669,11 @@ enum ExtensionShims {
             const m = /^\{(\d+)(,(\d*))?\}/.exec(re.slice(i));
             const least = m ? Number(m[1]) : 0;
             const most = !m ? 0 : m[2] === undefined ? least : m[3] === "" ? Infinity : Number(m[3]);
-            if (m && last !== null && !(lastGroup && numbered) && least <= 16 && most >= least && (most === Infinity || most - least <= 16)) {
+            // Not a lazy count (`{1,3}?`): written out, it would take as
+            // much as it could, and a redirect's groups would split the
+            // address elsewhere.
+            const lazy = !!m && re[i + m[0].length] === "?";
+            if (m && !lazy && last !== null && !(lastGroup && numbered) && least <= 16 && most >= least && (most === Infinity || most - least <= 16)) {
               const atom = out.slice(last);
               out = out.slice(0, last) + (most === Infinity
                 ? (least ? atom.repeat(least - 1) + atom + "+" : atom + "*")
@@ -4015,6 +4028,28 @@ enum ExtensionShims {
         if (!part || (part.rest && taken && taken.has(part.frame.id))) return [piece];
         return [part.rest, part.frame].filter(Boolean);
       });
+      // A rule as the extension wrote it, from what is kept of it: its frame
+      // part, split off (`frame`, or in the rule's own place for a rule for
+      // frames alone), is put back, so a rule read and given again keeps its
+      // frames. A frame part's sites read back as initiatorDomains, the name
+      // `domains` has now.
+      const framedOnly = (c) => !!c && Array.isArray(c.resourceTypes) && c.resourceTypes.length === 1 && c.resourceTypes[0] === "sub_frame"
+        && (c.domains !== undefined || c.excludedDomains !== undefined)
+        && c.initiatorDomains === undefined && c.excludedInitiatorDomains === undefined;
+      const joinFrames = (rule, frame) => {
+        const c = rule && rule.condition;
+        if (framedOnly(c)) {
+          const back = { ...c };
+          if (back.domains !== undefined) { back.initiatorDomains = back.domains; delete back.domains; }
+          if (back.excludedDomains !== undefined) { back.excludedInitiatorDomains = back.excludedDomains; delete back.excludedDomains; }
+          return { ...rule, condition: back };
+        }
+        if (!c || !frame || !framedOnly(frame.condition)) return rule;
+        const joined = { ...c };
+        if (Array.isArray(c.resourceTypes)) joined.resourceTypes = [...c.resourceTypes, "sub_frame"];
+        else if (Array.isArray(c.excludedResourceTypes)) joined.excludedResourceTypes = c.excludedResourceTypes.filter((t) => t !== "sub_frame");
+        return { ...rule, condition: joined };
+      };
       const rawGet = {}, rawUpdate = {};
       for (const [get, name] of [["getSessionRules", "updateSessionRules"], ["getDynamicRules", "updateDynamicRules"]]) {
         if (!dnr || typeof dnr[get] !== "function") continue;
@@ -4024,7 +4059,9 @@ enum ExtensionShims {
           if (typeof filter === "function") { callback = filter; filter = undefined; }
           const p = rawGet[name]().then((all) => {
             const present = new Set(all.map((r) => r.id));
-            const own = all.filter((r) => madeFrom(r.id, present) === null);
+            const byId = new Map(all.map((r) => [r.id, r]));
+            const own = all.filter((r) => madeFrom(r.id, present) === null)
+              .map((r) => joinFrames(r, byId.get(frameIdOf(madeBaseOf(r.id), 0, 1))));
             const ids = filter && Array.isArray(filter.ruleIds) ? new Set(filter.ruleIds) : null;
             return ids ? own.filter((r) => ids.has(r.id)) : own;
           });
@@ -4047,9 +4084,10 @@ enum ExtensionShims {
       // extension's pages, or its worker, may have changed them a moment
       // ago. What WebKit dropped of a rule, whole or a header of it, applies
       // nowhere; nor does a regexFilter beyond what extensions can count on.
-      // The header rules go first, then the allow rules by priority, up to
-      // what the browser takes (ExtensionFetch.mostHeaderRules). A fetch
-      // waits for this two seconds at most.
+      // Past what the browser takes (ExtensionFetch.mostHeaderRules), the
+      // lowest priority go, an allow rule kept ahead of its equals: what is
+      // left out can't outrank anything kept. A fetch waits for this two
+      // seconds at most.
       const headerKind = (rule) => {
         const action = rule && rule.action, type = action && action.type;
         return (type === "modifyHeaders" && Array.isArray(action.requestHeaders)) || type === "allow";
@@ -4073,11 +4111,9 @@ enum ExtensionShims {
           readStatic().catch(() => []),
         ]).then((lists) => {
           const all = lists.flat().filter((rule) => headerKind(rule) && countable(rule));
-          const headers = all.filter((rule) => rule.action.type === "modifyHeaders");
-          if (!headers.length) return undefined;
-          const allows = all.filter((rule) => rule.action.type === "allow")
-            .sort((a, b) => ((b.priority || 1) - (a.priority || 1)));
-          return headers.concat(allows).slice(0, 1000);
+          if (!all.some((rule) => rule.action.type === "modifyHeaders")) return undefined;
+          const rank = (rule) => (Number.isInteger(rule.priority) ? rule.priority : 1) * 2 + (rule.action.type === "allow" ? 1 : 0);
+          return all.sort((a, b) => rank(b) - rank(a)).slice(0, 1000);
         });
         const late = new Promise((resolve) => setTimeout(() => resolve(undefined), 2000));
         return Promise.race([late, read]);
@@ -4261,7 +4297,8 @@ enum ExtensionShims {
         // gives rules back exactly as they were given).
         const keptNow = () => rawGet.updateDynamicRules().then((all) => new Map(all.filter((r) => isKept(r.id)).map((r) => [r.id, r])));
         // Each session rule as the extension sees it: the first of its pieces.
-        const asSession = (have) => [...have.values()].filter((r) => (r.id - keptBase) % keptStride === 0).map((r) => ({ ...r, id: sessionIdOf(r.id) }));
+        const asSession = (have) => [...have.values()].filter((r) => (r.id - keptBase) % keptStride === 0)
+          .map((r) => joinFrames({ ...r, id: sessionIdOf(r.id) }, have.get(frameIdOf(r.id, 0, 1))));
         // Eden unreachable: taken as given, so nothing kept is held back.
         const session = () => native("dnr.session", ["state"]).catch(() => ({ given: true, age: 0, spilled: false, kept: true }));
         // Whether any are kept is said too: Eden takes away at its next
@@ -4523,13 +4560,15 @@ enum ExtensionShims {
       // return to its service's sign-in page, to close it and fetch the
       // account: the sign-in comes back there through redirects, the window
       // stayed open, the clipper waited, and every clip asked to sign in
-      // again. A listener held to a window or a tab is also told of
-      // the pages its tabs finish loading (tabs.onUpdated, "complete"), at
-      // the address they ended on: main frames only, held to its filter,
-      // only for a site the extension has been granted, and once for a
-      // page WebKit tells of too. tabs.onUpdated is heard only in a worker
-      // whose code mentions it (see the end of the script), as the clipper's
-      // does.
+      // again. So for a listener held to a window or a tab, WebKit's word on
+      // a main frame and the tab's own that it finished loading
+      // (tabs.onUpdated, "complete") are paired, whichever comes first, a
+      // quarter of a second apart at most, into one event at the address
+      // the tab ended on, held to the listener's filter. A tab's word alone
+      // makes an event of its own, only for a site the extension has been
+      // granted and not for a page just told; WebKit's alone goes as it
+      // came. tabs.onUpdated is heard only in a worker whose code mentions
+      // it (see the end of the script), as the clipper's does.
       const viaTabs = new Map();
       // onCompleted's own wrapper, apart from chromeLine's: a function also
       // added to other events keeps its wrapper there.
@@ -4540,35 +4579,64 @@ enum ExtensionShims {
             || (filter.windowId === undefined && filter.tabId === undefined)
             || (Array.isArray(filter.types) && !filter.types.includes("main_frame"))
             || !tabs || !tabs.onUpdated || typeof tabs.onUpdated.addListener !== "function") return heard;
-        const told = new Set();
-        const tell = (key) => {
-          if (told.has(key)) return false;
-          told.add(key);
-          setTimeout(() => told.delete(key), 10000);
-          return true;
+        const pairing = 250;
+        // By tab: WebKit's word waiting for the tab's, the tab's waiting
+        // for WebKit's, and the page last told, with when.
+        const waitingNative = new Map(), waitingTab = new Map(), lastTold = new Map();
+        const matches = (address) => {
+          let url;
+          try { url = new URL(address); } catch (e) { return false; }
+          return filter.urls.some((p) => patternMatches(p, url));
         };
+        const listening = () => completedLine.get(listener) === native;
         const native = function (details, ...rest) {
-          if (details && details.type === "main_frame" && !tell(details.tabId + " " + details.url)) return;
-          return heard.call(this, details, ...rest);
+          if (!details || details.type !== "main_frame" || typeof details.tabId !== "number") return heard.call(this, details, ...rest);
+          const self = this, tabId = details.tabId;
+          const deliver = (address) => {
+            const told = address && address !== details.url ? { ...details, url: address } : details;
+            if (!listening() || (told !== details && !matches(told.url))) return;
+            lastTold.set(tabId, { url: told.url, at: Date.now() });
+            heard.call(self, told, ...rest);
+          };
+          const tab = waitingTab.get(tabId);
+          if (tab) { waitingTab.delete(tabId); clearTimeout(tab.timer); deliver(tab.url); return; }
+          // An earlier page's word still waiting goes as it came.
+          const earlier = waitingNative.get(tabId);
+          if (earlier) { clearTimeout(earlier.timer); earlier.deliver(null); }
+          const entry = { deliver, timer: setTimeout(() => {
+            if (waitingNative.get(tabId) === entry) { waitingNative.delete(tabId); deliver(null); }
+          }, pairing) };
+          waitingNative.set(tabId, entry);
         };
         completedLine.set(listener, native);
-        const onTab = (tabId, change, tab) => {
-          if (!change || change.status !== "complete" || !tab || typeof tab.url !== "string") return;
-          if (filter.tabId !== undefined && filter.tabId !== tabId) return;
-          if (filter.windowId !== undefined && filter.windowId !== tab.windowId) return;
-          let url;
-          try { url = new URL(tab.url); } catch (e) { return; }
-          if (!filter.urls.some((p) => patternMatches(p, url))) return;
+        const alone = (tabId, tab) => {
+          const last = lastTold.get(tabId);
+          if (!matches(tab.url) || (last && last.url === tab.url && Date.now() - last.at < 2000)) return;
+          let origin;
+          try { origin = new URL(tab.url).origin; } catch (e) { return; }
           const granted = chrome.permissions && typeof chrome.permissions.contains === "function"
-            ? chrome.permissions.contains({ origins: [url.origin + "/*"] }) : false;
-          // After WebKit's own word for the same page, which then goes alone.
-          setTimeout(() => Promise.resolve(granted).then((yes) => {
-            if (!yes || viaTabs.get(listener) !== onTab || !tell(tabId + " " + tab.url)) return;
+            ? chrome.permissions.contains({ origins: [origin + "/*"] }) : false;
+          Promise.resolve(granted).then((yes) => {
+            if (!yes || viaTabs.get(listener) !== onTab) return;
+            lastTold.set(tabId, { url: tab.url, at: Date.now() });
             const details = { requestId: "tab-" + tabId + "-" + Date.now(), url: tab.url, method: "GET", frameId: 0, parentFrameId: -1,
                               tabId, windowId: tab.windowId, type: "main_frame", timeStamp: Date.now(), fromCache: false };
             if (Array.isArray(spec) && spec.includes("responseHeaders")) details.responseHeaders = [];
             listener(details);
-          }, () => {}), 250);
+          }, () => {});
+        };
+        const onTab = (tabId, change, tab) => {
+          if (!change || change.status !== "complete" || !tab || typeof tab.url !== "string") return;
+          if (filter.tabId !== undefined && filter.tabId !== tabId) return;
+          if (filter.windowId !== undefined && filter.windowId !== tab.windowId) return;
+          const held = waitingNative.get(tabId);
+          if (held) { waitingNative.delete(tabId); clearTimeout(held.timer); held.deliver(tab.url); return; }
+          const earlier = waitingTab.get(tabId);
+          if (earlier) clearTimeout(earlier.timer);
+          const entry = { url: tab.url, timer: setTimeout(() => {
+            if (waitingTab.get(tabId) === entry) { waitingTab.delete(tabId); alone(tabId, tab); }
+          }, pairing) };
+          waitingTab.set(tabId, entry);
         };
         viaTabs.set(listener, onTab);
         try { tabs.onUpdated.addListener(onTab); } catch (e) { viaTabs.delete(listener); }

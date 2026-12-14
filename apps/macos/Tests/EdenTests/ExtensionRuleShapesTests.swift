@@ -187,6 +187,9 @@ final class ExtensionRuleShapesTests: XCTestCase {
         XCTAssertEqual(try widen("(ab){2}", numbered: true), "(ab){2}", "a substitution reads its groups by number")
         XCTAssertEqual(try widen("(ab){2}"), "(ab)(ab)")
         XCTAssertEqual(try widen("a{1,40}"), "a{1,40}", "over 16 is left as it was")
+        XCTAssertEqual(try widen(#"\x41{2}"#), #"\x41\x41"#, "an escape is one atom however long")
+        XCTAssertEqual(try widen(#"\u0041{2}\cJ{2}"#), #"\u0041\u0041\cJ\cJ"#)
+        XCTAssertEqual(try widen("(a{1,3}?)(.*)"), "(a{1,3}?)(.*)", "a lazy count is left as it was")
     }
 
     // MARK: - a frame's own request
@@ -286,7 +289,7 @@ final class ExtensionRuleShapesTests: XCTestCase {
         ]]]
         let sets = ExtensionShims.staticHeaderRules(manifest, in: folder)
         XCTAssertEqual(Array(sets.keys), ["rules"])
-        XCTAssertEqual(sets["rules"]?.compactMap { $0["id"] as? Int }, [1, 2], "the header rule and the allow beside it")
+        XCTAssertEqual(sets["rules"]?.compactMap { $0["id"] as? Int }.sorted(), [1, 2], "the header rule and the allow beside it")
 
         // An allow rule in another ruleset outranks them as well; one below
         // every header rule can't.
