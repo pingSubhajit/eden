@@ -966,10 +966,19 @@ final class Browser: NSObject, ObservableObject {
         /// Hung from a box for your name, email, phone or address: your
         /// card in Contacts (MeCard), a row per address, email or number.
         var contacts: [MeCard.Offer] = []
-        /// For those: the page's number for the box, and the page they were
-        /// offered on, which a pick has to find still up, origin and all.
+        /// For those: the page's number for the box.
         var box: Int?
+        /// The page the list was offered on, which a pick has to find still
+        /// up, origin and all, and is put into alone (see `offered(onto:)`).
         var page: URL?
+
+        /// `page`, if the tab's page now is still of its very origin, port
+        /// and all: what a pick may be put into. Nil for any other, and for a
+        /// list offered on no page.
+        func offered(onto current: URL?) -> URL? {
+            guard let page, let origin = Tab.origin(of: page), Tab.origin(of: current) == origin else { return nil }
+            return page
+        }
     }
     /// Set once you have picked, so the list doesn't come straight back for
     /// the box you are still in. Cleared when the caret leaves the boxes.
@@ -1115,13 +1124,13 @@ final class Browser: NSObject, ObservableObject {
         if let up = suggesting, up.tab == tab.id, up.logins == known, up.passkeys == passkeys, up.nameOnly == name,
            up.appleConnect == connect, up.apple.isEmpty, up.wide == wide, up.appleOffer == offer,
            up.contacts == contacts, up.box == box,
-           up.page == (contacts.isEmpty ? nil : tab.pageAddress) {
+           up.page == tab.pageAddress {
             suggesting?.spot = spot
             return
         }
         suggesting = Suggesting(tab: tab.id, spot: spot, logins: known, passkeys: passkeys, host: host, clear: inTheClear,
                                 nameOnly: name, appleHost: appleHost, appleConnect: connect, appleOffer: offer, wide: wide,
-                                contacts: contacts, box: box, page: contacts.isEmpty ? nil : tab.pageAddress)
+                                contacts: contacts, box: box, page: tab.pageAddress)
         if let offer { applePasswordsOffer.shown(on: offer) }
     }
 
@@ -1151,7 +1160,7 @@ final class Browser: NSObject, ObservableObject {
             return
         }
         suggesting = Suggesting(tab: tab.id, spot: spot, logins: [], host: host, clear: false,
-                                appleHost: appleHost, appleConnect: true)
+                                appleHost: appleHost, appleConnect: true, page: tab.pageAddress)
     }
 
     /// Asks Apple's helper whose codes it keeps for the page, and hangs them
@@ -1169,7 +1178,7 @@ final class Browser: NSObject, ObservableObject {
             let codes = Array(found.filter { ApplePasswords.belongs([$0.domain], to: appleHost, wide: wide) }.prefix(5))
             guard !codes.isEmpty else { return }
             suggesting = Suggesting(tab: tab.id, spot: field.spot, logins: [], host: host, clear: false,
-                                    codes: codes, appleHost: appleHost, wide: wide)
+                                    codes: codes, appleHost: appleHost, wide: wide, page: tab.pageAddress)
         }
     }
 
@@ -1192,7 +1201,9 @@ final class Browser: NSObject, ObservableObject {
                 .filter { theirs in !mine.contains { $0.user.caseInsensitiveCompare(theirs.user) == .orderedSame } }
                 .prefix(5))
             guard !apple.isEmpty else { return }
-            if var up = suggesting, up.tab == tab.id {
+            // Into the list already up only if it was offered on this very
+            // page: the rows go with the page they were asked for.
+            if var up = suggesting, up.tab == tab.id, up.page == tab.pageAddress {
                 up.apple = apple
                 up.appleHost = appleHost
                 up.appleConnect = false
@@ -1201,9 +1212,17 @@ final class Browser: NSObject, ObservableObject {
                 suggesting = up
             } else {
                 suggesting = Suggesting(tab: tab.id, spot: field.spot, logins: [], host: host, clear: false,
-                                        nameOnly: name, apple: apple, appleHost: appleHost)
+                                        nameOnly: name, apple: apple, appleHost: appleHost, page: tab.pageAddress)
             }
         }
+    }
+
+    /// The page `list` was offered on, while the tab is still on that very
+    /// origin, port and all: what a pick may be put into, and the only page
+    /// it is. Nil once the tab has gone elsewhere, by a redirect, a script
+    /// or while Touch ID was asked.
+    private func offeredPage(_ list: Suggesting, in tab: Tab) -> URL? {
+        list.offered(onto: tab.pageAddress)
     }
 
     /// One of the rows from your card in Contacts: its details into the
@@ -1215,7 +1234,7 @@ final class Browser: NSObject, ObservableObject {
         guard let list = suggesting, let tab = tabs.first(where: { $0.id == list.tab }) else { return }
         guard Date().timeIntervalSince(list.shown) > 0.5 else { return }
         suggesting = nil
-        guard let page = list.page, let origin = Tab.origin(of: page), Tab.origin(of: tab.pageAddress) == origin else { return }
+        guard let page = offeredPage(list, in: tab) else { return }
         pickedInto = tab.id
         tab.fillContact(contact.fields, alone: alone, box: list.box, onlyOn: page, flash: !Motion.reduced) { [weak self] worked in
             if !worked { self?.announce("Couldn't find the form's boxes anymore", look: .problem) }
@@ -1230,12 +1249,13 @@ final class Browser: NSObject, ObservableObject {
         guard let list = suggesting, let tab = tabs.first(where: { $0.id == list.tab }), let appleHost = list.appleHost else { return }
         guard Date().timeIntervalSince(list.shown) > 0.5 else { return }
         suggesting = nil
-        guard ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost,
+        guard let page = offeredPage(list, in: tab),
+              ApplePasswords.offers(on: page, privateTab: tab.shy) == appleHost,
               ApplePasswords.belongs(apple.sites, to: appleHost)
         else { return }
         pickedInto = tab.id
         if list.nameOnly {
-            tab.fillName(apple.user) { [weak self] worked in
+            tab.fillName(apple.user, onlyOn: page) { [weak self] worked in
                 if !worked { self?.announce("Couldn't find the sign-in fields anymore", look: .problem) }
             }
             return
@@ -1249,14 +1269,16 @@ final class Browser: NSObject, ObservableObject {
                 return
             }
             // Touch ID can take a while: the page must still be the one
-            // asked for, in front, and the account still this site's.
+            // asked for, origin and all, in front, and the account still
+            // this site's.
             guard tabs.contains(where: { $0 === tab }), tab.id == activeID,
-                  ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost,
+                  offeredPage(list, in: tab) == page,
                   ApplePasswords.belongs(found.sites, to: appleHost)
             else { return }
             tab.appleFill = AppleFill(host: appleHost, user: apple.user, password: found.password)
-            // Over https only, on that host (Tab.fill checks both in the page).
-            tab.fill(user: apple.user, password: found.password, onlyOn: URL(string: "https://\(appleHost)/")) { [weak self] worked in
+            // Over https only, on that host, and in the page of that very
+            // origin, port and all, which it checks again itself (Tab.fill).
+            tab.fill(user: apple.user, password: found.password, onlyOn: page) { [weak self] worked in
                 if !worked { self?.announce("Couldn't find the sign-in fields anymore", look: .problem) }
             }
         }
@@ -1270,9 +1292,9 @@ final class Browser: NSObject, ObservableObject {
         guard let list = suggesting, let tab = tabs.first(where: { $0.id == list.tab }), let appleHost = list.appleHost else { return }
         guard Date().timeIntervalSince(list.shown) > 0.5 else { return }
         suggesting = nil
-        guard ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost,
-              ApplePasswords.belongs([code.domain], to: appleHost, wide: list.wide),
-              let page = URL(string: "https://\(appleHost)/")
+        guard let page = offeredPage(list, in: tab),
+              ApplePasswords.offers(on: page, privateTab: tab.shy) == appleHost,
+              ApplePasswords.belongs([code.domain], to: appleHost, wide: list.wide)
         else { return }
         pickedInto = tab.id
         Task { [weak self] in
@@ -1284,10 +1306,8 @@ final class Browser: NSObject, ObservableObject {
                 return
             }
             // Touch ID can take a while: the page must still be the one
-            // asked for, and in front.
-            guard tabs.contains(where: { $0 === tab }), tab.id == activeID,
-                  ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost
-            else { return }
+            // asked for, origin and all, and in front.
+            guard tabs.contains(where: { $0 === tab }), tab.id == activeID, offeredPage(list, in: tab) == page else { return }
             tab.fillCode(value, onlyOn: page) { [weak self] worked in
                 if !worked { self?.announce("Couldn't find the box for the code anymore", look: .problem) }
             }
@@ -1400,13 +1420,13 @@ final class Browser: NSObject, ObservableObject {
         // The tab may have gone somewhere else while the list was up: a
         // redirect, a script. What was offered for one site is never put
         // into another's page.
-        guard curtain.host(of: tab.pageAddress) == list.host,
-              (tab.pageAddress?.scheme?.lowercased() == "http") == list.clear
+        guard let page = offeredPage(list, in: tab), curtain.host(of: page) == list.host,
+              (page.scheme?.lowercased() == "http") == list.clear
         else { return }
         pickedInto = tab.id
         // A first step: the name alone, the password waits for its page.
         if list.nameOnly {
-            tab.fillName(login.user) { [weak self] worked in
+            tab.fillName(login.user, onlyOn: page) { [weak self] worked in
                 if !worked { self?.announce("Couldn't find the sign-in fields anymore", look: .problem) }
             }
             return
@@ -1416,7 +1436,7 @@ final class Browser: NSObject, ObservableObject {
             announce("The keychain refused it", look: .problem)
             return
         }
-        tab.fill(user: login.user, password: login.password, onlyOn: tab.pageAddress) { [weak self] worked in
+        tab.fill(user: login.user, password: login.password, onlyOn: page) { [weak self] worked in
             if !worked { self?.announce("Couldn't find the sign-in fields anymore", look: .problem) }
         }
         Vault.touch(login)
@@ -1429,8 +1449,8 @@ final class Browser: NSObject, ObservableObject {
         guard let list = suggesting, let tab = tabs.first(where: { $0.id == list.tab }), let web = tab.built else { return }
         guard Date().timeIntervalSince(list.shown) > 0.5 else { return }
         suggesting = nil
-        guard curtain.host(of: tab.pageAddress) == list.host,
-              (tab.pageAddress?.scheme?.lowercased() == "http") == list.clear
+        guard let page = offeredPage(list, in: tab), curtain.host(of: page) == list.host,
+              (page.scheme?.lowercased() == "http") == list.clear
         else { return }
         pickedInto = tab.id
         Passkeys.shared.sign(in: web, with: passkey.id)

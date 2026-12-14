@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a sign-in below a sign-up form, inside a web component, in a frame of the page's own site, one that marks every box new-password, or one whose email box has its caption drawn beside it offers your accounts on focus (#85).
+- On the Mac, a password or code fills only the very page it was picked for, port included, never a frame of another site, a box kept out of sight ahead of the real one, or a box that would show the password in clear (#85).
 - On the Mac, "Save the password?" comes up only for a password someone typed or filled, never for one the page put in by itself, such as a masked key on a dashboard, and never under a page-size box or a search as its name (#85).
 - On the Mac, making a passkey on a site that asks for attestation brings up the Mac's passkey window, where macOS refused the request and nothing happened (#85).
 - On the Mac, with passkeys off, sites are told there are none rather than finding the passkey object gone, so a sign-in that checks for it goes on to the password, and a security key still works (#85).
