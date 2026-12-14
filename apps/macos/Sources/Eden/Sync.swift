@@ -1,6 +1,7 @@
 import EdenCore
 import AppKit
 import Combine
+import IOKit
 import SwiftUI
 import SystemConfiguration
 import os
@@ -127,7 +128,6 @@ final class Sync: ObservableObject {
     static func minute(_ time: Double) -> Double { (time / 60).rounded(.down) * 60 }
 
     nonisolated static let onKey = "sync.icloud"
-    nonisolated static let deviceKey = "sync.device"
     /// What sync does, for Console (subsystem com.subhajit.eden.beta,
     /// category Sync): never an item's contents.
     nonisolated static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "Sync")
@@ -135,13 +135,20 @@ final class Sync: ObservableObject {
     /// this Mac's open tabs, to capture.
     nonisolated static let tabsChanged = Notification.Name("EdenSyncTabsChanged")
 
-    /// This Mac's id in iCloud: made once, kept with the settings.
-    let device: String = {
-        if let kept = Store.settings.string(forKey: Sync.deviceKey), !kept.isEmpty { return kept }
-        let made = UUID().uuidString
-        Store.settings.set(made, forKey: Sync.deviceKey)
-        return made
-    }()
+    /// This Mac's id in iCloud: made once, kept with the settings, and made
+    /// again on a Mac set up from another (DeviceID).
+    let device: String = DeviceID.current(in: Store.settings, hardware: Sync.hardware)
+
+    /// This Mac's hardware UUID, which Migration Assistant doesn't carry to
+    /// another Mac: nil where the system says nothing.
+    nonisolated static var hardware: String? {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("IOPlatformExpertDevice"))
+        guard service != 0 else { return nil }
+        defer { IOObjectRelease(service) }
+        let property = IORegistryEntryCreateCFProperty(service, kIOPlatformUUIDKey as CFString, kCFAllocatorDefault, 0)
+        guard let uuid = property?.takeRetainedValue() as? String, !uuid.isEmpty else { return nil }
+        return uuid
+    }
 
     private var cloud: CloudSync?
     private lazy var appScope = AppScope(sync: self)

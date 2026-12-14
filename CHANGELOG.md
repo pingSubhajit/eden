@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- A Mac set up from another with Migration Assistant, or an iPhone restored from another's backup, syncs as a device of its own, where the two wrote the same list of open tabs and took each other's for their own. Each device keeps beside its sync id a hash of what its hardware says, never the hardware's word itself, and makes a new id on other hardware (#78).
 - The first pages after launch wait for the blocker's list, a second at most, on Mac and iPhone, where the page in front started loading before the list was ready and its first ad and tracker requests went through (#78).
 - A file Eden was writing when it quit or crashed, left beside the one it was for with the same rows, is removed at the next launch and with Clear History, on Mac and iPhone, where it stayed for good (#78).
 - A local name typed in any case, `LOCALHOST:3000` or `Printer.LOCAL`, opens over plain http as it does in lower case, and so does a name a home network's router hands out, at .lan, .home, .home.arpa, .localdomain or .internal, a NAS or a router, where Eden took it for a website and asked for https, which such a device never has, on Mac and iPhone (#78).

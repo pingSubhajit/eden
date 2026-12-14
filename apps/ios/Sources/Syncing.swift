@@ -50,19 +50,17 @@ final class Syncing {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var bag: Set<AnyCancellable> = []
 
-    static let deviceKey = "sync.device"
     /// What sync does, for Console (subsystem com.subhajit.eden.beta,
     /// category Sync): never an item's contents.
     static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "Sync")
     static let personal = "profile-" + Space.personalProfileID.uuidString
 
-    /// This device's id in iCloud: made once, kept with the settings.
-    @ObservationIgnored let device: String = {
-        if let kept = Store.settings.string(forKey: Syncing.deviceKey), !kept.isEmpty { return kept }
-        let made = UUID().uuidString
-        Store.settings.set(made, forKey: Syncing.deviceKey)
-        return made
-    }()
+    /// This device's id in iCloud: made once, kept with the settings, and
+    /// made again on an iPhone restored from another's backup (DeviceID).
+    /// The id iOS gives Eden on this device isn't carried by a backup; it is
+    /// nil only before the device is first unlocked, when the id kept stands.
+    @ObservationIgnored let device: String = DeviceID.current(in: Store.settings,
+                                                              hardware: UIDevice.current.identifierForVendor?.uuidString)
 
     init(browser: Browser) {
         self.browser = browser
