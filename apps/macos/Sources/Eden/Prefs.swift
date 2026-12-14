@@ -485,13 +485,6 @@ final class Preferences: ObservableObject {
     @Published var peeksLinks: Bool {
         didSet { store.set(peeksLinks, forKey: "links.peek") }
     }
-    /// A peek stays with the tab it was opened from: another tab hides it,
-    /// and coming back shows it (see Browser.peekInFront). Its page stays
-    /// loaded while hidden, its video and sound paused (Browser.followPeek).
-    /// A change to how a peek goes away, so off unless asked for.
-    @Published var peekStays: Bool {
-        didSet { store.set(peekStays, forKey: "links.peek.stays") }
-    }
     /// Reading mode shows a site's own markdown copy of the page when it
     /// publishes one, and works the article out only when it doesn't (see
     /// Reader.twin). Off unless asked for.
@@ -909,7 +902,6 @@ final class Preferences: ObservableObject {
         installsUpdates = store.object(forKey: Updater.installKey) as? Bool ?? true
         peeksLinks = store.object(forKey: "links.peek") as? Bool ?? true
         peekClick = store.string(forKey: "links.peekClick").flatMap(PeekClick.init(rawValue:)) ?? .shift
-        peekStays = store.bool(forKey: "links.peek.stays")
         readsTwins = store.bool(forKey: "reader.twins")
         readerFollowsLook = store.object(forKey: "reader.follows") as? Bool ?? true
         littleFindsTabs = store.bool(forKey: "links.little.tabs")

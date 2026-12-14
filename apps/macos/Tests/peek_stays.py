@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Peek stays with its tab (Settings › Keyboard & Mouse), in a hidden probe.
+"""Each tab keeps its own peek, in a hidden probe.
 
 Build first (`./build.sh debug`), then `python3 Tests/peek_stays.py`. It uses
 the split suite's harness in a world of its own (peek-stays): started hidden,
 everything removed afterwards.
 
-Off, as it is unless turned on: another tab puts a peek away, as it always
-has. On: another tab hides it, coming back shows it, and ⌘W on the other tab
-closes that tab, not the hidden peek. Closing the peek's own tab, or going to
-another space, puts it away, so its page doesn't keep running out of sight.
-In Split View the peek stays while either page of its pair is on screen.
-A hidden peek's media waits, and plays on from there when it is back in
-front; the setting turned off puts a hidden peek away.
+Another tab sets a peek aside, coming back puts it up again, and ⌘W on the
+other tab closes that tab, not the waiting peek. A peek of another tab's own
+leaves the first one waiting. Closing the peek's own tab, sending it to
+another window, or going to another space puts it away, so its page doesn't
+keep running out of sight. In Split View the peek stays while either page of
+its pair is on screen. A waiting peek's media waits, and plays on from there
+when it is back.
 """
 import io
 import math
@@ -58,7 +58,12 @@ class Media(BaseHTTPRequestHandler):
 media = ThreadingHTTPServer(("127.0.0.1", 0), Media)
 threading.Thread(target=media.serve_forever, daemon=True).start()
 MEDIA = f"http://127.0.0.1:{media.server_port}/media"
-def in_peek(js): return sv.cmd({"do": "peek", "js": js}).get("value")
+# The tab whose peek in_peek runs in, up or waiting: none, the one up.
+peek_of = None
+def in_peek(js):
+    ask = {"do": "peek", "js": js}
+    if peek_of: ask["from"] = peek_of
+    return sv.cmd(ask).get("value")
 def played(): return float(in_peek("(document.getElementById('a') || {}).currentTime || 0") or 0)
 
 
@@ -98,36 +103,20 @@ def two_tabs_and_a_peek():
     return under, other
 
 
-peeked = lambda st: st["peekFrom"] != ""
+# A peek up or waiting, and the tab that holds it.
+peeked = lambda st: st["peekFrom"] != "" or len(st["waitingPeeks"]) > 0
+def holds(st, id):
+    return st["peekFrom"].lower().startswith(id.lower()) or \
+        any(w["from"].lower().startswith(id.lower()) for w in st["waitingPeeks"])
 
 try:
-    # Off: another tab puts the peek away.
-    sv.setup(); sv.launch()
-    under, other = two_tabs_and_a_peek()
-    st = probe()
-    t.ok("off: a peek opens over its tab", st["peek"].endswith("/peeked") and st["peekShown"], st["peek"])
-    select(other)
-    st = probe()
-    t.ok("off: another tab puts it away", not peeked(st) and not st["peekShown"], (st["peek"], st["peekFrom"]))
-    select(under)
-    t.ok("off: coming back, no peek", not peeked(probe()))
-    left, right = pair_and_a_peek()
-    sv.sp("focus", id=left); time.sleep(0.4)
-    t.ok("off: the other page of a pair puts the peek away", not peeked(probe()), probe()["peekFrom"])
-    # Off too: its tab moved to another window, the peek goes rather than
-    # staying over the next tab.
-    sv.sp("focus", id=right); time.sleep(0.3)
-    sv.cmd({"do": "peek", "url": f"{sv.BASE}/peeked"}); until(lambda: probe()["peekShown"])
-    sv.sp("moveWindow", id=right); time.sleep(0.6)
-    t.ok("off: its tab moved to another window, the peek goes", not peeked(probe()), probe()["peekFrom"])
-
-    # On: the peek waits for its tab.
-    sv.setup(**{"links.peek.stays": True, "spaces": True}); sv.launch()
+    # The peek waits for its tab.
+    sv.setup(**{"spaces": True}); sv.launch()
     under, other = two_tabs_and_a_peek()
     select(other)
     st = probe()
-    t.ok("on: another tab hides the peek", peeked(st) and not st["peekShown"], st)
-    t.ok("on: hidden, it is still the tab's", st["peekFrom"].lower().startswith(under.lower()), (st["peekFrom"], under))
+    t.ok("on: another tab sets the peek aside", peeked(st) and not st["peekShown"], st)
+    t.ok("on: waiting, it is still the tab's", holds(st, under), (st["waitingPeeks"], under))
     select(under)
     st = probe()
     t.ok("on: coming back shows the same peek", st["peekShown"] and st["peek"].endswith("/peeked"), st)
@@ -151,6 +140,16 @@ try:
     sv.cmd({"do": "close", "id": under}); time.sleep(0.4)
     t.ok("on: closing its tab puts the hidden peek away", not peeked(probe()), probe()["peekFrom"])
 
+    # Its tab moved to another window: the peek goes rather than staying
+    # over the next tab.
+    sv.cmd({"do": "peek", "url": f"{sv.BASE}/peeked"}); until(lambda: probe()["peekShown"])
+    moved = sv.cmd({"do": "open", "url": f"{sv.BASE}/moved"})["id"]; time.sleep(0.8)
+    select(moved)
+    sv.cmd({"do": "peek", "url": f"{sv.BASE}/peeked"}); until(lambda: probe()["peekShown"])
+    sv.sp("moveWindow", id=moved); time.sleep(0.6)
+    t.ok("on: its tab moved to another window, its peek goes", not holds(probe(), moved), probe())
+    t.ok("on: and the peek of the tab left keeps", holds(probe(), other), probe())
+
     # Another space: no peek left running out of sight.
     sv.cmd({"do": "peek", "url": f"{sv.BASE}/peeked"})
     until(lambda: probe()["peekShown"])
@@ -171,12 +170,13 @@ try:
     select(left)
     t.ok("on: back on the pair, it is in front again", probe()["peekShown"], probe())
 
-    # A hidden peek's media waits, and goes on from there when it is back.
+    # A waiting peek's media waits, and goes on from there when it is back.
     # Without followPeek's suspend, the time ran on by 1.5 s while hidden:
     # a hidden peek's view, out of the window, is not held still by WebKit.
     home = sv.cmd({"do": "open", "url": f"{sv.BASE}/home"})["id"]
     away = sv.cmd({"do": "open", "url": f"{sv.BASE}/away"})["id"]; time.sleep(0.8)
     select(home)
+    peek_of = home
     sv.cmd({"do": "peek", "url": MEDIA})
     until(lambda: probe()["peekShown"])
     t.ok("on: the peek's media loads", until(lambda: (in_peek("(document.getElementById('a') || {}).readyState || 0") or 0) >= 2, 6))
@@ -235,28 +235,22 @@ try:
     in_peek("document.getElementById('a').play(); 0")
     t.ok("on: and plays when the page asks", until(lambda: played() > 0.5, 5), played())
 
-    # A new peek from another tab: only one at a time, so the hidden one goes.
+    # A peek of another tab's own: the first one waits for its tab.
     select(away)
     sv.cmd({"do": "peek", "url": f"{sv.BASE}/second-peek"}); until(lambda: probe()["peekShown"])
     st = probe()
-    t.ok("on: a new peek takes the hidden one's place",
+    t.ok("on: a peek of another tab's own is up",
          st["peek"].endswith("/second-peek") and st["peekFrom"].lower().startswith(away.lower()), st["peekFrom"])
+    t.ok("on: and the first still waits on its tab", holds(st, home), st["waitingPeeks"])
     select(home)
-    t.ok("on: and nothing is over the tab the first came from", not probe()["peekShown"], probe()["peekShown"])
-    sv.cmd({"do": "peek", "url": "close"})
-    sv.cmd({"do": "peek", "url": f"{sv.BASE}/peeked"}); until(lambda: probe()["peekShown"])
-
-    # The setting turned off with the peek hidden: it goes, rather than
-    # coming back over another tab.
-    select(away)
-    t.ok("on: hidden again", peeked(probe()) and not probe()["peekShown"], probe()["peekFrom"])
-    sv.cmd({"do": "ui", "peekstays": False}); time.sleep(0.4)
     st = probe()
-    t.ok("turned off: the hidden peek goes, and none comes over this tab", not peeked(st) and not st["peekShown"], st["peekFrom"])
+    t.ok("on: back on its tab, the first is up again", st["peekShown"] and st["peek"].endswith("/media"), st["peek"])
+    t.ok("on: and the second waits on its own", holds(st, away), st["waitingPeeks"])
+    peek_of = None
 
     # Groups: a grouped tab put away (⌘W, or the row's cross) takes its
     # hidden peek with it, rather than keeping it for when it is opened.
-    sv.setup(**{"links.peek.stays": True, "tabs.groups": True}); sv.launch()
+    sv.setup(**{"tabs.groups": True}); sv.launch()
     grouped, other = sv.page("grouped"), sv.page("other")
     sv.cmd({"do": "group", "id": grouped, "new": True, "name": "Work"})
     select(grouped)

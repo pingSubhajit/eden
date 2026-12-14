@@ -129,11 +129,11 @@ extension Browser {
     /// background — or in another space — waits until you go to that tab, as
     /// in Safari and Chrome: over the tab in front, a prompt() asking for a
     /// password would pass for that page's. A tab closed first gets the
-    /// answer a dismissed dialog gives. A peek hidden behind another tab
-    /// (see peekInFront) waits the same way, until it is in front again.
+    /// answer a dismissed dialog gives. A peek waiting on a tab that isn't
+    /// on screen (see followPeek) waits the same way, until it is up again.
     @discardableResult
     func ask(from webView: WKWebView, show: @escaping (Browser) -> Void, drop: @escaping () -> Void) -> HeldQuestion? {
-        let known = tabs + parkedTabs + [peekTab].compactMap { $0 }
+        let known = tabs + parkedTabs + allPeekPages
         // Questions from tabs that have gone some other way than close(_:).
         for id in heldDialogs.keys where !known.contains(where: { $0.id == id }) {
             heldDialogs.removeValue(forKey: id)?.forEach { $0.dismiss() }
@@ -177,7 +177,7 @@ extension Browser {
     /// every window, peeks and small windows included: a page opened from
     /// another window's tab can share its process.
     static var callProcesses: [pid_t] {
-        let pages = Browsers.all.flatMap { $0.tabs + $0.parkedTabs + [$0.peekTab].compactMap { $0 } }
+        let pages = Browsers.all.flatMap { $0.tabs + $0.parkedTabs + $0.allPeekPages }
             + LittleWindow.all.map(\.tab)
         return pages.compactMap { $0.built }.filter { StageView.onCall($0) }.compactMap { Stuck.process(of: $0) }
     }
@@ -482,10 +482,10 @@ extension Browser {
         // white page with a button on it — unless it keeps dying (see
         // recoverFromCrash). Behind another tab: the moment you come back to it.
         // A small window is on screen whenever it's open, and a peek whenever
-        // it isn't hidden behind another tab (peekInFront; followPeek brings
-        // a hidden one back when it's in front again).
+        // it is up, not waiting on a tab that isn't on screen (followPeek
+        // loads a waiting one again when it is back).
         let onScreen = visibleTabIDs.contains(tab.id)
-            || (anyTab(for: webView) == nil && (tab !== peekTab || peekInFront))
+            || (anyTab(for: webView) == nil && (tab === peekTab ? peekInFront : !peekWaits(tab)))
         let outcome: String
         if onScreen, !tab.isBlank {
             outcome = tab.recoverFromCrash(end) ? "loaded again" : "kept dying, left for Try again"

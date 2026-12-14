@@ -118,21 +118,21 @@ final class CrashLoopTests: XCTestCase {
         let (server, browser) = try start()
         defer { server.stop(); browser.closeAll() }
         let source = browser.benchOpen(server.url("/"))
+        // A peek opens over the tab in front.
+        browser.activeID = source.id
         browser.peek(server.url("/"), from: source)
         let peek = try XCTUnwrap(browser.peekTab)
         defer { browser.closePeek() }
         try await keepsDyingThenSaysSo(peek)
     }
 
-    /// A peek kept with its tab, hidden behind another: out of sight it isn't
-    /// loaded again; it is the moment it's in front again.
-    func testAHiddenPeekLoadsAgainWhenShown() async throws {
+    /// A peek waiting on its tab while another is in front: out of sight it
+    /// isn't loaded again; it is the moment it's up again.
+    func testAWaitingPeekLoadsAgainWhenShown() async throws {
         let (server, browser) = try start()
         defer { server.stop(); browser.closeAll() }
-        let peekStays = browser.prefs.peekStays
-        browser.prefs.peekStays = true
-        defer { browser.prefs.peekStays = peekStays }
         let source = browser.benchOpen(server.url("/"))
+        browser.activeID = source.id
         browser.peek(server.url("/"), from: source)
         let peek = try XCTUnwrap(browser.peekTab)
         defer { browser.closePeek() }
@@ -142,6 +142,7 @@ final class CrashLoopTests: XCTestCase {
 
         browser.newTab()
         XCTAssertFalse(browser.peekInFront)
+        XCTAssertTrue(browser.peekWaits(peek))
         kill(peek.web)
         try await until("the hidden peek is marked to load again") { peek.stale }
         let revived = await alive(peek.web)

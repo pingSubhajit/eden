@@ -119,6 +119,7 @@ extension Browser {
     func sleepIdle(within given: TimeInterval? = nil) {
         guard prefs.sleepsTabs else { return }
         let wait = given ?? Browser.sleepAfter
+        dropIdlePeeks(waiting: wait)
         let now = Date()
         // The rows of the other spaces too: parked is not the same as used.
         let idle = (tabs + parkedTabs)
@@ -271,6 +272,9 @@ extension Browser {
     /// What the page is in the middle of that letting it go would cut off:
     /// the part of staying awake that closing a tab asks too (Closing.swift).
     func busy(_ tab: Tab) -> String? {
+        // Asleep, a tab lets its peek go (see sleep): not while the peek is
+        // in the middle of something either.
+        if let peek = peekPage(for: tab), let reason = busy(peek) { return "its peek, \(reason)" }
         if keepsAwake(tab) { return "kept awake for this site" }
         if tab.noisy { return "playing sound" }
         if tab.floating || floating == tab.id || pictured == tab.id { return "its video is out" }
@@ -293,6 +297,17 @@ extension Browser {
         return nil
     }
 
+    /// What keeps a tab awake for its typing, if anything: something typed
+    /// and not sent in its page, or in its peek, which goes
+    /// when the tab sleeps.
+    private func holdsTyped(_ tab: Tab, done: @escaping (String?) -> Void) {
+        tab.unsaved { [weak self, weak tab] typed in
+            if typed { return done("holding something typed") }
+            guard let self, let tab, let peek = self.peekPage(for: tab) else { return done(nil) }
+            peek.unsaved { done($0 ? "its peek, holding something typed" : nil) }
+        }
+    }
+
     /// Asks the page whether it holds anything typed, pictures it, then lets
     /// it go — looking again at each step, since each takes a moment and you
     /// may have gone back to the tab in the meantime.
@@ -302,10 +317,10 @@ extension Browser {
             return
         }
         let web = tab.built, document = tab.documentGeneration, touched = tab.touched
-        tab.unsaved { [weak self, weak tab] typed in
+        holdsTyped(tab) { [weak self, weak tab] typed in
             guard let self, let tab else { done?("gone"); return }
-            if typed {
-                done?("holding something typed")
+            if let typed {
+                done?(typed)
                 return
             }
             if let reason = self.awake(because: tab) {
@@ -328,14 +343,14 @@ extension Browser {
                         guard let self, let tab else { done?("gone"); return }
                         // Something may have been typed, or the page moved
                         // on, while the picture was taken and the page read.
-                        tab.unsaved { [weak self, weak tab] typed in
+                        self.holdsTyped(tab) { [weak self, weak tab] typed in
                             guard let self, let tab else { done?("gone"); return }
                             if tab.built !== web || tab.documentGeneration != document || tab.touched != touched {
                                 done?("page changed")
                                 return
                             }
-                            if typed {
-                                done?("holding something typed")
+                            if let typed {
+                                done?(typed)
                                 return
                             }
                             if let reason = self.awake(because: tab) {
@@ -344,6 +359,9 @@ extension Browser {
                             }
                             KeptPlace.remember(place, for: tab, in: self)
                             KeptSession.remember(storage, for: tab, in: self)
+                            // Its peek goes with its page: kept, it would hold
+                            // a whole page open for a tab holding none.
+                            self.closePeek(for: tab)
                             tab.sleep(picture: picture)
                             done?("asleep")
                         }

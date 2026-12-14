@@ -1,0 +1,218 @@
+import AppKit
+import WebKit
+import XCTest
+@testable import Eden
+
+/// Each tab keeps its own peek: another tab sets it aside, coming back puts
+/// it up again as it was, and it goes with its tab.
+@MainActor
+final class PeekPerTabTests: XCTestCase {
+    override class func setUp() {
+        if ProcessInfo.processInfo.environment["EDEN_PROBE"] == nil {
+            setenv("EDEN_PROBE", "peek-per-tab-\(getpid())", 1)
+        }
+        super.setUp()
+    }
+
+    private static let tall = LocalPageServer.Page(
+        type: "text/html; charset=utf-8",
+        body: "<!doctype html><title>Tall</title><div style='height:6000px'>tall</div>")
+
+    private func start(_ extra: [String: LocalPageServer.Page] = [:]) throws -> (LocalPageServer, Browser) {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let pages = ["/": Self.tall, "/one": Self.tall, "/two": Self.tall].merging(extra) { $1 }
+        return (try LocalPageServer(pages), Browser(record: WindowRecord()))
+    }
+
+    /// A tab of the row with its page on, in front.
+    private func open(_ url: URL, in browser: Browser) -> Eden.Tab? {
+        browser.newTab()
+        browser.active?.go(to: url)
+        return browser.active
+    }
+
+    func testEachTabKeepsItsOwnPeekAndGetsItBack() async throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let first = try XCTUnwrap(browser.peekTab)
+        XCTAssertTrue(browser.peekInFront)
+        XCTAssertTrue(browser.peekPage(for: a) === first)
+
+        // Another tab: A's peek waits on it, and nothing is up over B.
+        let b = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertNil(browser.peekTab)
+        XCTAssertTrue(browser.peekWaits(first))
+        XCTAssertTrue(browser.peekPage(for: a) === first, "still A's, for its row's mark")
+        XCTAssertNil(browser.peekPage(for: b))
+
+        // A peek of B's own: A's isn't lost.
+        browser.peek(server.url("/two"), from: b)
+        let second = try XCTUnwrap(browser.peekTab)
+        XCTAssertFalse(first === second)
+        XCTAssertTrue(browser.peekPage(for: a) === first)
+        XCTAssertTrue(browser.peekPage(for: b) === second)
+        XCTAssertNotNil(first.built, "A's peek is still open")
+
+        // Back on A, A's comes back and B's waits.
+        browser.select(a)
+        XCTAssertTrue(browser.peekTab === first)
+        XCTAssertEqual(browser.peekFrom, a.id)
+        XCTAssertTrue(browser.peekInFront)
+        XCTAssertTrue(browser.peekWaits(second))
+
+        browser.select(b)
+        XCTAssertTrue(browser.peekTab === second)
+        XCTAssertTrue(browser.peekWaits(first))
+        XCTAssertEqual(browser.allPeekPages.count, 2)
+    }
+
+    /// The page that comes back is the one left: not loaded again, and
+    /// scrolled where it was.
+    func testAPeekComesBackAsItWasLeft() async throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        let window = hold(peek.web)
+        defer { window.close() }
+        try await until("the peek loads") { await self.title(peek.web) == "Tall" && !peek.web.isLoading }
+        _ = try await peek.web.evaluateJavaScript("window.scrollTo(0, 1500); window.left = 'here'; 0")
+        let asked = server.requests.filter { $0 == "/one" }.count
+
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        browser.select(a)
+        XCTAssertTrue(browser.peekTab === peek)
+
+        let left = try await peek.web.evaluateJavaScript("window.left")
+        XCTAssertEqual(left as? String, "here", "the same page, not loaded again")
+        let scrolled = try await peek.web.evaluateJavaScript("window.scrollY")
+        XCTAssertEqual(scrolled as? Double, 1500)
+        XCTAssertEqual(server.requests.filter { $0 == "/one" }.count, asked)
+    }
+
+    /// Out of sight, a peek still loading stops; up again, it loads.
+    func testAWaitingPeekDoesNotKeepLoading() async throws {
+        let (server, browser) = try start(["/slow": .init(type: "text/html", body: "", hangs: true)])
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/slow"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        let window = hold(peek.web)
+        defer { window.close() }
+        try await until("the peek is asking") { server.requests.contains("/slow") && peek.web.isLoading }
+
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+        try await until("set aside, it stops loading") { !peek.web.isLoading }
+
+        browser.select(a)
+        try await until("up again, it asks again") { server.requests.filter { $0 == "/slow" }.count == 2 }
+    }
+
+    func testClosingATabClosesItsWaitingPeekAndNoOther() async throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let first = try XCTUnwrap(browser.peekTab)
+        let b = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/two"), from: b)
+        let second = try XCTUnwrap(browser.peekTab)
+
+        browser.close(a)
+        XCTAssertFalse(browser.peekWaits(first))
+        XCTAssertNil(first.built, "its page is let go")
+        XCTAssertTrue(browser.peekTab === second, "B's peek stays up")
+
+        browser.close(b)
+        XCTAssertNil(browser.peekTab)
+        XCTAssertNil(second.built)
+        XCTAssertTrue(browser.allPeekPages.isEmpty)
+    }
+
+    /// Put to sleep, a tab lets its waiting peek go with its page.
+    func testATabPutToSleepLetsItsPeekGo() async throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        try await until("the tab loads") { await self.title(a.web) == "Tall" && !a.loading }
+        browser.peek(server.url("/one"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        try await until("the peek loads") { await self.title(peek.web) == "Tall" && !peek.loading }
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+        XCTAssertTrue(browser.peekWaits(peek))
+
+        var outcome: String?
+        browser.sleep(a) { outcome = $0 }
+        try await until("the tab is put to sleep") { outcome != nil }
+        XCTAssertEqual(outcome, "asleep")
+        XCTAssertTrue(a.asleep)
+        XCTAssertNil(browser.peekPage(for: a))
+        XCTAssertNil(peek.built)
+    }
+
+    /// Left waiting as long as a tab sleeps after, a peek goes; one just
+    /// set aside stays.
+    func testAPeekLeftWaitingLongEnoughGoes() async throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let peek = try XCTUnwrap(browser.peekTab)
+        try await until("the peek loads") { await self.title(peek.web) == "Tall" && !peek.loading }
+        _ = try XCTUnwrap(open(server.url("/"), in: browser))
+
+        browser.dropIdlePeeks(waiting: 3600)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertTrue(browser.peekWaits(peek), "not yet")
+
+        browser.dropIdlePeeks(waiting: 0)
+        try await until("let go") { !browser.peekWaits(peek) }
+        XCTAssertNil(browser.peekPage(for: a))
+        XCTAssertNil(peek.built)
+    }
+
+    /// The window closing, or another space, lets every peek go.
+    func testClosingAllLetsEveryPeekGo() throws {
+        let (server, browser) = try start()
+        defer { server.stop(); browser.closeAll() }
+        let a = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/one"), from: a)
+        let first = try XCTUnwrap(browser.peekTab)
+        let b = try XCTUnwrap(open(server.url("/"), in: browser))
+        browser.peek(server.url("/two"), from: b)
+        let second = try XCTUnwrap(browser.peekTab)
+
+        browser.closeAllPeeks()
+        XCTAssertTrue(browser.allPeekPages.isEmpty)
+        XCTAssertNil(first.built)
+        XCTAssertNil(second.built)
+    }
+
+    private func hold(_ web: WKWebView) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        return window
+    }
+
+    private func title(_ web: WKWebView) async -> String? {
+        try? await web.evaluateJavaScript("document.title") as? String
+    }
+
+    private func until(_ what: String, timeout: TimeInterval = 15, _ check: () async -> Bool) async throws {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if await check() { return }
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTFail("timed out waiting: \(what)")
+        throw CancellationError()
+    }
+}

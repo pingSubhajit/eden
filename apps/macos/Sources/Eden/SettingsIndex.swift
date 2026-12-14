@@ -381,11 +381,8 @@ enum SettingsIndex {
         // Keyboard & Mouse
         .init(id: "links.peek", group: "mouse", icon: "eye",
               title: "Peek at a link", detail: "Its page opens in a panel over the one you're reading",
-              more: "Escape puts it away; the other button keeps it as a tab.",
-              keys: ["links.peek", "links.peekClick"], words: ["preview", "shift click", "peek"]),
-        .init(id: "links.peek.stays", group: "mouse", icon: "eye.slash",
-              title: "Peek stays with its tab", detail: "Another tab hides it, with its video and sound paused, and coming back shows it",
-              keys: ["links.peek.stays"], words: ["peek", "keep peek", "switch tabs"], parent: "links.peek"),
+              more: "Escape puts it away; the other button keeps it as a tab. Each tab keeps its own peek, back when you return to the tab.",
+              keys: ["links.peek", "links.peekClick"], words: ["preview", "shift click", "peek", "keep peek", "switch tabs"]),
         .init(id: "autoscroll", group: "mouse", icon: "arrow.up.and.down.circle",
               title: "Scroll with the middle button", detail: "Click the wheel, then move the mouse to scroll, as on Windows",
               keys: ["autoscroll"], words: ["middle click", "autoscroll", "wheel"]),
