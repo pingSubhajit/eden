@@ -854,8 +854,8 @@ private struct FootButton: View {
     }
 }
 
-/// The rest, behind “…”: this site's cookies or cache let go of, the page
-/// printed or kept, and the way to the extensions.
+/// The rest, behind “…”: this site's data cleared and the page loaded
+/// afresh, the page printed or kept, and the way to the extensions.
 @MainActor
 private struct MoreActions {
     let browser: Browser
@@ -875,8 +875,9 @@ private struct MoreActions {
         let web = tab?.isWeb == true
         var groups: [[Line]] = [
             [
-                Line(title: "Clear Cookies", enabled: web) { if let tab { browser.clearSiteData(.cookies, of: tab) } },
-                Line(title: "Clear Cache", enabled: web) { if let tab { browser.clearSiteData(.cache, of: tab) } },
+                Line(title: SiteDataClear.title, enabled: SiteDataClear.site(of: tab?.pageAddress) != nil) {
+                    if let tab { browser.clearSiteAndReload(tab) }
+                },
             ],
             [
                 Line(title: "Print…", enabled: web) { browser.printPage() },
@@ -1141,49 +1142,4 @@ struct ViewGrab: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) { box.view = view }
-}
-
-// MARK: - this site's data
-
-extension Browser {
-    enum SiteData {
-        case cookies, cache
-
-        var types: Set<String> {
-            switch self {
-            case .cookies: return [WKWebsiteDataTypeCookies]
-            case .cache: return [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache,
-                                 WKWebsiteDataTypeOfflineWebApplicationCache]
-            }
-        }
-
-        var done: String {
-            switch self {
-            case .cookies: return "Cookies cleared"
-            case .cache: return "Cache cleared"
-            }
-        }
-    }
-
-    /// This site's cookies or cache let go of, in the store its tab keeps
-    /// them in, and the page loaded again without them. The site is its
-    /// domain and every name under it, as the store keeps its records.
-    func clearSiteData(_ kind: SiteData, of tab: Tab) {
-        guard let url = tab.address, let host = url.host()?.lowercased() else { return }
-        let store = tab.built?.configuration.websiteDataStore ?? Spaces.store(for: spaceID)
-        let types = kind.types
-        let name = SiteName.of(url)
-        store.fetchDataRecords(ofTypes: types) { [weak self, weak tab] records in
-            let mine = records.filter { record in
-                let domain = record.displayName.lowercased()
-                return host == domain || host.hasSuffix("." + domain)
-            }
-            store.removeData(ofTypes: types, for: mine) {
-                MainActor.assumeIsolated {
-                    tab?.reload()
-                    self?.announce("\(kind.done) for \(name)", look: .done)
-                }
-            }
-        }
-    }
 }
