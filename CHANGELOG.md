@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, the pinned extensions on the address bar can be carried along it into an order of your own, the others making way as the column's pinned squares do, and they keep it; Escape puts one back where it was (#106).
 - On the Mac, the site controls' “…” menu has Clear Site Data and Reload…, which asks first, then clears everything the site keeps in the space (cookies, cache, local and session storage, IndexedDB, service workers and their Cache Storage) along with the session Eden keeps for the next launch, so the sign-in doesn't come back, and loads the page again. It takes the place of Clear Cookies and Clear Cache, which left the rest of the site's data behind (#106).
 - On the Mac, the Return that picks a word being composed, in Chinese or Japanese input, stays with the input method, where some sites took it as Send and posted half a message (#82).
 - On the Mac, a page in Split View keeps its caret and selection when you click into the other page and back, where a document's caret went to its start and the page jumped up to it (#82).

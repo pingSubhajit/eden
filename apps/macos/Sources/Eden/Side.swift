@@ -637,7 +637,7 @@ struct SideBar: View {
                 .modifier(PinCarried(index: index, cells: cells,
                                      cross: { squareOverRows(tab, $0) },
                                      land: { squareLand(tab, $0) },
-                                     keep: { browser.pinOrder }, putBack: { browser.putBack($0) },
+                                     keep: { let order = browser.pinOrder; return { browser.putBack(order) } },
                                      back: PressBack(browser: browser, pin: tab)) { browser.move(tab, to: $0) })
             }
             if let ghost, let tab = crossingTab {
@@ -2438,19 +2438,25 @@ struct PinCarried: ViewModifier {
     var cross: ((CGPoint) -> CarryGap?)? = nil
     /// Let go: true when the tabs took it.
     var land: ((CGPoint?) -> Bool)? = nil
-    /// The pins as they stood when it was picked up, and putting them back
-    /// so: for one sent to another device, which is kept here as it was.
-    var keep: (() -> [Tab.ID])? = nil
-    var putBack: (([Tab.ID]) -> Void)? = nil
+    /// Taken when it is picked up: what puts the squares back as they stood
+    /// then, for a carry called off with Escape, and for one sent to
+    /// another device, which is kept here as it was.
+    var keep: (() -> () -> Void)? = nil
     /// The tab you were on before the press that brought the square
     /// forward comes back once the carry is over (PressBack).
     var back: PressBack? = nil
+    /// A Button, which takes the press for its own: the carry goes first,
+    /// or the button would answer a carry let go over it as a click. A
+    /// press that doesn't move is still the button's.
+    var button = false
+    /// Told as the square is picked up and put down.
+    var lifted: ((Bool) -> Void)? = nil
     let move: (Int) -> Void
 
     @State private var held = false
     @State private var from = 0
     @State private var travel: CGSize = .zero
-    @State private var kept: [Tab.ID] = []
+    @State private var putBack: (() -> Void)?
     /// Called off with Escape: put down until the hand lets go, not picked
     /// up again by its next move.
     @State private var escaped = false
@@ -2475,56 +2481,69 @@ struct PinCarried: ViewModifier {
             .transaction { if held { $0.animation = nil } }
             .zIndex(held ? 1 : 0)
             .shadow(color: .black.opacity(held ? 0.16 : 0), radius: 10, y: 3)
-            // Measured in the grid's own space, not the square's: a square
-            // that has just been moved to a new cell would otherwise report
-            // the drag from where it now is, and shuttle between two cells.
-            .gesture(
-                DragGesture(minimumDistance: 5, coordinateSpace: .named("pins"))
-                    .updating($carrying) { _, carrying, _ in carrying = true }
-                    .onChanged { value in
-                        if !held {
-                            guard !escaped else { return }
-                            held = true
-                            from = index
-                            kept = keep?() ?? []
-                            backTo = back?.before()
-                            CarryGuard.open(ticket, end: callOff, escape: escape)
-                        }
-                        travel = value.translation
-                        if let gap = cross?(value.location) {
-                            // Sent to another device, it is kept here as
-                            // well: back in the cell it was picked up from,
-                            // as a row goes back to its place (CarryGap.copy),
-                            // and the squares it crossed on the way, the
-                            // others picked with it among them, back in theirs.
-                            if gap == .copy, let putBack, !kept.isEmpty {
-                                withAnimation(Motion.settle) { putBack(kept) }
-                            }
-                            return
-                        }
-                        let target = PinCarried.target(travel: travel, from: from, cells: cells)
-                        if target != index {
-                            withAnimation(Motion.settle) { move(target) }
-                        }
-                    }
-                    .onEnded { value in
-                        escaped = false
-                        guard CarryGuard.close(ticket) else { return }
-                        // Where it was let go, asked once more, as on every
-                        // move: over a device's group with no move there
-                        // first, the squares are still put back.
-                        if cross?(value.location) == .copy, let putBack, !kept.isEmpty {
-                            withAnimation(Motion.settle) { putBack(kept) }
-                        }
-                        _ = land?(value.location)
-                        withAnimation(Motion.settle) {
-                            held = false
-                            travel = .zero
-                        }
-                        goBack()
-                    }
-            )
+            .modifier(Carry(gesture: carry, first: button))
             .onChange(of: carrying) { _, now in if !now { callOff() } }
+            .onChange(of: held) { _, now in lifted?(now) }
+    }
+
+    /// The carry, on the square or, for a Button, ahead of it.
+    private struct Carry<Hand: Gesture>: ViewModifier {
+        let gesture: Hand
+        let first: Bool
+
+        func body(content: Content) -> some View {
+            if first { content.highPriorityGesture(gesture) } else { content.gesture(gesture) }
+        }
+    }
+
+    /// Measured in the grid's own space, not the square's: a square that
+    /// has just been moved to a new cell would otherwise report the drag
+    /// from where it now is, and shuttle between two cells.
+    private var carry: some Gesture {
+        DragGesture(minimumDistance: 5, coordinateSpace: .named("pins"))
+            .updating($carrying) { _, carrying, _ in carrying = true }
+            .onChanged { value in
+                if !held {
+                    guard !escaped else { return }
+                    held = true
+                    from = index
+                    putBack = keep?()
+                    backTo = back?.before()
+                    CarryGuard.open(ticket, end: callOff, escape: escape)
+                }
+                travel = value.translation
+                if let gap = cross?(value.location) {
+                    // Sent to another device, it is kept here as well:
+                    // back in the cell it was picked up from, as a row goes
+                    // back to its place (CarryGap.copy), and the squares it
+                    // crossed on the way, the others picked with it among
+                    // them, back in theirs.
+                    if gap == .copy, let putBack {
+                        withAnimation(Motion.settle) { putBack() }
+                    }
+                    return
+                }
+                let target = PinCarried.target(travel: travel, from: from, cells: cells)
+                if target != index {
+                    withAnimation(Motion.settle) { move(target) }
+                }
+            }
+            .onEnded { value in
+                escaped = false
+                guard CarryGuard.close(ticket) else { return }
+                // Where it was let go, asked once more, as on every move:
+                // over a device's group with no move there first, the
+                // squares are still put back.
+                if cross?(value.location) == .copy, let putBack {
+                    withAnimation(Motion.settle) { putBack() }
+                }
+                _ = land?(value.location)
+                withAnimation(Motion.settle) {
+                    held = false
+                    travel = .zero
+                }
+                goBack()
+            }
     }
 
     /// Called off rather than let go: it stays in the cell it was last
@@ -2550,7 +2569,7 @@ struct PinCarried: ViewModifier {
         escaped = true
         _ = land?(nil)
         withAnimation(Motion.settle) {
-            if let putBack, !kept.isEmpty { putBack(kept) }
+            putBack?()
             held = false
             travel = .zero
         }
