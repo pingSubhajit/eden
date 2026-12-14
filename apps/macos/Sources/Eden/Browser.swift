@@ -1213,6 +1213,7 @@ final class Browser: NSObject, ObservableObject {
             else { return }
             let mine = suggesting?.tab == tab.id ? suggesting?.logins ?? [] : []
             let apple = ApplePasswords.offered(found, to: appleHost, wide: wide, besides: mine)
+            if mine.isEmpty { ApplePasswords.noteNoneOffered(found, offered: apple.count, wide: wide) }
             guard !apple.isEmpty else { return }
             // Into the list already up only if it was offered on this very
             // page: the rows go with the page they were asked for.

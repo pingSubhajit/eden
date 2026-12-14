@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, an Apple Passwords entry kept under a domain rather than a list of sites is offered under that site's sign-in boxes (#85).
 - On the Mac, ↓, ↑ and Return walk the accounts under a sign-in box, a long list scrolls, the list shows in a site's sized pop-up window, and it offers every account kept for the site, where it stopped at five (#85).
 - On the Mac, verification-code boxes in other languages, named only by the line over them, bare after a password, or named a second factor's are offered the Passwords app's codes, and a sign-in's code box gets those kept for the domain above its host, never a sibling host's (#85).
 - On the Mac, a sign-in sent with its password showing, or whose form the page takes away as it is sent, is offered to be saved (#85).
