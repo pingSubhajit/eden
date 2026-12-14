@@ -3286,6 +3286,12 @@ enum ExtensionShims {
               await giveWay(s, await keptNow());
               return plainUpdateDynamic(options);
             }
+            // Nothing of its own is in the range while rules are kept there
+            // (else the layer would stand aside): an id there names a kept
+            // session rule, which removing a dynamic one never touches.
+            if (options && Array.isArray(options.removeRuleIds) && options.removeRuleIds.some(isKept)) {
+              options = { ...options, removeRuleIds: options.removeRuleIds.filter((id) => !isKept(id)) };
+            }
             try { return await plainUpdateDynamic(options); }
             catch (e) {
               const have = await keptNow();

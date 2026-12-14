@@ -223,6 +223,17 @@ final class ExtensionSessionRulesTests: XCTestCase {
         XCTAssertEqual(second.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[1,2]")
     }
 
+    /// Removing a dynamic rule by an id in the range removes no session rule.
+    func testRemovingADynamicRuleNeverTakesASessionRule() throws {
+        let js = try launch()
+        run(js, """
+        await chrome.declarativeNetRequest.updateSessionRules({ addRules: \(rules) });
+        await chrome.declarativeNetRequest.updateDynamicRules({ removeRuleIds: [2000000032, 2000000064] });
+        globalThis.session = await chrome.declarativeNetRequest.getSessionRules();
+        """)
+        XCTAssertEqual(js.evaluateScript("JSON.stringify(session.map((r) => r.id).sort())")?.toString(), "[1,2]")
+    }
+
     func testTheExtensionsOwnDynamicRulesStayItsOwn() throws {
         let js = try launch()
         run(js, """
