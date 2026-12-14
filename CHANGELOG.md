@@ -10,6 +10,37 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, the Return that picks a word being composed, in Chinese or Japanese input, stays with the input method, where some sites took it as Send and posted half a message (#82).
+- On the Mac, a page in Split View keeps its caret and selection when you click into the other page and back, where a document's caret went to its start and the page jumped up to it (#82).
+- On the Mac, autocorrect switched off in Edit › Spelling and Grammar stays off in every page, where it could come back on in pages while the menu said off (#82).
+- On the Mac, the fields of a site's sign-in prompt keep a long name or password on one line, scrolling, where it wrapped onto lines that couldn't be seen (#82).
+- On the Mac, ⌘V pastes into the field that has the keyboard in Settings, where it could do nothing (#82).
+- On the Mac, a page in a peek is as sharp as in a tab, where its text stayed a little soft after the peek grew into place (#82).
+- On the Mac, Escape answers a camera or microphone question over a pop-up window again, where the question stayed up and the next one waited behind it (#82).
+- On the Mac, a page whose answer comes back empty, as when its site's service worker wakes as it arrives, is asked for once more and shown, where it was saved into Downloads as an `.html` file (#82).
+- On the Mac, a download into a folder Eden can't write to asks where to save it, and keeps the folder picked as the downloads folder, where it failed at zero KB as "Cannot create file". When macOS keeps downloads out of the folder though Eden may write there, the first refused asks once and the others refused with it follow (#82).
+- On the Mac, a download that failed writing its file offers Retry, which starts it afresh, where it offered Resume, which failed again (#82).
+- On the Mac, Replace in the save panel, over a file that is there, moves the old file to the Trash and saves the new one, where the download failed at once (#82).
+- On the Mac, a download with nothing coming in for ten seconds says Stalled until bytes come again (#82).
+- On the Mac, a downloaded file opens as Eden's web download, and Get Info says where it came from, where macOS said it was "created by the app (null)"; never for a private page's file, nor once history is cleared (#82).
+- On the Mac, Clear › Cache takes the copies sites' service workers keep too, so a site no longer goes on showing its old version through every clear; the workers stay, with what they hold for push and offline (#82).
+- On the Mac, a tab that sleeps keeps its page's sessionStorage, where some sites keep a draft or a step of a checkout, and the page that wakes has it back (#82).
+- On the Mac, a draft typed into a form inside a frame, an embedded editor or another site's form, keeps the tab awake and is asked about before closing, as one in the page's own boxes is, where sleeping the tab lost it (#82).
+- On the Mac, a site framed in a page that asks for its own cookies there is asked about over the page, where the question was never answered and the frame waited for good, saying it couldn't show (#82).
+- On the Mac, a page in a peek can ask to share the screen, over the peek, where a call opened in one was refused without a word (#82).
+- On the Mac, a site whose name couldn't be found for a moment loads by itself: it is asked for again after one, three and eight seconds while its tab is in sight, at once when the network changes, and for a tab behind once you look at it. Never a form, never a name with no dot, never a misspelt address typed for a site you have never been to. The page says "Couldn't find this site. Trying again…" meanwhile, where it said "No site at that address." and waited (#82).
+- On the Mac, a page loading in a tab stays in Eden: a redirect, or a link followed in the page, to a site with a web app added to the Dock opened that app without asking. Links from other apps still go where macOS sends them (#82).
+- On the Mac, sites at `.local` names and on other devices in your home or office load: Eden now says why it asks for the local network, and without that macOS could block those connections without asking (#82).
+- On the Mac, a page on this Mac that another app hands over as an address (`file://`), as scripts that open their page in the default browser do, opens, where it was dropped and nothing came (#82).
+- On the Mac, a link that fails before it arrives shows, and copies, the address that failed, where the field went back to the page underneath and the address couldn't be read; Back goes to that page, with its own address (#82).
+- On the Mac, Return on an address the field finished in grey goes where a click on its row goes, the row's own address, where it went to the bare name without the site's www (#82).
+- On the Mac, Shift-Return in the address field over other apps searches with the engine chosen for it, as the window's own field does, where the default engine had the words (#82).
+- On the Mac, a page that jumps to a `#fragment` on a click and then opens its sign-in window gets the window, where it was refused (#82).
+- On the Mac, past searches on a site are kept apart by port, and a search with a slash in it, on a site whose search words sit in the path, is kept rather than dropped (#82).
+- On the Mac, an address typed into the field that sends you on to another site finishes from its own name next time, where only the site it went to was kept (#82).
+- On the Mac, a bookmarks file whose addresses have their scheme in capitals (`HTTPS://`) is imported whole, where those were left out (#82).
+- On the Mac, ⌘R reloads a page that keeps the key for itself, such as a spreadsheet's (#82).
+- On the Mac, an online office suite's "Open in desktop app" asks to open the app, where its frame of another site handing the link over a moment after the click was dropped without a word (#82).
 - On the Mac, hiding the column with ⌘S no longer flashes a dark or white block on the far side of the window on a page that takes a while to draw at its new size: the room the page grows into is in the page's own colour until it has been drawn. And ⌘S with the column out over the page keeps it where it is, where it went away for a frame, the page bare with the window's buttons over it, and slid out again (#95).
 - On the Mac, Settings in a tab keeps its place: scrolled down a section, gone to another tab and back, it opened at the section's top again. Each Settings tab now comes back as far down each section as it was read (#95).
 - On the Mac, the floating Downloads card by its button is as tall as what it lists, up to half the window, where an empty list was a quarter of the window of nothing, and its height changes in one smooth movement as a download comes in or the list is cleared. Beside the column its shadow is whole, where it was cut off flat. Downloads, wherever it opens, draws the lines between files from one side of their card to the other, and a list longer than its room fades out at its foot instead of stopping halfway through a file (#95).

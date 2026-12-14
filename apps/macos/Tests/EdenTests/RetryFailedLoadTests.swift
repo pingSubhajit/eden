@@ -127,6 +127,41 @@ final class RetryFailedLoadTests: XCTestCase {
         XCTAssertEqual(Self.pages(here), 1, "the page the link was on is not reloaded instead")
     }
 
+    /// A link that failed: the field, and Copy Address, say where it was
+    /// going, not the page underneath, which WebKit's own address goes back
+    /// to. Back goes to that page, with its own address, without a load.
+    func testAFailedLinkShowsItsOwnAddressAndBackLeavesIt() async throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let port = try Self.freePort()
+        let failing = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/callback?code=kept"))
+        let link = "<!doctype html><title>Here</title><a id=go href='\(failing.absoluteString)'>There</a>"
+        let here = try LocalPageServer(["/": .init(type: "text/html; charset=utf-8", body: link, uncached: true)])
+        defer { here.stop() }
+        let browser = Browser(record: WindowRecord())
+        defer { browser.closeAll() }
+        browser.newTab()
+        let tab = try XCTUnwrap(browser.active)
+        let window = Self.window()
+        defer { window.close() }
+        window.contentView = tab.web
+        tab.go(to: here.url("/"))
+        try await until("the first page loads") { await self.title(tab.web) == "Here" }
+        XCTAssertFalse(tab.canGoBack)
+
+        _ = try await tab.web.evaluateJavaScript("document.getElementById('go').click(); true")
+        try await until("the link says it didn't come") { tab.failure != nil }
+        try await until("WebKit has let the link go") { !tab.loading }
+        XCTAssertEqual(tab.address, failing, "the field says where the link went")
+        XCTAssertTrue(tab.canGoBack, "Back leaves the failure for the page underneath")
+
+        tab.back()
+        XCTAssertNil(tab.failure)
+        XCTAssertEqual(tab.address, here.url("/"), "the page underneath, with its own address")
+        XCTAssertFalse(tab.canGoBack)
+        XCTAssertEqual(Self.pages(here), 1, "nothing was loaded again")
+    }
+
     /// A form that didn't go, sent from a page still in the view: the card
     /// says so, and Back to the Form takes it off the page, still filled in,
     /// to send again from there. Nothing is sent or reloaded meanwhile, and

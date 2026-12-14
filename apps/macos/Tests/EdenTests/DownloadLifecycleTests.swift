@@ -192,6 +192,66 @@ final class DownloadLifecycleTests: XCTestCase {
         XCTAssertTrue(fixture.cookies("/retry.bin").allSatisfy { $0?.contains("download-session=fixture-cookie") == true })
     }
 
+    /// Downloads refused by macOS (Don't Allow at its Downloads prompt):
+    /// Eden's own check passes, WebKit fails with "Cannot create file" at
+    /// zero KB. The first one asks where, once; the folder picked becomes
+    /// the downloads folder; the next one goes there without asking.
+    func testARefusedDownloadsFolderAsksOnceAndKeepsThePick() async throws {
+        let refused = try XCTUnwrap(downloadFolder)
+        let picked = refused.appendingPathComponent("picked", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: refused.path)
+        Browser.checksFolderForTest = { _ in true }
+        var asked = 0
+        Browser.picksForTest = { name in
+            asked += 1
+            return picked.appendingPathComponent(name)
+        }
+        defer {
+            Browser.checksFolderForTest = nil
+            Browser.picksForTest = nil
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: refused.path)
+        }
+
+        let tab = try await openFixturePage()
+        let entry = try await startDownload("/range.bin", in: tab)
+        let alongside = try await startDownload("/range.bin", in: tab)
+        try await waitUntil { browser.loot.kept.filter { $0.path.hasPrefix(picked.path) }.count == 2 }
+        XCTAssertEqual(asked, 1, "two refused at once: one question")
+        XCTAssertEqual(browser.prefs.downloads.standardizedFileURL, picked.standardizedFileURL)
+        XCTAssertFalse(browser.fetches.entries.contains { $0.id == entry.id || $0.id == alongside.id })
+
+        let next = try await startDownload("/range.bin", in: tab)
+        try await waitUntil { browser.loot.kept.count == 3 }
+        XCTAssertEqual(asked, 1, "the folder picked is kept: not asked again")
+        XCTAssertFalse(browser.fetches.entries.contains { $0.id == next.id })
+        XCTAssertTrue(browser.loot.kept.allSatisfy { $0.path.hasPrefix(picked.path) })
+    }
+
+    /// A downloads folder Eden can't write to asks where to save before
+    /// WebKit fails on it, and the folder picked is kept.
+    func testAnUnwritableDownloadsFolderAsksWhereFirst() async throws {
+        let refused = try XCTUnwrap(downloadFolder)
+        let picked = refused.appendingPathComponent("picked", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        Browser.checksFolderForTest = { $0.standardizedFileURL != refused.standardizedFileURL }
+        var asked = 0
+        Browser.picksForTest = { name in
+            asked += 1
+            return picked.appendingPathComponent(name)
+        }
+        defer {
+            Browser.checksFolderForTest = nil
+            Browser.picksForTest = nil
+        }
+
+        let tab = try await openFixturePage()
+        _ = try await startDownload("/range.bin", in: tab)
+        try await waitUntil { browser.loot.kept.contains { $0.path.hasPrefix(picked.path) } }
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(browser.prefs.downloads.standardizedFileURL, picked.standardizedFileURL)
+    }
+
     func testDeletedSpaceTakesItsRunningDownloadWithIt() async throws {
         let tab = try await openFixturePage()
         let entry = try await startDownload("/cancel.bin", in: tab)
@@ -320,6 +380,45 @@ final class DownloadLifecycleTests: XCTestCase {
         XCTAssertTrue(browser.loot.kept.isEmpty)
         XCTAssertFalse(browser.history.everything(matching: "127.0.0.1").contains { $0.url == fixture.url("/page") })
         XCTAssertTrue(fixture.cookies("/private.bin").contains { $0?.contains("download-session=fixture-cookie") == true })
+    }
+
+    /// Private downloads the downloads folder refuses are retried in the
+    /// folder picked as privately as they began: never listed, never kept
+    /// with where they came from. Two of one name refused together each
+    /// get a file of their own.
+    func testAPrivateDownloadRetriedAfterARefusalStaysPrivate() async throws {
+        let refused = try XCTUnwrap(downloadFolder)
+        let picked = refused.appendingPathComponent("picked", isDirectory: true)
+        try FileManager.default.createDirectory(at: picked, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: refused.path)
+        Browser.checksFolderForTest = { _ in true }
+        Browser.picksForTest = { picked.appendingPathComponent($0) }
+        defer {
+            Browser.checksFolderForTest = nil
+            Browser.picksForTest = nil
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: refused.path)
+        }
+        let privateSource = Tab(shy: true)
+        let tab = browser.open(try XCTUnwrap(URL(string: "about:blank")), foreground: true, from: privateSource)
+        page = tab
+        window.contentView = tab.web
+        tab.go(to: fixture.url("/page"))
+        try await waitUntil { tab.committed == fixture.url("/page") && !tab.loading }
+
+        _ = try await requestDownload("/private.bin", from: tab.web)
+        _ = try await requestDownload("/private.bin", from: tab.web)
+        try await waitUntil {
+            fixture.completed("/private.bin") == 2 && browser.downloading.isEmpty
+        }
+        let saved = try FileManager.default.contentsOfDirectory(atPath: picked.path)
+        XCTAssertEqual(saved.count, 2, "both retried in the folder picked, each under a name of its own")
+        XCTAssertTrue(browser.fetches.entries.isEmpty)
+        XCTAssertTrue(browser.loot.kept.isEmpty)
+        for name in saved {
+            let file = picked.appendingPathComponent(name)
+            XCTAssertLessThan(getxattr(file.path, "com.apple.metadata:kMDItemWhereFroms", nil, 0, 0, 0), 0,
+                              "no Where from for a private page's file")
+        }
     }
 
     func testPDFSavedFromPrivatePageIsAnnouncedButNeverListed() async throws {

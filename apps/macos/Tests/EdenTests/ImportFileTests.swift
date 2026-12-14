@@ -52,6 +52,22 @@ final class ImportFileTests: XCTestCase {
         XCTAssertEqual(bookmarks[1].children?.map(\.title), ["Nested"])
     }
 
+    /// A scheme is the same in any case: HTTPS:// and Http:// come in, in
+    /// lower case, with the rest of the address as the file has it.
+    func testMixedCaseSchemesAreImported() {
+        let html = #"""
+        <DL><p>
+          <DT><A HREF="HTTPS://Example.com/Path?Q=1">Upper</A>
+          <DT><A HREF="Http://plain.example/">Mixed</A>
+          <DT><A HREF="FTP://files.example/">Not the web</A>
+        </DL>
+        """#
+        let bookmarks = BookmarksFile.parse(html)
+        XCTAssertEqual(bookmarks.map(\.title), ["Upper", "Mixed"])
+        XCTAssertEqual(bookmarks.first?.url, "https://Example.com/Path?Q=1")
+        XCTAssertEqual(bookmarks.last?.url, "http://plain.example/")
+    }
+
     func testFolderReadsOnlyRootAndImmediateFilesInLexicographicOrder() throws {
         let root = try makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

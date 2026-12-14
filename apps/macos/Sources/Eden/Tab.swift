@@ -31,7 +31,7 @@ enum Web {
     @MainActor static func release(_ controller: WKUserContentController) {
         for name in [ScrollRelay.name, VeilRelay.name, FormRelay.name, ImageRelay.name, MediaKeys.name,
                      StoreRelay.name, PasskeyRelay.name, MiddleRelay.name, IconRelay.name, PopupGestureRelay.name, DuskRelay.name,
-                     TranslateRelay.name] {
+                     TranslateRelay.name, PageDrafts.name] {
             controller.removeScriptMessageHandler(forName: name, contentWorld: world)
             controller.removeScriptMessageHandler(forName: name, contentWorld: .page)
         }
@@ -468,11 +468,20 @@ final class Tab: ObservableObject, Identifiable {
     /// address to say.
     var restAddress: URL? { built == nil ? address : committed }
 
+    /// Counts the documents the view has had, so a step that waited on the
+    /// page can tell whether it is still the same one (Browser.sleep).
+    private(set) var documentGeneration: UInt64 = 0
+
     func didCommit() {
+        documentGeneration &+= 1
+        // The frames typed in were the old document's.
+        built?.draftFrames.removeAll()
         owesName = true
         popupGesture.clear()
         // A woken page has its place back; later ones don't get it.
-        if KeptPlace.committed(self) { arm(hiding: veils) }
+        // Its sessionStorage too (KeptSession, in Sleep.swift).
+        let placed = KeptPlace.committed(self)
+        if KeptSession.committed(self) || placed { arm(hiding: veils) }
         // What the old page was refused went with it.
         if !blockedPopups.isEmpty { blockedPopups = [] }
         // A translated page is gone; its frames with it.
@@ -489,6 +498,11 @@ final class Tab: ObservableObject, Identifiable {
         // A link followed out of an article is a page, not an article: ⇧⌘R
         // reads it rather than reloading it, and the article's corner goes.
         reader = false
+        // Whatever failed before it, this page is the one on screen now.
+        if failedAt != nil {
+            failedAt = nil
+            if let url = built?.url, url.absoluteString != "about:blank" { address = url }
+        }
         // A page arrived after all: the address is its own again.
         if held != nil, let url = built?.url, url.absoluteString != "about:blank" {
             held = nil
@@ -522,8 +536,41 @@ final class Tab: ObservableObject, Identifiable {
             if failure == nil {
                 dead = false
                 retry = nil
+                if failedAt != nil { failedAt = nil }
+                // A page came, or the tab went elsewhere: no more tries.
+                if dnsRetryMade { dnsRetry.stop() }
             }
         }
+    }
+    /// Tries at a page that failed on its lookup (DNSRetry.swift).
+    private(set) lazy var dnsRetry: DNSRetry = {
+        dnsRetryMade = true
+        return DNSRetry(tab: self)
+    }()
+    private var dnsRetryMade = false
+    /// Where a page that never arrived was going, while it says so.
+    var failedVisit: URL? {
+        guard failure != nil, case .visit(let url) = retry else { return nil }
+        return url
+    }
+    /// That page asked for again, the card left up until it comes or fails
+    /// again, so a try that fails at once doesn't flash the page underneath
+    /// (DNSRetry).
+    func askAgain() {
+        guard let url = failedVisit else { return }
+        reader = false
+        loadAndVerify(url)
+    }
+    /// Where the last load was going when it failed before arriving, as
+    /// WebKit's error names it, while the failure is up. WebKit puts its own
+    /// address back to the page still underneath, so the field and Copy
+    /// Address said that page: an address that failed, such as a sign-in's
+    /// code sent to a local port nothing listens on, couldn't be read or
+    /// copied. The tab says this one instead; Back goes to the page
+    /// underneath, with its own address, and anything else that moves the
+    /// tab lets it go.
+    private(set) var failedAt: URL? {
+        didSet { steps() }
     }
     /// What the card offers for a page that never arrived (see reload).
     private enum Retry {
@@ -568,6 +615,10 @@ final class Tab: ObservableObject, Identifiable {
         guard askedForm, let page = built?.backForwardList.currentItem?.url else {
             failure = message
             retry = (url ?? address).map(Retry.visit)
+            if let url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+                failedAt = url
+                address = url
+            }
             return
         }
         if address != page { address = page }
@@ -1104,7 +1155,8 @@ final class Tab: ObservableObject, Identifiable {
 
     /// Back and Forward as this tab has them now.
     private func steps() {
-        let back = page != nil ? !trail.isEmpty : (built?.canGoBack ?? false) || behind != nil
+        let back = page != nil ? !trail.isEmpty
+            : (built?.canGoBack ?? false) || behind != nil || (failedAt != nil && committed != nil)
         let forward = page != nil ? !ahead.isEmpty : built?.canGoForward ?? false
         if canGoBack != back { canGoBack = back }
         if canGoForward != forward { canGoForward = forward }
@@ -1264,6 +1316,7 @@ final class Tab: ObservableObject, Identifiable {
         controller.add(shop, contentWorld: Web.world, name: StoreRelay.name)
         controller.add(iconChanges, contentWorld: Web.world, name: IconRelay.name)
         controller.add(forms, contentWorld: Web.world, name: FormRelay.name)
+        controller.add(PageDrafts.shared, contentWorld: Web.world, name: PageDrafts.name)
         controller.addScriptMessageHandler(passkeyRelay, contentWorld: Web.world, name: PasskeyRelay.name)
         hovered.tab = self
         controller.add(hovered, contentWorld: .defaultClient, name: HoveredLink.name)
@@ -1298,6 +1351,17 @@ final class Tab: ObservableObject, Identifiable {
                     if self.held != nil {
                         if fresh == self.heldOver { return }
                         self.held = nil
+                    }
+                    // WebKit going back to the page underneath a failed load
+                    // is not a move, nor is a try at the address that failed
+                    // (DNSRetry), which arrives and commits or fails again
+                    // with the card up: the tab keeps saying where it failed,
+                    // and Back goes to the page underneath meanwhile. Anything
+                    // else, a new load or the page's own pushState, is, and
+                    // the failed address goes.
+                    if let failedAt = self.failedAt {
+                        if fresh == self.committed || fresh == failedAt { return }
+                        self.failedAt = nil
                     }
                     // By site, port included: localhost:3000 to localhost:5173
                     // is another project, with another icon. Another path on
@@ -1448,10 +1512,19 @@ final class Tab: ObservableObject, Identifiable {
         if let place = KeptPlace.script(for: self) {
             add(place, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
+        // A woken page's sessionStorage, back before its scripts.
+        if let kept = KeptSession.script(for: self) {
+            add(kept, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        }
         add(Veiling.picker, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         // Every frame: one that loaded while hidden takes the page's zoom
         // once shown (see FrameZoom.swift).
         add(FrameZoom.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
+        // Every frame: one typed in says so (PageDrafts.swift).
+        add(PageDrafts.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
+        // Every frame: the Return that picks a composed word (Chinese,
+        // Japanese input) isn't a page's "send" (CompositionReturn.swift).
+        add(CompositionReturn.script, .atDocumentStart, mainFrameOnly: false, in: Web.world)
         // Every frame: one of the page's own origin offers its sign-in's
         // boxes the page's accounts; any other returns at once (see the
         // script's first lines).
@@ -1960,17 +2033,9 @@ final class Tab: ObservableObject, Identifiable {
         ready?.mediaTypesRequiringUserActionForPlayback = Web.playback
     }
 
-    /// Whether the page holds something typed and not yet sent — a draft, a
-    /// half-filled form. A page that can't answer is treated as holding
-    /// nothing: a PDF, an image, a page whose process has already gone.
-    func unsaved(_ done: @escaping (Bool) -> Void) {
-        guard let built else { return done(false) }
-        built.evaluateInSearch(
-            "!!(window.__officeForms && window.__officeForms.unsaved && window.__officeForms.unsaved())"
-        ) { value in
-            MainActor.assumeIsolated { done((value as? Bool) == true) }
-        }
-    }
+    /// Whether the page, or any frame in it, holds something typed and not
+    /// yet sent (PageDrafts).
+    func unsaved(_ done: @escaping (Bool) -> Void) { PageDrafts.unsaved(in: built, done) }
 
     /// The page as it looks right now, compressed. Drawn by the page's own
     /// process, so a view that is off screen — every tab but the one you are
@@ -2218,7 +2283,7 @@ final class Tab: ObservableObject, Identifiable {
         return true
     }
 
-    private var loadGeneration: UInt64 = 0
+    private(set) var loadGeneration: UInt64 = 0
 
     /// `web.load`, checked a moment later rather than trusted outright: a
     /// load handed to WebKit right after a process just died, or as the
@@ -2513,6 +2578,17 @@ final class Tab: ObservableObject, Identifiable {
             steps()
             return
         }
+        // Back from a load that failed: the page it left, still underneath,
+        // with its own address.
+        // A try at the failed address on its way, or waiting to start
+        // (DNSRetry), is stopped first: arriving after Back, it would take
+        // the page back.
+        if failedAt != nil, failure != nil, let there = committed {
+            stop()
+            failure = nil
+            address = there
+            return
+        }
         // At the first web page after one of Eden's own: back to it.
         if let behind, built?.canGoBack != true {
             show(behind, stepping: false)
@@ -2697,11 +2773,14 @@ final class Tab: ObservableObject, Identifiable {
         let controller = web.configuration.userContentController
         Web.release(controller)
         controller.removeAllUserScripts()
+        web.draftFrames.removeAll()
         // Other extension tabs still use this controller. Their existing
-        // listeners need the relay, and their next documents need its script.
+        // listeners need the relays, and their next documents their scripts.
         if #available(macOS 15.4, *), controller === Extensions.pages {
             PopupGestureRelay.install(on: controller)
             controller.addUserScript(PopupGestureRelay.userScript)
+            controller.add(PageDrafts.shared, contentWorld: Web.world, name: PageDrafts.name)
+            controller.addUserScript(Armed.script(PageDrafts.script, .atDocumentStart, mainFrameOnly: false, in: Web.world))
         }
         web.onMenuClosed = nil
         web.onPull = nil
@@ -2941,6 +3020,9 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
 
 /// A web view that reads the two-finger swipe for itself.
 final class PageView: WKWebView {
+    /// The frames that said something was typed in them (PageDrafts).
+    var draftFrames: [WKFrameInfo] = []
+
     var onMenuClosed: (() -> Void)?
 
     override func didCloseMenu(_ menu: NSMenu, with event: NSEvent?) {
@@ -3226,6 +3308,35 @@ final class PageView: WKWebView {
         return took
     }
 
+    override func resignFirstResponder() -> Bool {
+        // The page keeps its selection when the keys go elsewhere in the
+        // window, as a page in a window behind keeps it. WebKit's default
+        // clears it, and when the keys come back it puts the caret at the
+        // very start of the box being written in: a document beside another
+        // page in Split View jumped up, or to its top, when clicked again
+        // after copying from the other one. WebKit forgets the setting on a
+        // new page, so it is said each time.
+        if let keep = Self.keepSelection, let page = Self.pageRef(of: self) { keep(page, true) }
+        return super.resignFirstResponder()
+    }
+
+    private typealias PageRef = @convention(c) (AnyObject, Selector) -> UnsafeRawPointer?
+    private typealias KeepSelection = @convention(c) (UnsafeRawPointer, Bool) -> Void
+
+    /// WKPageSetMaintainsInactiveSelection, WebKit's C call for it; nil if
+    /// it's gone, and pages clear their selection as before.
+    private static let keepSelection: KeepSelection? = {
+        guard let webkit = dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW),
+              let symbol = dlsym(webkit, "WKPageSetMaintainsInactiveSelection") else { return nil }
+        return unsafeBitCast(symbol, to: KeepSelection.self)
+    }()
+
+    private static func pageRef(of web: WKWebView) -> UnsafeRawPointer? {
+        let selector = NSSelectorFromString("_pageRefForTransitionToWKWebView")
+        guard web.responds(to: selector), let method = class_getMethodImplementation(type(of: web), selector) else { return nil }
+        return unsafeBitCast(method, to: PageRef.self)(web, selector)
+    }
+
     override func mouseDown(with event: NSEvent) {
         // A press that reaches the page under a peek is a press beside the
         // panel, which puts the peek away (see Peek.swift); under the column
@@ -3341,11 +3452,38 @@ final class PageView: WKWebView {
         super.viewWillMove(toWindow: newWindow)
     }
 
+    /// WebKit draws the page in a view of its own, sized with this one, and
+    /// AppKit rounds a view it sizes to the screen's pixels as it is seen at
+    /// that moment. A peek is sized as it grows in, seen a little smaller,
+    /// so that view stayed a fraction of a pixel off once the peek was full
+    /// size, and the page's text was soft until the window next changed
+    /// size. Sized while seen scaled, a view meant to fill this one, off by
+    /// no more than that rounding, is given this one's bounds, as at full
+    /// size. Seen at its own size, AppKit's rounding is kept: it puts a side
+    /// of a split half a point wide on whole pixels.
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        for view in subviews where view.autoresizingMask.contains([.width, .height]) && view.frame != bounds {
+            let off = [view.frame.minX - bounds.minX, view.frame.minY - bounds.minY,
+                       view.frame.maxX - bounds.maxX, view.frame.maxY - bounds.maxY]
+            if off.allSatisfy({ abs($0) < 1.5 }), seenScaled { view.frame = bounds }
+        }
+    }
+
+    /// Seen at another size than its own, as in a peek growing into place.
+    private var seenScaled: Bool {
+        let seen = convert(bounds, to: nil).size
+        return abs(seen.width - bounds.width) > 0.01 || abs(seen.height - bounds.height) > 0.01
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         gateTrackingAreas()
         // In sight now: a load waiting its turn starts (LoadTurns).
         if LoadTurns.inSight(self) { LoadTurns.shared.shown(self) }
+        // In a window now: a try at a site that couldn't be found, waiting
+        // for the tab to be looked at, goes (DNSRetry).
+        if window != nil { DNSRetry.shown(self) }
         guard window != nil, onWindow != nil else { return }
         // Not in this very step: the stage puts the view in its window and
         // only then gives it its size, and a page asked to load before that

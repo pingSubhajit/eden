@@ -1959,11 +1959,18 @@ final class Browser: NSObject, ObservableObject {
     }
 
     /// Only what was fetched to draw pages, not what identifies you.
+    ///
+    /// The copies sites' service workers keep in Cache Storage go too: a
+    /// worker answering from its own copy kept serving a site's old version
+    /// through every clear. The workers themselves stay, with the push
+    /// subscriptions and offline data they hold: one that finds its copy
+    /// gone fetches the page again.
     func clearCache() {
         let types: Set<String> = [
             WKWebsiteDataTypeDiskCache,
             WKWebsiteDataTypeMemoryCache,
             WKWebsiteDataTypeOfflineWebApplicationCache,
+            WKWebsiteDataTypeFetchCache,
         ]
         for store in Spaces.stores(of: profileID) {
             store.removeData(ofTypes: types, modifiedSince: .distantPast) {}
@@ -2024,6 +2031,8 @@ final class Browser: NSObject, ObservableObject {
         var screen = false
         /// The page also asks for the Mac's own sound with the screen.
         var sound = false
+        /// For a frame asking for its cookies: the site of the page it is in.
+        var under = ""
         /// When it came up. A page can time a click to land where Allow is
         /// about to be: the card takes none in its first half second.
         var shown = Date()
@@ -2047,6 +2056,11 @@ final class Browser: NSObject, ObservableObject {
     private var permissionBusy: Bool { decide != nil || asking?.screen == true }
     private(set) static var displayAnswered: Int?
     private var askedAbout = ""
+    /// An address typed into the field, by the tab it was sent to, until
+    /// that tab's page has come in (see didFinish): with the load it began,
+    /// so a page the tab went to after, by Eden or by a link, is never
+    /// taken for where the typed one led.
+    private var typedTo: [Tab.ID: (url: URL, at: Date, load: UInt64)] = [:]
     private var askedRevision: UInt?
 
     func allowCapture() { answerCapture(.grant) }
@@ -2784,6 +2798,10 @@ final class Browser: NSObject, ObservableObject {
 
     /// The names extensions asked their downloads to be saved under.
     var namedDownloads: [URL: String] = [:]
+    /// The page each view last asked for again after WebKit handed it an
+    /// empty answer (see decidePolicyFor response), so it is asked for only
+    /// once. Held only as long as the view.
+    private let emptyAnswerRetried = NSMapTable<WKWebView, NSURL>.weakToStrongObjects()
 
     /// Tabs you closed, newest last, so ⌘⇧T can put them back where they were
     /// and the History menu can offer them by name.
@@ -3497,22 +3515,12 @@ final class Browser: NSObject, ObservableObject {
             }
             .store(in: &bag)
 
-        // WebKit read the defaults once at the start and keeps its own copy.
-        // The only way to change its mind while running is the same action
-        // the Edit menu would send it, which also writes the default back.
+        // Autocorrect reaches WebKit from Preferences (switchWebKit), for
+        // every page at once; each window only says so.
         prefs.$autocorrect
             .dropFirst()
             .sink { [weak self] on in
-                guard let self, let web = active?.built else { return }
-                let selector = NSSelectorFromString("toggleAutomaticSpellingCorrection:")
-                guard web.responds(to: selector) else { return }
-                // Toggling is all there is, so it is only sent when the two
-                // actually disagree.
-                if UserDefaults.standard.bool(forKey: "WebAutomaticSpellingCorrectionEnabled") != on {
-                    web.perform(selector, with: nil)
-                }
-                Preferences.tellWebKit(autocorrect: on)
-                announce(on ? "Autocorrect on" : "Autocorrect off")
+                self?.announce(on ? "Autocorrect on" : "Autocorrect off")
             }
             .store(in: &bag)
     }
@@ -8102,13 +8110,14 @@ final class Browser: NSObject, ObservableObject {
     /// Never in a private tab, whose field says nothing of where you have been.
     private func searchedBefore(on site: SearchSite) -> [String] {
         guard active?.shy != true else { return [] }
-        if let pastSearches, pastSearches.site == site.id { return pastSearches.words }
+        // By template: two sites on one host, on other ports, search apart.
+        if let pastSearches, pastSearches.template == site.template { return pastSearches.words }
         let host = site.host.split(separator: "/").first.map(String.init) ?? site.host
         let words = SiteSearch.pastSearches(on: site, in: history.everything(matching: host))
-        pastSearches = (site.id, words)
+        pastSearches = (site.template, words)
         return words
     }
-    private var pastSearches: (site: SearchSite.ID, words: [String])?
+    private var pastSearches: (template: String, words: [String])?
 
     private func askEngine() {
         guard let question = engineQuestion(for: typed) else {
@@ -8217,7 +8226,7 @@ final class Browser: NSObject, ObservableObject {
             else { return place }
             if site.template == engine, words.lowercased() == asked { return nil }
             // "naruto+vs" and "naruto%20vs" are two pages but one search.
-            guard seen.insert(site.host + " " + words.lowercased()).inserted else { return nil }
+            guard seen.insert(site.template + " " + words.lowercased()).inserted else { return nil }
             return Suggestion(key: words, title: site.name, url: place.url, kind: .searched)
         }
     }
@@ -8602,7 +8611,7 @@ final class Browser: NSObject, ObservableObject {
         } else if let picked, offers.indices.contains(picked) {
             target = offers[picked].url
         } else if ending != nil {
-            target = Address.url(from: completed)
+            target = History.finishedPlace(completed, among: offers) ?? Address.url(from: completed)
         } else {
             target = destination(for: typed)
         }
@@ -8617,18 +8626,35 @@ final class Browser: NSObject, ObservableObject {
             picked = nil
             return
         }
+        // An address typed (or finished from what was typed), not a search
+        // nor a row picked: kept under the name it was typed by too, if the
+        // site sends you to another (see didFinish).
+        let typedAddress = picked == nil && copied == nil && siteChip == nil
+            && (ending != nil || Address.url(from: typed) != nil)
+        // Typed as it is, with no scheme, and nothing picked or finished
+        // from the list: the field's guess at an address, not one you
+        // confirmed (DNSRetry). Read before a tab is opened, which empties
+        // the field.
+        let guessed = picked == nil && copied == nil && ending == nil && siteChip == nil
+            && !typed.contains("://") && Address.url(from: typed) != nil
+        var going: Tab?
         if launching || active == nil, !aside {
             // The floating new tab: what was typed gets a tab of its own, and
             // the page the field was raised over stays as it was. With
             // nothing in front, a tab of its own too, never a pin of the row.
-            open(url, foreground: true, from: active, loose: true)
+            going = open(url, foreground: true, from: active, loose: true)
         } else if aside {
             // Opened behind the page by hand, as a ⌘-clicked link is: it may
             // wait to load (Settings › Tabs › Load background tabs…).
-            open(url, foreground: front, from: active, mayWait: true)
+            going = open(url, foreground: front, from: active, mayWait: true)
         } else {
-            active?.go(to: url)
+            going = active
+            going?.go(to: url)
         }
+        if typedAddress, let going { typedTo[going.id] = (url, Date(), going.loadGeneration) }
+        // A guess that can't be found isn't tried again by itself unless
+        // you have been there before (DNSRetry).
+        going?.dnsRetry.typedGuess(guessed ? url : nil)
         editing = false
         typed = ""
     }
@@ -8796,10 +8822,27 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     ) {
         decide(webView, action) { [weak self] policy in
             // Revoke before WebKit can run the old document's unload handlers.
-            // A nil target is a new window, not this tab leaving its document.
+            // A nil target is a new window, not this tab leaving its document,
+            // and a jump to a #fragment of the same page keeps it: the click
+            // is still the page's (see PopupGesture.leavesDocument).
             if policy == .allow, action.targetFrame?.isMainFrame == true, let tab = self?.popupTab(for: webView) {
-                tab.popupGesture.clear()
+                if PopupGesture.leavesDocument(to: action.request.url, from: webView.url,
+                                               reload: action.navigationType == .reload,
+                                               method: action.request.httpMethod) {
+                    tab.popupGesture.clear()
+                }
                 tab.asking(action.request)
+                // A link or a form followed: wherever it leads is not where a
+                // typed address went.
+                if [.linkActivated, .formSubmitted, .formResubmitted, .backForward, .reload].contains(action.navigationType) {
+                    self?.typedTo[tab.id] = nil
+                }
+                // Where the tab's own frame is going, and how: a site that
+                // can't be found is tried again only for a plain GET (DNSRetry).
+                if let url = action.request.url {
+                    tab.dnsRetry.going(to: url, method: action.request.httpMethod,
+                                       form: [.formSubmitted, .formResubmitted].contains(action.navigationType))
+                }
             }
             if policy == .allow, action.targetFrame?.isMainFrame ?? true, let url = action.request.url {
                 let shy = self?.tab(for: webView)?.shy == true || !webView.configuration.websiteDataStore.isPersistent
@@ -8807,8 +8850,20 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                                made: webView.configuration.mediaTypesRequiringUserActionForPlayback)
                 PrivacySignal.apply(to: preferences, shy: shy)
             }
-            decisionHandler(policy, preferences)
+            decisionHandler(Browser.staying(policy), preferences)
         }
+    }
+
+    /// WebKit's allow, kept in Eden: a plain `.allow` lets WebKit hand a
+    /// page whose site has an app of its own, a web app added to the Dock,
+    /// to that app without asking, even on a redirect. A page the window
+    /// let load stays in it; a link from another app still goes wherever
+    /// macOS sends it. This is WebKit's
+    /// _WKNavigationActionPolicyAllowWithoutTryingAppLink, the answer after
+    /// `.download`; any other answer is passed on as it was.
+    nonisolated static func staying(_ policy: WKNavigationActionPolicy) -> WKNavigationActionPolicy {
+        guard policy == .allow else { return policy }
+        return WKNavigationActionPolicy(rawValue: WKNavigationActionPolicy.download.rawValue + 1) ?? policy
     }
 
     /// Links the window has no business showing — mail, calls, an app's own
@@ -9052,8 +9107,16 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         let ownSite = source?.isMainFrame == true
             || (!top.isEmpty && !asker.isEmpty && Vault.registrable(asker) == Vault.registrable(top))
         // No target frame is a new window asked for: the frame asking is
-        // judged, as for any other frame.
-        guard action.targetFrame?.isMainFrame ?? false || clicked || ownSite else {
+        // judged, as for any other frame. A frame of another site just
+        // clicked in, or one on a page just clicked on, is asking for you:
+        // an online office suite's document, in a frame of another site,
+        // hands "Open in desktop app" over from a script a moment after the
+        // click, and it was dropped without a word. It is asked about, as
+        // any other app's link is.
+        let clickedIn = source.map { frame in
+            popupTab(for: webView)?.popupGesture.takeHandOff(origin: PopupGesture.origin(frame)) ?? false
+        } ?? false
+        guard action.targetFrame?.isMainFrame ?? false || clicked || ownSite || clickedIn else {
             if Store.testing { Browser.handedOff.append("\(scheme): ignored") }
             return
         }
@@ -9279,6 +9342,22 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // What the page says its frames may do with passkeys, for one that
         // asks to sign in (Passkeys.delegates), kept once the page shows.
         if response.isForMainFrame { Passkeys.note(response.response, in: webView) }
+        // An answer with nothing in it, no address and no type: WebKit hands
+        // one over when a page that came past the site's service worker is
+        // moved to a new process as it arrives, as happens when the worker
+        // has gone to sleep. Nothing WebKit can show, so it was kept as a
+        // file, and the site's page landed in Downloads as an .html instead
+        // of in the tab. Asked for again, the page comes through; only once,
+        // so one that keeps answering like this is stopped rather than
+        // loaded for ever.
+        if response.isForMainFrame, response.response.url == nil {
+            decisionHandler(.cancel)
+            if let url = webView.url, emptyAnswerRetried.object(forKey: webView) as URL? != url {
+                emptyAnswerRetried.setObject(url as NSURL, forKey: webView)
+                webView.load(URLRequest(url: url))
+            }
+            return
+        }
         // A redirect (3xx) has nowhere to be shown and carries no content of
         // its own, but must be followed rather than downloaded — even if its
         // headers say `application/binary` or `application/octet-stream`, as
@@ -9406,9 +9485,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // Find privacy before publishing the entry. A private transfer is
         // still tracked internally so its delegate and Finder progress clean
         // up correctly, but it never enters the shared Downloads panel.
-        let isPrivate = entry == nil && webView.map {
+        // A later attempt is as private as the first was.
+        let isPrivate = entry.map { !$0.listed } ?? (webView.map {
             !$0.configuration.websiteDataStore.isPersistent || anyTab(for: $0)?.shy == true
-        } == true
+        } == true)
         download.delegate = self
         if !downloading.contains(where: { $0 === download }) { downloading.append(download) }
         if isPrivate { unlisted.insert(ObjectIdentifier(download)) }
@@ -9455,7 +9535,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// last attempt's half-written file let go first.
     func retryDownload(_ entry: FetchEntry) {
         let folder = entry.destination?.deletingLastPathComponent() ?? downloadsFolder
-        guard let operation = fetches.beginRetry(entry, destination: { Self.free(entry.retryName, in: folder) }),
+        guard let operation = fetches.beginRetry(entry, destination: { unclaimed(entry.retryName, in: folder, besides: entry) }),
               let request = operation.request else { return }
         operation.webView.startDownload(using: request) { download in
             self.continueDownload(download, operation)
@@ -9603,7 +9683,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     @objc(_webView:requestDisplayCapturePermissionForOrigin:initiatedByFrame:withSystemAudio:decisionHandler:)
     func askedToShareScreen(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo,
                             systemAudio: Bool, decisionHandler: @escaping (Int) -> Void) {
-        guard decideDisplay == nil, decide == nil, let tab = (tabs + parkedTabs).first(where: { $0.built === webView })
+        // A peek asks too, over itself, as it does for the camera: a call's
+        // link from a pin opens in one, and its sharing was refused without a
+        // word, so the call sent you looking for a setting.
+        let peek = peekTab.flatMap { $0.built === webView ? $0 : nil }
+        guard decideDisplay == nil, decide == nil,
+              let tab = (tabs + parkedTabs).first(where: { $0.built === webView }) ?? peek
         else { return decisionHandler(0) }
         let request = UUID()
         displayRequest = request
@@ -9617,7 +9702,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // refused (detach).
         displayHeld = ask(from: webView, show: { [weak self, weak webView] _ in
             guard let self, displayRequest == request else { return }
-            guard let webView, activeID == tab.id, tab.built === webView, decide == nil else { return cancelDisplay() }
+            let onScreen = activeID == tab.id || (peekTab === tab && peekInFront)
+            guard let webView, onScreen, tab.built === webView, decide == nil else { return cancelDisplay() }
             asking = CaptureAsk(host: named, wants: "screen", screen: true, sound: systemAudio)
         }, drop: { [weak self] in
             guard let self, displayRequest == request else { return }
@@ -9712,6 +9798,43 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         }, drop: { decisionHandler(false) })
     }
 
+    /// A site framed in another asking for its own cookies and website data
+    /// there (document.requestStorageAccess, after a click in the frame).
+    /// Prevent cross-site tracking keeps a framed site's cookies from it, so
+    /// an embedded document or calendar says it can't show without its
+    /// sign-in; WebKit lets the frame have them on asking, once the site has
+    /// been visited on its own, and asks the app through a delegate method
+    /// that isn't public. Unanswered, the page's request never settled at
+    /// all. Asked over its own page as the camera is. WebKit keeps a yes for
+    /// that pair of sites itself, so nothing is kept here, and every other
+    /// site and frame is kept apart as before.
+    @objc(_webView:requestStorageAccessPanelForDomain:underCurrentDomain:completionHandler:)
+    func askedForStorageAccess(_ webView: WKWebView, domain: String, under current: String,
+                               completionHandler: @escaping (Bool) -> Void) {
+        // Only a page of a window's own: a tab, in this space or another, or
+        // its peek. A small window's page has this window as its delegate
+        // but no card of its own, and its question would come up over this
+        // window and outlive it: refused.
+        let mine = (tabs + parkedTabs + [peekTab].compactMap { $0 }).contains { $0.built === webView }
+        guard mine, !domain.isEmpty, !current.isEmpty, domain != current else { return completionHandler(false) }
+        ask(from: webView, show: { [weak webView] browser in
+            // Still a page of the window asking, and still on the site that
+            // asked: a question held for a tab behind is asked when you go to
+            // it, and the tab may have gone elsewhere meanwhile.
+            guard !browser.permissionBusy, let webView,
+                  let tab = (browser.tabs + browser.parkedTabs + [browser.peekTab].compactMap { $0 })
+                      .first(where: { $0.built === webView }),
+                  let host = webView.url?.host()?.lowercased(),
+                  host == current.lowercased() || host.hasSuffix("." + current.lowercased())
+            else { return completionHandler(false) }
+            browser.decide = { completionHandler($0 == .grant) }
+            browser.decideTab = tab
+            browser.askedAbout = ""
+            browser.askedRevision = nil
+            browser.asking = CaptureAsk(host: domain, wants: "cookies", under: current)
+        }, drop: { completionHandler(false) })
+    }
+
     /// "scheme://host[:port]", the way an origin is kept for its answers.
     static func origin(_ scheme: String, _ host: String, _ port: Int) -> String {
         let scheme = scheme.lowercased(), host = host.lowercased()
@@ -9791,7 +9914,13 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             // loading as you went there: the tab's page is this one all the
             // same. Left without its address, its first download later took
             // it for a tab opened just for the file, and closed it.
-            parkedTabs.first { $0.built === webView }?.didCommit()
+            if let parked = parkedTabs.first(where: { $0.built === webView }) {
+                parked.didCommit()
+                // What failed before it is over, as for a tab here: a try
+                // that keeps its card up until the page comes (DNSRetry)
+                // came while you were in another space.
+                parked.failure = nil
+            }
             if let page = peekTab?.built === webView ? peekTab : littleTab(for: webView) {
                 // A peek's or a small window's page came: what failed
                 // before it is over.
@@ -9898,6 +10027,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // as a tab's is below; the rest is for the row's tabs only.
         if anyTab(for: webView) == nil, let shown = popupTab(for: webView) { duskLook(shown) }
         guard let tab = anyTab(for: webView), let url = tab.address else { return }
+        let typed = typedTo.removeValue(forKey: tab.id)
         tab.uncover()
         // And again once it has all come in, for a page that drew its look
         // late, or never had a first frame to say so.
@@ -9925,6 +10055,14 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         Favicons.shared.fetch(for: tab)
         guard !tab.shy, !tab.bench else { return }
         history.record(url, title: tab.title)
+        // An address you typed that sent you to another site is kept too,
+        // so its first letters finish it next time: otherwise only the site
+        // it went to was ever in History, and the name you know it by never
+        // finished again.
+        if let typed, typed.load == tab.loadGeneration, Date().timeIntervalSince(typed.at) < 30,
+           History.stripped(typed.url.host() ?? "") != History.stripped(url.host() ?? "") {
+            history.record(typed.url, title: tab.title)
+        }
         // The page on screen as it came in, once it has drawn, for its hover
         // card at the next launch: the tab in front when Eden quits is never
         // left, so it is kept from here.
@@ -9971,15 +10109,24 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             tab?.failure = message(for: code)
         } else if let tab, tab.askedForm, tab.built?.backForwardList.currentItem == nil {
             formWentNowhere(tab)
-        } else {
-            tab?.failedToArrive(message(for: code), at: nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL)
+        } else if let tab {
+            let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+            // A site that couldn't be found may be there a moment later:
+            // tried again by itself, and said honestly (DNSRetry).
+            if DNSRetryPolicy.isLookupFailure(code), let url = failing ?? tab.address {
+                let history = history
+                let said = tab.dnsRetry.failed(url) { host in (history.visits(to: [host])[host] ?? 0) > 0 }
+                tab.failedToArrive(said, at: failing)
+            } else {
+                tab.failedToArrive(message(for: code), at: failing)
+            }
         }
     }
 
     private func message(for code: Int) -> String {
         switch code {
         case NSURLErrorCannotFindHost, NSURLErrorDNSLookupFailed:
-            return "No site at that address."
+            return DNSRetryPolicy.gaveUp
         case NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost:
             return "No connection."
         case NSURLErrorTimedOut:
@@ -10034,7 +10181,21 @@ extension Browser: WKDownloadDelegate {
         let chosen = fetches.destination(for: download)
         let name = Browser.fileName(asked ?? suggestedFilename)
         let folders = asked.map(Browser.downloadFolders) ?? []
-        let file = chosen ?? (folders.isEmpty || prefs.asksWhereToSave ? whereToSave(name) : saveInside(folders, name))
+        let entry = fetches.entry(for: download)
+        var file = chosen ?? (folders.isEmpty || prefs.asksWhereToSave
+            ? whereToSave(name, besides: entry) : saveInside(folders, name, besides: entry))
+        // A downloads folder Eden can't write to, gone, read-only or one
+        // macOS keeps it out of (Privacy & Security › Files and Folders),
+        // failed as "Cannot create file" at zero KB. Asked where instead, as
+        // when Settings says to ask: a folder picked there is one Eden may
+        // use, and it is kept as the downloads folder.
+        var askedInstead = false
+        if chosen == nil, !prefs.asksWhereToSave, let to = file,
+           !(Browser.checksFolderForTest ?? Browser.canWrite)(to.deletingLastPathComponent()) {
+            file = askWhere(name, besides: entry)
+            askedInstead = true
+            if let file { keepDownloadsFolder(file.deletingLastPathComponent(), for: to.deletingLastPathComponent()) }
+        }
         guard let file else {
             forgetAsked(download)
             if let ended = fetches.destinationCancelled(download) {
@@ -10048,7 +10209,11 @@ extension Browser: WKDownloadDelegate {
         fetches.going(download, to: file, cancel: finderCancellation(for: download))
         // A retry is numbered afresh from the name asked for, or the one you
         // gave it: never from "report 2.pdf", whose own " 2" is not its name.
-        if chosen == nil { fetches.entry(for: download)?.retryName = prefs.asksWhereToSave ? file.lastPathComponent : name }
+        if chosen == nil, let entry {
+            entry.retryName = prefs.asksWhereToSave || askedInstead ? file.lastPathComponent : name
+            // An extension's folders under Downloads are its own choice.
+            entry.inDefaultFolder = !prefs.asksWhereToSave && !askedInstead && folders.isEmpty
+        }
         completionHandler(file)
     }
 
@@ -10080,6 +10245,9 @@ extension Browser: WKDownloadDelegate {
             announce("Download finished", look: .done)
             return
         }
+        // Where it came from goes with it only where the list keeps it too:
+        // never a private page's, nor one whose history was cleared.
+        Browser.markDownloaded(file, from: listed && entry?.addressForgotten != true ? source : nil)
         guard listed else {
             announce("Saved \(file.lastPathComponent)", look: .done)
             return
@@ -10155,15 +10323,43 @@ extension Browser: WKDownloadDelegate {
     /// Settings says to ask. Nil when the question was cancelled. The name
     /// comes from the page, so only its last part is taken: never a path
     /// out of the folder.
-    private func whereToSave(_ name: String) -> URL? {
+    ///
+    /// Never a name another download is about to write: one retried after
+    /// its folder refused it has its name before its file is made.
+    private func whereToSave(_ name: String, besides entry: FetchEntry? = nil) -> URL? {
         let name = Browser.fileName(name)
-        guard prefs.asksWhereToSave else { return Browser.free(name, in: downloadsFolder) }
+        guard prefs.asksWhereToSave else { return unclaimed(name, in: downloadsFolder, besides: entry) }
+        return askWhere(name, besides: entry)
+    }
+
+    /// Tests stand in for macOS's Files and Folders privacy, under which
+    /// Eden's own check passes while WebKit's write fails, and for the save
+    /// panel's answer: no panel comes up in a test.
+    static var checksFolderForTest: ((URL) -> Bool)?
+    static var picksForTest: ((String) -> URL?)?
+    /// Downloads refused while the question after a refusal is up.
+    private static var waitingAfterRefusal: [(Browser, FetchEntry)]?
+
+    /// The save panel, opened at the downloads folder. Nil when cancelled.
+    /// Replace never takes a file another download is writing or will
+    /// resume into, a paused one's: this one takes a free name beside it,
+    /// and the other keeps what it has.
+    private func askWhere(_ name: String, besides entry: FetchEntry? = nil) -> URL? {
+        let name = Browser.fileName(name)
+        if let pick = Browser.picksForTest { return pick(name) }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = name
         panel.directoryURL = downloadsFolder
         panel.canCreateDirectories = true
-        guard panel.runModal() == .OK else { return nil }
-        return panel.url
+        guard panel.runModal() == .OK, let file = panel.url else { return nil }
+        let folder = file.deletingLastPathComponent()
+        if fetches.claimedFiles(besides: entry).contains(Fetches.place(file)) {
+            return unclaimed(file.lastPathComponent, in: folder, besides: entry)
+        }
+        // An old file that wouldn't go: a name beside it that no other
+        // download holds either.
+        let cleared = Browser.clearing(file)
+        return cleared == file ? file : unclaimed(file.lastPathComponent, in: folder, besides: entry)
     }
 
     /// The folders in a name an extension asked for ("photos/2026/a.jpg"),
@@ -10180,8 +10376,8 @@ extension Browser: WKDownloadDelegate {
 
     /// In those folders under Downloads, made if missing; Downloads itself
     /// if they can't be.
-    private func saveInside(_ folders: [String], _ name: String) -> URL? {
-        Browser.free(name, in: Browser.folder(folders, inside: downloadsFolder) ?? downloadsFolder)
+    private func saveInside(_ folders: [String], _ name: String, besides entry: FetchEntry? = nil) -> URL? {
+        unclaimed(name, in: Browser.folder(folders, inside: downloadsFolder) ?? downloadsFolder, besides: entry)
     }
 
     /// `folders` under `root`, each made if missing, or nil. A folder on the
@@ -10205,23 +10401,52 @@ extension Browser: WKDownloadDelegate {
         return folder
     }
 
-    private static func fileName(_ name: String) -> String {
+    /// A file picked in the save panel over one already there: the panel
+    /// asked, and Replace was the answer. WebKit refuses to write over a
+    /// file, so the download failed at once and a retry came back as
+    /// "Photo 2.jpg" beside the old one. The old file goes to the Trash
+    /// first, where it can still be found; if it can't go, the new one takes
+    /// a free name beside it instead of failing.
+    nonisolated static func clearing(
+        _ file: URL,
+        remove: (URL) throws -> Void = { try FileManager.default.trashItem(at: $0, resultingItemURL: nil) }
+    ) -> URL {
+        guard FileManager.default.fileExists(atPath: file.path) else { return file }
+        if (try? remove(file)) != nil, !FileManager.default.fileExists(atPath: file.path) { return file }
+        return free(file.lastPathComponent, in: file.deletingLastPathComponent())
+    }
+
+    nonisolated private static func fileName(_ name: String) -> String {
         let last = (name as NSString).lastPathComponent
         return ["", ".", "..", "/"].contains(last) ? "download" : last
     }
 
-    /// A file written here from a page — the PDF bar's download, Save Page
-    /// As… — marked as downloaded, as WebKit marks a download's: macOS checks
-    /// it when it is first opened, as any other. No address goes with it, so
-    /// a private page's says no more than an ordinary one's.
-    nonisolated static func markDownloaded(_ file: URL) {
-        var values = URLResourceValues()
-        values.quarantineProperties = [
-            kLSQuarantineAgentNameKey as String: "Eden",
-            kLSQuarantineTypeKey as String: kLSQuarantineTypeWebDownload as String,
-        ]
+    /// A file written here from a page (the PDF bar's download, Save Page
+    /// As…) marked as downloaded: macOS checks it when it is first opened,
+    /// as any other. No address goes with it, so a private page's says no
+    /// more than an ordinary one's.
+    ///
+    /// A download's too, with `source`: WebKit marks it, but with no app's
+    /// name and as a sandboxed app's file, so macOS said "created by the app
+    /// (null)" on opening it, and Get Info had no Where from. Its mark is
+    /// kept, given Eden's name and a web download's kind, and the address
+    /// goes in Where from. Not in the mark itself: macOS keeps no address
+    /// handed to it there.
+    nonisolated static func markDownloaded(_ file: URL, from source: URL? = nil) {
         var file = file
+        var properties = (try? file.resourceValues(forKeys: [.quarantinePropertiesKey]))?.quarantineProperties ?? [:]
+        properties[kLSQuarantineAgentNameKey as String] = "Eden"
+        properties[kLSQuarantineTypeKey as String] = kLSQuarantineTypeWebDownload as String
+        var values = URLResourceValues()
+        values.quarantineProperties = properties
         try? file.setResourceValues(values)
+        guard let address = Keep.address(of: source),
+              let list = try? PropertyListSerialization.data(fromPropertyList: [address], format: .binary, options: 0)
+        else { return }
+        file.withUnsafeFileSystemRepresentation { path in
+            guard let path else { return }
+            _ = list.withUnsafeBytes { setxattr(path, "com.apple.metadata:kMDItemWhereFroms", $0.baseAddress, list.count, 0, 0) }
+        }
     }
 
     private func saved(_ file: URL, from source: URL?, keepsAddress: Bool = true) {
@@ -10235,16 +10460,121 @@ extension Browser: WKDownloadDelegate {
         didFailWithError error: Error,
         resumeData: Data?
     ) {
-        // One that can be resumed is still the extension's.
-        if resumeData == nil { forgetAsked(download) }
-        guard let ended = fetches.fail(download, error: error, resumeData: resumeData) else { return }
+        let entry = fetches.entry(for: download)
+        let ended = fetches.fail(download, error: error, resumeData: resumeData)
+        let moving = ended != nil && entry.map { Browser.movesAfterRefusal($0, error) } == true
+        // One that can be resumed, or is tried again by itself in the folder
+        // picked after a refusal, is still the extension's.
+        if resumeData == nil, !moving { forgetAsked(download) }
+        guard let ended else { return }
         ended.owner.relinquish(download)
+        if moving, let entry {
+            entry.askedAfterRefusal = true
+            DispatchQueue.main.async { [weak self] in self?.moveAfterRefusal(entry) }
+            return
+        }
         if ended.announceFailure { announce("Download failed", look: .problem) }
+    }
+
+    /// A download the downloads folder refused before a byte was written:
+    /// macOS can keep WebKit out of Downloads, "Don't Allow" at its prompt,
+    /// though Eden's own check before it passed, and every download then
+    /// failed at once with "Cannot create file". Asked where instead, once.
+    static func movesAfterRefusal(_ entry: FetchEntry, _ error: Error) -> Bool {
+        entry.inDefaultFolder && !entry.askedAfterRefusal && entry.completedBytes == 0
+            && entry.canRetry && FetchEntry.refusedByFolder(error)
+    }
+
+    /// Into the folder picked after a refusal, the same file name asked for;
+    /// that folder is kept as the downloads folder, so the next ones go there
+    /// and the others that failed with it follow without asking again.
+    private func moveAfterRefusal(_ entry: FetchEntry) {
+        guard entry.state == .failed, let refused = entry.destination?.deletingLastPathComponent() else { return }
+        let target: URL
+        var followers: [(Browser, FetchEntry)] = []
+        if !Browser.samePlace(downloadsFolder, refused), Browser.canWrite(in: downloadsFolder) {
+            target = unclaimed(entry.retryName, in: downloadsFolder, besides: entry)
+        } else {
+            // One question at a time: those that fail while it is up wait
+            // for its answer, and follow the folder picked.
+            if Browser.waitingAfterRefusal != nil {
+                Browser.waitingAfterRefusal?.append((self, entry))
+                return
+            }
+            Browser.waitingAfterRefusal = []
+            let picked = askWhere(entry.retryName, besides: entry)
+            let waiting = Browser.waitingAfterRefusal ?? []
+            Browser.waitingAfterRefusal = nil
+            // Cancelled: this one and those waiting on it stay failed, each
+            // with its Retry.
+            guard let picked else {
+                announce("Download failed", look: .problem)
+                return
+            }
+            keepDownloadsFolder(picked.deletingLastPathComponent(), for: refused)
+            // The panel only knows the files already there, not one another
+            // retry is about to write.
+            target = unclaimed(picked.lastPathComponent, in: picked.deletingLastPathComponent(), besides: entry)
+            // Those that waited follow into the folder now kept, after this
+            // one has claimed its name.
+            followers = waiting
+        }
+        entry.retryName = target.lastPathComponent
+        if let operation = fetches.beginRetry(entry, destination: { target }), let request = operation.request {
+            operation.webView.startDownload(using: request) { download in
+                self.continueDownload(download, operation)
+            }
+        }
+        for (browser, other) in followers { browser.moveAfterRefusal(other) }
+    }
+
+    /// A name in `folder` that is neither a file there nor one another
+    /// download is about to write: retried together after a refusal, they
+    /// all come at once, before any file is made.
+    private func unclaimed(_ name: String, in folder: URL, besides entry: FetchEntry?) -> URL {
+        let taken = fetches.claimedFiles(besides: entry)
+        let stem = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var file = Self.free(name, in: folder)
+        var n = 2
+        while taken.contains(Fetches.place(file)) {
+            file = Self.free(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)", in: folder)
+            n += 1
+        }
+        return file
+    }
+
+    /// Two folders that are one, however each was reached.
+    nonisolated static func samePlace(_ a: URL, _ b: URL) -> Bool {
+        a.resolvingSymlinksInPath().standardizedFileURL.path == b.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    /// The folder you picked in place of one that refused, kept where the
+    /// refused one was set: the space's own, or Settings' downloads folder.
+    private func keepDownloadsFolder(_ folder: URL, for refused: URL) {
+        guard !Browser.samePlace(folder, refused), Browser.samePlace(downloadsFolder, refused) else { return }
+        if prefs.usesSpaces, space.downloads != nil {
+            setSpaceDownloads(space.id, to: folder)
+        } else {
+            prefs.downloads = folder
+        }
+    }
+
+    /// Whether a file can be made in `folder`, made first if missing: tried
+    /// for real with an empty file taken away at once, since a folder macOS
+    /// keeps the app out of can look writable to every other question.
+    nonisolated static func canWrite(in folder: URL) -> Bool {
+        let files = FileManager.default
+        try? files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let probe = folder.appendingPathComponent(".eden-\(UUID().uuidString)")
+        guard files.createFile(atPath: probe.path, contents: nil) else { return false }
+        try? files.removeItem(at: probe)
+        return true
     }
 
     /// WebKit refuses to write over a file that is already there, so the name
     /// gains a number rather than the download quietly failing.
-    static func free(_ name: String, in folder: URL) -> URL {
+    nonisolated static func free(_ name: String, in folder: URL) -> URL {
         let stem = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = folder.appendingPathComponent(name)
