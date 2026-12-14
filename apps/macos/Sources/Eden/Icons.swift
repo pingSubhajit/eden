@@ -72,6 +72,9 @@ final class Favicons {
     private static let backoff: TimeInterval = 60
     /// Icons with no file on disk, as far as `known` has looked.
     private var absent: Set<String> = []
+    /// Each extension's own icon, drawn once per version of it: lists ask
+    /// for an address's icon row by row (see `extensionIcon`).
+    private var extensionIcons: [String: NSImage] = [:]
 
     /// More pages than this and the ones seen longest ago are forgotten.
     private static let most = 4000
@@ -268,8 +271,28 @@ final class Favicons {
     /// private tab (`shy`) also sees what its own pages wore; nothing else
     /// does.
     func cached(for url: URL?, shy: Bool = false) -> NSImage? {
-        guard let url, let site = Favicons.site(url) else { return nil }
+        guard let url else { return nil }
+        if let icon = extensionIcon(for: url) { return icon }
+        guard let site = Favicons.site(url) else { return nil }
         return lookup(site, page: Favicons.page(url), shy: shy)
+    }
+
+    /// An extension's own page wears the extension's icon. It can't be
+    /// fetched as a site's is (`fetch` only goes to http and https), so the
+    /// tab showed the first letter of the extension's id, which says
+    /// nothing about it.
+    func extensionIcon(for url: URL) -> NSImage? {
+        guard #available(macOS 15.4, *) else { return nil }
+        let url = Extensions.current(url)
+        guard url.scheme == Extensions.scheme,
+              let context = Extensions.shared.controller.extensionContext(for: url) else { return nil }
+        let package = context.webExtension
+        // By version: an update can bring a new icon.
+        let key = context.uniqueIdentifier + " " + (package.version ?? "")
+        if let known = extensionIcons[key] { return known }
+        guard let icon = package.icon(for: CGSize(width: 32, height: 32)) else { return nil }
+        extensionIcons[key] = icon
+        return icon
     }
 
     /// A site's icon, when there is no page to go by: the one its most
@@ -397,6 +420,13 @@ final class Favicons {
     /// with it from script (GitHub), rather than declaring both, would
     /// otherwise have one look's icon overwrite the other's (#423).
     func fetch(for tab: Tab, changed: Bool = false) {
+        // An extension's page has nothing to fetch, and its extension may
+        // have finished loading only after the tab took its icon from the
+        // cache (a tab brought back at launch).
+        if let url = tab.address, let icon = extensionIcon(for: url) {
+            if tab.icon !== icon { tab.icon = icon }
+            return
+        }
         guard let url = tab.address, let site = Favicons.site(url),
               url.scheme?.hasPrefix("http") == true
         else { return }
@@ -414,12 +444,23 @@ final class Favicons {
         guard !busy.contains(busyKey), changed || !missing.contains(busyKey) else { return }
         busy.insert(busyKey)
 
-        tab.web.evaluateJavaScript(Favicons.probe) { [weak self, weak tab] answer, _ in
+        let shy = tab.shy
+        tab.web.evaluateJavaScript(Favicons.probe) { [weak self] answer, error in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let declared = (answer as? [[String: String]]) ?? []
+                // The tab may have gone on to another page before WebKit ran
+                // the probe: what that page declares is not this one's, and
+                // was kept under this page's site. Its own fetch comes as it
+                // arrives. A probe that failed still falls back to this
+                // site's favicon.ico.
+                let result = answer as? [String: Any]
+                let document = (result?["url"] as? String).flatMap(URL.init(string:))
+                guard error != nil || document.map({ Favicons.site($0) == site && Favicons.page($0) == page }) == true else {
+                    self.busy.remove(busyKey)
+                    return
+                }
+                let declared = (result?["icons"] as? [[String: String]]) ?? []
                 let candidates = Favicons.rank(declared, page: url, dark: dark)
-                let shy = tab?.shy ?? false
                 Task { await self.download(candidates, site: site, page: page, dark: dark, shy: shy) }
             }
         }
@@ -711,7 +752,7 @@ final class Favicons {
           media: (l.getAttribute('media') || '').toLowerCase()
         });
       }
-      return out;
+      return { url: document.URL, icons: out };
     })();
     """
 }

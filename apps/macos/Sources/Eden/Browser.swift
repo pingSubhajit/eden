@@ -1840,7 +1840,22 @@ final class Browser: NSObject, ObservableObject {
         PagePictures.covers.forgetAll()
         SiteSearch.forget()
         Shared.forgetDownloadAddresses()
+        // And so are the tabs and windows you closed: those of this
+        // profile's windows, as the history is the profile's.
+        for browser in Browsers.all where browser.profileID == profileID { browser.forgetClosed() }
+        if !Browsers.all.contains(where: { $0 === self }) { forgetClosed() }
+        Browsers.forgetClosed(profile: profileID)
         announce("History cleared", look: .done)
+    }
+
+    /// Recently Closed is a list of where you have been too: cleared with
+    /// the history, none of it comes back from ⇧⌘T or the History menu, and
+    /// your other devices stop offering it.
+    func forgetClosed() {
+        guard !ghosts.isEmpty || !closedGroups.isEmpty else { return }
+        ghosts.removeAll()
+        closedGroups.removeAll()
+        NotificationCenter.default.post(name: Sync.tabsChanged, object: nil)
     }
 
     /// The last few places, for the History menu.
@@ -2078,6 +2093,8 @@ final class Browser: NSObject, ObservableObject {
         tab.groupID = nil
         removeEmptyGroup(previousGroup)
         tab.pin = tab.monogram
+        // Yours now, no longer only an extension's (Tab.extensionPinned).
+        tab.extensionPinned = false
         tab.home = tab.pending ?? tab.address
         tab.listed = listed
         settlePin(tab)
@@ -2354,6 +2371,8 @@ final class Browser: NSObject, ObservableObject {
     /// bar's (AddressBar), never the row's.
     @Published private(set) var editingTab: Tab.ID?
     @Published var tabDraft = ""
+    /// What the field started with, to tell a rename from one left alone.
+    private var tabDraftStart = ""
 
     /// Rename. The name the tab is wearing arrives selected, so typing
     /// replaces it; emptying the field gives the page its own title back.
@@ -2363,12 +2382,20 @@ final class Browser: NSObject, ObservableObject {
     func beginTabRename(_ tab: Tab) {
         if tab.pin != nil, !tab.listed { return editLetter(tab) }
         tabDraft = tab.label
+        tabDraftStart = tab.label
         editingTab = tab.id
     }
 
     func commitTabEdit() {
         guard let id = editingTab, let tab = tabs.first(where: { $0.id == id }) else { return }
         let typed = tabDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A tab with no name of its own, its page's title left as it was:
+        // still no name, so it goes on following its page. Kept, the title
+        // it showed then stayed its name for good.
+        if tab.name == nil, typed == tabDraftStart.trimmingCharacters(in: .whitespacesAndNewlines) {
+            cancelTabEdit()
+            return
+        }
         tab.name = typed.isEmpty ? nil : typed
         cancelTabEdit()
         writeSession(now: true)
@@ -2377,6 +2404,7 @@ final class Browser: NSObject, ObservableObject {
     func cancelTabEdit() {
         editingTab = nil
         tabDraft = ""
+        tabDraftStart = ""
     }
 
     // MARK: - saying so
@@ -2452,12 +2480,23 @@ final class Browser: NSObject, ObservableObject {
         NSPasteboard.general.setString(lines.joined(separator: "\n"), forType: .string)
     }
 
-    /// Duplicate: the same page beside each tab. One comes to the front, as
-    /// ⌘D once did; several open behind, each beside its own, so the page
-    /// you are on stays in front.
+    /// Duplicate: the same page beside each tab, with its Back and Forward.
+    /// One comes to the front, as ⌘D once did; several open behind, each
+    /// beside its own, so the page you are on stays in front.
     func duplicate(_ tabs: [Tab]) {
         let pages = tabs.compactMap { tab in tab.address.map { (url: $0, tab: tab) } }
-        for page in pages { open(page.url, foreground: pages.count == 1, from: page.tab) }
+        for page in pages {
+            open(page.url, foreground: pages.count == 1, from: page.tab, history: Browser.history(of: page.tab, at: page.url))
+        }
+    }
+
+    /// A tab's Back and Forward to give its duplicate: only while its view,
+    /// if it has one, is on the page the tab says (not one still coming
+    /// in, nor one a sleeping tab caught up to elsewhere), and never for a
+    /// file, which the duplicate would be let read only through its own load.
+    private static func history(of tab: Tab, at url: URL) -> Keepsake? {
+        guard !url.isFileURL, tab.built.map({ $0.url == url }) ?? true else { return nil }
+        return tab.keepsake.map(Keepsake.init)
     }
 
     /// Mute Tab, or Unmute Tab when `tab` is muted: `tab` and the tabs
@@ -2652,8 +2691,11 @@ final class Browser: NSObject, ObservableObject {
         /// The pin it was, taken out for good (deletePin): ⇧⌘T brings it
         /// back a pin.
         var pin: PinGhost? = nil
+        /// The name you gave the tab: ⇧⌘T brings it back named, and
+        /// Recently Closed calls it what its tab did.
+        var name: String? = nil
 
-        var label: String { title.isEmpty ? Address.pretty(url) : title }
+        var label: String { name ?? (title.isEmpty ? Address.pretty(url) : title) }
     }
 
     /// What a pin taken out for good was, for ⇧⌘T to make it again: its
@@ -5191,14 +5233,39 @@ final class Browser: NSObject, ObservableObject {
             } else if provider.canLoadObject(ofClass: String.self) {
                 took = true
                 _ = provider.loadObject(ofClass: String.self) { text, _ in
-                    guard let text, let url = Address.url(from: text),
-                          !["javascript", "chrome-extension", "webkit-extension"].contains(url.scheme?.lowercased() ?? "")
-                    else { return }
-                    DispatchQueue.main.async { self.open(url, foreground: true) }
+                    guard let text else { return }
+                    DispatchQueue.main.async {
+                        guard let url = self.dropped(text) else { return }
+                        self.open(url, foreground: true)
+                    }
                 }
             }
         }
         return took
+    }
+
+    /// Where text dropped on the column goes: an address that looks like
+    /// one opens, and any other words are searched for with the default
+    /// engine, where they were let go of. Never script or an extension's
+    /// page, which are searched for as words at most, and never text that
+    /// is only an id (see ownDrag).
+    func dropped(_ text: String) -> URL? {
+        let words = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !words.isEmpty, !Browser.ownDrag(words) else { return nil }
+        if let url = Address.url(from: words),
+           !["javascript", "chrome-extension", "webkit-extension"].contains(url.scheme?.lowercased() ?? "") {
+            return url
+        }
+        return searchURL(for: words)
+    }
+
+    /// An id, as a row dragged out of an app carries it: a bare UUID, or
+    /// one after a word and a colon ("tab:", "group:"). Let go over the
+    /// column on its way somewhere else, it is nothing to search for.
+    nonisolated static func ownDrag(_ text: String) -> Bool {
+        let id = text.split(separator: ":", maxSplits: 1).last.map(String.init) ?? text
+        guard UUID(uuidString: id) != nil else { return false }
+        return id == text || text.dropLast(id.count + 1).allSatisfy { $0.isLetter || $0 == "-" }
     }
 
     /// ⌘⇧T. Back into the row at the place it left.
@@ -5262,7 +5329,8 @@ final class Browser: NSObject, ObservableObject {
             tab.groupID = group.id
             regrouped = regrouped || group.back
             tab.muted = ghost.muted
-            tab.restore(url: ghost.url, title: ghost.title, vouched: ghost.titleIsOwn, state: ghost.keepsake?.state)
+            tab.restore(url: ghost.url, title: ghost.title, vouched: ghost.titleIsOwn, name: ghost.name,
+                        state: ghost.keepsake?.state)
             tabs.insert(tab, at: safeInsertionIndex(ghost.index - ghost.pinned + pinned))
             made.append(tab)
             if let was = ghost.was { back[was] = tab }
@@ -5320,6 +5388,8 @@ final class Browser: NSObject, ObservableObject {
         let group = regroup(ghost)
         tab.groupID = group.id
         tab.muted = ghost.muted
+        // Named, with its history or without (restore names it as well).
+        tab.name = ghost.name
         leaving()
         tabs.insert(tab, at: safeInsertionIndex(ghost.index - ghost.pinned + pinnedCount))
         if group.back { arrangeGroupedTabs() }
@@ -5330,7 +5400,8 @@ final class Browser: NSObject, ObservableObject {
         // was on, Back and Forward, its place on the page. Without (a page
         // still arriving when it closed), from its address.
         if let keepsake = ghost.keepsake {
-            tab.restore(url: ghost.url, title: ghost.title, vouched: ghost.titleIsOwn, state: keepsake.state)
+            tab.restore(url: ghost.url, title: ghost.title, vouched: ghost.titleIsOwn, name: ghost.name,
+                        state: keepsake.state)
             _ = tab.wake()
         } else {
             tab.go(to: ghost.url)
@@ -5443,7 +5514,7 @@ final class Browser: NSObject, ObservableObject {
         ghosts.append(Ghost(url: url, title: tab.title, titleIsOwn: tab.titleIsOwn, index: index, groupID: tab.groupID,
                             partner: partner, onLeft: onLeft, was: tab.id, batch: batching?.id,
                             kind: batching?.kind ?? .clear, muted: tab.muted,
-                            keepsake: tab.keepsake.map(Keepsake.init)))
+                            keepsake: tab.keepsake.map(Keepsake.init), name: tab.name))
         ghosts[ghosts.count - 1].space = spaceID
         ghosts[ghosts.count - 1].pinned = tabs.prefix(index).reduce(0) { $0 + ($1.pin != nil ? 1 : 0) }
         // Your other devices offer it for a few minutes (Sync).
@@ -6603,11 +6674,14 @@ final class Browser: NSObject, ObservableObject {
     /// tab in front always loads, and so does one an extension opens, which
     /// may be waiting on its page.
     @discardableResult
+    /// `history`: `source`'s Back and Forward (Tab.keepsake), for a
+    /// duplicate. Taken only for the same page, in the same store and as
+    /// private or not as `source`, since it holds the pages it led through.
     func open(_ url: URL, foreground: Bool, atEnd: Bool = false, from source: Tab? = nil, mayWait: Bool = false,
-              link: Bool = false, loose: Bool = false) -> Tab {
+              link: Bool = false, loose: Bool = false, history: Keepsake? = nil) -> Tab {
         if websitePopup {
             return tabDestination.open(url, foreground: foreground, atEnd: atEnd, from: source ?? active, mayWait: mayWait, link: link,
-                                       loose: loose)
+                                       loose: loose, history: history)
         }
         // One of Eden's own pages, from a link, a script or another app:
         // its own tab, one of each (see InternalPages.swift).
@@ -6634,7 +6708,13 @@ final class Browser: NSObject, ObservableObject {
         let apart = loose && prefs.usesTabGroups && source.map { group(of: $0) != nil } == true
         tabs.insert(tab, at: atEnd ? tabs.count : link ? placeForLink(from: source) : apart ? placeForFront() : placeForNew())
         if link, !atEnd, !foreground || frontLinksBeside { noteLink(tab, from: source) }
-        if mayWait, !foreground, prefs.lazyTabs, page == nil {
+        if let history, page == nil, let source, source.address == url,
+           tab.shy == source.shy, tab.store === source.store {
+            // Woken as a tab that slept: the page, Back and Forward, its
+            // place on the page.
+            tab.restore(url: url, title: source.title, vouched: source.titleIsOwn, state: history.state)
+            tab.wake()
+        } else if mayWait, !foreground, prefs.lazyTabs, page == nil {
             tab.restore(url: url, title: "", vouched: false)
         } else {
             tab.go(to: url)
@@ -6673,6 +6753,7 @@ final class Browser: NSObject, ObservableObject {
         fresh.opener = tab.opener
         fresh.popup = tab.popup
         fresh.pin = tab.pin
+        fresh.extensionPinned = tab.extensionPinned
         fresh.listed = tab.listed
         // And it stays the same pin. With no id of its own it would be given
         // a new one, and every other window would close its tab for the old
@@ -8701,8 +8782,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         }
         let from = opener.id
         // The link menu's Open Link in New Tab, asked for in the last second.
-        // Read once: reading it takes it.
+        // Read once: reading it takes it. A window the page opens for a
+        // press of the middle button, as some web apps' folders do, which
+        // aren't links, goes behind too, as a middle-clicked link's tab
+        // does; ⇧ brings it forward.
         let behind = (webView as? PageView)?.takeBehind() == true
+            || (clicked && opener.popupGesture.middle && !action.modifierFlags.contains(.shift))
         // Its Open Link in Split View, the same way.
         let beside = (webView as? PageView)?.takeBeside() == true
         let popup = windowFeatures.width != nil || windowFeatures.height != nil
@@ -8964,7 +9049,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// tab, and so does a window's only tab: closing it would close the
     /// window.
     private func dropEmpty(_ webView: WKWebView) {
-        guard let tab = tab(for: webView), tab.committed == nil, tab.pin == nil else { return }
+        // Judged by WebKit's own list too: a tab with any page behind it,
+        // however its address was kept, is never one opened for a file.
+        guard let tab = tab(for: webView), tab.committed == nil, tab.pin == nil,
+              webView.backForwardList.currentItem == nil else { return }
         // Without its address, it is not offered back by ⇧⌘T either.
         tab.forget()
         guard let opener = tab.opener, tabs.count > 1 else { return }
@@ -9331,20 +9419,32 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// blank page the flow ended on: nothing to look at, and nothing for
     /// reload to fetch, because there is no longer an address to fetch.
     func webViewDidClose(_ webView: WKWebView) {
-        guard let tab = tab(for: webView) else { return }
+        guard let tab = tab(for: webView) else {
+            // A small window's page is in no row: its window goes, as a
+            // popup window's does, and closing it closes the page, so the
+            // page that opened it sees it closed. Left alone, the window
+            // stayed on the blank page a sign-in ended on.
+            LittleWindow.all.first { $0.tab.built === webView }?.close()
+            return
+        }
         // A popup window is the one page it opened: when that
         // page closes itself (a sign-in, once done), the
-        // window goes too, as in Chrome, instead of staying on a blank tab.
+        // window goes too, instead of staying on a blank tab.
         if isPopup, tabs.count == 1 {
             window?.close()
             return
         }
+        // Only a tab a page opened is the page's to close, and never a pin.
+        // WebKit lets a page close any tab whose history is one page long:
+        // a tab you opened yourself, which a sign-in that comes back by
+        // redirects leaves exactly so, or a pin at its home. A site calling
+        // close() took either away, the pin unpinned first.
+        guard tab.opener != nil, tab.pin == nil else { return }
         // Back to whoever opened it, so you land where you started the sign-in
         // rather than wherever the row happens to put you.
         if let opener = tab.opener, let home = tabs.first(where: { $0.id == opener }) {
             select(home)
         }
-        tab.pin = nil
         close(tab)
     }
 
@@ -9354,6 +9454,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // What is open here changed, for what says so (OpenPages).
         NotificationCenter.default.post(name: OpenPages.changed, object: nil)
         guard let tab = tab(for: webView) else {
+            // A page that arrived in a tab of another space, a link's still
+            // loading as you went there: the tab's page is this one all the
+            // same. Left without its address, its first download later took
+            // it for a tab opened just for the file, and closed it.
+            parkedTabs.first { $0.built === webView }?.didCommit()
             if let page = peekTab?.built === webView ? peekTab : littleTab(for: webView) {
                 // A peek's or a small window's page came: what failed
                 // before it is over.

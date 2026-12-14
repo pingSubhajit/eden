@@ -472,6 +472,12 @@ enum Browsers {
     /// closed tab.
     static var lastClosedAt: Date? { closed.last?.at }
 
+    /// The closed windows of a profile's spaces gone with its history:
+    /// ⇧⌘T no longer brings back a window of pages that were cleared.
+    static func forgetClosed(profile: UUID) {
+        closed.removeAll { Spaces.profile(of: $0.record.space) == profile }
+    }
+
     // MARK: - saving
 
     /// A window's state as a record: frame, space, and — for any but the

@@ -10,6 +10,21 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, a page closing itself closes only a tab a page opened, such as a sign-in's, and never a pin: a tab you opened yourself stays, where a site calling close() could close it once its history was one page long, as a sign-in that comes back by redirects leaves it, and could take one of your pins away, unpinned first (#76).
+- On the Mac, a page closing itself in a small window closes the window, where it stayed open on the blank page a sign-in ended on (#76).
+- On the Mac, a tab an extension pins is never one of your pins: it reads as pinned to extensions for as long as it is open, where it became a pin, saved, synced to your other devices and back at every launch (#76).
+- On the Mac, a renamed tab comes back from ⇧⌘T with its name, and Recently Closed calls it by that name (#76).
+- On the Mac, ending a rename without changing anything leaves the tab without a name of its own, so it goes on following its page, where the title it showed then became its name for good (#76).
+- On the Mac, Duplicate keeps the tab's Back and Forward, a sleeping tab's too, where the copy opened with no history (#76).
+- On the Mac, Clear History empties Recently Closed too, the closed tabs and windows of that profile, so ⇧⌘T brings none of them back and your other devices stop offering them (#76).
+- On the Mac, words dropped on the column are searched for with your search engine, where only an address opened and anything else was let go of (#76).
+- On the Mac, a download no longer closes the tab it came from when that tab's page arrived while you were in another space: only a tab opened just for the file closes (#76).
+- On the Mac, a tab that goes to another page while its icon is being looked up no longer files that page's icon under the site it left, and an extension's own pages wear the extension's icon rather than a letter (#76).
+- On the Mac, a window a page opens for a press of the middle button opens behind, as a middle-clicked link's tab does, where it came to the front; ⇧ brings it forward (#76).
+- On the Mac, a slept tab in a web app that scrolls inside the page, such as a long document, wakes where you were, where it woke at the top (#76).
+- On the Mac, a tab carried along the column slid out over the page no longer offers Split View there, nor makes one when let go (#76).
+- On the Mac, a page handed off from the iPhone, or a file opened from the Finder, keeps the window's tabs: the window was closed and opened again for it, which with other windows open closed every tab in it, and alone took it out of full screen (#76).
+- On the Mac, switching profiles in one window keeps you on the desktop you are on, where each switch took you to the desktop the other profile's window was last on (#76).
 - The Mac's column checks of dragging tabs, pins, pairs and groups no longer depend on the keys held on the keyboard while they run: every press goes through the app, as a real one comes, as the press checks' already did, where one handed straight to the window read ⌘ or ⇧ held in another app as part of it (#58).
 - On the Mac, a logout, restart or shutdown that comes while a file import is running goes ahead once the import has cleaned up, or after five seconds, where Eden turned it down and quit by itself afterwards, leaving the Mac logged in or not restarted (#69).
 - On the Mac, a form is never sent again without asking, nor as a plain visit to its address. A reload of the page a form brought, or a step back or forward to it, asks "Send the Form Again?" first, where it sent the form again unasked, and a page out of sight doing it by itself is turned down. A form that didn't go through says so, with Back to the Form, which shows its page still filled in to send again from there. One that had opened a tab of its own, which Try again sent to its address without the form, closes that tab and brings you back to its page, saying to send it again from there (#64).
