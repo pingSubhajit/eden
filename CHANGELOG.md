@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On the Mac, "Save the password?" comes up only for a password someone typed or filled, never for one the page put in by itself, such as a masked key on a dashboard, and never under a page-size box or a search as its name (#85).
 - On the Mac, making a passkey on a site that asks for attestation brings up the Mac's passkey window, where macOS refused the request and nothing happened (#85).
 - On the Mac, with passkeys off, sites are told there are none rather than finding the passkey object gone, so a sign-in that checks for it goes on to the password, and a security key still works (#85).
 - On the Mac, Settings › Passwords asks macOS for passkey access while it hasn't been decided, as sign-in fields never ask (#85).

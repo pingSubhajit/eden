@@ -201,6 +201,44 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
     (function () {
       if (window.__officeForms) return;
 
+      function passwordBox(el) { return !!el && el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'password'; }
+      // Password boxes something typed or filled into: a keystroke, a
+      // paste, a password manager or Eden's own fill all say so with an
+      // input or a change. Only their passwords are offered a place in the
+      // keychain. A box the page filled by itself — a masked key or secret
+      // shown on a dashboard — never is, whatever button is pressed near it.
+      var touched = new WeakSet();
+      function touch(box) { try { if (box) touched.add(box); } catch (e) {} }
+      // The box itself, inside an open shadow root too: the event's target
+      // is only its host from out here.
+      function boxOf(e) { var path = e.composedPath ? e.composedPath() : []; return path[0] || e.target; }
+      ['input', 'change'].forEach(function (kind) {
+        document.addEventListener(kind, function (e) {
+          var box = boxOf(e);
+          if (passwordBox(box)) touch(box);
+        }, true);
+      });
+      // A "show password" that swaps the box for a new one holding the
+      // same value: what was typed into the one it replaced was typed into
+      // it too.
+      try {
+        new MutationObserver(function (changes) {
+          var gone = [], came = [];
+          function inputs(node, into) {
+            if (!node || node.nodeType !== 1) return;
+            if (node.tagName === 'INPUT') into.push(node);
+            if (node.querySelectorAll) Array.prototype.push.apply(into, node.querySelectorAll('input'));
+          }
+          changes.forEach(function (c) {
+            Array.prototype.forEach.call(c.removedNodes, function (n) { inputs(n, gone); });
+            Array.prototype.forEach.call(c.addedNodes, function (n) { inputs(n, came); });
+          });
+          var typed = gone.filter(function (b) { return touched.has(b) && b.value; }).map(function (b) { return b.value; });
+          if (!typed.length) return;
+          came.forEach(function (b) { if (typed.indexOf(b.value) >= 0) touch(b); });
+        }).observe(document, { childList: true, subtree: true });
+      } catch (err) {}
+
       // The password box, and the last box before it that could hold a name.
       function pair() {
         var boxes = document.querySelectorAll('input[type="password"]');
@@ -216,10 +254,26 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
         var user = null;
         for (var i = 0; i < all.length; i++) {
           if (all[i] === pass) break;
-          var kind = (all[i].type || 'text').toLowerCase();
-          if (kind === 'text' || kind === 'email' || kind === 'tel') user = all[i];
+          if (couldBeName(all[i], scope === document)) user = all[i];
         }
         return { user: user, pass: pass };
+      }
+      // A box a sign-in's name could be in: one to type text, an address
+      // or a phone number into, that is there to see and to type in. Not a
+      // list's picker, a page size, a search or a code: a dashboard's
+      // "40 items" was offered as the name. One marked autocomplete=
+      // "username" or "email" is, even hidden or read-only, as the name a
+      // password step keeps out of sight for password managers. With no
+      // form around the password, any box on the page comes before it, so
+      // only one that says it takes a name counts.
+      function couldBeName(el, loose) {
+        var kind = (el.type || 'text').toLowerCase();
+        if (kind !== 'text' && kind !== 'email' && kind !== 'tel') return false;
+        if (vouched(el) && !elsewhere(el)) return true;
+        if (el.disabled || el.readOnly || el.getAttribute('aria-hidden') === 'true') return false;
+        var r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) return false;
+        return !aside(el) && !elsewhere(el) && (!loose || claimsName(el));
       }
 
       // Which boxes a saved account is offered in. Strict on purpose, as
@@ -729,6 +783,7 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
           var both = pair();
           if (!both) return false;
           if (both.user && !both.user.value) put(both.user, user);
+          touch(both.pass);
           put(both.pass, password);
           return true;
         },
@@ -794,7 +849,9 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
           }
           return;
         }
-        if (!both.pass.value) return;
+        // Only a password that was typed or filled in: one the page put
+        // there by itself is not a sign-in going out.
+        if (!both.pass.value || !touched.has(both.pass)) return;
         offered = Date.now();
         window.webkit.messageHandlers.officeForms.postMessage({
           kind: 'submit',
