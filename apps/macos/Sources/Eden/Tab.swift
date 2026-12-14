@@ -174,6 +174,39 @@ enum Web {
         }
     }
 
+    /// Whether a view's page has been closed: it has no process any more.
+    @MainActor static func closed(_ web: WKWebView) -> Bool {
+        let key = "_webProcessIdentifier"
+        guard web.responds(to: NSSelectorFromString(key)) else { return false }
+        return (web.value(forKey: key) as? Int ?? 0) <= 0
+    }
+
+    /// Stands in for WebKit's answer to whether a page still answers, for
+    /// tests: a page can't be made to stop answering on cue.
+    @MainActor static var responsiveInTest: ((WKWebView) -> Bool)?
+
+    /// Ends `web`'s page process if WebKit says it has stopped answering
+    /// (its own watch on the process, the one behind "This webpage is not
+    /// responding"). True if it was ended. Pages of the same site sharing
+    /// that process were stuck with it, and come back as theirs is next
+    /// shown (Browser.pageProcessEnded).
+    @MainActor static func endIfHung(_ web: WKWebView, responsive: ((WKWebView) -> Bool)? = nil) -> Bool {
+        let ask = "_webProcessIsResponsive", end = NSSelectorFromString("_killWebContentProcessAndResetState")
+        guard web.responds(to: end), !closed(web) else { return false }
+        let answering: Bool
+        if let responsive {
+            answering = responsive(web)
+        } else {
+            guard web.responds(to: NSSelectorFromString(ask)) else { return false }
+            answering = web.value(forKey: ask) as? Bool ?? true
+        }
+        guard !answering else { return false }
+        // Not _killWebContentProcess, which on macOS 27 leaves the process
+        // running.
+        web.perform(end)
+        return true
+    }
+
     /// WebKit's "developer extras": Inspect Element in a page's right-click
     /// menu, and the Web Inspector the View menu opens (see Inspector.swift).
     /// isInspectable alone only lets Safari's Develop menu reach the page.
@@ -487,6 +520,12 @@ final class Tab: ObservableObject, Identifiable {
     /// visit, without what was filled in (#64), and WebKit asks before it
     /// sends one again with it (Browser's policy).
     private(set) var askedForm = false
+
+    /// Where a page that never arrived was going, to be asked for again.
+    private var retryAddress: URL? {
+        if case .visit(let url) = retry { return url }
+        return nil
+    }
 
     /// The card's button for a page that never arrived.
     var retryTitle: String {
@@ -2033,6 +2072,20 @@ final class Tab: ObservableObject, Identifiable {
     /// address back rather than reloading what isn't there (see reload).
     private var dead = false
 
+    /// When a reload last ended this page's process because it had stopped
+    /// answering (see reload). The end WebKit then reports is no crash:
+    /// counted as one, two such reloads in a minute left the next real
+    /// crash nothing to recover with.
+    private var endedHungAt: Date?
+    /// Whether the process that just ended was the one a reload ended, a
+    /// moment ago. Answered yes once only, for that end: a crash of the
+    /// process the reload started is a crash like any other.
+    func endedOnPurpose() -> Bool {
+        guard let at = endedHungAt else { return false }
+        endedHungAt = nil
+        return Date().timeIntervalSince(at) < 5
+    }
+
     /// The process behind this page just died while it was the one on
     /// screen. `reload()`/`reloadFromOrigin()` lean on state the dead
     /// process was keeping — asking for the address back instead is the
@@ -2280,6 +2333,24 @@ final class Tab: ObservableObject, Identifiable {
         // pressed while the page was still trying left WebKit answering with
         // its address as if it were on the way, so the view looked whole and
         // every reload after went nowhere (#62).
+        //
+        // A page whose process has stopped answering, first: a reload, or a
+        // load where a failed one was going, is one more message it never
+        // reads, and only quitting Eden brought the page back. Its process
+        // is ended and the page loads in a new one, where it was going if it
+        // never arrived. Not a page a form brought, which would arrive again
+        // as a plain visit without what was filled in (#64): that one is
+        // reloaded as WebKit reloads it, asking before the form goes again.
+        if !askedForm, let built, let again = retryAddress ?? address ?? built.url {
+            // Said before asking: WebKit may report the end while asked.
+            endedHungAt = Date()
+            if Web.endIfHung(built, responsive: Web.responsiveInTest) {
+                failure = nil
+                loadAndVerify(again)
+                return
+            }
+            endedHungAt = nil
+        }
         switch retry {
         case .visit(let url):
             failure = nil

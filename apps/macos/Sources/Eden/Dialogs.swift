@@ -404,6 +404,12 @@ extension Browser {
         guard let tab = tab(for: webView) else { return }
         dropQuestions(for: tab.id)
         let host = tab.address?.host() ?? ""
+        // Ended by a reload of a page that had stopped answering, which is
+        // loading it again already: nothing to recover, and no crash to count.
+        if tab.endedOnPurpose() {
+            Self.pageLog.info("A page's process was ended on reload, having stopped answering, on \(host, privacy: .private)")
+            return
+        }
         // On screen, either half of a pair: straight back, a reload beats a
         // white page with a button on it — unless it keeps dying (see
         // recoverFromCrash). Behind another tab: the moment you come back to it.
