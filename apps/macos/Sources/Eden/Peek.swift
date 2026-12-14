@@ -105,17 +105,18 @@ extension Browser {
     }
 
     /// The peek up set aside, waiting on its tab: its page stays open and
-    /// scrolled where it was, held still. Still loading, or not arrived yet
-    /// (its load waiting its turn, LoadTurns), it is stopped rather than
-    /// left to load out of sight, and loads again when it is back
-    /// (bringBackPeek). A camera or microphone question up for it is
+    /// scrolled where it was, held still. Still loading, not arrived yet, or
+    /// with a load or reload waiting its turn (LoadTurns), it is stopped
+    /// rather than left to load out of sight, and loads again when it is
+    /// back (bringBackPeek). A camera or microphone question up for it is
     /// answered no: left over the tab in front, it would pass for that
     /// tab's.
     private func setPeekAside() {
         guard let page = peekTab, let from = peekFrom else { return }
         // Stopping moves the page's load on, so a load still waiting for
         // its turn finds it isn't wanted any more.
-        let cut = page.loading || page.hollow
+        let queued = page.built.map(LoadTurns.shared.waits) ?? false
+        let cut = page.loading || page.built?.isLoading == true || page.hollow || queued
         if cut { page.stop() }
         if let web = page.built {
             web.setAllMediaPlaybackSuspended(true) {}

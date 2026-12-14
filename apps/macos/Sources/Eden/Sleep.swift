@@ -297,10 +297,10 @@ extension Browser {
         return nil
     }
 
-    /// What keeps a tab awake for its typing, if anything: something typed
-    /// and not sent in its page, or in its peek, which goes
-    /// when the tab sleeps.
-    private func holdsTyped(_ tab: Tab, done: @escaping (String?) -> Void) {
+    /// What keeps a tab awake, or open, for its typing, if anything:
+    /// something typed and not sent in its page, or in its peek, which goes
+    /// when the tab sleeps or closes (see Closing.swift).
+    func holdsTyped(_ tab: Tab, done: @escaping (String?) -> Void) {
         tab.unsaved { [weak self, weak tab] typed in
             if typed { return done("holding something typed") }
             guard let self, let tab, let peek = self.peekPage(for: tab) else { return done(nil) }
