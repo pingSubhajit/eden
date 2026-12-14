@@ -136,6 +136,8 @@ final class Links: NSObject, NSApplicationDelegate {
         // And the pins or downloads list saved a moment ago, still on
         // their way to the disk.
         Disk.drain()
+        // No app an extension started stays running once Eden has gone.
+        if #available(macOS 15.4, *) { ExtensionNative.stopAll() }
     }
 
     /// The nearest thing to a crash reporter a browser with no server can

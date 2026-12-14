@@ -48,6 +48,36 @@ struct Installed: Codable, Identifiable, Equatable {
     }
 }
 
+/// installed.json, the list of installed extensions, read at launch and
+/// written on every change. Read as empty when it didn't decode and saved
+/// over at the next change, it took every extension with it and left
+/// nothing on the disk to say which they had been. So one that is there but
+/// doesn't read is set aside first (Store.quarantine, as bookmarks are),
+/// and if it can't be moved it isn't written over for the rest of the run.
+enum InstalledList {
+    /// The extensions the file lists, and whether it may be written over.
+    /// No file at all, as on the first launch: none, and it may.
+    static func read(_ file: URL) -> (items: [Installed], writable: Bool) {
+        let files = FileManager.default
+        guard files.fileExists(atPath: file.path) else { return ([], true) }
+        if let data = try? Data(contentsOf: file), let items = try? JSONDecoder().decode([Installed].self, from: data) {
+            return (items, true)
+        }
+        NSLog("Extensions: installed.json didn't read; set aside")
+        Store.quarantine(file)
+        return ([], !files.fileExists(atPath: file.path))
+    }
+
+    static func write(_ items: [Installed], to file: URL, writable: Bool) {
+        guard writable else {
+            NSLog("Extensions: installed.json didn't read and couldn't be set aside; not written over")
+            return
+        }
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(items).write(to: file, options: .atomic)
+    }
+}
+
 @available(macOS 15.4, *)
 @MainActor
 final class Extensions: NSObject, ObservableObject {
@@ -224,8 +254,14 @@ final class Extensions: NSObject, ObservableObject {
         controller = WKWebExtensionController(configuration: configuration)
         super.init()
         controller.delegate = self
-        installed = (try? JSONDecoder().decode([Installed].self, from: Data(contentsOf: Extensions.list))) ?? []
+        let read = InstalledList.read(Extensions.list)
+        installed = read.items
+        listWritable = read.writable
     }
+
+    /// False when installed.json was there but didn't read and couldn't be
+    /// set aside: nothing is written over it then (see InstalledList).
+    private var listWritable = true
 
     // MARK: - starting
 
@@ -1018,8 +1054,7 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     private func save() {
-        try? FileManager.default.createDirectory(at: Extensions.folder, withIntermediateDirectories: true)
-        try? JSONEncoder().encode(installed).write(to: Extensions.list, options: .atomic)
+        InstalledList.write(installed, to: Extensions.list, writable: listWritable)
     }
 
     // MARK: - installing
@@ -1218,7 +1253,9 @@ final class Extensions: NSObject, ObservableObject {
     /// kept" in the shim): the extensions that have given this load's set,
     /// those whose kept rules went back to being session rules to make room
     /// for dynamic ones, and when each loaded. None outlives the load, as
-    /// session rules don't.
+    /// session rules don't. When it loaded also tells which load a worker
+    /// that just started again belongs to (see "scripting.repeat" in
+    /// ExtensionShims).
     var sessionRulesGiven: Set<String> = []
     var sessionRulesSpilled: Set<String> = []
     private(set) var loadedAt: [String: Date] = [:]
@@ -1707,17 +1744,72 @@ final class Extensions: NSObject, ObservableObject {
     /// extension pages, another's or all of them, nor for files on this Mac
     /// (see `fence`, which is set after).
     static func grantSites(_ context: WKWebExtensionContext) {
-        let patterns = context.webExtension.allRequestedMatchPatterns.filter { !withheld($0) }
-        for pattern in patterns {
-            // WebKit copies injected scripts per granted pattern. A wildcard
-            // already covers its named hosts; keep schemes and paths unchanged.
-            let covered = patterns.contains { other in
-                other.string != pattern.string && other.scheme == pattern.scheme && other.path == pattern.path
-                    && other.matches(pattern) && (!pattern.matches(other) || other.string < pattern.string)
-            }
-            guard !covered else { continue }
+        for pattern in fewest(context.webExtension.allRequestedMatchPatterns.filter { !withheld($0) }) {
             context.setPermissionStatus(.grantedExplicitly, for: pattern)
         }
+    }
+
+    /// The same sites in as few patterns as it takes. WebKit builds a copy
+    /// of an extension's content scripts for every granted pattern (every
+    /// one whose host meets a script's, paths aside), and hands each copy to
+    /// every page: a wildcard already covers its named hosts, a site's /*
+    /// its narrower paths, *:// its http:// and https:// counterparts, and
+    /// <all_urls> every web pattern. A shopping extension's overlapping
+    /// patterns cost about 1.3 GB more on one shop, and a game store's
+    /// hundreds of paths gigabytes. Only a pattern already fully covered by
+    /// surviving ones is left out, so nothing is reached that wasn't.
+    static func fewest(_ patterns: [WKWebExtension.MatchPattern]) -> [WKWebExtension.MatchPattern] {
+        var seen = Set<String>()
+        let unique = patterns.filter { seen.insert($0.string).inserted }
+        let kept = unique.filter { pattern in
+            !unique.contains { other in
+                other.string != pattern.string && covers(other, pattern)
+                    && (!covers(pattern, other) || other.string < pattern.string)
+            }
+        }
+        // A *:// pattern is also redundant when both its http:// and https://
+        // halves are already covered by surviving http/https patterns (e.g.,
+        // http://*/* and https://*/* beside *://shop.example/*).
+        return kept.filter { pattern in
+            guard !pattern.matchesAllURLs, pattern.scheme?.lowercased() == "*",
+                  let host = pattern.host, let path = pattern.path,
+                  let http = try? WKWebExtension.MatchPattern(scheme: "http", host: host, path: path),
+                  let https = try? WKWebExtension.MatchPattern(scheme: "https", host: host, path: path)
+            else { return true }
+            let httpCovered = kept.contains { $0.scheme?.lowercased() == "http" && covers($0, http) }
+            let httpsCovered = kept.contains { $0.scheme?.lowercased() == "https" && covers($0, https) }
+            return !(httpCovered && httpsCovered)
+        }
+    }
+
+    /// Whether every address `inner` reaches, `outer` reaches too.
+    /// `<all_urls>` covers any web pattern (`http`, `https`, `*` — never
+    /// `file:`, `ftp:` or extension schemes), and `*://` covers `http://`
+    /// and `https://`. WebKit's own `matches` is used for the path (a glob
+    /// where only * is a wildcard) but not the host: it compares hosts
+    /// without their "*.", so to it https://example.com/* covers
+    /// https://*.example.com/news/*, which reaches news.example.com.
+    static func covers(_ outer: WKWebExtension.MatchPattern, _ inner: WKWebExtension.MatchPattern) -> Bool {
+        if outer.string == inner.string { return true }
+        guard !inner.matchesAllURLs, let innerScheme = inner.scheme?.lowercased() else { return false }
+        if outer.matchesAllURLs {
+            return innerScheme == "http" || innerScheme == "https" || innerScheme == "*"
+        }
+        guard let scheme = outer.scheme?.lowercased(),
+              scheme == innerScheme || (scheme == "*" && (innerScheme == "http" || innerScheme == "https")),
+              let host = outer.host?.lowercased(), let other = inner.host?.lowercased()
+        else { return false }
+        let hostCovered: Bool
+        if host == "*" {
+            hostCovered = true
+        } else if host.hasPrefix("*.") {
+            let base = host.dropFirst(2)
+            let under = other.hasPrefix("*.") ? other.dropFirst(2) : Substring(other)
+            hostCovered = other != "*" && (under == base || under.hasSuffix("." + base))
+        } else {
+            hostCovered = other == host
+        }
+        return hostCovered && outer.matches(inner)
     }
 
     /// Other extensions' pages are never among "all sites" either: with
@@ -1912,7 +2004,8 @@ final class Extensions: NSObject, ObservableObject {
     /// For the bench, in a test run only: answer every question this way
     /// instead of asking. Nil asks.
     var answerForTests: Bool?
-    /// What was asked, for the bench.
+    /// What was asked, for the bench: kept in a test run only, since nothing
+    /// else reads it and it would grow for the whole session.
     private(set) var asked: [String] = []
 
     /// One question at a time, as a sheet on the browser's window. An alert
@@ -1923,7 +2016,8 @@ final class Extensions: NSObject, ObservableObject {
         let before = question
         let task = Task { @MainActor [weak self] () -> Bool in
             _ = await before?.value
-            self?.asked.append(title)
+            // Only the bench reads it.
+            if Store.testing { self?.asked.append(title) }
             if Store.testing, let answer = self?.answerForTests { return answer }
             let alert = NSAlert()
             alert.messageText = title
@@ -2268,7 +2362,10 @@ extension Extensions: WKWebExtensionControllerDelegate {
         // never asks there: the extension has the sites its manifest named,
         // the page it was clicked on (activeTab), and the ones it asked for
         // through permissions.request. So neither does Eden.
-        asked.append("(refused) \(extensionContext.webExtension.displayName ?? "?") → \(Set(urls.compactMap { $0.host() }).sorted().joined(separator: ", "))")
+        // Only the bench reads it, and this is asked on every reach.
+        if Store.testing {
+            asked.append("(refused) \(extensionContext.webExtension.displayName ?? "?") → \(Set(urls.compactMap { $0.host() }).sorted().joined(separator: ", "))")
+        }
         return ([], nil)
     }
 
