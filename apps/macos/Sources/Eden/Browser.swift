@@ -6213,6 +6213,30 @@ final class Browser: NSObject, ObservableObject {
         writeSession(now: true)
     }
 
+    /// Open All in Tab Group, from another device's tab group: its pages as
+    /// a new tab group of the same name and colour in this space, at the end
+    /// of its tabs, the first in front and the rest behind it waiting to be
+    /// gone to, each shown as it was left there. Every page, even one open
+    /// here already: it is that group that is wanted here.
+    func openInTabGroup(_ pages: [DeviceTabs.Page], as group: DeviceTabs.Group, from device: String) {
+        if websitePopup { return tabDestination.openInTabGroup(pages, as: group, from: device) }
+        let pages = pages.compactMap { page in URL(string: page.url).map { (page: page, url: $0) } }
+            .filter { InternalPage(url: $0.url) == nil }
+        guard prefs.usesTabGroups, !pages.isEmpty else { return }
+        let id = UUID()
+        let name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        tabGroups.append(TabGroup(id: id, name: name.isEmpty ? "Group \(tabGroups.count + 1)" : String(name.prefix(200)),
+                                  collapsed: false, colour: GroupColour(synced: group.colour)))
+        for (index, page) in pages.enumerated() {
+            let tab = open(page.url, foreground: index == 0, atEnd: true, mayWait: true)
+            tab.arrival = Tab.Arrival(page: page.url, scroll: page.page.scroll, reading: page.page.reading == true, from: device)
+            tab.groupID = id
+        }
+        removeEmptyGroup(id)
+        arrangeGroupedTabs()
+        writeSession(now: true)
+    }
+
     /// Copy All Links: every tab's address in the group, a line each, in
     /// either area.
     func copyLinks(of id: UUID) {

@@ -1,4 +1,5 @@
 import CoreGraphics
+import EdenCore
 import Foundation
 
 // The column under the squares laid out in one go (#6): your other devices'
@@ -47,8 +48,20 @@ enum DeviceRows {
     static func shown(opened: Bool, carried: Bool) -> Bool { opened || carried }
 
     /// The lines under its heading: its pages when drawn, and the gap.
+    /// `pages`: the lines its pages take drawn (`lines(of:folded:)`).
     static func lines(pages: Int, opened: Bool, carried: Bool) -> Int {
         (shown(opened: opened, carried: carried) ? pages : 0) + (carried ? 1 : 0)
+    }
+
+    /// The lines a device's pages take drawn (Elsewhere.byGroup): a line
+    /// each for those in no tab group, and for each tab group its heading,
+    /// then its pages while it isn't folded. A group on its surface stands
+    /// as its heading's line and its rows', a gap apart, as yours does.
+    static func lines(of sections: [Elsewhere.Section], folded: (UUID) -> Bool) -> Int {
+        sections.reduce(0) { lines, section in
+            guard let group = section.group else { return lines + section.pages.count }
+            return lines + 1 + (folded(group.id) ? 0 : section.pages.count)
+        }
     }
 }
 
