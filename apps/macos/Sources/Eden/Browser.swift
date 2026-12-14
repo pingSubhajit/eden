@@ -1809,7 +1809,8 @@ final class Browser: NSObject, ObservableObject {
         // sessions kept for the next launch too (SessionCookies).
         for store in Spaces.stores(of: profileID) {
             SessionCookies.shared.cleared(store)
-            store.removeData(ofTypes: types, modifiedSince: .distantPast) {}
+            // And once the store is empty, for a read of it begun between.
+            store.removeData(ofTypes: types, modifiedSince: .distantPast) { SessionCookies.shared.cleared(store) }
         }
         announce("Signed out of everything", look: .done)
     }
@@ -8446,6 +8447,23 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         preferences: WKWebpagePreferences,
         decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
     ) {
+        // Not before the sites' sessions are in the store: at once, unless
+        // WebKit's network process started over and took them with it, and
+        // they are being put back (SessionCookies.whenRestored). A reload, or
+        // a step back or forward, goes out signed in as any load does.
+        SessionCookies.shared.whenRestored(webView.configuration.websiteDataStore) { [weak self, weak webView] in
+            guard let self, let webView else { return decisionHandler(.cancel, preferences) }
+            self.deciding(webView, action, preferences: preferences, decisionHandler: decisionHandler)
+        }
+    }
+
+    /// The navigation asked about, its store's sessions in it.
+    private func deciding(
+        _ webView: WKWebView,
+        _ action: WKNavigationAction,
+        preferences: WKWebpagePreferences,
+        decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void
+    ) {
         // A form WebKit is about to send again, with what was filled in: a
         // reload of the page one brought, or a step back or forward to it,
         // in any frame. Asked first, over a page you can see; one out of
@@ -8701,6 +8719,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
+        // A response that may have set cookies (SessionCookies.active).
+        SessionCookies.shared.active(webView.configuration.websiteDataStore)
         guard let navigation, let tab = tab(for: webView) else { return }
         let redirect = tab.extensionReturn.redirected(navigation, to: webView.url)
         guard let redirect, #available(macOS 15.4, *),
@@ -9449,6 +9469,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        SessionCookies.shared.active(webView.configuration.websiteDataStore)
         if websitePopup { cancelCapture() }
         popupTab(for: webView)?.popupGesture.clear()
         // What is open here changed, for what says so (OpenPages).
@@ -9534,6 +9555,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        // What it set kept for the next launch, announced or not
+        // (SessionCookies.loaded).
+        SessionCookies.shared.loaded(webView.configuration.websiteDataStore)
         // A page with nothing to lay out never has a first frame. Done is
         // done, and it is shown.
         (webView as? PageView)?.showFirstFrame()

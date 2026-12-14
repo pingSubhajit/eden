@@ -88,7 +88,8 @@ final class Links: NSObject, NSApplicationDelegate {
         // window closed is closed for good.
         Browsers.quitting = true
         // Before going, together: the sites' sessions written down
-        // (SessionCookies), one changed a moment ago still on its way; and
+        // (SessionCookies), every store read once more for what a page's
+        // fetch set unannounced, and one changed a moment ago; and
         // the pages on screen pictured as they are now, scrolled where they
         // were left, for the tabs coming back next time (Tab.keepPicture),
         // not as they were when they came in. Two seconds at most, so a
@@ -103,7 +104,7 @@ final class Links: NSObject, NSApplicationDelegate {
         }
         Task { @MainActor in
             async let pictured: Void = Links.pictureThePagesOnScreen()
-            if SessionCookies.shared.unwritten { await SessionCookies.shared.flush() }
+            await SessionCookies.shared.flush()
             await pictured
             quit()
         }
@@ -216,6 +217,14 @@ final class Links: NSObject, NSApplicationDelegate {
             Shared.prefs.followFile()
             // The address field from any app, once asked for (Launcher.swift).
             Launcher.shared.start()
+        }
+        // A click, a key or a scroll anywhere in Eden: what a page's own
+        // fetch set meanwhile, which WebKit tells nobody, is read and kept
+        // for the next launch (SessionCookies.used).
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseUp, .keyUp, .scrollWheel]) { event in
+            let scrolling = event.type == .scrollWheel
+            MainActor.assumeIsolated { SessionCookies.shared.used(scrolling: scrolling) }
+            return event
         }
         let plain = notification.userInfo?[NSApplication.launchIsDefaultUserInfoKey] as? Bool ?? true
         guard !plain else { return }

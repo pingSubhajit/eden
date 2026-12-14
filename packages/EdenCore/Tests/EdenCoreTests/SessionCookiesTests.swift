@@ -185,6 +185,300 @@ final class SessionCookiesTests: XCTestCase {
         keeper().whenRestored(.nonPersistent()) { went = true }
         XCTAssertTrue(went)
     }
+
+    // MARK: - never beside a newer one
+
+    private func made(
+        _ name: String, value: String = "v", domain: String = ".site.test", path: String = "/", expires: Date? = nil
+    ) -> HTTPCookie {
+        var properties: [HTTPCookiePropertyKey: Any] = [.domain: domain, .path: path, .name: name, .value: value]
+        if let expires { properties[.expires] = expires }
+        return HTTPCookie(properties: properties)!
+    }
+
+    private func spelled(_ cookies: [HTTPCookie]) -> [String] {
+        cookies.map { "\($0.name)@\($0.domain)\($0.path)" }
+    }
+
+    /// A site renewed its sign-in this run, or WebKit kept it with an
+    /// expiry: the session copy kept last run, older, isn't put back beside
+    /// it, where both went out and the site took the old one for a stale
+    /// session.
+    func testASavedCookieIsNeverPutBackBesideANewerOneOfTheSameName() async throws {
+        let before = WKWebsiteDataStore.nonPersistent()
+        let first = keeper()
+        first.keep(before, as: "space", restoring: true)
+        await before.httpCookieStore.setCookie(made("SID", value: "old"))
+        await before.httpCookieStore.setCookie(made("cart", value: "3"))
+        try await Task.sleep(for: .milliseconds(100))
+        await first.flush()
+
+        // The next run: the site's newer one already in the jar, under
+        // another spelling of the same site.
+        let after = WKWebsiteDataStore.nonPersistent()
+        await after.httpCookieStore.setCookie(made("SID", value: "new", domain: "www.site.test", expires: .now + 86_400))
+        let second = keeper()
+        second.keep(after, as: "space", restoring: true)
+        let back = expectation(description: "back")
+        second.whenRestored(after) { back.fulfill() }
+        await fulfillment(of: [back], timeout: 5)
+        let jar = await after.httpCookieStore.allCookies()
+        XCTAssertEqual(jar.filter { $0.name == "SID" }.map(\.value), ["new"], "the newer one alone")
+        XCTAssertEqual(jar.filter { $0.name == "cart" }.map(\.value), ["3"], "what the jar has none of comes back")
+    }
+
+    /// Synthetic names and values only: every spelling of the same site,
+    /// and every path a page would send it with, counts as the jar's own.
+    func testAStaleCopyNeverGoesOutBesideTheJarsOwn() {
+        let later = Date.now + 400 * 86_400
+        let present = [
+            made("ROT", domain: ".video.test", expires: later),
+            made("ROTCC", domain: ".accounts.test", expires: later),
+            made("pref", domain: "shop.test", expires: later),
+        ]
+        let back = [
+            made("ROT", domain: "video.test"),                       // the same site without its dot
+            made("ROT", domain: "www.video.test"),                   // a host under it
+            made("ROTCC", domain: ".accounts.test", path: "/signin"), // a path under the jar's
+            made("ROTCC", domain: ".ACCOUNTS.test"),                 // case
+            made("pref", domain: "shop.test", path: "/cart"),        // under / on the same host
+            made("ROT", domain: "othervideo.test"),                  // another site
+            made("pref", domain: "shop.test.example"),               // not under shop.test
+            made("visit", domain: ".video.test"),                    // a name the jar hasn't
+        ]
+        XCTAssertEqual(spelled(SessionCookies.missing(back, from: present)),
+                       ["ROT@othervideo.test/", "pref@shop.test.example/", "visit@.video.test/"])
+        XCTAssertEqual(SessionCookies.missing(back, from: []).count, back.count, "an empty jar takes everything back")
+    }
+
+    /// Paths side by side are two cookies; one under the other is one.
+    func testCookiesGoOutTogetherOnlyWhereTheyOverlap() {
+        XCTAssertFalse(SessionCookies.sentTogether(made("a", path: "/one"), made("a", path: "/two")))
+        XCTAssertFalse(SessionCookies.sentTogether(made("a", path: "/app"), made("a", path: "/application")),
+                       "/application isn't under /app")
+        XCTAssertTrue(SessionCookies.sentTogether(made("a", path: "/app"), made("a", path: "/app/inbox")))
+        XCTAssertTrue(SessionCookies.sentTogether(made("a", domain: "a.b.test"), made("a", domain: ".test")))
+        XCTAssertFalse(SessionCookies.sentTogether(made("a", domain: "b.test"), made("a", domain: "ab.test")))
+    }
+
+    // MARK: - partitioned
+
+    /// A cookie a site set in a frame of another can't be put back in its
+    /// partition: it isn't kept, or it would follow the frame to every site.
+    func testAPartitionedCookieIsNeverKept() throws {
+        var properties: [HTTPCookiePropertyKey: Any] = [.name: "p", .value: "v", .domain: "frame.test", .path: "/"]
+        properties[HTTPCookiePropertyKey("StoragePartition")] = "site.test"
+        let partitioned = try XCTUnwrap(HTTPCookie(properties: properties))
+        XCTAssertNotNil(partitioned.properties?[HTTPCookiePropertyKey("StoragePartition")], "HTTPCookie keeps the partition")
+        XCTAssertNil(SessionCookies.Saved(partitioned))
+        XCTAssertNil(SessionCookies.Saved(made("lasting", expires: .now + 86_400)), "WebKit's own to keep")
+        XCTAssertEqual(SessionCookies.keeping([partitioned, made("b"), made("a")]).map(\.name), ["a", "b"],
+                       "the rest, in an order of their own")
+    }
+
+    // MARK: - a network process started over
+
+    /// WebKit's network process ended, and its session cookies with it: a
+    /// write meanwhile never saves the emptied jar over the file, and the
+    /// next page waits for them to be put back.
+    func testANetworkProcessStartedOverHasItsSessionsPutBack() async throws {
+        let process = NetworkProcess(pid: 100)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in process.pid })
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        try await Task.sleep(for: .milliseconds(100))
+        await keeper.flush()
+        let written = try Data(contentsOf: folder.appendingPathComponent("space.sealed"))
+
+        // Ended and started again, with none of them.
+        for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
+        process.pid = 200
+        await keeper.flush()
+        let after = try Data(contentsOf: folder.appendingPathComponent("space.sealed"))
+        XCTAssertEqual(after, written, "the emptied jar never written over them")
+
+        let back = expectation(description: "the page after them")
+        keeper.whenRestored(store) { back.fulfill() }
+        await fulfillment(of: [back], timeout: 5)
+        let names = await names(store)
+        XCTAssertEqual(names, ["wide"])
+    }
+
+    /// The network process ended while they were being put back, and took
+    /// them with it: they are put back again in the next one before the
+    /// page goes.
+    func testAProcessThatEndsWhileTheyGoInHasThemPutBackAgain() async throws {
+        let before = WKWebsiteDataStore.nonPersistent()
+        let first = keeper()
+        first.keep(before, as: "space", restoring: true)
+        let wide = cookie("wide")
+        await before.httpCookieStore.setCookie(wide)
+        await first.flush()
+
+        let after = WKWebsiteDataStore.nonPersistent()
+        var asked = 0
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in
+            asked += 1
+            // Asked once they are in: it has ended, and they with it.
+            if asked == 2 { after.httpCookieStore.delete(wide, completionHandler: nil) }
+            return asked >= 2 ? 200 : 100
+        })
+        keeper.keep(after, as: "space", restoring: true)
+        let back = expectation(description: "back")
+        keeper.whenRestored(after) { back.fulfill() }
+        await fulfillment(of: [back], timeout: 5)
+        let names = await names(after)
+        XCTAssertEqual(names, ["wide"])
+    }
+
+    /// A write that failed is tried again by itself, nobody asking.
+    func testAFailedWriteIsTriedAgainByItself() async throws {
+        try Data().write(to: folder)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        try FileManager.default.removeItem(at: folder)
+        let file = folder.appendingPathComponent("space.sealed")
+        let until = Date.now + 8
+        while !FileManager.default.fileExists(atPath: file.path), Date.now < until {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "written by the try five seconds on")
+    }
+
+    /// The same process all along: a page goes at once.
+    func testTheSameNetworkProcessHoldsNothingUp() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in 100 })
+        keeper.keep(store, as: "space", restoring: true)
+        var went = false
+        keeper.whenRestored(store) { went = true }
+        XCTAssertTrue(went)
+    }
+
+    // MARK: - while in use, and a disk that fails
+
+    func testAStoreIsReadForAMinuteAfterUse() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var polls = SessionCookies.Polls()
+        XCTAssertTrue(polls.idle)
+        polls.arm("a", at: start)
+        XCTAssertEqual(polls.due(at: start + 30), ["a"])
+        polls.arm("b", at: start + 30)
+        polls.arm("a", at: start - 10)
+        XCTAssertEqual(polls.due(at: start + 61), ["b"], "a's minute is up; arming it earlier doesn't shorten it")
+        XCTAssertEqual(polls.due(at: start + 91), [])
+        XCTAssertTrue(polls.idle, "left alone, nothing is read")
+        polls.arm("c", at: start)
+        polls.disarm("c")
+        XCTAssertTrue(polls.idle)
+    }
+
+    /// A hundred scroll events a second count once a second.
+    func testAScrollCountsOnceASecond() {
+        let start = Date(timeIntervalSince1970: 1_000)
+        var polls = SessionCookies.Polls()
+        XCTAssertTrue(polls.scrolls(at: start))
+        XCTAssertFalse(polls.scrolls(at: start + 0.01))
+        XCTAssertFalse(polls.scrolls(at: start + 0.99))
+        XCTAssertTrue(polls.scrolls(at: start + 1))
+        XCTAssertTrue(polls.scrolls(at: start - 60), "a clock set back doesn't stop it for a minute")
+    }
+
+    /// Five seconds, twice as long each time, five minutes at most.
+    func testFailedWritesBackOff() {
+        let delays = (1...10).map(SessionCookies.Backoff.delay(after:))
+        XCTAssertEqual(Array(delays.prefix(4)), [.seconds(5), .seconds(10), .seconds(20), .seconds(40)])
+        XCTAssertEqual(delays.last, .seconds(300))
+        XCTAssertEqual(delays, delays.sorted(), "never sooner than the try before")
+        XCTAssertEqual(SessionCookies.Backoff.delay(after: 10_000), .seconds(300), "no overflow however long it fails")
+        XCTAssertEqual(SessionCookies.Backoff.delay(after: 0), .zero)
+    }
+
+    /// A write that failed isn't taken as written: it waits to be tried
+    /// again, and the next look writes it once the disk takes it.
+    func testAFailedWriteIsTriedAgain() async throws {
+        // A file where the folder goes: nothing can be written in it.
+        try Data().write(to: folder)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        XCTAssertTrue(keeper.unwritten, "a try waits")
+
+        try FileManager.default.removeItem(at: folder)
+        await keeper.flush()
+        XCTAssertFalse(keeper.unwritten)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("space.sealed").path))
+    }
+
+    /// Signed out of the last of them: a file that couldn't be removed
+    /// isn't taken as gone, or it would put the sign-in back next launch.
+    func testAFileThatWontGoIsTriedAgain() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        let file = folder.appendingPathComponent("space.sealed")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+
+        for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
+        // A folder nothing can be removed from.
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        await keeper.flush()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(keeper.unwritten, "a try waits")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await keeper.flush()
+        XCTAssertFalse(keeper.unwritten)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    /// Clear Website Data with a file that wouldn't go: a try waits by
+    /// itself, nothing in the file is put back meanwhile, even once the
+    /// network process starts over, and the try removes it once it can.
+    func testAClearedFileThatWontGoIsTriedAgain() async throws {
+        let process = NetworkProcess(pid: 100)
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in process.pid })
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        let file = folder.appendingPathComponent("space.sealed")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        keeper.cleared(store)
+        for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(keeper.unwritten, "a try waits, asked by nobody")
+
+        process.pid = 200
+        let went = expectation(description: "the page after the restart")
+        keeper.whenRestored(store) { went.fulfill() }
+        await fulfillment(of: [went], timeout: 5)
+        let names = await names(store)
+        XCTAssertEqual(names, [], "what was cleared isn't put back")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await keeper.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+}
+
+/// A network process whose pid a test changes, as WebKit's starting over.
+@MainActor
+private final class NetworkProcess {
+    var pid: Int32
+    init(pid: Int32) { self.pid = pid }
 }
 
 /// A key not to be had until the device is unlocked.
