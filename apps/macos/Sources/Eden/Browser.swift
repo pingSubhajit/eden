@@ -6601,6 +6601,28 @@ final class Browser: NSObject, ObservableObject {
         visible(group, among: members(ofGroup: group.id), off: pairedOff)
     }
 
+    /// The same for every group, in either area, in one walk of the row:
+    /// asked group by group, each walked every tab, and the column, which
+    /// asks for all of them each time it is drawn, walked the row once a
+    /// group.
+    func visibleTabsOfGroups() -> (TabGroup) -> [Tab] {
+        let open = grouping(tabs)
+        var kept: [UUID: [Tab]] = [:]
+        for tab in listedPins where fitsKeptGroup(tab) {
+            if let id = tab.keptGroupID { kept[id, default: []].append(tab) }
+        }
+        let off = pairedOff
+        return { [self] group in
+            let members: [Tab]
+            switch area(ofGroup: group.id) {
+            case .kept: members = kept[group.id] ?? []
+            case .open: members = open[group.id] ?? []
+            case nil: members = []
+            }
+            return visible(group, among: members, off: off)
+        }
+    }
+
     private func visible(_ group: TabGroup, among members: [Tab], off: Set<Tab.ID>) -> [Tab] {
         let shown = members.filter { !off.contains($0.id) }
         return group.collapsed ? shown.filter { $0.id == (activeSplit?.left ?? activeID) } : shown

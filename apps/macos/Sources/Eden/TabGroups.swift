@@ -110,8 +110,10 @@ struct GroupHeading: View {
         let prefs = browser.prefs
         if kept {
             PinFolderIcon(open: !group.collapsed, ink: ink, size: prefs.sideMark)
-        } else if let first = browser.tabs(in: group.id).first {
-            // The tab's own mark, as its row draws it.
+        } else if let first = browser.tabs.first(where: { $0.pin == nil && $0.groupID == group.id }) {
+            // Its first tab's own mark, as its row draws it: found by a walk
+            // that stops at it, not one sorting every tab into its group,
+            // as every heading drawn asks each time the browser changes.
             Mark(icon: prefs.glyph != .icons ? nil : first.icon, letter: first.monogram, size: prefs.sideMark)
         } else {
             Image(systemName: "square.on.square.fill")

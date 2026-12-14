@@ -670,8 +670,9 @@ struct SideBar: View {
     /// (ColumnLayout): what is drawn, and where every drop reads. With
     /// `carry`, the gap open for what is carried and its own place closed.
     private func layout(carrying carry: ColumnCarry?) -> ColumnLayout<Tab> {
-        let kept = browser.keptItems().map(shown)
-        let open = runItems.map(shown)
+        let visible = browser.visibleTabsOfGroups()
+        let kept = browser.keptItems().map { shown($0, visible) }
+        let open = runItems.map { shown($0, visible) }
         let shape = ColumnLayout<Tab>.Shape(
             kept: kept,
             keptHead: Self.head(of: kept),
@@ -687,10 +688,11 @@ struct SideBar: View {
     }
 
     /// An item with what it shows: a folded group only the tab in front, if
-    /// it is one of its own, in either area.
-    private func shown(_ item: SideItem) -> SideItem {
+    /// it is one of its own, in either area (`visible`, from
+    /// Browser.visibleTabsOfGroups).
+    private func shown(_ item: SideItem, _ visible: (TabGroup) -> [Tab]) -> SideItem {
         guard case .group(let group, _) = item else { return item }
-        return .group(group, browser.visibleTabs(in: group))
+        return .group(group, visible(group))
     }
 
     /// How many of the kept area's first items are rows every space shows.
