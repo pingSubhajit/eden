@@ -9969,7 +9969,8 @@ extension Browser: WKDownloadDelegate {
         let asked = Browser.takeName(&namedDownloads, asked: download.originalRequest?.url, answered: response.url)
         let chosen = fetches.destination(for: download)
         let name = Browser.fileName(asked ?? suggestedFilename)
-        let file = chosen ?? whereToSave(name)
+        let folders = asked.map(Browser.downloadFolders) ?? []
+        let file = chosen ?? (folders.isEmpty || prefs.asksWhereToSave ? whereToSave(name) : saveInside(folders, name))
         guard let file else {
             forgetAsked(download)
             if let ended = fetches.destinationCancelled(download) {
@@ -10099,6 +10100,45 @@ extension Browser: WKDownloadDelegate {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK else { return nil }
         return panel.url
+    }
+
+    /// The folders in a name an extension asked for ("photos/2026/a.jpg"),
+    /// as Chrome's downloads.download makes them inside Downloads. Nothing
+    /// that could climb out: an absolute path, "..", "." or an empty part
+    /// leaves no folders, and the file lands in Downloads itself.
+    nonisolated static func downloadFolders(_ name: String) -> [String] {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count > 1, !name.hasPrefix("/"), !name.hasPrefix("~") else { return [] }
+        let folders = Array(parts.dropLast())
+        guard folders.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." && !$0.contains(":") }) else { return [] }
+        return folders
+    }
+
+    /// In those folders under Downloads, made if missing; Downloads itself
+    /// if they can't be.
+    private func saveInside(_ folders: [String], _ name: String) -> URL? {
+        Browser.free(name, in: Browser.folder(folders, inside: downloadsFolder) ?? downloadsFolder)
+    }
+
+    /// `folders` under `root`, each made if missing, or nil. A folder on the
+    /// way that is a link, or a file, stops it: the path's text alone stays
+    /// inside `root`, but a link there (Downloads/photos pointing anywhere)
+    /// would have the file written wherever it points, with no question
+    /// asked. Each one is looked at as it is reached, before anything is
+    /// made under it.
+    nonisolated static func folder(_ folders: [String], inside root: URL) -> URL? {
+        let files = FileManager.default
+        var folder = root
+        for part in folders {
+            folder = folder.appendingPathComponent(part, isDirectory: true)
+            let values = try? folder.resourceValues(forKeys: [.isSymbolicLinkKey, .isDirectoryKey])
+            if let values {
+                guard values.isSymbolicLink != true, values.isDirectory == true else { return nil }
+            } else {
+                guard (try? files.createDirectory(at: folder, withIntermediateDirectories: false)) != nil else { return nil }
+            }
+        }
+        return folder
     }
 
     private static func fileName(_ name: String) -> String {

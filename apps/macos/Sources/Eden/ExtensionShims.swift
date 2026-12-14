@@ -444,12 +444,16 @@ enum ExtensionShims {
     /// can take their listeners late (see the end of the script).
     nonisolated static func shim(for folder: URL) -> String {
         var found = Set<String>()
+        // Whether its own scripts ask for getBackgroundPage: only then does
+        // its worker need `window` to be a name it can read (see the script).
+        var namesWindow = false
         let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
         while let url = walker?.nextObject() as? URL {
             guard url.pathExtension == "js", url.lastPathComponent != file, url.lastPathComponent != contentFile,
                   var text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             // Not the shim's own words, in a worker that already carries it.
             if text.hasPrefix(marker), let end = text.range(of: ender) { text = String(text[end.upperBound...]) }
+            if text.contains("getBackgroundPage") { namesWindow = true }
             let range = NSRange(text.startIndex..., in: text)
             for match in eventExpression.matches(in: text, range: range) {
                 guard let a = Range(match.range(at: 1), in: text), let b = Range(match.range(at: 2), in: text) else { continue }
@@ -473,6 +477,7 @@ enum ExtensionShims {
             .replacingOccurrences(of: "__EDEN_SCRIPTS__", with: shipped)
             .replacingOccurrences(of: "__EDEN_CHROME__", with: Crx.chromeVersion)
             .replacingOccurrences(of: "__EDEN_VERBOSE__", with: Store.testing ? "true" : "false")
+            .replacingOccurrences(of: "__EDEN_NAMES_WINDOW__", with: namesWindow ? "yes" : "no")
     }
 
     /// The shim as a content script runs it: everything up to the `return`
@@ -658,11 +663,17 @@ enum ExtensionShims {
         // The worker's `browser` goes on the global's prototype: a sandbox
         // that takes only own globals (a crypto wallet's LavaMoat) left the
         // wallet's worker hearing nothing once it started, and its popup on
-        // its loading screen.
+        // its loading screen. And there it keeps WebKit's own object: with a
+        // replacement WebKit stops handing the worker its events. The
+        // common promise polyfill doesn't take WebKit's `browser` for a
+        // native one (its prototype isn't Object's) and puts its wrapper of
+        // `chrome` there, and action.onClicked never came again, so the
+        // extension's button did nothing. WebKit's `browser` already is what
+        // the polyfill makes.
         const ownBrowser = key === "browser" && typeof ServiceWorkerGlobalScope !== "undefined" && root instanceof ServiceWorkerGlobalScope;
         const holder = ownBrowser ? Object.getPrototypeOf(root) : root;
         try {
-          Object.defineProperty(holder, key, { configurable: key === "browser", enumerable: d.enumerable, get: () => value, set: (v) => { if (carries(v)) value = v; } });
+          Object.defineProperty(holder, key, { configurable: key === "browser", enumerable: d.enumerable, get: () => value, set: (v) => { if (!ownBrowser && carries(v)) value = v; } });
           if (holder !== root) delete root[key];
         } catch (e) {}
       }
@@ -793,6 +804,31 @@ enum ExtensionShims {
       // When its button, a line of its menu or one of its keys was last
       // pressed here (the click events, `quick` in mendArgs).
       let lastGesture = 0;
+      // Chrome's worker has no background page to get: neither
+      // extension.getBackgroundPage nor runtime.getBackgroundPage is there.
+      // WebKit has both, and code that tells its background from its pages
+      // by `getBackgroundPage() === window` then reads `window`, which a
+      // worker doesn't have: such a worker threw as it loaded its own
+      // scripts, never answered its pages, and did nothing. WebKit won't let
+      // the method be removed or covered on its own objects, nor the
+      // worker's `chrome` be replaced (its events stop). So the name
+      // `window` reads as undefined in the worker instead of throwing:
+      // `typeof window` and `self.window` are as before, and a worker that
+      // sets `self.window` itself gets what it set. Only for an extension
+      // whose scripts ask for getBackgroundPage at all (ExtensionShims
+      // .shim(for:)): the name is there to be found, so `'window' in self`
+      // reads true, and a worker that sets `self.window = globalThis` only
+      // when that reads false, as it does in Chrome, would then find an
+      // empty one and never start.
+      if (worker && "__EDEN_NAMES_WINDOW__" !== "no" && !("window" in root)) {
+        try {
+          Object.defineProperty(root, "window", {
+            configurable: true, enumerable: false,
+            get: () => undefined,
+            set(value) { Object.defineProperty(root, "window", { value, configurable: true, writable: true, enumerable: true }); },
+          });
+        } catch (e) {}
+      }
       // The extension's background, whichever WebKit runs: the worker, or a
       // page — it picks the page when a manifest names scripts as well.
       const background = worker || (!inContent && typeof document !== "undefined" && (() => {
@@ -1894,6 +1930,44 @@ enum ExtensionShims {
         return;
       }
       /* Eden: a content script's shim ends here */
+
+      // An extension's page framed in a website, as a keyboard extension's
+      // search box is: its content script focuses the frame on a key press,
+      // and the page focuses its box. WebKit turns that second focus() down
+      // in a frame from another site until the frame has had a key or a
+      // click of its own, where Chrome lets it through, so the box sat
+      // unfocused and typing went nowhere until clicked (password managers'
+      // inline menus too). The element last refused is remembered; the
+      // first key the frame itself gets puts it there before the key lands,
+      // so its letters go into the box, and the box's own key handlers hear
+      // it too (Escape, Enter, arrows). From then on WebKit lets focus()
+      // through for the life of the frame.
+      if (embedded && typeof HTMLElement === "function" && typeof document !== "undefined") {
+        const focus = HTMLElement.prototype.focus;
+        let wanted = null;
+        put(HTMLElement.prototype, "focus", function () {
+          const result = focus.apply(this, arguments);
+          wanted = document.activeElement === this ? null : this;
+          return result;
+        });
+        window.addEventListener("keydown", (event) => {
+          const target = wanted;
+          if (!event.isTrusted || !target) return;
+          wanted = null;
+          if (!target.isConnected || document.activeElement === target) return;
+          focus.call(target);
+          if (document.activeElement !== target || event.target === target) return;
+          // Heard by the box's own listeners as if typed there; the key's
+          // letters follow the focus by themselves.
+          const copy = new KeyboardEvent("keydown", {
+            key: event.key, code: event.code, location: event.location, repeat: event.repeat,
+            ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey,
+            bubbles: true, cancelable: true, composed: true,
+          });
+          event.stopImmediatePropagation();
+          if (!target.dispatchEvent(copy)) event.preventDefault();
+        }, true);
+      }
 
       // In a website's frame, everything WebKit keeps to the extension's own
       // process goes through the worker instead. What stays direct is what
@@ -3479,9 +3553,43 @@ enum ExtensionShims {
           const contexts = [...new Set(props.contexts.map((c) => c === "browser_action" || c === "page_action" ? "action" : c).filter((c) => c !== "launcher"))];
           return { ...props, contexts: contexts.length ? contexts : ["page"] };
         };
+        // A link pattern WebKit can't read (one for a scheme of the
+        // extension's own, say) fails the whole call, where Chrome takes it;
+        // an extension then stopped making its menu at that entry. The
+        // entry is made with the patterns WebKit reads, or not at all when
+        // none are left: with none, it would show on every link.
+        const readable = (made, props, callback) => {
+          for (;;) {
+            try { return made(props, callback); } catch (e) {
+              const text = String(e && e.message || e);
+              const bad = /'([^']*)' is not a valid pattern/.exec(text), key = /'(targetUrlPatterns|documentUrlPatterns)'/.exec(text);
+              const list = bad && key && props && props[key[1]];
+              if (!Array.isArray(list) || !list.includes(bad[1])) throw e;
+              const left = list.filter((u) => u !== bad[1]);
+              if (!left.length) { if (typeof callback === "function") setTimeout(callback); return props.id; }
+              props = { ...props, [key[1]]: left };
+            }
+          }
+        };
         const create = menus.create.bind(menus), update = menus.update.bind(menus);
-        put(menus, "create", (props, callback) => create(mend(props), callback));
-        put(menus, "update", (id, props, callback) => update(id, mend(props), callback));
+        put(menus, "create", (props, callback) => readable(create, mend(props), callback));
+        put(menus, "update", (id, props, callback) => readable((p, cb) => update(id, p, cb), mend(props), callback));
+      }
+
+      // alarms.create with a callback last, as Chrome has taken since 111:
+      // WebKit reads the callback as the alarm's details and refuses the
+      // call, so the alarm was never set. An extension that wraps every
+      // call in a promise passes one to each, and none of its timers (saving
+      // its settings, updating its lists) ever fired.
+      if (chrome.alarms && typeof chrome.alarms.create === "function") {
+        const alarms = chrome.alarms, create = alarms.create.bind(alarms);
+        put(alarms, "create", (...args) => {
+          const callback = args.length && typeof args[args.length - 1] === "function" ? args.pop() : null;
+          if (!callback) return create(...args);
+          let made;
+          try { made = Promise.resolve(create(...args)); } catch (e) { made = Promise.reject(e); }
+          made.then(() => callback(), (e) => withLastError(e, callback));
+        });
       }
 
       // webRequest listeners with options WebKit doesn't take — blocking
@@ -5280,8 +5388,9 @@ enum ExtensionShims {
                 throw Unsupported(what: "No page to download through")
             }
             if let name = spec["filename"] as? String, !name.isEmpty {
-                // A name it asks for, which may carry folders: only the last part is kept.
-                browser.namedDownloads[url] = (name as NSString).lastPathComponent
+                // A name it asks for, which may carry folders: as in Chrome,
+                // they are made inside Downloads (Browser.downloadFolders).
+                browser.namedDownloads[url] = name
             }
             ExtensionShims.askedDownloads[url] = id
             let download = await web.startDownload(using: URLRequest(url: url))
