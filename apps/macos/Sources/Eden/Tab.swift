@@ -865,6 +865,8 @@ final class Tab: ObservableObject, Identifiable {
     private let passkeyRelay = PasskeyRelay()
     private let hovered = HoveredLink()
     private let ears = AudioWatch()
+    /// Its hidden page's timers kept at full pace while it plays (fullPace).
+    private(set) var pacing = false
 
     // Private exceptions belong only to this tab, never its session record.
     @Published var awakeSites: Set<String> = []
@@ -2564,7 +2566,10 @@ final class Tab: ObservableObject, Identifiable {
         let was = noisy
         noisy = on
         // Playing again, from the player or from the page: nothing paused.
-        if on { stilled = false }
+        if on {
+            stilled = false
+            fullPace(true)
+        }
         quiet?.invalidate()
         quiet = nil
         guard was, !on else { return }
@@ -2612,11 +2617,29 @@ final class Tab: ObservableObject, Identifiable {
     /// frame that played, so the Mac hands the media keys back.
     private func hush() {
         quiet = nil
+        if !noisy { fullPace(false) }
         guard !noisy, let built else { return }
         built.evaluateJavaScript(MediaKeys.hush, in: nil, in: Web.world) { _ in }
         for frame in media.frames {
             built.evaluateJavaScript(MediaKeys.hush, in: frame, in: Web.world) { _ in }
         }
+    }
+
+    /// A page that plays sound keeps its timers at full pace while it is out
+    /// of sight, and for the ten seconds after its sound stops (hush), long
+    /// enough for a player to move on to the next track. WebKit otherwise
+    /// slows a hidden page's timers to one a second even while it plays,
+    /// and a player that takes a few dozen timer steps between tracks sat
+    /// silent between songs until its tab came back to the front. Nothing
+    /// else changes: a hidden page still draws no frames.
+    private func fullPace(_ on: Bool) {
+        guard let built, pacing != on else { return }
+        pacing = on
+        let preferences = built.configuration.preferences
+        let set = NSSelectorFromString("_setHiddenPageDOMTimerThrottlingEnabled:")
+        guard preferences.responds(to: set) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(preferences.method(for: set), to: Setter.self)(preferences, set, !on)
     }
 
     /// The view and everything listening to it, gone — timers, video,
@@ -2637,6 +2660,9 @@ final class Tab: ObservableObject, Identifiable {
         // first: its stopLoading below is heard by no one. Left set, a pin
         // put down mid-load spun on its row for good.
         if loading { loading = false }
+        // Throttled again before the view goes: the next one is made from
+        // the same preferences, and would otherwise start at full pace.
+        fullPace(false)
         ears.stop()
         noisy = false
         quiet?.invalidate()
