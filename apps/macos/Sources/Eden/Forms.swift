@@ -279,7 +279,10 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       // The name box of a sign-in that asks for the password on the next
       // page: "wide", "exact" (only this host's accounts), or nothing.
       function firstStep(el) {
-        if (!texty(el) || aside(el) || elsewhere(el) || !claimsName(el)) return null;
+        // What the box says of itself first: texty measures it, which lays
+        // the page out, and most boxes never claim a name (each focus and
+        // each Enter runs this).
+        if (!el || (el.tagName || '').toLowerCase() !== 'input' || elsewhere(el) || !claimsName(el) || aside(el) || !texty(el)) return null;
         var scope = el.form || (el.closest && el.closest('form')) || document;
         if (otherForm.test(about(scope)) || otherPage.test(location.pathname.toLowerCase())) return null;
         var all = scope.querySelectorAll('input'), others = 0;
@@ -332,7 +335,9 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
       //
       // The box's row: the nearest few boxes around it, all of one character.
       function cells(el) {
-        if (!texty(el) || el.maxLength !== 1) return null;
+        // maxLength first: texty measures the box, which lays the page out,
+        // and most boxes are not one character long.
+        if (!el || el.maxLength !== 1 || !texty(el)) return null;
         var up = el.parentElement;
         for (var i = 0; up && i < 4; i++, up = up.parentElement) {
           var row = Array.prototype.filter.call(up.querySelectorAll('input'), function (b) { return texty(b); });
@@ -763,7 +768,12 @@ final class FormRelay: NSObject, WKScriptMessageHandler {
 
       document.addEventListener('submit', offer, true);
       document.addEventListener('keydown', function (e) {
+        // Only Enter in a box can send a sign-in: anywhere else it isn't
+        // looked into, since looking measures every password box on the
+        // page, a layout on each Enter a page's own script sends.
         if (e.key !== 'Enter') return;
+        var at = document.activeElement;
+        if (!at || (at.tagName || '').toLowerCase() !== 'input') return;
         var both = pair();
         if (both && (document.activeElement === both.pass || document.activeElement === both.user)) offer();
         else if (!both && nameBox(document.activeElement)) offer();
