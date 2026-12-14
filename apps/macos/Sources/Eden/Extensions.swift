@@ -38,6 +38,10 @@ struct Installed: Codable, Identifiable, Equatable {
     /// bring the author's latest edits in. Kept with its links resolved:
     /// the path its id was worked out from.
     var source: String? = nil
+    /// A store update waiting for an OK to more access: its version. Shown
+    /// in Settings › Extensions until it is taken in, so one held can't go
+    /// unseen.
+    var heldUpdate: String? = nil
 
     /// Whether Reload may copy from `source` under this id: a link put on
     /// the way since would bring in another folder, which has another id.
@@ -91,6 +95,9 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     let controller: WKWebExtensionController
+    /// When `controller` was made: WebKit counts its first five seconds as
+    /// the browser starting (see `installReason`).
+    private let controllerMade: Date
     @Published private(set) var installed: [Installed] = []
     /// The loaded ones, by id.
     @Published private(set) var contexts: [String: WKWebExtensionContext] = [:]
@@ -101,6 +108,11 @@ final class Extensions: NSObject, ObservableObject {
     /// Errors an extension's pages and worker ran into, newest last, a few
     /// dozen at most per extension.
     @Published private(set) var errors: [String: [String]] = [:]
+    /// Why each extension that is switched on isn't running: WebKit's own
+    /// words from the last time it was taken up, until it next starts or
+    /// is switched off. Settings › Extensions shows it in place of a row
+    /// that looked like any other.
+    @Published private(set) var notStarted: [String: String] = [:]
 
     func noteError(_ text: String, for id: String) {
         var list = errors[id] ?? []
@@ -252,6 +264,7 @@ final class Extensions: NSObject, ObservableObject {
         Web.backspaceStays(views.preferences)
         configuration.webViewConfiguration = views
         controller = WKWebExtensionController(configuration: configuration)
+        controllerMade = Date()
         super.init()
         controller.delegate = self
         let read = InstalledList.read(Extensions.list)
@@ -941,7 +954,10 @@ final class Extensions: NSObject, ObservableObject {
         // One installed from a folder before links were looked at.
         if item.source != nil {
             do { try await Task.detached(priority: .userInitiated) { try Extensions.unlinkOutside(folder) }.value }
-            catch { return false }
+            catch {
+                failed(item.id, ticket: ticket, because: error)
+                return false
+            }
         }
         let generation = ExtensionWorkerRecovery.shared.generation(for: item.id)
         try? await Task.detached(priority: .userInitiated) { try ExtensionShims.prepare(folder, workerGeneration: generation) }.value
@@ -992,8 +1008,9 @@ final class Extensions: NSObject, ObservableObject {
             do { try controller.load(context) }
             catch { undoRecovery(); throw error }
             watch(context)
-            if contexts[item.id] == nil, loadsThisRun.contains(item.id) { loadedBefore.insert(item.id) }
+            if contexts[item.id] == nil, loadsThisRun.contains(item.id) { loadedBefore.insert(item.id); installing.remove(item.id) }
             loadsThisRun.insert(item.id)
+            notStarted[item.id] = nil
             sessionRulesGiven.remove(item.id)
             sessionRulesSpilled.remove(item.id)
             loadedAt[item.id] = Date()
@@ -1006,13 +1023,43 @@ final class Extensions: NSObject, ObservableObject {
             return true
         } catch {
             NSLog("Extensions: couldn't load %@: %@", item.id, error.localizedDescription)
+            failed(item.id, ticket: ticket, because: error)
             return false
         }
+    }
+
+    /// Kept for Settings, unless another load or a switch-off came since.
+    private func failed(_ id: String, ticket: Int, because error: Error) {
+        guard loadTickets[id] == ticket, installed.contains(where: { $0.id == id && $0.enabled }) else { return }
+        notStarted[id] = Extensions.reason(error)
+    }
+
+    /// What an extension that runs can't do here, though it asked to: an
+    /// extension that blocks requests with "webRequestBlocking" (a Manifest
+    /// V2 ad blocker) starts, and its filters inside pages work, but WebKit
+    /// gives extensions no way to stop or change a request that way, so not
+    /// one request is blocked. Said in Settings and at install rather than
+    /// leaving a row that looked like any other.
+    static func cantDo(_ manifest: [String: Any]) -> String? {
+        let asked = (manifest["permissions"] as? [Any] ?? []).compactMap { $0 as? String }
+        // One that also has request rules blocks with those.
+        guard asked.contains("webRequestBlocking"), !asked.contains(where: { $0.hasPrefix("declarativeNetRequest") }) else { return nil }
+        return "Can’t block requests: WebKit doesn’t let extensions block them with webRequestBlocking. What it does inside pages still works."
+    }
+
+    /// WebKit's error in a line: the manifest problem it names, where it
+    /// names one, rather than its general "couldn't be loaded".
+    static func reason(_ error: Error) -> String {
+        let error = error as NSError
+        let under = (error.userInfo[NSUnderlyingErrorKey] as? NSError)?.localizedDescription
+        let text = [error.localizedDescription, under].compactMap { $0 }.filter { !$0.isEmpty }
+        return text.isEmpty ? "unknown error" : text.joined(separator: " ")
     }
 
     @discardableResult
     private func unload(_ id: String, replacingContext: Bool = true) -> Bool {
         loadTickets[id, default: 0] += 1
+        notStarted[id] = nil
         guard let context = contexts[id] else { return false }
         var unloaded = false
         do { try controller.unload(context); unloaded = true } catch {}
@@ -1228,7 +1275,7 @@ final class Extensions: NSObject, ObservableObject {
             }
             guard let item = installed.first(where: { $0.id == id }), item.enabled else { return }
             let loaded = await load(item)
-            browser?.announce(loaded ? "\(item.name) reloaded" : "\(item.name) couldn't start — see Settings › Extensions",
+            browser?.announce(loaded ? "\(item.name) reloaded" : "\(item.name) couldn't start" + (notStarted[id].map { ": \($0)" } ?? " — see Settings › Extensions"),
                               look: loaded ? .done : .problem)
         }
     }
@@ -1247,7 +1294,26 @@ final class Extensions: NSObject, ObservableObject {
     /// Bumped by every load and unload of an id: a load lands only if its
     /// ticket is still the latest once it is done waiting.
     private var loadTickets: [String: Int] = [:]
-    private(set) var loadedBefore: Set<String> = []
+    private var loadedBefore: Set<String> = []
+    /// Installed in this run, its worker not yet told so.
+    private var installing: Set<String> = []
+
+    /// What runtime.onInstalled says, for an "install" WebKit reports. WebKit
+    /// doesn't go by whether it has seen the extension before: a load in the
+    /// controller's first five seconds is the browser starting (onStartup,
+    /// nothing installed), and any later load of the same version is an
+    /// "install". An extension that loaded later than that at launch, with
+    /// many installed, a slow Mac, or one switched on in Settings, was told
+    /// it had just been installed on every launch, and opened its welcome or
+    /// setup tab again. Eden knows which it is: "install" once, for one it
+    /// just installed; "update" for one taken up again in this run (a Reload,
+    /// a worker brought back), as Chrome says on a Reload; nothing at all
+    /// otherwise, as Chrome fires no onInstalled when the browser starts. A
+    /// new version WebKit reports as "update" itself.
+    func installReason(_ id: String) -> String? {
+        if installing.remove(id) != nil { return "install" }
+        return loadedBefore.contains(id) ? "update" : nil
+    }
 
     /// Session rules the shim keeps as dynamic ones (see "Session rules,
     /// kept" in the shim): the extensions that have given this load's set,
@@ -1309,8 +1375,26 @@ final class Extensions: NSObject, ObservableObject {
               let context = contexts[id],
               Date().timeIntervalSince(revived[id] ?? .distantPast) > 60 else { return false }
         let popup = ExtensionPopup.shared.extensionID == id ? ExtensionPopup.shared.view?.url : nil
-        guard unload(id, replacingContext: false) else { return false }
         revived[id] = Date()
+        // chrome.storage.session lives for the browser's session, and Chrome
+        // never empties it when it restarts a worker. WebKit empties it with
+        // the unload below, so a restart Eden made itself signed out an
+        // extension that keeps its unlocked session there, in the middle of
+        // a day. What it held is read first, kept in memory only, and given
+        // back by the new worker's shim as it starts (sessionKeeper in
+        // ExtensionShims): there its writes are in order with the worker's
+        // own, so nothing the worker sets is written over.
+        Task { [weak self] in
+            let kept = await Extensions.sessionStorage(of: context)
+            guard let self, self.contexts[id] === context else { return }
+            self.reload(id, context, popup: popup, because: reason, keeping: kept)
+        }
+        return true
+    }
+
+    private func reload(_ id: String, _ context: WKWebExtensionContext, popup: URL?, because reason: String,
+                        keeping kept: [String: Any]?) {
+        guard unload(id, replacingContext: false) else { return }
         workersChanged()
         noteError("restarted the extension: \(reason)", for: id)
         // WebKit API objects held by existing pages address this context's
@@ -1319,6 +1403,17 @@ final class Extensions: NSObject, ObservableObject {
         // unload and load the same instance, keeping its prepared resources.
         do {
             loadedBefore.insert(id)
+            installing.remove(id)
+            if let kept, !kept.isEmpty {
+                let at = Date()
+                sessionKept[id] = (kept, at)
+                // Let go after a minute, asked for or not.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak self] in
+                    MainActor.assumeIsolated {
+                        if self?.sessionKept[id]?.at == at { self?.sessionKept[id] = nil }
+                    }
+                }
+            }
             try controller.load(context)
             contexts[id] = context
             openAside(in: context)
@@ -1337,7 +1432,30 @@ final class Extensions: NSObject, ObservableObject {
             }
             noteError("couldn't reload the extension: \(error.localizedDescription)", for: id)
         }
-        return true
+    }
+
+    /// What an extension holds in chrome.storage.session, read from a blank
+    /// page of its own (its pages and worker share that area), or nil when
+    /// it can't be read within a few seconds. Never written anywhere.
+    static func sessionStorage(of context: WKWebExtensionContext) async -> [String: Any]? {
+        guard context.isLoaded, let configuration = context.webViewConfiguration else { return nil }
+        let page = HiddenPage(configuration)
+        guard await page.loadBlank(at: context.baseURL, within: 3) else { return nil }
+        let value = try? await page.web.callAsyncJavaScript(
+            "return typeof chrome !== 'undefined' && chrome.storage && chrome.storage.session ? await chrome.storage.session.get(null) : null",
+            contentWorld: .page)
+        return value as? [String: Any]
+    }
+
+    /// What storage.session held before a restart Eden made, for the new
+    /// worker to take, once, as it starts. Never written anywhere, and
+    /// let go after a minute: a worker that didn't ask by then isn't the one
+    /// the restart started.
+    private var sessionKept: [String: (values: [String: Any], at: Date)] = [:]
+
+    func takeSessionKept(_ id: String) -> [String: Any]? {
+        guard let kept = sessionKept.removeValue(forKey: id), Date().timeIntervalSince(kept.at) < 60 else { return nil }
+        return kept.values
     }
 
     struct RecordedError {
@@ -1423,10 +1541,17 @@ final class Extensions: NSObject, ObservableObject {
         installed.removeAll { $0.id == id }
         installed.append(item)
         save()
+        // Loaded in WebKit's first five seconds, a new extension would be
+        // told the browser started, and never that it was installed.
+        let early = 5.5 - Date().timeIntervalSince(controllerMade)
+        if early > 0 { try? await Task.sleep(for: .seconds(early)) }
+        guard installed.contains(where: { $0.id == id }) else { return }
+        installing.insert(id)
         if await load(item) {
-            browser?.announce("\(name) is installed", look: .done)
+            let limit = contexts[id].flatMap { Extensions.cantDo($0.webExtension.manifest) }
+            browser?.announce("\(name) is installed" + (limit.map { ", but \($0.prefix(1).lowercased() + $0.dropFirst())" } ?? ""), look: .done)
         } else {
-            browser?.announce("\(name) is installed, but WebKit couldn't start it", look: .problem)
+            browser?.announce("\(name) is installed, but couldn't start" + (notStarted[id].map { ": \($0)" } ?? ""), look: .problem)
         }
     }
 
@@ -1436,11 +1561,14 @@ final class Extensions: NSObject, ObservableObject {
         errors[id] = nil
         Extensions.setSettings([:], for: id)
         Store.settings.removeObject(forKey: "extensions.granted.\(id)")
+        sessionKept[id] = nil
         loadsThisRun.remove(id)
         loadedBefore.remove(id)
+        installing.remove(id)
         Store.settings.removeObject(forKey: "extensions.newtab.\(id)")
         Store.settings.removeObject(forKey: "extensions.private.\(id)")
         Store.settings.removeObject(forKey: "extensions.kept.\(id)")
+        ExtensionPopup.forget(id)
         installed.removeAll { $0.id == id }
         save()
         try? FileManager.default.removeItem(at: Extensions.folder(for: id))
@@ -1611,10 +1739,31 @@ final class Extensions: NSObject, ObservableObject {
 
     private(set) var updateClock: Timer?
     private var updating: Set<String> = []
+    /// The round of checks under way, so another waits for it to end.
+    private var updateRound: Task<Void, Never>?
+
+    static let checkedKey = "extensions.checked"
+    static let retryKey = "extensions.retry"
+    static let failuresKey = "extensions.failures"
+    nonisolated static let checkEvery: TimeInterval = 60 * 60 * 20
+
+    /// After a failed check, the next one: an hour, then two, four… never
+    /// more than the usual day. The clock ticks hourly, a few minutes late at
+    /// most, so a retry an hour on waits for the tick an hour on, not two.
+    nonisolated static func retryDelay(failures: Int) -> TimeInterval {
+        min(60 * 60 * pow(2, Double(min(max(failures, 1), 32) - 1)), checkEvery)
+    }
+
+    nonisolated static func updateDue(checked: Date?, retry: Date?, now: Date) -> Bool {
+        if let retry { return now >= retry.addingTimeInterval(-60 * 5) }
+        return now.timeIntervalSince(checked ?? .distantPast) > checkEvery
+    }
 
     /// Once a day, the store is asked whether anything installed from it has
     /// a newer version; if so it is fetched, checked and swapped in. One that
-    /// asks for more than it was installed with is asked about first.
+    /// asks for more than it was installed with is asked about first. The day
+    /// counts from a check that worked: one that failed (no network yet after
+    /// a wake, the store down) is tried again an hour later, then less often.
     func checkForUpdates() {
         // A browser left open for days must keep checking, even if today's check is not due.
         if updateClock == nil {
@@ -1623,28 +1772,50 @@ final class Extensions: NSObject, ObservableObject {
             }
             updateClock?.tolerance = 60 * 5
         }
-        let key = "extensions.checked"
-        let last = Store.settings.object(forKey: key) as? Date ?? .distantPast
-        guard Date().timeIntervalSince(last) > 60 * 60 * 20 else { return }
-        Store.settings.set(Date(), forKey: key)
-        for item in installed where item.fromStore {
-            Task { await update(item) }
+        let settings = Store.settings
+        guard updateRound == nil,
+              Extensions.updateDue(checked: settings.object(forKey: Extensions.checkedKey) as? Date,
+                                   retry: settings.object(forKey: Extensions.retryKey) as? Date, now: Date())
+        else { return }
+        let items = installed.filter(\.fromStore)
+        guard !items.isEmpty else { return updatesChecked(failed: false) }
+        updateRound = Task { [weak self] in
+            guard let self else { return }
+            let checks = items.map { item in Task { await self.update(item) } }
+            var failed = false
+            for check in checks where !(await check.value) { failed = true }
+            updatesChecked(failed: failed)
+            updateRound = nil
         }
     }
 
-    func update(_ item: Installed) async {
+    private func updatesChecked(failed: Bool) {
+        let settings = Store.settings
+        if failed {
+            let failures = settings.integer(forKey: Extensions.failuresKey) + 1
+            settings.set(failures, forKey: Extensions.failuresKey)
+            settings.set(Date().addingTimeInterval(Extensions.retryDelay(failures: failures)), forKey: Extensions.retryKey)
+        } else {
+            settings.set(Date(), forKey: Extensions.checkedKey)
+            settings.removeObject(forKey: Extensions.retryKey)
+            settings.removeObject(forKey: Extensions.failuresKey)
+        }
+    }
+
+    /// Asks the store about one extension and takes in a newer version.
+    /// False when that failed (no answer, a package that didn't download or
+    /// check out), so the round is tried again soon; true once the store has
+    /// answered and whatever followed is done or, waiting on a question
+    /// about more access, handed on.
+    @discardableResult
+    func update(_ item: Installed) async -> Bool {
         // Permission approval can wait past the next check; its staging folder must stay its own.
-        guard updating.insert(item.id).inserted else { return }
-        defer { updating.remove(item.id) }
-        var parts = URLComponents(string: "https://clients2.google.com/service/update2/crx")!
-        parts.queryItems = [
-            URLQueryItem(name: "response", value: "updatecheck"),
-            URLQueryItem(name: "prodversion", value: Crx.chromeVersion),
-            URLQueryItem(name: "acceptformat", value: "crx3"),
-            URLQueryItem(name: "x", value: "id=\(item.id)&v=\(item.version)&uc"),
-        ]
-        guard let url = parts.url,
-              let (data, _) = try? await ProxyNetwork.session.data(from: url),
+        guard updating.insert(item.id).inserted else { return true }
+        var handedOn = false
+        defer { if !handedOn { updating.remove(item.id) } }
+        guard let request = Crx.updateCheckRequest(id: item.id, version: item.version),
+              let (data, response) = try? await ProxyNetwork.session.data(for: request),
+              (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true,
               let xml = String(data: data, encoding: .utf8),
               // The answer is the <updatecheck> element alone: status="ok"
               // with a version when there is a newer one, "noupdate" when
@@ -1652,44 +1823,84 @@ final class Extensions: NSObject, ObservableObject {
               // the XML declaration's "1.0", and status="ok" is on <app>
               // either way — which took every reply for an update.
               let check = xml.range(of: #"<updatecheck\b[^>]*>"#, options: .regularExpression)
-                .map({ String(xml[$0]) }),
-              check.contains("status=\"ok\""),
+                .map({ String(xml[$0]) })
+        else { return false }
+        // noupdate, or an error about this one (gone from the store): an answer.
+        guard check.contains("status=\"ok\""),
               let version = check.range(of: #"\bversion="([^"]+)""#, options: .regularExpression)
                 .map({ String(check[$0].dropFirst(9).dropLast()) }),
               version != item.version
-        else { return }
+        else {
+            setHeld(item.id, nil)
+            return true
+        }
+        let staged = Extensions.stagingFolder(for: item.id)
+        var keepStaged = false
+        defer { if !keepStaged { try? FileManager.default.removeItem(at: staged) } }
         do {
             let zip = try Crx.verifiedZip(try await Crx.fetch(item.id), id: item.id)
-            let staged = Extensions.stagingFolder(for: item.id)
-            defer { try? FileManager.default.removeItem(at: staged) }
             try Crx.unpack(zip, into: staged)
             try ExtensionShims.prepare(staged, fresh: true)
             let found = try await WKWebExtension(resourceBaseURL: staged)
             guard let current = installed.first(where: { $0.id == item.id }), current.fromStore,
-                  current.version == item.version else { return }
+                  current.version == item.version else { return true }
             // Everything it could do, sites included, against what it was
             // allowed when it was added or last asked about.
             let wants = Set(Extensions.grants(found, in: staged))
-            if !wants.isSubset(of: Set(current.permissions)) {
-                guard await ask(install: "An update to \(item.name)", wants: Extensions.describe(found, in: staged), icon: found.icon(for: CGSize(width: 64, height: 64)), updating: true) else {
-                    return
+            guard wants.isSubset(of: Set(current.permissions)) else {
+                // Shown until it is answered yes: with no window to ask on,
+                // or a no, it would otherwise wait a day unseen, every day.
+                setHeld(item.id, version)
+                // The answer can take days; the round doesn't wait for it.
+                handedOn = true
+                keepStaged = true
+                Task { [weak self] in
+                    defer {
+                        try? FileManager.default.removeItem(at: staged)
+                        self?.updating.remove(item.id)
+                    }
+                    guard let self, await ask(install: "An update to \(item.name)", wants: Extensions.describe(found, in: staged), icon: found.icon(for: CGSize(width: 64, height: 64)), updating: true) else {
+                        return
+                    }
+                    do { try await swapIn(item, staged: staged, found: found, version: version, wants: wants, permissions: current.permissions) }
+                    catch { NSLog("Extensions: update of %@ failed: %@", item.id, error.localizedDescription) }
                 }
+                return true
             }
-            guard let index = installed.firstIndex(where: { $0.id == item.id }), installed[index].fromStore,
-                  installed[index].version == item.version,
-                  installed[index].permissions == current.permissions else { return }
-            let target = Extensions.folder(for: item.id)
-            try ExtensionFiles.replace(staged, at: target)
-            unload(item.id)
-            errors[item.id] = nil
-            workersChanged()
-            installed[index].version = found.version ?? version
-            installed[index].permissions = wants.sorted()
-            save()
-            if installed[index].enabled { await load(installed[index]) }
+            try await swapIn(item, staged: staged, found: found, version: version, wants: wants, permissions: current.permissions)
+            return true
         } catch {
             NSLog("Extensions: update of %@ failed: %@", item.id, error.localizedDescription)
+            return false
         }
+    }
+
+    private func setHeld(_ id: String, _ version: String?) {
+        guard let index = installed.firstIndex(where: { $0.id == id }), installed[index].heldUpdate != version else { return }
+        installed[index].heldUpdate = version
+        save()
+    }
+
+    /// Settings › Extensions' Review Update…: asks again now, with a window there to ask on.
+    func reviewUpdate(_ id: String) {
+        guard let item = installed.first(where: { $0.id == id }), item.fromStore else { return }
+        Task { await update(item) }
+    }
+
+    private func swapIn(_ item: Installed, staged: URL, found: WKWebExtension, version: String, wants: Set<String>, permissions: [String]) async throws {
+        guard let index = installed.firstIndex(where: { $0.id == item.id }), installed[index].fromStore,
+              installed[index].version == item.version,
+              installed[index].permissions == permissions else { return }
+        let target = Extensions.folder(for: item.id)
+        try ExtensionFiles.replace(staged, at: target)
+        unload(item.id)
+        errors[item.id] = nil
+        workersChanged()
+        installed[index].version = found.version ?? version
+        installed[index].permissions = wants.sorted()
+        installed[index].heldUpdate = nil
+        save()
+        if installed[index].enabled { await load(installed[index]) }
     }
 
     /// The page the manifest names for the button, when WebKit hasn't said.
@@ -1818,29 +2029,80 @@ final class Extensions: NSObject, ObservableObject {
     /// refusal for all hosts doesn't outweigh a grant naming one — WebKit
     /// looks at those first — which is why none is ever made (see
     /// `reachesExtensions`). Set again after anything is granted.
+    ///
+    /// Only what is missing is made (see `grant` and `refuse`): set again
+    /// as it was, every refusal had WebKit run all the extension's content
+    /// scripts once more in every open page they may run in.
     static func fence(_ context: WKWebExtensionContext) {
         // WebKit takes back any grant that covers what is refused here, so a
         // refusal of extension pages wipes a grant of <all_urls> the moment
         // it is made — permissions.request said yes, contains() says no, and
-        // the extension (Figma's) waits forever. What <all_urls> means for
-        // websites is kept as *://*/*, which the refusals don't touch.
+        // the extension waits forever. What <all_urls> means for websites is
+        // kept as *://*/*, which the refusals don't touch. Only when it was
+        // wiped: <all_urls> still held already grants *://*/* (contains()
+        // for either is asked as *://*/*, see the shim), and a second
+        // every-website grant runs the scripts in every page again.
         let everything = context.grantedPermissionMatchPatterns.keys.contains { $0.matchesAllURLs }
         defer {
-            if everything, let web = try? WKWebExtension.MatchPattern(string: "*://*/*") {
-                context.setPermissionStatus(.grantedExplicitly, for: web)
+            if everything, !context.grantedPermissionMatchPatterns.keys.contains(where: reachesEveryWebsite),
+               let web = try? WKWebExtension.MatchPattern(string: "*://*/*") {
+                grant(web, in: context)
             }
         }
         for scheme in Set([Extensions.scheme, Extensions.formerScheme, "webkit-extension"]) {
             if let pages = try? WKWebExtension.MatchPattern(string: "\(scheme)://*/*") {
-                context.setPermissionStatus(.deniedExplicitly, for: pages)
+                refuse(pages, in: context)
             }
         }
         // Nor files (see `reachesFiles`).
         for string in ["file:///*", "file://*/*"] {
             if let files = try? WKWebExtension.MatchPattern(string: string) {
-                context.setPermissionStatus(.deniedExplicitly, for: files)
+                refuse(files, in: context)
             }
         }
+    }
+
+    /// Whether `pattern` is in `patterns` as it is written: one that only
+    /// covers it is another grant to WebKit.
+    private static func holds(_ patterns: [WKWebExtension.MatchPattern: Date], _ pattern: WKWebExtension.MatchPattern) -> Bool {
+        patterns.keys.contains { $0.string == pattern.string }
+    }
+
+    /// Grants a site, unless it is held already. WebKit doesn't check: a
+    /// pattern granted again gets a second copy of the extension's content
+    /// scripts, which then run twice in every page it matches, and one for
+    /// every website has them all run once more in every open page.
+    static func grant(_ pattern: WKWebExtension.MatchPattern, in context: WKWebExtensionContext) {
+        guard !holds(context.grantedPermissionMatchPatterns, pattern) else { return }
+        context.setPermissionStatus(.grantedExplicitly, for: pattern)
+    }
+
+    /// Refuses a site, unless it is refused already. Any refusal, even one
+    /// WebKit holds, has it build the extension's content scripts again and
+    /// put them into every open page they may run in, where they run again.
+    static func refuse(_ pattern: WKWebExtension.MatchPattern, in context: WKWebExtensionContext) {
+        guard !holds(context.deniedPermissionMatchPatterns, pattern) else { return }
+        context.setPermissionStatus(.deniedExplicitly, for: pattern)
+    }
+
+    /// Has WebKit build the extension's content scripts again from what it
+    /// is granted now. Needed once a grant for every website is taken out of
+    /// the granted list: WebKit keeps those scripts apart from the ones
+    /// for named sites and leaves them in place, so the extension went on
+    /// running on every site (and twice on the ones still named). Only a
+    /// refusal rebuilds them, so one it holds already (files, see `fence`)
+    /// is made again. Pages it may still run in get its scripts once more:
+    /// WebKit's cost, and why this is only for that case.
+    static func rebuildScripts(_ context: WKWebExtensionContext) {
+        if let files = try? WKWebExtension.MatchPattern(string: "file:///*") {
+            context.setPermissionStatus(.deniedExplicitly, for: files)
+        }
+    }
+
+    /// Whether a pattern is one of WebKit's every-website grants (see
+    /// `rebuildScripts`).
+    static func reachesEveryWebsite(_ pattern: WKWebExtension.MatchPattern) -> Bool {
+        pattern.matchesAllURLs || pattern.matchesAllHosts
     }
 
     /// You let it into private tabs, by its id and off until you do, and its

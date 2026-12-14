@@ -59,10 +59,54 @@ enum ExtensionShims {
     nonisolated static let stamp = ".eden-shim"
     /// Raised when `prepare` changes what it does to a package, so that
     /// extensions prepared before are prepared again.
-    nonisolated private static let preparation = "7"
+    nonisolated private static let preparation = "8"
     nonisolated static let version: String = {
         SHA256.hash(data: Data((script + PasskeyRelay.page + guardSource + preparation).utf8)).prefix(8).map { String(format: "%02x", $0) }.joined() + (Store.testing ? "-test" : "")
     }()
+
+    /// Chrome's least for a Manifest V3 extension's own pages, whatever its
+    /// manifest asks: scripts only from the package, WebAssembly allowed.
+    nonisolated static let minimumPagesPolicy = "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+
+    /// A Manifest V3 manifest with its pages' policy held to that minimum,
+    /// as Chrome holds it. WebKit uses the manifest's policy as it is, and
+    /// one that names no script-src restricts no script. A policy already
+    /// within the minimum is left alone; any other gets the minimum beside
+    /// it, as a second policy a page has to satisfy as well, as Chrome adds
+    /// its own.
+    nonisolated static func holdingPagesPolicy(_ manifest: [String: Any]) -> [String: Any] {
+        guard (manifest["manifest_version"] as? Int) == 3 else { return manifest }
+        let held = { (policy: String) -> String in
+            if policy.hasSuffix(", " + minimumPagesPolicy) || withinMinimum(policy) { return policy }
+            let given = policy.trimmingCharacters(in: .whitespacesAndNewlines)
+            return given.isEmpty ? minimumPagesPolicy : given + ", " + minimumPagesPolicy
+        }
+        var manifest = manifest
+        if let policy = manifest["content_security_policy"] as? String {
+            manifest["content_security_policy"] = held(policy)
+        } else if var policies = manifest["content_security_policy"] as? [String: Any],
+                  let policy = policies["extension_pages"] as? String {
+            policies["extension_pages"] = held(policy)
+            manifest["content_security_policy"] = policies
+        }
+        return manifest
+    }
+
+    /// One policy, with a script-src, whose script directives allow only
+    /// what Chrome's minimum does, or a local server, as Chrome lets a
+    /// package in development.
+    nonisolated static func withinMinimum(_ policy: String) -> Bool {
+        guard !policy.contains(",") else { return false }
+        let scripts: Set = ["script-src", "script-src-elem", "script-src-attr", "worker-src", "object-src"]
+        let allowed: Set = ["'self'", "'wasm-unsafe-eval'", "'none'", "'inline-speculation-rules'"]
+        let local = #/https?://(localhost|127\.0\.0\.1)(:(\d+|\*))?/?/#
+        let directives = policy.split(separator: ";").map { $0.split(whereSeparator: \.isWhitespace).map { $0.lowercased() } }
+        guard directives.contains(where: { $0.first == "script-src" }) else { return false }
+        return directives.allSatisfy { words in
+            guard let name = words.first, scripts.contains(name) else { return true }
+            return words.dropFirst().allSatisfy { allowed.contains($0) || $0.wholeMatch(of: local) != nil }
+        }
+    }
 
     /// `fresh`: a package just unpacked or copied in. What only Eden writes
     /// beside an extension — which permissions it added, which shim it
@@ -231,6 +275,8 @@ enum ExtensionShims {
             }
         }
 
+        manifest = holdingPagesPolicy(manifest)
+
         let data = try JSONSerialization.data(withJSONObject: manifest, options: [.prettyPrinted, .withoutEscapingSlashes])
         try data.write(to: manifestURL, options: .atomic)
 
@@ -262,21 +308,58 @@ enum ExtensionShims {
                 continue
             }
             guard ["html", "htm"].contains(url.pathExtension.lowercased()),
-                  var html = try? String(contentsOf: url, encoding: .utf8)
+                  let bytes = try? Data(contentsOf: url),
+                  let page = String(data: bytes, encoding: .utf8)
             else { continue }
-            if let chained = chainModules(html, page: url, folder: folder) {
-                html = chained
-                try? html.write(to: url, atomically: true, encoding: .utf8)
-            }
-            guard !html.contains(file) else { continue }
-            let tag = "<script src=\"/\(file)\"></script>"
-            if let head = html.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-                html.insert(contentsOf: tag, at: head.upperBound)
-            } else {
-                html = tag + html
-            }
-            try? html.write(to: url, atomically: true, encoding: .utf8)
+            // Reading drops a page's byte order mark; it is written back,
+            // as it is what tells WebKit the page is UTF-8 when nothing
+            // else in it does.
+            var html = page.hasPrefix("\u{FEFF}") || !bytes.starts(with: signature) ? page : "\u{FEFF}" + page
+            if let chained = chainModules(html, page: url, folder: folder) { html = chained }
+            html = withShim(html)
+            let written = Data(html.utf8)
+            guard written != bytes else { continue }
+            try? written.write(to: url, options: .atomic)
         }
+    }
+
+    /// An extension page with the shim's tag as the first thing in its head,
+    /// before any script of its own. A page with no `<head>` tag gets it
+    /// after its doctype and its `<html>` tag, where the parser starts the
+    /// head it leaves out: put in front of the doctype, it left the page in
+    /// quirks mode (compatMode "BackCompat"), and its layout with it. A byte
+    /// order mark, comments and white space before the doctype stay where
+    /// they are. A page an earlier Eden put the tag in front of is mended,
+    /// and one already right is returned as it was.
+    nonisolated static func withShim(_ page: String) -> String {
+        let tag = "<script src=\"/\(file)\"></script>"
+        var html = page
+        // Only the tag Eden writes is taken off, wherever it was put.
+        if html.contains(tag) { html = html.replacingOccurrences(of: tag, with: "") }
+        // `<head>` with or without attributes, never `<header>`.
+        if let head = html.range(of: #"<head(\s[^>]*)?>"#, options: [.regularExpression, .caseInsensitive]) {
+            html.insert(contentsOf: tag, at: head.upperBound)
+            return html
+        }
+        // What may come before the head: a byte order mark, white space,
+        // comments, the doctype, then the `<html>` tag.
+        var at = html.startIndex
+        if html.hasPrefix("\u{FEFF}") { at = html.index(after: at) }
+        let prolog = [#"\s+"#, #"<!--[\s\S]*?-->"#, #"<!doctype[^>]*>"#]
+        var pastHTML = false
+        while at < html.endIndex {
+            let rest = html[at...]
+            if let found = prolog.lazy.compactMap({ rest.range(of: $0, options: [.regularExpression, .caseInsensitive, .anchored]) }).first {
+                at = found.upperBound
+            } else if !pastHTML, let found = rest.range(of: #"<html(\s[^>]*)?>"#, options: [.regularExpression, .caseInsensitive, .anchored]) {
+                at = found.upperBound
+                pastHTML = true
+            } else {
+                break
+            }
+        }
+        html.insert(contentsOf: tag, at: at)
+        return html
     }
 
     // MARK: - request rules WebKit would misread
@@ -428,7 +511,7 @@ enum ExtensionShims {
     /// read through it and written back over it as a regular file, so a
     /// link to a file elsewhere would put that file's bytes in the package.
     /// A folder on the way that is a link is caught by where it resolves.
-    nonisolated private static func inside(_ name: String, of folder: URL) -> URL? {
+    nonisolated static func inside(_ name: String, of folder: URL) -> URL? {
         let path = folder.appendingPathComponent(name.trimmingCharacters(in: CharacterSet(charactersIn: "/"))).standardizedFileURL
         guard path.path.hasPrefix(folder.standardizedFileURL.path + "/"),
               (try? path.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
@@ -444,12 +527,16 @@ enum ExtensionShims {
     /// can take their listeners late (see the end of the script).
     nonisolated static func shim(for folder: URL) -> String {
         var found = Set<String>()
+        // Whether its own scripts ask for getBackgroundPage: only then does
+        // its worker need `window` to be a name it can read (see the script).
+        var namesWindow = false
         let walker = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil)
         while let url = walker?.nextObject() as? URL {
             guard url.pathExtension == "js", url.lastPathComponent != file, url.lastPathComponent != contentFile,
                   var text = try? String(contentsOf: url, encoding: .utf8) else { continue }
             // Not the shim's own words, in a worker that already carries it.
             if text.hasPrefix(marker), let end = text.range(of: ender) { text = String(text[end.upperBound...]) }
+            if text.contains("getBackgroundPage") { namesWindow = true }
             let range = NSRange(text.startIndex..., in: text)
             for match in eventExpression.matches(in: text, range: range) {
                 guard let a = Range(match.range(at: 1), in: text), let b = Range(match.range(at: 2), in: text) else { continue }
@@ -473,6 +560,7 @@ enum ExtensionShims {
             .replacingOccurrences(of: "__EDEN_SCRIPTS__", with: shipped)
             .replacingOccurrences(of: "__EDEN_CHROME__", with: Crx.chromeVersion)
             .replacingOccurrences(of: "__EDEN_VERBOSE__", with: Store.testing ? "true" : "false")
+            .replacingOccurrences(of: "__EDEN_NAMES_WINDOW__", with: namesWindow ? "yes" : "no")
     }
 
     /// The shim as a content script runs it: everything up to the `return`
@@ -502,6 +590,50 @@ enum ExtensionShims {
     /// Chrome reads it (WebIDL: a data descriptor sets the named item to its
     /// value, undefined when it has none; any other is refused) before it
     /// reaches WebKit. Nothing else about defineProperty changes.
+    /// Gives a worker its storage.session back after a restart Eden made:
+    /// `area` is the worker's storage.session, `asked` brings what it held
+    /// (or nothing). Only keys the area doesn't hold and the worker hasn't
+    /// set or removed since it started are written, the check and the write
+    /// in one turn, so they are in order with the worker's own writes: one it
+    /// makes before is kept, one after wins. A clear stops it. The worker's
+    /// reads wait for it, three seconds at most, so one that reads the area
+    /// as it starts finds what it had rather than nothing.
+    nonisolated static let sessionKeeper = #"""
+    (area, asked, put, withLastError) => {
+      const touched = new Set();
+      let cleared = false;
+      const keysOf = (x) => typeof x === "string" ? [x] : Array.isArray(x) ? x.map(String)
+        : x && typeof x === "object" ? Object.keys(x) : [];
+      const get = area.get.bind(area), set = area.set.bind(area);
+      const remove = area.remove.bind(area), clear = area.clear.bind(area);
+      const restored = Promise.resolve().then(asked).then(async (kept) => {
+        if (!kept || typeof kept !== "object" || cleared) return;
+        const now = (await get(null)) || {};
+        if (cleared) return;
+        // Own keys only, and set as own: a key named like one of Object's
+        // (constructor, __proto__) is as much the extension's as any.
+        const back = {};
+        for (const key of Object.keys(kept)) {
+          if (touched.has(key) || Object.prototype.hasOwnProperty.call(now, key)) continue;
+          Object.defineProperty(back, key, { value: kept[key], enumerable: true, configurable: true, writable: true });
+        }
+        if (Object.keys(back).length) await set(back);
+      }).catch(() => {});
+      const ready = Promise.race([restored, new Promise((done) => setTimeout(done, 3000))]);
+      put(area, "set", (items, ...rest) => { keysOf(items).forEach((k) => touched.add(k)); return set(items, ...rest); });
+      put(area, "remove", (keys, ...rest) => { keysOf(keys).forEach((k) => touched.add(k)); return remove(keys, ...rest); });
+      put(area, "clear", (...rest) => { cleared = true; return clear(...rest); });
+      const waiting = (read) => (...args) => {
+        const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
+        const answer = ready.then(() => read(...args));
+        if (!callback) return answer;
+        answer.then((value) => callback(value), (e) => withLastError(e, callback));
+      };
+      put(area, "get", waiting(get));
+      if (typeof area.getKeys === "function") put(area, "getKeys", waiting(area.getKeys.bind(area)));
+    }
+    """#
+
     nonisolated static let storageGuard = #"""
     (() => {
       const root = globalThis;
@@ -658,11 +790,17 @@ enum ExtensionShims {
         // The worker's `browser` goes on the global's prototype: a sandbox
         // that takes only own globals (a crypto wallet's LavaMoat) left the
         // wallet's worker hearing nothing once it started, and its popup on
-        // its loading screen.
+        // its loading screen. And there it keeps WebKit's own object: with a
+        // replacement WebKit stops handing the worker its events. The
+        // common promise polyfill doesn't take WebKit's `browser` for a
+        // native one (its prototype isn't Object's) and puts its wrapper of
+        // `chrome` there, and action.onClicked never came again, so the
+        // extension's button did nothing. WebKit's `browser` already is what
+        // the polyfill makes.
         const ownBrowser = key === "browser" && typeof ServiceWorkerGlobalScope !== "undefined" && root instanceof ServiceWorkerGlobalScope;
         const holder = ownBrowser ? Object.getPrototypeOf(root) : root;
         try {
-          Object.defineProperty(holder, key, { configurable: key === "browser", enumerable: d.enumerable, get: () => value, set: (v) => { if (carries(v)) value = v; } });
+          Object.defineProperty(holder, key, { configurable: key === "browser", enumerable: d.enumerable, get: () => value, set: (v) => { if (!ownBrowser && carries(v)) value = v; } });
           if (holder !== root) delete root[key];
         } catch (e) {}
       }
@@ -793,6 +931,31 @@ enum ExtensionShims {
       // When its button, a line of its menu or one of its keys was last
       // pressed here (the click events, `quick` in mendArgs).
       let lastGesture = 0;
+      // Chrome's worker has no background page to get: neither
+      // extension.getBackgroundPage nor runtime.getBackgroundPage is there.
+      // WebKit has both, and code that tells its background from its pages
+      // by `getBackgroundPage() === window` then reads `window`, which a
+      // worker doesn't have: such a worker threw as it loaded its own
+      // scripts, never answered its pages, and did nothing. WebKit won't let
+      // the method be removed or covered on its own objects, nor the
+      // worker's `chrome` be replaced (its events stop). So the name
+      // `window` reads as undefined in the worker instead of throwing:
+      // `typeof window` and `self.window` are as before, and a worker that
+      // sets `self.window` itself gets what it set. Only for an extension
+      // whose scripts ask for getBackgroundPage at all (ExtensionShims
+      // .shim(for:)): the name is there to be found, so `'window' in self`
+      // reads true, and a worker that sets `self.window = globalThis` only
+      // when that reads false, as it does in Chrome, would then find an
+      // empty one and never start.
+      if (worker && "__EDEN_NAMES_WINDOW__" !== "no" && !("window" in root)) {
+        try {
+          Object.defineProperty(root, "window", {
+            configurable: true, enumerable: false,
+            get: () => undefined,
+            set(value) { Object.defineProperty(root, "window", { value, configurable: true, writable: true, enumerable: true }); },
+          });
+        } catch (e) {}
+      }
       // The extension's background, whichever WebKit runs: the worker, or a
       // page — it picks the page when a manifest names scripts as well.
       const background = worker || (!inContent && typeof document !== "undefined" && (() => {
@@ -833,23 +996,33 @@ enum ExtensionShims {
       // pages, so a page is given one that posts to the worker over the same
       // channel, and a message either way says who sent it. A port handed
       // over with a message can't cross the channel: it stays with the
-      // sender, and what is posted to the one the other side is given comes
-      // back over the channel to it.
+      // sender, and each side keeps its end under the same key, so what is
+      // posted on either end comes out of the other — both ways, as in
+      // Chrome (an offscreen page may say it is ready on its port). Each
+      // message says which side it is for: two pages at one address both
+      // hold a port the worker hands "that page", and neither is the worker.
       const clientsChannel = typeof BroadcastChannel === "function" && !inContent && !embedded ? new BroadcastChannel("eden-clients") : null;
       const heldPorts = new Map();
+      const side = worker ? "worker" : "page", other = worker ? "page" : "worker";
       const handOver = (transfer) => (Array.isArray(transfer) ? transfer : (transfer && transfer.transfer) || [])
         .filter((p) => p instanceof MessagePort)
-        .map((port) => { const key = Math.random().toString(36).slice(2); heldPorts.set(key, port); return key; });
+        .map((port) => {
+          const key = Math.random().toString(36).slice(2);
+          heldPorts.set(key, port);
+          port.onmessage = (e) => { try { clientsChannel.postMessage({ port: key, to: other, data: e.data }); } catch (x) {} };
+          return key;
+        });
       const answered = (data) => {
         if (typeof data.port !== "string") return false;
-        const port = heldPorts.get(data.port);
+        const port = data.to === side ? heldPorts.get(data.port) : null;
         if (port) port.postMessage(data.data);
         return true;
       };
       const messageFrom = (source, data, keys) => {
         const ports = (Array.isArray(keys) ? keys : []).map((key) => {
           const pair = new MessageChannel();
-          pair.port1.onmessage = (e) => clientsChannel.postMessage({ port: key, data: e.data });
+          heldPorts.set(key, pair.port1);
+          pair.port1.onmessage = (e) => clientsChannel.postMessage({ port: key, to: other, data: e.data });
           return pair.port2;
         });
         const event = new MessageEvent("message", { data, ports, origin: location.origin });
@@ -891,14 +1064,24 @@ enum ExtensionShims {
           if (!data || answered(data) || data.url !== location.href) return;
           try { container.dispatchEvent(messageFrom(controller, data.data, data.ports)); } catch (e) {}
         };
-        // Only the controller: `ready` is left as WebKit has it, since a
-        // made-up registration has none of a real one's methods
-        // (showNotification…), and a page calling them would throw where it
-        // used to wait.
+        // `ready` brings WebKit's own registration, with every method a real
+        // one has (a made-up one would throw at showNotification…), but its
+        // `active` is the stand-in: WebKit's never reaches the extension's
+        // worker, and pages post to it as Chrome's docs show.
         if (controller) {
           kept.add(container);
           let own = controller;
           try { Object.defineProperty(container, "controller", { configurable: true, get: () => own }); } catch (e) {}
+          const readyOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(container), "ready");
+          if (readyOf && typeof readyOf.get === "function") {
+            let ready = null;
+            try {
+              Object.defineProperty(container, "ready", { configurable: true, get: () => ready || (ready = readyOf.get.call(container).then((registration) => {
+                if (registration) { try { Object.defineProperty(registration, "active", { configurable: true, get: () => controller }); } catch (e) {} }
+                return registration;
+              })) });
+            } catch (e) {}
+          }
           // A page that, told a worker controls it, loads a script of its
           // own the extension doesn't ship counts on that worker's fetch
           // handler to make it, as Chrome lets it: Stylus's popup writes in
@@ -924,6 +1107,43 @@ enum ExtensionShims {
             try { Object.defineProperty(container, "ready", { configurable: true, get: () => Promise.resolve(registration) }); } catch (x) {}
           }, true);
         }
+      }
+      // A frame on one of the extension's sandbox pages is pointed at
+      // ExtensionSandbox, which serves it as Chrome does, before its first
+      // load commits. Only in the views Eden gives that handler: not
+      // WebKit's background page, nor a page framed in a website. Not a
+      // frame with a sandbox attribute of its own, whose scripts couldn't
+      // load from there; and one the page's own policy refuses there gets
+      // its address back, and loads as it did before.
+      const listed = (manifest.sandbox || {}).pages;
+      const sandboxPages = new Set((Array.isArray(listed) ? listed : []).map((p) => "/" + String(p).replace(/^\/+/, "")));
+      if (sandboxPages.size && !background && !embedded && !inContent && typeof MutationObserver === "function"
+          && location.protocol === "chrome-extension:") {
+        const sandboxOrigin = "chrome-extension-sandbox://" + location.host;
+        const pointed = new Map(), refused = new WeakSet();
+        const point = (frame) => {
+          const src = frame.getAttribute("src");
+          let url, path;
+          if (!src || refused.has(frame) || frame.hasAttribute("sandbox")) return;
+          try { url = new URL(src, document.baseURI); path = decodeURIComponent(url.pathname); } catch (e) { return; }
+          if (url.origin === location.origin && sandboxPages.has(path)) {
+            const to = sandboxOrigin + url.pathname + url.search + url.hash;
+            pointed.set(frame, src);
+            frame.setAttribute("src", to);
+          }
+        };
+        const look = (node) => node instanceof HTMLIFrameElement ? point(node) : node.querySelectorAll && node.querySelectorAll("iframe[src]").forEach(point);
+        new MutationObserver((records) => { for (const r of records) r.type === "attributes" ? look(r.target) : r.addedNodes.forEach(look); })
+          .observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["src"] });
+        document.addEventListener("securitypolicyviolation", (e) => {
+          if (!/^(frame|child|default)-src/.test(e.effectiveDirective || e.violatedDirective || "") || !String(e.blockedURI).startsWith(sandboxOrigin)) return;
+          for (const [frame, src] of pointed) {
+            if (!String(frame.getAttribute("src")).startsWith(sandboxOrigin)) continue;
+            refused.add(frame);
+            pointed.delete(frame);
+            frame.setAttribute("src", src);
+          }
+        }, true);
       }
       // WebKit runs an extension's worker on its web process's main thread,
       // and a CryptoKey put into IndexedDB from the worker is wrapped by
@@ -1096,6 +1316,14 @@ enum ExtensionShims {
         const encode = (bytes) => { let s = ""; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
         const decode = (text) => { const s = atob(text), bytes = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) bytes[i] = s.charCodeAt(i); return bytes; };
         let sequence = 0;
+        // Whether this is the extension's popup page: its fetch then goes
+        // with the cookies of the window the popup was opened from.
+        let popupPage = false;
+        try {
+          const manifest = runtime.getManifest(), action = manifest.action || manifest.browser_action || {};
+          popupPage = !worker && typeof action.default_popup === "string" && !!action.default_popup
+            && root.location.pathname === new URL(action.default_popup, root.location.origin + "/").pathname;
+        } catch (e) {}
         // What may wait unread in a response's stream before it fails.
         const unreadLimit = 64 * 1024 * 1024;
         const fetch = function fetch(input, init) {
@@ -1113,7 +1341,22 @@ enum ExtensionShims {
             credentials = init && init.credentials !== undefined ? String(init.credentials)
               : (input instanceof Request ? input.credentials : "same-origin");
           } catch (e) { return original.apply(self, args); }
-          if (credentials !== "include" && (worker || credentials !== "same-origin")) return original.apply(self, args);
+          // From the worker, also any fetch to an app on this Mac (localhost,
+          // 127.0.0.1, [::1]): WebKit holds a worker's fetch to CORS even for
+          // a host the extension declares, and an app's local server sends
+          // no CORS headers, as Chrome never asks for them. The request got
+          // there and its answer was thrown away: "Load failed", and the
+          // app never heard. The browser still sends it only if the
+          // extension has been granted the address.
+          const loopback = () => {
+            try {
+              const u = new URL(input instanceof Request ? input.url : String(input), root.location.href);
+              return /^https?:$/.test(u.protocol) && ["localhost", "127.0.0.1", "[::1]"].includes(u.hostname);
+            } catch (e) { return false; }
+          };
+          if (credentials !== "include" && (worker || credentials !== "same-origin") && !(worker && loopback())) {
+            return original.apply(self, args);
+          }
           // A copy to read, so the page's own Request keeps its body for
           // WebKit's fetch if the browser passes.
           let request, url;
@@ -1127,7 +1370,7 @@ enum ExtensionShims {
             }
             const id = ++sequence + "-" + Math.random().toString(36).slice(2);
             const hello = { fetch: id, url: request.url, method: request.method, headers: [...request.headers], body,
-                            redirect: request.redirect, userAgent: navigator.userAgent };
+                            redirect: request.redirect, userAgent: navigator.userAgent, credentials, popup: popupPage };
             return await new Promise((resolve, reject) => {
               let port;
               try { port = connect("eden.fetch"); } catch (e) { resolve(original.apply(self, args)); return; }
@@ -1326,6 +1569,10 @@ enum ExtensionShims {
           }
         } catch (e) {}
       }
+      // While a worker's importScripts runs, WebKit turns the run loop to
+      // fetch the file: timers fire, and events are handed over, before the
+      // listeners in that file are in (see `hold`).
+      let importing = 0;
       if (worker && typeof root.importScripts === "function") {
         const shipped = new Set(), empty = new Set();
         for (const p of __EDEN_SCRIPTS__) p.startsWith("-") ? empty.add(p.slice(1)) : shipped.add(p);
@@ -1341,7 +1588,9 @@ enum ExtensionShims {
             }
             wanted.push(u);
           }
-          if (wanted.length) return load(...wanted);
+          if (!wanted.length) return;
+          importing++;
+          try { return load(...wanted); } finally { importing--; }
         };
       }
       // The tab an extension's framed page is in, asked once (see __edenToFrame).
@@ -1405,6 +1654,33 @@ enum ExtensionShims {
         if (n > 0) { if (map.size > 200) map.clear(); map.set(key, { n, at: now }); } else map.delete(key);
       };
       const pending = (map, key) => { const v = map.get(key); return !!v && Date.now() - v.at <= 5000 && v.n > 0; };
+      // The messages the worker answers, heard lately, for the extension's
+      // pages framed in websites, which can't hear its word on the channel
+      // (see `answeredByWorker`). Not one too big to keep a copy of.
+      const answering = new Map();
+      const answers = (message) => {
+        const key = relayKey(message);
+        if (!key || key.length > 20000) return;
+        const now = Date.now();
+        for (const [k, at] of answering) { if (now - at > 60000) answering.delete(k); else break; }
+        if (answering.size > 200) answering.delete(answering.keys().next().value);
+        answering.delete(key);
+        answering.set(key, now);
+      };
+      // Asked from a framed page: a moment first, for the worker to hear the
+      // message too, then a few times more while it hasn't said it answers.
+      const answeredByWorker = (message, then) => {
+        const key = relayKey(message);
+        if (!key || key.length > 20000 || !runtime) return;
+        let tries = 0;
+        const ask = () => Promise.resolve(Object.getPrototypeOf(runtime).sendMessage.call(runtime, { __edenAnswers: key }))
+          .catch(() => null)
+          .then((said) => {
+            if (said === true) return then();
+            if (++tries < 4) setTimeout(ask, 500 * tries);
+          });
+        setTimeout(ask, 100);
+      };
       let deliverRelayed = null, relaying = false;
       const relay = (message) => { if (channel && !inContent) try { channel.postMessage({ relay: message, from: me, url: location.href }); } catch (e) {} };
       if (channel) {
@@ -1509,6 +1785,15 @@ enum ExtensionShims {
             if (background) { sendResponse("pong"); return; }
             return true;
           }
+          // One of the extension's pages framed in a website asking whether
+          // the worker answers a message they both heard (see
+          // `answeredByWorker`). Only the worker says.
+          if (message && typeof message.__edenAnswers === "string") {
+            if (!fromOwnPages(sender)) return;
+            if (!background) return true;
+            sendResponse(answering.has(message.__edenAnswers));
+            return;
+          }
           // Eden's own envelopes come from this extension only: another
           // extension (onMessageExternal) could otherwise speak as one of its
           // user scripts, or as a frame of its own.
@@ -1579,6 +1864,7 @@ enum ExtensionShims {
             else if (result && typeof result.then === "function") { keep = true; result.then(sendResponse, () => sendResponse(undefined)); }
           }
           if (!local && !inContent) tell(message, keep || settled ? "answers" : "passes", true);
+          if (!local && background && keep && !settled) answers(message);
           if (keep || settled) return keep && !settled ? true : undefined;
           // A direct offscreen delivery has no other local receiver to wait for.
           if (local) return undefined;
@@ -1599,6 +1885,15 @@ enum ExtensionShims {
             let check = () => {}, roll = null;
             const done = () => { waiting.delete(check); clearTimeout(late); clearTimeout(roll); };
             const late = setTimeout(() => { done(); sendResponse(undefined); }, 10000);
+            // A page framed in a website hears nothing on the channel, and
+            // its nothing after ten seconds took the place of an answer the
+            // worker gives later: a password manager's worker answers a
+            // site's passkey request once you pick one in its prompt, and its
+            // menu or prompt, framed in another tab, answered first — the
+            // passkey never reached the site, which stayed on its sign-in
+            // page. So it asks the worker itself, and keeps quiet for good
+            // if the worker answers.
+            if (!key && embedded && hasWorker) answeredByWorker(message, () => { if (!settled) done(); });
             if (key) {
               // Only what was said about this message, not an identical one
               // a while ago.
@@ -1895,6 +2190,44 @@ enum ExtensionShims {
       }
       /* Eden: a content script's shim ends here */
 
+      // An extension's page framed in a website, as a keyboard extension's
+      // search box is: its content script focuses the frame on a key press,
+      // and the page focuses its box. WebKit turns that second focus() down
+      // in a frame from another site until the frame has had a key or a
+      // click of its own, where Chrome lets it through, so the box sat
+      // unfocused and typing went nowhere until clicked (password managers'
+      // inline menus too). The element last refused is remembered; the
+      // first key the frame itself gets puts it there before the key lands,
+      // so its letters go into the box, and the box's own key handlers hear
+      // it too (Escape, Enter, arrows). From then on WebKit lets focus()
+      // through for the life of the frame.
+      if (embedded && typeof HTMLElement === "function" && typeof document !== "undefined") {
+        const focus = HTMLElement.prototype.focus;
+        let wanted = null;
+        put(HTMLElement.prototype, "focus", function () {
+          const result = focus.apply(this, arguments);
+          wanted = document.activeElement === this ? null : this;
+          return result;
+        });
+        window.addEventListener("keydown", (event) => {
+          const target = wanted;
+          if (!event.isTrusted || !target) return;
+          wanted = null;
+          if (!target.isConnected || document.activeElement === target) return;
+          focus.call(target);
+          if (document.activeElement !== target || event.target === target) return;
+          // Heard by the box's own listeners as if typed there; the key's
+          // letters follow the focus by themselves.
+          const copy = new KeyboardEvent("keydown", {
+            key: event.key, code: event.code, location: event.location, repeat: event.repeat,
+            ctrlKey: event.ctrlKey, shiftKey: event.shiftKey, altKey: event.altKey, metaKey: event.metaKey,
+            bubbles: true, cancelable: true, composed: true,
+          });
+          event.stopImmediatePropagation();
+          if (!target.dispatchEvent(copy)) event.preventDefault();
+        }, true);
+      }
+
       // In a website's frame, everything WebKit keeps to the extension's own
       // process goes through the worker instead. What stays direct is what
       // WebKit lets a content script call too. Namespaces the shim adds
@@ -2002,10 +2335,13 @@ enum ExtensionShims {
         // The message itself doesn't wait on the answer: a worker busy
         // starting up can take seconds. An empty reply means gone; silence
         // for a quarter of a minute does too.
-        let asking = false;
-        const check = () => {
-          if (!hasWorker || asking || Date.now() - heard < 5000) return;
-          asking = true;
+        // One question at a time, shared by whoever needs the answer: the
+        // check that every message starts, and an empty reply to a page
+        // (below). It settles "alive", or "revived" once the browser has
+        // been asked to take the extension up afresh.
+        let probing = null;
+        const probe = () => {
+          if (probing) return probing;
           // Asked three times, a second apart, then once more after waking
           // it — only then taken for gone: a restart has consequences
           // (welcome pages, a popup loading again), and a question can go
@@ -2018,24 +2354,65 @@ enum ExtensionShims {
             () => native("background.wake", []).catch(() => {}).then(() => pause(1000)).then(ask)];
           const attempt = (i, last) => i >= tries.length || last === "pong" ? Promise.resolve(last) : tries[i]().then((r) => attempt(i + 1, r));
           const started = Date.now();
-          attempt(0).then((r) => {
+          probing = attempt(0).then((r) => {
             // Any real answer from the worker meanwhile says it runs, too:
             // the question alone can go unheard from a page that listens.
-            if (r === "pong" || heard >= started) heard = Math.max(heard, Date.now());
-            else {
-              if (__EDEN_VERBOSE__) native("debug.error", ["worker check: " + String(r) + " from " + location.pathname]).catch(() => {});
-              native("background.revive", []).catch(() => {});
-            }
-          }).finally(() => { asking = false; });
+            if (r === "pong" || heard >= started) { heard = Math.max(heard, Date.now()); return "alive"; }
+            if (__EDEN_VERBOSE__) native("debug.error", ["worker check: " + String(r) + " from " + location.pathname]).catch(() => {});
+            return native("background.revive", []).catch(() => {}).then(() => "revived");
+          }).finally(() => { probing = null; });
+          return probing;
+        };
+        const check = () => {
+          if (!hasWorker || probing || Date.now() - heard < 5000) return;
+          probe();
         };
         checkWorker = page ? check : () => {};
+        // The check above brings a lost worker back, but the message that
+        // found it gone has already been answered with nothing: a popup
+        // that asks its worker for its state as it opens took that for a
+        // dead extension and said so. So an empty answer to one of the
+        // extension's own pages waits on the same question, with the same
+        // patience: a worker that answers it heard the message and chose to
+        // say nothing, or is only busy, and nothing is what the page gets,
+        // as before — never the message a second time. Only once the
+        // extension has been taken up afresh, and its new worker answers,
+        // is the message sent once more. A lost worker answers the question
+        // with nothing at once, so that takes seconds; a busy one can keep
+        // it waiting, so the page is answered within twenty seconds
+        // whatever happens, and a message not sent again by then never is.
+        let recovering = null;
+        const recover = () => {
+          if (recovering) return recovering;
+          const ping = Object.getPrototypeOf(runtime).sendMessage;
+          const ask = () => Promise.race([ping.call(runtime, { __edenPing: true }), new Promise((r) => setTimeout(() => r("late"), 4000))]).catch(() => undefined);
+          const pause = (ms) => new Promise((w) => setTimeout(w, ms));
+          let expired = false, timer = 0;
+          const deadline = new Promise((r) => { timer = setTimeout(() => { expired = true; r("late"); }, 20000); });
+          // A revive reloads the worker from scratch: wait for it to
+          // answer, up to the deadline.
+          const back = () => expired ? Promise.resolve(false)
+            : pause(500).then(ask).then((r) => { if (r !== "pong") return back(); heard = Math.max(heard, Date.now()); return true; });
+          const settled = probe().then((state) => state === "alive" ? "alive" : back().then((ok) => ok ? "back" : "gone"));
+          recovering = Promise.race([settled, deadline]).finally(() => { clearTimeout(timer); recovering = null; });
+          return recovering;
+        };
+        const answered = (args, first) => !(page && !background && hasWorker) ? first
+          : first.then((r) => r !== undefined ? r : recover().then((state) => {
+            if (__EDEN_VERBOSE__ && state !== "alive") native("debug.error", ["empty reply, worker " + state + " from " + location.pathname]).catch(() => {});
+            return state === "back" ? send(...args).then((again) => { if (again !== undefined) heard = Date.now(); return again; }) : undefined;
+          }));
         put(runtime, "sendMessage", (...args) => {
           const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
           // Never heard back by the one that sends it, so said for it.
           if (!inContent) tell(typeof args[0] === "string" && args.length > 1 && typeof args[1] !== "function" ? args[1] : args[0], "passes");
           checkWorker();
-          const answer = send(...args).then((r) => { if (r !== undefined) heard = Date.now(); return r; });
-          if (typeof args[0] !== "string" && !(args[0] && Object.keys(args[0]).some((k) => k.startsWith("__eden")))) relay(args[0]);
+          const own = !(args[0] && typeof args[0] === "object" && Object.keys(args[0]).some((k) => k.startsWith("__eden")));
+          const first = send(...args).then((r) => { if (r !== undefined) heard = Date.now(); return r; });
+          // Only a message for this extension's own worker: another
+          // extension's silence says nothing about this one's.
+          const answer = own && (typeof args[0] !== "string" || args[0] === runtime.id) ? answered(args, first) : first;
+          if (typeof args[0] !== "string" && own) relay(args[0]);
           return replied(answer, callback, "The message port closed before a response was received.");
         });
       }
@@ -2152,16 +2529,25 @@ enum ExtensionShims {
       // Told after the options themselves, so a sidePanel.open right after
       // setOptions still finds them.
       if (ownPanel && chrome.sidePanel && chrome.tabs && typeof chrome.tabs.get === "function") {
-        const setOptions = chrome.sidePanel.setOptions;
+        const setOptions = chrome.sidePanel.setOptions, open = chrome.sidePanel.open;
+        // Which tab a number is, still being told: open waits for it, so a
+        // panel opened for a tab behind goes with that tab.
+        const placing = new Map();
         put(chrome.sidePanel, "setOptions", (options, ...rest) => {
           const answer = setOptions(options, ...rest);
           const tabId = options && options.tabId;
           if (typeof tabId === "number") {
-            Promise.all([chrome.tabs.get(tabId), frames()])
+            const told = Promise.all([chrome.tabs.get(tabId), frames()])
               .then(([tab, known]) => tab && native("sidePanel.placed", [tabId, placeOf(tab, known)]))
               .catch(() => {});
+            placing.set(tabId, told);
+            told.then(() => { if (placing.get(tabId) === told) placing.delete(tabId); });
           }
           return answer;
+        });
+        put(chrome.sidePanel, "open", (options, ...rest) => {
+          const told = options && placing.get(options.tabId);
+          return told ? told.then(() => open(options, ...rest)) : open(options, ...rest);
         });
       }
       define("offscreen", ["createDocument", "closeDocument", "hasDocument"], [],
@@ -3479,9 +3865,43 @@ enum ExtensionShims {
           const contexts = [...new Set(props.contexts.map((c) => c === "browser_action" || c === "page_action" ? "action" : c).filter((c) => c !== "launcher"))];
           return { ...props, contexts: contexts.length ? contexts : ["page"] };
         };
+        // A link pattern WebKit can't read (one for a scheme of the
+        // extension's own, say) fails the whole call, where Chrome takes it;
+        // an extension then stopped making its menu at that entry. The
+        // entry is made with the patterns WebKit reads, or not at all when
+        // none are left: with none, it would show on every link.
+        const readable = (made, props, callback) => {
+          for (;;) {
+            try { return made(props, callback); } catch (e) {
+              const text = String(e && e.message || e);
+              const bad = /'([^']*)' is not a valid pattern/.exec(text), key = /'(targetUrlPatterns|documentUrlPatterns)'/.exec(text);
+              const list = bad && key && props && props[key[1]];
+              if (!Array.isArray(list) || !list.includes(bad[1])) throw e;
+              const left = list.filter((u) => u !== bad[1]);
+              if (!left.length) { if (typeof callback === "function") setTimeout(callback); return props.id; }
+              props = { ...props, [key[1]]: left };
+            }
+          }
+        };
         const create = menus.create.bind(menus), update = menus.update.bind(menus);
-        put(menus, "create", (props, callback) => create(mend(props), callback));
-        put(menus, "update", (id, props, callback) => update(id, mend(props), callback));
+        put(menus, "create", (props, callback) => readable(create, mend(props), callback));
+        put(menus, "update", (id, props, callback) => readable((p, cb) => update(id, p, cb), mend(props), callback));
+      }
+
+      // alarms.create with a callback last, as Chrome has taken since 111:
+      // WebKit reads the callback as the alarm's details and refuses the
+      // call, so the alarm was never set. An extension that wraps every
+      // call in a promise passes one to each, and none of its timers (saving
+      // its settings, updating its lists) ever fired.
+      if (chrome.alarms && typeof chrome.alarms.create === "function") {
+        const alarms = chrome.alarms, create = alarms.create.bind(alarms);
+        put(alarms, "create", (...args) => {
+          const callback = args.length && typeof args[args.length - 1] === "function" ? args.pop() : null;
+          if (!callback) return create(...args);
+          let made;
+          try { made = Promise.resolve(create(...args)); } catch (e) { made = Promise.reject(e); }
+          made.then(() => callback(), (e) => withLastError(e, callback));
+        });
       }
 
       // webRequest listeners with options WebKit doesn't take — blocking
@@ -3945,7 +4365,7 @@ enum ExtensionShims {
         // Extensions.reachesExtensions): never held, never asked for. Nor
         // files, as in Chrome with file access left off (Extensions.reachesFiles).
         const extensionPages = (origins) => origins.some((o) => /^((chrome|webkit)-extension|file):/i.test(String(o)));
-        // <all_urls> is held as *://*/* once given (see Extensions.fence).
+        // <all_urls> is reached as *://*/* once given (see Extensions.fence).
         const websites = (origins) => origins.map((o) => (o === "<all_urls>" ? "*://*/*" : o));
         put(p, "contains", withCb(async ({ permissions = [], origins = [] }) => {
           origins = websites(origins);
@@ -3982,14 +4402,23 @@ enum ExtensionShims {
         put(p, "remove", withCb(async ({ permissions = [], origins = [] }) => {
           const { theirs, mine } = split(permissions);
           if (mine.length) await native("permissions.remove", [mine]);
-          const done = theirs.length || origins.length ? await remove({ permissions: theirs, origins }) : true;
           // <all_urls> given back gives back what it is held as, *://*/*,
           // too (see Extensions.fence): contains() then says no to both.
-          // Not when the manifest itself asks for every website: what it
-          // can't give back stays.
-          const required = new Set([...(manifest.host_permissions || []), ...(manifest.permissions || [])]);
-          const always = required.has("<all_urls>") || required.has("*://*/*");
-          if (done && !always && origins.some((o) => o === "<all_urls>" || o === "*://*/*")) await native("permissions.removeWebsites", []);
+          // Eden takes those back itself, not WebKit, whose remove() took
+          // every site <all_urls> covers with them — the ones the manifest
+          // requires too, which Chrome keeps — and left the content scripts
+          // running everywhere. Not when the manifest itself asks for every
+          // website, its content scripts included: what it can't give back
+          // stays, and WebKit says so.
+          const every = (o) => o === "<all_urls>" || o === "*://*/*";
+          const required = new Set([...(manifest.host_permissions || []), ...(manifest.permissions || []),
+            ...(manifest.content_scripts || []).flatMap((c) => c.matches || [])]);
+          const always = [...required].some(every);
+          const optional = [...(manifest.optional_host_permissions || []), ...(manifest.optional_permissions || [])];
+          const ours = !always && optional.some(every) && origins.some(every);
+          const rest = ours ? origins.filter((o) => !every(o)) : origins;
+          const done = theirs.length || rest.length ? await remove({ permissions: theirs, origins: rest }) : true;
+          if (done && ours) await native("permissions.removeWebsites", []);
           return done;
         }));
       }
@@ -4135,27 +4564,65 @@ enum ExtensionShims {
         }
       }
 
-      // WebKit says "install" again when an extension is taken up afresh in
-      // the same session — after a Reload, or a worker brought back — where
-      // Chrome says "update"; extensions open their welcome page on
-      // "install". The first one of a session is marked, and any later one
-      // told as the update it is.
+      // WebKit says "install" for any load of the same version once the
+      // browser has been up five seconds: a launch with many extensions, a
+      // Reload, a worker brought back. Extensions open their welcome page
+      // on "install", and did on every launch. Eden says what it is (see
+      // Extensions.installReason): an install once, an update for one taken
+      // up again in this run, and otherwise nothing, since Chrome tells a
+      // worker nothing of the browser starting but onStartup.
+      //
+      // WebKit may also tell a fresh install as a browser start: onStartup,
+      // and no onInstalled at all, so an extension that sets itself up only
+      // on "install" was never set up. So the worker asks as it starts, and a
+      // fresh install hears "install" once, whatever WebKit sent or in
+      // whichever order, and no "startup".
+      //
+      // And either event may come while the worker is still importing the
+      // file that listens for it (see `importing`): a worker that adds its
+      // listeners in a file it imports found the event had come and gone.
+      // So the shim listens from the start and holds each event until no
+      // import is running; the worker's listeners hear it then.
       if (background && runtime.onInstalled && typeof runtime.onInstalled.addListener === "function") {
-        let decided = null;
-        const seenBefore = () => decided || (decided = native("background.loadedBefore", []).then((v) => !!v, () => false));
-        const add = runtime.onInstalled.addListener.bind(runtime.onInstalled);
-        const remove = runtime.onInstalled.removeListener.bind(runtime.onInstalled);
-        const wrapped = new Map();
-        put(runtime.onInstalled, "addListener", (listener) => {
-          const w = (details) => {
-            if (!details || details.reason !== "install") return listener(details);
-            seenBefore().then((seen) => listener(seen ? { ...details, reason: "update", previousVersion: runtime.getManifest().version } : details));
+        const hold = (event, decide) => {
+          const listeners = [], queue = [];
+          let timer = null;
+          const flush = () => {
+            timer = null;
+            if (importing) { timer = setTimeout(flush, 5); return; }
+            for (const args of queue.splice(0)) {
+              for (const f of [...listeners]) { try { f(...args); } catch (e) { setTimeout(() => { throw e; }); } }
+            }
           };
-          wrapped.set(listener, w);
-          return add(w);
+          const tell = (args) => { queue.push(args); if (!timer) timer = setTimeout(flush); };
+          try { event.addListener((...args) => { Promise.resolve(decide(...args)).then((out) => { if (out) tell(out); }); }); } catch (e) {}
+          put(event, "addListener", (f) => { if (typeof f === "function" && !listeners.includes(f)) listeners.push(f); });
+          put(event, "removeListener", (f) => { const i = listeners.indexOf(f); if (i >= 0) listeners.splice(i, 1); });
+          put(event, "hasListener", (f) => listeners.includes(f));
+          put(event, "hasListeners", () => listeners.length > 0);
+          return tell;
+        };
+        // Asked once per worker life; undefined when the question failed.
+        const asked = native("background.installReason", []).then((v) => v == null ? null : String(v), () => undefined);
+        let toldInstall = false;
+        const install = () => { if (toldInstall) return null; toldInstall = true; return [{ reason: "install" }]; };
+        const installed = hold(runtime.onInstalled, (details) => {
+          if (!details || details.reason !== "install") return [details];
+          return asked.then((r) => r === "install" || r === undefined ? install()
+            : r === "update" ? [{ ...details, reason: "update", previousVersion: runtime.getManifest().version }] : null);
         });
-        put(runtime.onInstalled, "removeListener", (listener) => { const w = wrapped.get(listener); wrapped.delete(listener); return remove(w || listener); });
-        put(runtime.onInstalled, "hasListener", (listener) => wrapped.has(listener));
+        asked.then((r) => { const out = r === "install" && install(); if (out) installed(out); });
+        if (runtime.onStartup && typeof runtime.onStartup.addListener === "function") {
+          hold(runtime.onStartup, (...args) => asked.then((r) => r === "install" ? null : args));
+        }
+      }
+
+      // chrome.storage.session as it was before a restart Eden made of a
+      // stuck extension, which WebKit empties (see Extensions.revive): given
+      // back here, by the new worker itself, so the worker's own writes are
+      // in order with it (sessionKeeper).
+      if (worker && chrome.storage && chrome.storage.session && typeof chrome.storage.session.get === "function") {
+        (\#(sessionKeeper))(chrome.storage.session, () => native("background.sessionKept", []), put, withLastError);
       }
 
       // A worker may add listeners only while it starts; WebKit throws for
@@ -4332,6 +4799,27 @@ enum ExtensionShims {
 
       // Members of namespaces WebKit has.
       if (chrome.i18n && !chrome.i18n.detectLanguage) put(chrome.i18n, "detectLanguage", call("i18n.detectLanguage"));
+      // WebKit's i18n functions answer null (getMessage) when called loose, off
+      // their object: `const t = chrome.i18n.getMessage; t("key")`, how some
+      // bundles read every string, so their options pages had no text.
+      // Chrome's are plain functions, so these are bound to their object.
+      // And getMessage("") is "" in Chrome, where WebKit throws: a popup that
+      // translates every bare aria-label as it loads failed in its i18n
+      // module, and with it every module that imports it, so none of its
+      // buttons did anything.
+      for (const ns of new Set([chrome.i18n, root.browser && root.browser.i18n])) {
+        if (!ns) continue;
+        for (const key of ["getMessage", "getUILanguage", "detectLanguage", "getAcceptLanguages"]) {
+          const fn = ns[key];
+          if (typeof fn === "function" && !fn.__edenBound) {
+            const bound = key === "getMessage"
+              ? function (name) { return name === "" ? "" : fn.apply(ns, arguments); }
+              : function () { return fn.apply(ns, arguments); };
+            try { Object.defineProperty(bound, "__edenBound", { value: true }); } catch (e) {}
+            put(ns, key, bound);
+          }
+        }
+      }
       if (runtime && !runtime.getContexts) put(runtime, "getContexts", call("runtime.getContexts"));
 
       // Chrome's old FileSystem API — requestFileSystem, entries, FileWriter and
@@ -5020,10 +5508,38 @@ enum ExtensionShims {
     private static var favIcons: [ObjectIdentifier: (icon: NSImage, url: String)] = [:]
     static func forgetIcons() { favIcons.removeAll() }
 
-    private static func favIconURL(icon: NSImage?, address: URL?, shy: Bool) -> String? {
-        guard let icon = icon ?? Favicons.shared.cached(for: address, shy: shy) else { return nil }
-        if let known = favIcons[ObjectIdentifier(icon)] { return known.url }
-        let side = 32
+    /// An installed extension as chrome.management describes it (Chrome's
+    /// ExtensionInfo). One turned off in Settings has no context: it is read
+    /// from its folder, as Chrome still lists a disabled one. Its icon is a
+    /// small PNG, Eden having no chrome://extension-icon to point at.
+    private static func managementInfo(_ id: String, owner: Extensions) async -> [String: Any] {
+        let item = owner.installed.first { $0.id == id }
+        var found = owner.contexts[id]?.webExtension
+        if found == nil { found = try? await WKWebExtension(resourceBaseURL: Extensions.folder(for: id)) }
+        let manifest = found?.manifest ?? [:]
+        let strings = { (key: String) in (manifest[key] as? [Any] ?? []).compactMap { $0 as? String } }
+        let hosts = strings("host_permissions") + (manifest["manifest_version"] as? Int == 2
+            ? strings("permissions").filter { $0.contains("://") || $0 == "<all_urls>" } : [])
+        var info: [String: Any] = [
+            "id": id, "name": found?.displayName ?? item?.name ?? "", "shortName": found?.displayShortName ?? item?.name ?? "",
+            "version": found?.version ?? item?.version ?? "", "description": found?.displayDescription ?? "",
+            "enabled": item?.enabled ?? true, "type": "extension", "isApp": false,
+            "installType": item?.fromStore == false ? "development" : "normal",
+            "mayDisable": true, "mayEnable": true, "offlineEnabled": manifest["offline_enabled"] as? Bool ?? false,
+            "homepageUrl": manifest["homepage_url"] as? String ?? "",
+            "optionsUrl": owner.contexts[id]?.optionsPageURL?.absoluteString ?? "",
+            "permissions": strings("permissions").filter { !$0.contains("://") && $0 != "<all_urls>" },
+            "hostPermissions": hosts,
+        ]
+        if item?.enabled == false { info["disabledReason"] = "unknown" }
+        if let found, let versionName = found.displayVersion, versionName != found.version { info["versionName"] = versionName }
+        if let icon = found?.icon(for: CGSize(width: 48, height: 48)), let url = pngURL(icon, side: 48) {
+            info["icons"] = [["size": 48, "url": url]]
+        }
+        return info
+    }
+
+    private static func pngURL(_ icon: NSImage, side: Int) -> String? {
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                             samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                                             bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
@@ -5031,8 +5547,13 @@ enum ExtensionShims {
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
         icon.draw(in: NSRect(x: 0, y: 0, width: side, height: side))
         NSGraphicsContext.restoreGraphicsState()
-        guard let png = bitmap.representation(using: .png, properties: [:]) else { return nil }
-        let url = "data:image/png;base64," + png.base64EncodedString()
+        return bitmap.representation(using: .png, properties: [:]).map { "data:image/png;base64," + $0.base64EncodedString() }
+    }
+
+    private static func favIconURL(icon: NSImage?, address: URL?, shy: Bool) -> String? {
+        guard let icon = icon ?? Favicons.shared.cached(for: address, shy: shy) else { return nil }
+        if let known = favIcons[ObjectIdentifier(icon)] { return known.url }
+        guard let url = pngURL(icon, side: 32) else { return nil }
         if favIcons.count > 500 { favIcons.removeAll() }
         favIcons[ObjectIdentifier(icon)] = (icon, url)
         return url
@@ -5097,8 +5618,19 @@ enum ExtensionShims {
         case "bookmarks.get":
             let keys = (first as? [String]) ?? (first as? String).map { [$0] } ?? []
             let roots = browser.pinShelf.roots
-            return keys.compactMap { key in
-                find(key, in: roots).map { node($0.node, parent: $0.parent, index: $0.index, deep: false) }
+            // The root and the bar answer too: every top-level pin names "1"
+            // as its parent, and sync extensions walk parentId up with get
+            // until a node has none. An id that names nothing is an error, as
+            // in Chrome, not an empty answer: such an extension tries another
+            // browser's root id first and falls back to getTree only when
+            // that fails.
+            return try keys.map { key in
+                if key == "0" { return root(roots, deep: false) }
+                if key == "1" { return bar(roots, deep: false) }
+                guard let hit = find(key, in: roots) else {
+                    throw Unsupported(what: "Can't find bookmark for id.")
+                }
+                return node(hit.node, parent: hit.parent, index: hit.index, deep: false)
             }
         case "bookmarks.getRecent":
             let count = (first as? Int) ?? 10
@@ -5215,8 +5747,9 @@ enum ExtensionShims {
                 throw Unsupported(what: "No page to download through")
             }
             if let name = spec["filename"] as? String, !name.isEmpty {
-                // A name it asks for, which may carry folders: only the last part is kept.
-                browser.namedDownloads[url] = (name as NSString).lastPathComponent
+                // A name it asks for, which may carry folders: as in Chrome,
+                // they are made inside Downloads (Browser.downloadFolders).
+                browser.namedDownloads[url] = name
             }
             ExtensionShims.askedDownloads[url] = id
             let download = await web.startDownload(using: URLRequest(url: url))
@@ -5305,11 +5838,20 @@ enum ExtensionShims {
                   let path = own?.path ?? panelPath[id] ?? defaultPanel(context),
                   let url = ExtensionShims.page(path, in: context), let browser = owner.browser
             else { throw Unsupported(what: "No active side panel for this extension") }
+            // The tab asked for, when it is one the panel was set for: up
+            // now if that tab is in front, else waiting on it, to come up
+            // when it is, as Chrome does; never over the tab in front.
+            let target = own?.path == nil ? nil : tab.flatMap { panelTabIDs[id]?[$0] }
+            let home = target.flatMap { target in Browsers.all.first { $0.tabs.contains { $0.id == target } } } ?? browser
+            if let target, home.activeID != target {
+                SidePanelPages.shared.bind(.page(extensionID: id, url: url, tab: target), to: target, in: home)
+                return nil
+            }
             // The panel, or, if it can't be made, the page as a tab of its
             // own, as before there was a panel to put it in. Beside a
             // private tab it may not see, nothing opens at all.
-            if browser.showSidePanel(context, url: url, for: own?.path != nil ? browser.activeID : nil) == .noPanel {
-                browser.open(url, foreground: true)
+            if home.showSidePanel(context, url: url, for: own?.path != nil ? home.activeID : nil) == .noPanel {
+                home.open(url, foreground: true)
             }
             return nil
         case "sidePanel.close":
@@ -5353,15 +5895,26 @@ enum ExtensionShims {
         case _ where api.hasPrefix("fontSettings.set") || api.hasPrefix("fontSettings.clear"):
             return nil
 
-        // MARK: management — only itself
-        case "management.getSelf", "management.get":
-            let found = context.webExtension
-            return ["id": id, "name": found.displayName ?? "", "shortName": found.displayShortName ?? "",
-                    "version": found.version ?? "", "description": found.displayDescription ?? "",
-                    "enabled": true, "type": "extension", "installType": owner.installed.first { $0.id == id }?.fromStore == false ? "development" : "normal",
-                    "mayDisable": true, "offlineEnabled": true, "isApp": false, "hostPermissions": [], "permissions": []]
+        // MARK: management — itself for anyone; the others, as in Chrome,
+        // only with "management"
+        case "management.getSelf":
+            return await managementInfo(id, owner: owner)
+        case "management.get":
+            let asked = first as? String ?? id
+            guard asked == id || allowed(id, context: context).contains("management") else {
+                throw Unsupported(what: "The extension never asked for \u{201C}management\u{201D}")
+            }
+            guard owner.installed.contains(where: { $0.id == asked }) else {
+                throw Unsupported(what: "Failed to find extension with id \(asked).")
+            }
+            return await managementInfo(asked, owner: owner)
         case "management.getAll":
-            return []
+            guard allowed(id, context: context).contains("management") else {
+                throw Unsupported(what: "The extension never asked for \u{201C}management\u{201D}")
+            }
+            var all: [[String: Any]] = []
+            for item in owner.installed { all.append(await managementInfo(item.id, owner: owner)) }
+            return all
         case "management.setEnabled", "management.uninstallSelf":
             throw Unsupported(what: "Extensions are turned on and off in Settings › Extensions")
 
@@ -5494,10 +6047,14 @@ enum ExtensionShims {
             }
             owner.revive(id, because: "its worker wouldn't start")
             return nil
-        // Whether this extension was loaded before in this run of the
-        // browser — an "install" then is really a restart (see the shim).
-        case "background.loadedBefore":
-            return owner.loadedBefore.contains(id)
+        // What WebKit's "install" really is (see Extensions.installReason):
+        // "install", "update", or nothing to tell.
+        case "background.installReason":
+            return owner.installReason(id) ?? NSNull()
+        // What storage.session held before a restart Eden made (see
+        // Extensions.revive), for the new worker, once.
+        case "background.sessionKept":
+            return owner.takeSessionKept(id) ?? NSNull()
         // A page found the worker gone though WebKit believes it runs (see
         // the shim's ping).
         case "background.revive":
@@ -5653,8 +6210,13 @@ enum ExtensionShims {
             let named = found.requestedPermissions.union(found.optionalPermissions)
             // Sites as the manifest names them, optional ones included —
             // which allRequestedMatchPatterns leaves out.
-            let places = Set(found.allRequestedMatchPatterns.union(found.optionalPermissionMatchPatterns).map(\.string))
-            guard wanted.allSatisfy(named.contains), origins.allSatisfy({ places.contains($0.string) }) else {
+            let places = found.allRequestedMatchPatterns.union(found.optionalPermissionMatchPatterns)
+            // A manifest wildcard permits asking for an individual site, not
+            // just the literal pattern. Match in that direction only, as
+            // WebKit does for permissions.request, with host paths ignored.
+            guard wanted.allSatisfy(named.contains), origins.allSatisfy({ origin in
+                places.contains { $0.matches(origin, options: .ignorePaths) }
+            }) else {
                 throw Unsupported(what: "Only permissions specified in the manifest may be requested.")
             }
             let missing = wanted.filter { context.permissionStatus(for: $0) != .grantedExplicitly }
@@ -5675,7 +6237,7 @@ enum ExtensionShims {
             let detail = missing.isEmpty ? "Until you remove the extension." : missing.map(\.rawValue).sorted().joined(separator: ", ")
             guard await owner.ask(question, detail: detail, context: context) else { return false }
             for permission in missing { context.setPermissionStatus(.grantedExplicitly, for: permission) }
-            for pattern in unreached { context.setPermissionStatus(.grantedExplicitly, for: pattern) }
+            for pattern in unreached { Extensions.grant(pattern, in: context) }
             Extensions.fence(context)
             return true
         case "permissions.removeWebsites":
@@ -5683,10 +6245,18 @@ enum ExtensionShims {
             // <all_urls> itself: both, and exactly those, so a host the
             // manifest names stays. Taken out of the granted list as it is:
             // WebKit's own "unknown" leaves *://*/* granted beside a named
-            // host (AllURLsRemovalTests).
+            // host (AllURLsRemovalTests), and its permissions.remove takes
+            // the named hosts too.
+            //
+            // Taken out of the list, WebKit leaves the content scripts it
+            // put in for every website, and the extension went on running
+            // everywhere: built again from what is left.
             let everything: Set<String> = ["<all_urls>", "*://*/*"]
-            context.grantedPermissionMatchPatterns = context.grantedPermissionMatchPatterns
-                .filter { !everything.contains($0.key.string) }
+            let held = context.grantedPermissionMatchPatterns
+            let left = held.filter { !everything.contains($0.key.string) }
+            guard left.count != held.count else { return true }
+            context.grantedPermissionMatchPatterns = left
+            Extensions.rebuildScripts(context)
             return true
         case "permissions.remove":
             let gone = Set((first as? [String]) ?? [])
@@ -6227,8 +6797,10 @@ enum ExtensionShims {
         return out
     }
 
-    private static func root(_ roots: [Bookmark]) -> [String: Any] {
-        ["id": "0", "title": "", "dateAdded": 0, "syncing": false, "children": [bar(roots)]]
+    private static func root(_ roots: [Bookmark], deep: Bool = true) -> [String: Any] {
+        var out: [String: Any] = ["id": "0", "title": "", "dateAdded": 0, "syncing": false]
+        if deep { out["children"] = [bar(roots)] }
+        return out
     }
 
     private static func visit(_ trace: History.Trace) -> [String: Any] {
