@@ -917,10 +917,10 @@ struct ContentView: View {
             // there is to watch.
             .animation(browser.fieldShowing ? Motion.settle : Motion.quick, value: browser.fieldShowing)
             .background(windowSetup)
-            .onChange(of: browser.asCards) { _, cards in
-                // The ground the page's card sits on, or the page's own.
-                window?.backgroundColor = cards ? Palette.NS.frame : Palette.NS.ground
-            }
+            // The ground the page's card sits on, or the page's own, and
+            // whether the window is opaque, which full screen changes.
+            .onChange(of: browser.asCards) { _, _ in browser.paintGround(window) }
+            .onChange(of: browser.fullScreen) { _, _ in browser.paintGround(window) }
             .onChange(of: browser.prefs.sidePosition) { _, _ in
                 DispatchQueue.main.async { Lights.refresh(window); measureLights() }
             }
@@ -968,10 +968,24 @@ struct ContentView: View {
             // And as it is once there, or back: a way in that macOS gave up
             // on half way says so only by where the window ends up.
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didEnterFullScreenNotification)) { note in
-                if let window, (note.object as? NSWindow) === window { browser.fullScreen = window.styleMask.contains(.fullScreen) }
+                if let window, (note.object as? NSWindow) === window {
+                    browser.fullScreen = window.styleMask.contains(.fullScreen)
+                    browser.paintGround(window)
+                }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
-                if let window, (note.object as? NSWindow) === window { browser.fullScreen = window.styleMask.contains(.fullScreen) }
+                if let window, (note.object as? NSWindow) === window {
+                    browser.fullScreen = window.styleMask.contains(.fullScreen)
+                    browser.paintGround(window)
+                }
+            }
+            // A window taken to another screen, or a screen whose rate
+            // changed, may be one where opaque in full screen freezes.
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { note in
+                if let window, (note.object as? NSWindow) === window { browser.paintGround(window) }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
+                browser.paintGround(window)
             }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 resting?.isHidden = true
@@ -1164,7 +1178,7 @@ struct ContentView: View {
         window.titleVisibility = .hidden
         // A window put back in full screen is so before any notice says it.
         browser.fullScreen = window.styleMask.contains(.fullScreen)
-        window.backgroundColor = browser.asCards ? Palette.NS.frame : Palette.NS.ground
+        browser.paintGround(window)
         // The band across the column's top does the dragging (DragStrip), so
         // the page underneath can't be grabbed by accident while selecting
         // text.
