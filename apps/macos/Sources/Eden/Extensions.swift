@@ -1094,6 +1094,9 @@ final class Extensions: NSObject, ObservableObject {
         // Its ports read as gone only once WebKit has had a turn.
         DispatchQueue.main.async { ExtensionNative.stopOrphans() }
         contexts[id] = nil
+        // Its keys free again: one another extension's command fell back
+        // from may be that one's now (ShortcutStore.extensionKey).
+        ShortcutStore.shared.applyExtensions()
         actionsChanged += 1
         // Disable/remove must release resources even when WebKit refuses the
         // unload. Only revive uses this result to decide whether to reload.
@@ -2484,6 +2487,19 @@ extension Extensions: WKWebExtensionControllerDelegate {
     func webExtensionController(_ controller: WKWebExtensionController, openNewTabUsing configuration: WKWebExtension.TabConfiguration, for extensionContext: WKWebExtensionContext) async throws -> (any WKWebExtensionTab)? {
         // In the window asked for, or the one in front.
         guard let browser = (configuration.window as? ExtensionWindow)?.browser ?? browser else { return nil }
+        // No address is Chrome's New Tab page, ⌘T's blank tab here: a
+        // keyboard extension whose new tab address is about:newtab asks
+        // this way, and got a tab of about:blank.
+        // Always a tab of its own, never an empty one of yours taken over,
+        // and an ordinary one beside a private tab too, as before. Then
+        // moved to the place asked: unlike a tab opened below, it isn't at
+        // the end to start with, but where ⌘T puts one (moveInRow takes a
+        // place past the end as the end).
+        if configuration.url == nil, configuration.shouldBeActive, !configuration.shouldBePinned, !browser.websitePopup {
+            let tab = browser.freshBlankTab()
+            try? ExtensionShims.moveInRow(tab, of: browser, to: configuration.index, context: extensionContext, owner: self)
+            return adapter(for: tab)
+        }
         let url = configuration.url ?? URL(string: "about:blank")!
         try Extensions.mayOpen(url)
         let tab = browser.open(url, foreground: configuration.shouldBeActive, atEnd: true)
