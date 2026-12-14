@@ -871,7 +871,9 @@ final class Extensions: NSObject, ObservableObject {
             tab.$title.dropFirst().removeDuplicates().sink { _ in changed(.title) },
             tab.$address.dropFirst().removeDuplicates().sink { _ in changed(.URL) },
             tab.$loading.dropFirst().removeDuplicates().sink { _ in changed(.loading) },
-            tab.$pin.dropFirst().map { $0 != nil }.removeDuplicates().sink { _ in changed(.pinned) },
+            // Pinned either way, yours or an extension's (Tab.extensionPinned).
+            tab.$pin.map { $0 != nil }.combineLatest(tab.$extensionPinned).map { $0 || $1 }
+                .removeDuplicates().dropFirst().sink { _ in changed(.pinned) },
             // Into a group or out of one: a group shows to an extension
             // only while it has a tab.
             tab.$groupID.dropFirst().removeDuplicates().sink { _ in ExtensionWatch.groups.changed() },
@@ -2068,7 +2070,9 @@ extension Extensions: WKWebExtensionControllerDelegate {
         let url = configuration.url ?? URL(string: "about:blank")!
         try Extensions.mayOpen(url)
         let tab = browser.open(url, foreground: configuration.shouldBeActive, atEnd: true)
-        if configuration.shouldBePinned { browser.pin(tab) }
+        // Pinned for the extension only, never one of your pins (see
+        // Tab.extensionPinned).
+        if configuration.shouldBePinned { tab.extensionPinned = true }
         // At the place asked, as chrome.tabs.move puts a tab there, group
         // and all (ExtensionShims.moveInRow); the end, where it opened,
         // when none was asked or the place is past it. Always made at the
@@ -2423,7 +2427,7 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
     func url(for context: WKWebExtensionContext) -> URL? { sealed(context) ? nil : address }
     func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(tab?.loading ?? false) }
     func isSelected(for context: WKWebExtensionContext) -> Bool { tab != nil && tab?.id == browser?.activeID }
-    func isPinned(for context: WKWebExtensionContext) -> Bool { tab.map { $0.pin != nil } ?? (heldPin != nil) }
+    func isPinned(for context: WKWebExtensionContext) -> Bool { tab.map { $0.pin != nil || $0.extensionPinned } ?? (heldPin != nil) }
     func isPlayingAudio(for context: WKWebExtensionContext) -> Bool { tab?.noisy ?? false }
     func zoomFactor(for context: WKWebExtensionContext) -> Double { Double(tab?.built?.pageZoom ?? 1) }
     func size(for context: WKWebExtensionContext) -> CGSize { tab?.built?.bounds.size ?? .zero }
@@ -2434,8 +2438,15 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
         // A held row is pinned already: only unpinning makes its tab.
         if pinned, tab == nil { return }
         try acting { tab, browser in
-            if pinned, tab.pin == nil { browser.pin(tab) }
-            if !pinned, tab.pin != nil { browser.unpin(tab) }
+            // Pinned by an extension, it is pinned for as long as it is
+            // open, never one of your pins (see Tab.extensionPinned).
+            // Unpinned, that mark goes first; a pin of yours is let go.
+            if pinned, tab.pin == nil { tab.extensionPinned = true }
+            if !pinned, tab.extensionPinned {
+                tab.extensionPinned = false
+            } else if !pinned, tab.pin != nil {
+                browser.unpin(tab)
+            }
         }
     }
 

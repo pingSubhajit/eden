@@ -2078,6 +2078,8 @@ final class Browser: NSObject, ObservableObject {
         tab.groupID = nil
         removeEmptyGroup(previousGroup)
         tab.pin = tab.monogram
+        // Yours now, no longer only an extension's (Tab.extensionPinned).
+        tab.extensionPinned = false
         tab.home = tab.pending ?? tab.address
         tab.listed = listed
         settlePin(tab)
@@ -6673,6 +6675,7 @@ final class Browser: NSObject, ObservableObject {
         fresh.opener = tab.opener
         fresh.popup = tab.popup
         fresh.pin = tab.pin
+        fresh.extensionPinned = tab.extensionPinned
         fresh.listed = tab.listed
         // And it stays the same pin. With no id of its own it would be given
         // a new one, and every other window would close its tab for the old

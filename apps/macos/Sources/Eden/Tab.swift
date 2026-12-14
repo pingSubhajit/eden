@@ -820,6 +820,13 @@ final class Tab: ObservableObject, Identifiable {
     @Published var pin: String? {
         didSet { if pin == nil, oldValue != nil { letGo = Date() } }
     }
+    /// Pinned by an extension (on making the tab, or later), not by you:
+    /// an ordinary tab that reads back pinned to extensions for as long as
+    /// it is open (ExtensionTab.isPinned). Made a pin, it went into the
+    /// space's pins, synced and back at every launch, and an extension
+    /// that pins the tabs it opens filled the column with them. Held in
+    /// memory only: the session never writes it.
+    @Published var extensionPinned = false
     /// For a pin, the page it was pinned at: a double-click on it goes back
     /// there (Browser.goHome). Published for the row, which shows whether
     /// the pin has left it (SideRow), and a new home is a new place to land.
