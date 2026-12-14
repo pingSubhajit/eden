@@ -477,6 +477,7 @@ final class Tab: ObservableObject, Identifiable {
         // The frames typed in were the old document's.
         built?.draftFrames.removeAll()
         owesName = true
+        arrivedTitle = ""
         popupGesture.clear()
         // A woken page has its place back; later ones don't get it.
         // Its sessionStorage too (KeptSession, in Sleep.swift).
@@ -1248,10 +1249,15 @@ final class Tab: ObservableObject, Identifiable {
         titleVouched = !new.isEmpty
         guard !new.isEmpty, owesName else { return }
         owesName = false
+        arrivedTitle = new
         if titleIsOwn, pin != nil, isHome(address), homeTitle != new { onHomeTitle?(self, new) }
     }
     /// A page has arrived that hasn't named itself yet (titled).
     private var owesName = false
+    /// The title the page on screen named itself with as it arrived, empty
+    /// until it has: what an unread count at its title's front is told
+    /// from, a count the page has put there since (Unread).
+    private(set) var arrivedTitle = ""
     /// A page in this tab has been translated. Its translated words can
     /// outlive the translator: kept in the back-forward cache under any of
     /// the places the page made in history, and in the title of a tab put

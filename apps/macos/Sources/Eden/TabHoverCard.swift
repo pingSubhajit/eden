@@ -1,10 +1,12 @@
 import AppKit
 import Combine
+import EdenCore
 import SwiftUI
 
 // The card a tab in the column shows when the pointer rests on it (#4), a
 // row, a pinned square or a tile alike: a picture of its page, its title and
-// site, and the few things worth doing to it without going there. Copy its
+// site, how many are unread when its page says, and the few things worth
+// doing to it without going there. Copy its
 // address, pin or unpin it, duplicate it; while it plays, or was paused from
 // Eden, pause or play it and mute it.
 //
@@ -805,6 +807,15 @@ private struct HoverCard: View {
         return SiteName.of(url)
     }
 
+    /// How many are unread, as the page's own title says (Unread), beside
+    /// the site. Not the name a pin was given, and nothing while it sleeps:
+    /// the title it was put down with may be long out of date, and a count
+    /// at its front is told from the title the page came with.
+    private var unread: Unread? {
+        guard site != nil, !tab.asleep else { return nil }
+        return Unread.read(title: tab.title, arrived: tab.arrivedTitle, address: tab.pageAddress)
+    }
+
     /// Pinned: it can be unpinned. Not pinned: only a web page that keeps
     /// its history can be, as its menu has it.
     private var pinnable: Bool { tab.pin != nil || (tab.isWeb && !tab.shy) }
@@ -847,11 +858,19 @@ private struct HoverCard: View {
                             .lineLimit(2)
                             .fixedSize(horizontal: false, vertical: true)
                         if let site {
-                            Text(site)
-                                .font(.system(size: 12))
-                                .foregroundStyle(Palette.muted)
-                                .lineLimit(1)
-                                .truncationMode(.middle)
+                            HStack(spacing: 0) {
+                                Text(site)
+                                    .lineLimit(1)
+                                    .truncationMode(.middle)
+                                // The count whole, the site giving way to it.
+                                if let unread {
+                                    Text(" · \(unread.text) unread")
+                                        .lineLimit(1)
+                                        .fixedSize()
+                                }
+                            }
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.muted)
                         }
                         if let notes {
                             Text(notes)
