@@ -396,6 +396,30 @@ final class SessionCookiesTests: XCTestCase {
         XCTAssertFalse(keeper.unwritten)
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
+
+    /// Clear Website Data with a file that wouldn't go: the next look
+    /// removes it again, rather than taking the emptied jar for what the
+    /// file holds and putting the sign-ins back next launch.
+    func testAClearedFileThatWontGoIsTriedAgain() async throws {
+        let store = WKWebsiteDataStore.nonPersistent()
+        let keeper = keeper()
+        keeper.keep(store, as: "space", restoring: true)
+        await store.httpCookieStore.setCookie(cookie("wide"))
+        await keeper.flush()
+        let file = folder.appendingPathComponent("space.sealed")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        keeper.cleared(store)
+        for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
+        await keeper.flush()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        XCTAssertTrue(keeper.unwritten, "a try waits")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        await keeper.flush()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
 }
 
 /// A network process whose pid a test changes, as WebKit's starting over.

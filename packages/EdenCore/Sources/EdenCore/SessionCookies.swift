@@ -132,7 +132,6 @@ public final class SessionCookies: NSObject {
         store.httpCookieStore.add(self)
         guard restoring else {
             remove(file(name))
-            one.written = []
             return done(one)
         }
         restore(one)
@@ -339,7 +338,10 @@ public final class SessionCookies: NSObject {
         guard let one = kept(store) else { return }
         stop(one)
         remove(file(one.name))
-        one.written = []
+        // Not known to be gone: the next look removes it again if it
+        // stayed, and keeps trying, rather than taking the emptied jar for
+        // what the file holds.
+        one.written = nil
         done(one)
     }
 
