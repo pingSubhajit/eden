@@ -99,9 +99,12 @@ struct TabContent: View {
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let tab, tab.url != nil {
             PageView(tab: tab)
-                // Up under the status bar, as in Safari, the page told how
-                // much of it lies there (pageTop).
+                // Up under the status bar, the page told how much of it lies
+                // there (pageTop).
                 .ignoresSafeArea(edges: .top)
+                // Behind the clock, the colour at the page's top, so its own
+                // bar or header reads as running up to the screen's edge.
+                .overlay(alignment: .top) { ClockBand(tab: tab) }
                 .overlay {
                     if let failure = tab.failure {
                         ContentUnavailableView {
@@ -118,6 +121,27 @@ struct TabContent: View {
         } else {
             StartPage(browser: browser, tab: tab)
                 .environment(\.colorScheme, tab?.isPrivate == true ? .dark : colorScheme)
+        }
+    }
+}
+
+/// Behind the status bar: the colour at the top of the page (Tab.behindClock),
+/// solid, as tall as the status bar, easing from one colour to the next as
+/// the page scrolls or changes. Nothing over a page that never arrived, nor
+/// where nothing lies over the page's top (the iPad).
+struct ClockBand: View {
+    let tab: Tab
+    @Environment(\.pageTop) private var top
+
+    var body: some View {
+        if top > 0, let colour = tab.behindClock {
+            Color(uiColor: colour)
+                .frame(height: top)
+                .frame(maxWidth: .infinity)
+                .ignoresSafeArea(edges: .top)
+                .animation(Motion.recolour, value: colour)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
         }
     }
 }

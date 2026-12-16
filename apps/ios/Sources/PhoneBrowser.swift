@@ -232,7 +232,8 @@ struct PhoneBrowser: View {
         // A private tab's start page is dark, whatever the phone's appearance.
         guard tab.url != nil else { return tab.isPrivate ? .lightContent : .default }
         // A page that never arrived is drawn on the system's own ground.
-        guard tab.failure == nil, let light = tab.isLight else { return .default }
+        // Otherwise the colour behind the clock, or the page's own.
+        guard tab.failure == nil, let light = tab.clockIsLight ?? tab.isLight else { return .default }
         return light ? .darkContent : .lightContent
     }
 
@@ -555,7 +556,13 @@ struct PhoneBrowser: View {
 /// a little at a time, and settling to the nearer end when the page stops.
 @MainActor @Observable
 final class BarTuck {
-    private(set) var fold: CGFloat = 0
+    private(set) var fold: CGFloat = 0 {
+        didSet { if fold != oldValue { foldMoved?(fold, animating) } }
+    }
+    /// Told each time the fold moves, and whether it settles on its spring
+    /// or follows the page: the blur under the bar (PageHost) follows it.
+    @ObservationIgnored var foldMoved: ((CGFloat, Bool) -> Void)?
+    @ObservationIgnored private var animating = false
     /// Typing, picking things to hide, or the page menu up: the bar stays
     /// open.
     var held = false {
@@ -578,13 +585,19 @@ final class BarTuck {
         guard !held, !shownByHand else { return }
         let end: CGFloat = fold > 0.5 ? 1 : 0
         guard end != fold else { return }
+        settle(to: end)
+    }
+
+    private func settle(to end: CGFloat) {
+        animating = true
         withAnimation(Motion.settle) { fold = end }
+        animating = false
     }
 
     /// Open, on the settle spring: a new page, the page's top.
     func untuck() {
         guard fold != 0 else { return }
-        withAnimation(Motion.settle) { fold = 0 }
+        settle(to: 0)
     }
 
     /// A tap on the folded bar.

@@ -87,6 +87,9 @@ enum Motion {
     /// not springs, so they stay as they are under Reduce Motion.
     static var loading: Animation { .easeOut(duration: Tokens.Motion.loading) }
     static var loaded: Animation { .easeOut(duration: Tokens.Motion.loaded) }
+    /// One colour giving way to another behind the clock. An ease, so it
+    /// stays as it is under Reduce Motion.
+    static var recolour: Animation { .easeOut(duration: Tokens.Motion.recolour) }
 
     /// A gesture let go into a spring, carrying on at the finger's speed:
     /// `velocity` in points per second, `distance` the points left to go.
