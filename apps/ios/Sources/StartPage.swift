@@ -6,13 +6,17 @@ import SwiftUI
 struct StartPage: View {
     let browser: Browser
     let tab: Tab?
+    /// Whether it is a private tab's: its own tab's kind, or, for a tab not
+    /// yet made (a walk past the last private tab), the kind it will be.
+    private let isPrivate: Bool
     /// Watched, so a visit recorded, or the history arriving from disk,
     /// shows in Recently Visited.
     @ObservedObject private var history: History
 
-    init(browser: Browser, tab: Tab?) {
+    init(browser: Browser, tab: Tab?, private isPrivate: Bool? = nil) {
         self.browser = browser
         self.tab = tab
+        self.isPrivate = isPrivate ?? tab?.isPrivate ?? false
         _history = ObservedObject(wrappedValue: browser.history)
     }
 
@@ -30,7 +34,7 @@ struct StartPage: View {
                 }
                 .padding(.top, 40)
 
-                if tab?.isPrivate == true {
+                if isPrivate {
                     Label("A private tab keeps no history and its own cookies, gone when it closes.",
                           systemImage: "eye.slash")
                         .font(.callout)
@@ -40,7 +44,7 @@ struct StartPage: View {
 
                 // Carrying on from your other devices: the page in front on the
                 // one just put down, and pages closed there a moment ago.
-                if tab?.isPrivate != true {
+                if !isPrivate {
                     let now = Date().timeIntervalSince1970
                     if let carry = Elsewhere.continuing(from: browser.elsewhere, now: now, frontHere: nil) {
                         continuing(carry)
@@ -71,7 +75,7 @@ struct StartPage: View {
                 }
 
                 // The space's pins, a tap away; never in a private tab.
-                if tab?.isPrivate != true, !browser.shownPins.isEmpty {
+                if !isPrivate, !browser.shownPins.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Pins").displayFont(Tokens.Display.heading)
                         PinStrip(browser: browser, container: "start")
@@ -84,7 +88,7 @@ struct StartPage: View {
                     })
                 }
 
-                let recent = tab?.isPrivate == true ? [] : history.recent().prefix(6).map { ($0.title, $0.url) }
+                let recent = isPrivate ? [] : history.recent().prefix(6).map { ($0.title, $0.url) }
                 if !recent.isEmpty { section("Recently Visited", sites: Array(recent)) }
             }
             .padding(.horizontal, 20)

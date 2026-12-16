@@ -318,6 +318,52 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs open after shrinking")
     }
 
+    /// iPhone's bar walks between tabs with a sideways swipe, the page
+    /// following, and a swipe up brings up the tabs.
+    func testTheBarWalksBetweenTabsAndLiftsThem() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's tabs are in the sidebar")
+        try open("page-one.html", showing: "PAGE-ONE")
+        // Before the first tab there is nowhere to go: the page gives, and
+        // comes back.
+        app.buttons["address"].swipeRight()
+        expectPage("PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        // A slow drag a little way springs back, the page live again.
+        let pill = app.buttons["address"]
+        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: pill.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        expectPage("PAGE-TWO")
+        // Back to the first, the one before, and straight on again.
+        app.buttons["address"].swipeRight()
+        expectPage("PAGE-ONE")
+        app.buttons["address"].swipeLeft()
+        expectPage("PAGE-TWO")
+        // Past the last, a new tab.
+        app.buttons["address"].swipeLeft()
+        expectation(for: NSPredicate(format: "label == 'Search or enter address'"), evaluatedWith: app.buttons["address"])
+        waitForExpectations(timeout: 5)
+        // From an empty tab, no other one past it.
+        app.buttons["address"].swipeLeft()
+        sleep(1)
+        // Held for the page menu, a finger moving on is the menu's: neither
+        // the tabs nor a walk.
+        let held = app.buttons["address"]
+        held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -3)))
+        XCTAssertTrue(all("page-menu").firstMatch.waitForExistence(timeout: 5), "the page menu stays")
+        XCTAssertFalse(app.buttons["tabs-done"].exists, "no tabs from a hold")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: all("page-menu").firstMatch)
+        waitForExpectations(timeout: 5)
+        sleep(1)
+        app.buttons["address"].swipeUp()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs, lifted")
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))
+        waitForExpectations(timeout: 5)
+    }
+
     /// iPhone's tabs: the overview of cards. iPad has its sidebar instead.
     func testTabsOpenSwitchAndClose() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad shows its tabs in the sidebar")

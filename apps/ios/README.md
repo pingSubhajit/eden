@@ -11,8 +11,10 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   Pin, Find and Reading, the page's tools, then History, Settings and Close
   Tab. Tabs opens a deck of cards like the iPhone's app switcher that the
   page zooms in and out of, a room for each space and one for private.
-  Reading on down a page folds the bar to the site's name. The page runs up
-  under the status bar, which reads dark or light by the page beneath it.
+  Swiping sideways on the bar walks to the next tab or the one before,
+  and swiping up brings up the tabs. Reading on down a page folds the bar
+  to the site's name, following the page. The page runs up under the
+  status bar, which reads dark or light by the page beneath it.
   On iPad the tabs run down a sidebar, the field is at the top, and its More
   menu offers the same page actions.
 - **Private tabs**, with a store of their own that keeps nothing, no history,

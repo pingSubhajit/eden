@@ -10,15 +10,9 @@ extension EnvironmentValues {
     /// under it as in Safari (PhoneBrowser). None where the page starts below
     /// a bar of the browser's own (PadBrowser).
     @Entry var pageTop: CGFloat = 0
-    /// Told which way a finger is moving the page, so the bar can shrink out
-    /// of the way as it is read (PhoneBrowser). Nothing is told by default.
+    /// Told how far a finger moves the page, so the bar can fold out of the
+    /// way as it is read (PhoneBrowser). Nothing is told by default.
     @Entry var barTuck: BarTuck?
-}
-
-/// Which way the page is being moved: on down it, or back up it (or right to
-/// its top, where the bar always shows in full).
-enum PageScroll {
-    case down, up
 }
 
 /// The tab's page, in a plain view that swaps web views as tabs change:
@@ -137,36 +131,26 @@ final class PageHost: UIView {
     }
 }
 
-/// Watches the page shown being scrolled by a finger, and says which way
-/// once it has gone far enough that way to mean it.
+/// Watches the page shown being scrolled by a finger, and the fling after
+/// it, and moves the bar's fold (BarTuck) by as far as the page goes.
 @MainActor
 final class ScrollFollower: NSObject {
     weak var tuck: BarTuck?
     private var watching: NSKeyValueObservation?
     private weak var scroll: UIScrollView?
     private var last: CGFloat = 0
-    /// How far the page has gone the same way since it last turned.
-    private var run: CGFloat = 0
     /// Where the page's end was when the bar came back there: it stays
     /// until the page is truly left, back up it.
     private var heldAt: CGFloat?
     /// Whether the finger on the page now took it at its end — only such a
     /// pull, a second one after reaching the end, brings the bar back there.
     /// Lost as soon as the page leaves its end, so reading back down to it
-    /// later starts over, as in Safari.
+    /// later starts over.
     private var tookAtEnd = false
+    /// Waits for a fling to stop, for the bar to settle then.
+    private var resting: Task<Void, Never>?
 
-    /// As Safari has it: a slow, short scroll leaves the bar as it is; it goes
-    /// once the page has been read on by this much, or at once on a flick —
-    /// and comes back the same way, looking back up. A flick still has to go
-    /// a little way, more up than down: more than the page shifts as the
-    /// bar's own size changes what it covers.
-    private static let far: CGFloat = 160
-    private static let flick: CGFloat = 500
-    private static let down: CGFloat = 24
-    private static let up: CGFloat = 44
-    private var lastTime: CFTimeInterval = 0
-    /// How far back up from the end the page goes before the bar may go
+    /// How far back up from the end the page goes before the bar may fold
     /// again: more than the end moves as the bar's own size changes it.
     private static let leave: CGFloat = 80
 
@@ -175,19 +159,37 @@ final class ScrollFollower: NSObject {
         self.scroll = scroll
         scroll.panGestureRecognizer.addTarget(self, action: #selector(panned(_:)))
         last = scroll.contentOffset.y
-        run = 0
         heldAt = nil
         tookAtEnd = false
+        resting?.cancel()
         watching = scroll.observe(\.contentOffset, options: [.new]) { [weak self] scroll, _ in
             MainActor.assumeIsolated { self?.moved(scroll) }
         }
     }
 
-    /// Each new touch on the page: whether it took the page at its end.
+    /// A finger taking the page, and letting it go: the bar settles once the
+    /// page has stopped, at once or after its fling.
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
-        guard pan.state == .began, let scroll else { return }
-        tuck?.touched()
-        tookAtEnd = Self.atEnd(scroll)
+        guard let scroll else { return }
+        switch pan.state {
+        case .began:
+            resting?.cancel()
+            tuck?.touched()
+            tookAtEnd = Self.atEnd(scroll)
+        case .ended, .cancelled:
+            resting?.cancel()
+            resting = Task { [weak self, weak scroll] in
+                // The page's scroll view is WebKit's, its delegate WebKit's
+                // too: asked, rather than told, when the fling stops.
+                while let scroll, scroll.isDecelerating, !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(50))
+                }
+                guard !Task.isCancelled else { return }
+                self?.tuck?.rest()
+            }
+        default:
+            break
+        }
     }
 
     private static func end(of scroll: UIScrollView) -> CGFloat {
@@ -203,31 +205,27 @@ final class ScrollFollower: NSObject {
         let y = scroll.contentOffset.y
         let step = y - last
         last = y
-        let now = CACurrentMediaTime()
-        let speed = now > lastTime ? step / CGFloat(now - lastTime) : 0
-        lastTime = now
-        // Only a finger's scrolling, and the fling after it: a page jumping
-        // to an anchor, or put back where it was read, leaves the bar be.
-        guard scroll.isDragging || scroll.isDecelerating else { return }
-        let top = -scroll.adjustedContentInset.top
-        let end = Self.end(of: scroll)
-        if y <= top + 1 {
-            run = 0
+        // Back at the top, however it got there (a tap on the status bar
+        // too): the bar open.
+        if y <= -scroll.adjustedContentInset.top + 1 {
             heldAt = nil
-            tuck?.scrolled(.up)
+            tuck?.untuck()
             return
         }
-        let atEnd = Self.atEnd(scroll)
-        // At the end, as Safari has it: reading on to it, and the page
-        // springing back from it, leave the bar as it is; a finger that takes
-        // the page there and pulls it on past the end brings the bar back in
-        // full, to go on from there. Then it stays — its coming back moves
-        // the end out a little, as it covers more, and that is no reading on.
-        if atEnd {
-            run = 0
+        // Only a finger's scrolling, and the fling after it: a page jumping
+        // to an anchor, or put back where it was read, leaves the bar be,
+        // and so does a pinch, which moves the offset as it zooms.
+        guard scroll.isDragging || scroll.isDecelerating, !scroll.isZooming, !scroll.isZoomBouncing else { return }
+        let end = Self.end(of: scroll)
+        // At the end: reading on to it, and the page springing back from
+        // it, leave the bar as it is; a finger that takes the page there and
+        // pulls it on past the end brings the bar back open, to go on from
+        // there. Then it stays — its coming back moves the end out a little,
+        // as it covers more, and that is no reading on.
+        if Self.atEnd(scroll) {
             if heldAt == nil, scroll.isDragging, tookAtEnd, y > end + 8 {
                 heldAt = end
-                tuck?.scrolled(.up)
+                tuck?.untuck()
             }
             return
         }
@@ -236,17 +234,9 @@ final class ScrollFollower: NSObject {
         if let heldAt {
             guard y < heldAt - Self.leave else { return }
             self.heldAt = nil
-            run = 0
         }
-        // Turning back starts the count again.
-        if step != 0, (step > 0) != (run > 0) { run = 0 }
-        run += step
-        if run > Self.far || (run > Self.down && speed > Self.flick) {
-            run = 0
-            tuck?.scrolled(.down)
-        } else if run < -Self.far || (run < -Self.up && speed < -Self.flick) {
-            run = 0
-            tuck?.scrolled(.up)
-        }
+        // A page too short to scroll only bounces: no reading on.
+        guard end > -scroll.adjustedContentInset.top else { return }
+        tuck?.follow(step)
     }
 }
