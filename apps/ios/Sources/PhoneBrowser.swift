@@ -35,19 +35,8 @@ struct PhoneBrowser: View {
     @State private var tabQuery = ""
     @FocusState private var searchingTabs: Bool
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// How the controls change shape: the system's own spring, the glass
-    /// flowing from one shape into the next.
-    private static let motion = Animation.smooth(duration: 0.35)
-    /// How the bar shrinks as the page is read and grows back: Safari's half
-    /// second, with no bounce.
-    private static let tuckMotion = Animation.spring(duration: 0.4, bounce: 0)
-    /// What is inside a piece of the bar, giving way to what takes its place
-    /// as the glass changes shape: gone quickly, the new come in just after,
-    /// never the two at once, as in Safari.
-    private static let swap = AnyTransition.asymmetric(
-        insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.07)),
-        removal: .opacity.animation(.easeIn(duration: 0.08)))
     var body: some View {
         let tab = browser.active
         ZStack {
@@ -135,6 +124,8 @@ struct PhoneBrowser: View {
             }
         }
         .frame(maxWidth: .infinity)
+        // Still the bar's own 20 from the sides and 10 between its pieces,
+        // not Metrics.gutter and barGap: those come with its new layout.
         .padding(.horizontal, 20)
         .onGeometryChange(for: CGFloat.self) { $0.size.width - 40 } action: { barWidth = $0 }
         .padding(.top, 6)
@@ -144,16 +135,19 @@ struct PhoneBrowser: View {
         .tint(.primary)
         // Back, the field and the tabs flow into +, the search and Done, and
         // back again, each piece of glass into the one in its place.
-        .animation(Self.motion, value: overview)
+        .animation(Motion.glide, value: overview)
         // The whole bar at once: forward coming or going reshapes back's
         // glass and the field beside it together, never one after the other.
-        .animation(Self.tuckMotion, value: tucked)
-        .animation(Self.motion, value: typing.editing)
-        .animation(Self.motion, value: tab?.canGoForward ?? false)
-        .animation(Self.motion, value: tab?.url == nil)
+        .animation(Motion.settle, value: tucked)
+        .animation(Motion.glide, value: typing.editing)
+        .animation(Motion.glide, value: tab?.canGoForward ?? false)
+        .animation(Motion.glide, value: tab?.url == nil)
         // A private tab's controls are dark, whatever the phone's appearance,
         // so which kind of tab is in front shows at a glance, as in Safari.
         .environment(\.colorScheme, dark ? .dark : colorScheme)
+        // Three pieces side by side in a fixed height: past the cap they
+        // would run into each other.
+        .chromeText()
     }
 
     /// The bar's three pieces of glass, the same for the browser and the
@@ -168,12 +162,12 @@ struct PhoneBrowser: View {
         // their room, smaller and fading, closing in on the field, which
         // narrows to the site's name and grows shorter. The same pieces,
         // every size between drawn as it goes, so nothing blurs or doubles.
-        let side: CGFloat = 48
+        let side = Metrics.bar
         let left: CGFloat = shrunk ? 0 : (overview || !forward ? side : 96)
         let right: CGFloat = shrunk ? 0 : (overview ? (searchingTabs ? 92 : 80) : side)
         let gap: CGFloat = shrunk ? 0 : 10
         let middle = shrunk ? compactWidth(tab) : max(60, barWidth - left - right - gap * 2)
-        let tall: CGFloat = shrunk ? 32 : 48
+        let tall: CGFloat = shrunk ? 32 : Metrics.bar
         return HStack(spacing: gap) {
             ZStack {
                 if overview {
@@ -183,15 +177,21 @@ struct PhoneBrowser: View {
                     } label: {
                         Image(systemName: "plus")
                             .font(.title3.weight(.medium))
-                            .frame(width: 48, height: 48)
+                            .frame(width: Metrics.bar, height: Metrics.bar)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(showingPrivate ? "New Private Tab" : "New Tab")
                     .accessibilityIdentifier("new-tab")
-                    .transition(Self.swap)
+                    // Capped with the bar (ChromeType): held, it shows large,
+                    // as the system's own bars do. Not on Back or Tabs, whose
+                    // hold opens their menus.
+                    .accessibilityShowsLargeContentViewer {
+                        Label(showingPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
+                    }
+                    .transition(.handover)
                 } else {
-                    NavigationButtons(tab: tab).transition(Self.swap)
+                    NavigationButtons(tab: tab).transition(.handover)
                 }
             }
             .frame(width: overview || !forward ? side : 96, height: side)
@@ -223,7 +223,7 @@ struct PhoneBrowser: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .transition(Self.swap)
+                    .transition(.handover)
                 } else {
                     AddressPill(tab: tab, height: tall, compact: shrunk, leadingWidth: 32) {
                         if shrunk { tuck.untuck() } else { typing.start(over: tab) }
@@ -232,11 +232,11 @@ struct PhoneBrowser: View {
                             Label("Page Menu", systemImage: "text.page")
                                 .labelStyle(.iconOnly)
                                 .font(.body.weight(.medium))
-                                .frame(width: 32, height: 48)
+                                .frame(width: 32, height: Metrics.bar)
                                 .contentShape(Rectangle())
                         }
                     }
-                    .transition(Self.swap)
+                    .transition(.handover)
                 }
             }
             .frame(width: middle, height: tall)
@@ -261,9 +261,10 @@ struct PhoneBrowser: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier(searchingTabs ? "tabs-search-cancel" : "tabs-done")
-                    .transition(Self.swap)
+                    .accessibilityShowsLargeContentViewer()
+                    .transition(.handover)
                 } else {
-                    tabsButton(tab).transition(Self.swap)
+                    tabsButton(tab).transition(.handover)
                 }
             }
             .frame(width: overview ? (searchingTabs ? 92 : 80) : side, height: side)
@@ -274,7 +275,7 @@ struct PhoneBrowser: View {
             .glassEffect(shrunk ? .identity : .regular.interactive(), in: .capsule)
             .glassEffectID("tabs", in: glass)
         }
-        .animation(Self.motion, value: searchingTabs)
+        .animation(Motion.glide, value: searchingTabs)
     }
 
     /// Return in the overview's search: what was typed, searched for or gone
@@ -300,7 +301,7 @@ struct PhoneBrowser: View {
             Label("Tabs", systemImage: "square.on.square")
                 .labelStyle(.iconOnly)
                 .font(.title3.weight(.medium))
-                .frame(width: 48, height: 48)
+                .frame(width: Metrics.bar, height: Metrics.bar)
                 .contentShape(Circle())
         } primaryAction: {
             openTabs(tab)
@@ -327,10 +328,10 @@ struct PhoneBrowser: View {
                 showingTabs = true
             } else {
                 director.entry = nil
-                withAnimation(.smooth(duration: 0.32)) { showingTabs = true }
+                withAnimation(Motion.settle) { showingTabs = true }
             }
             // The bar turns as the page shrinks.
-            withAnimation(Self.motion) { barShowsTabs = true }
+            withAnimation(Motion.glide) { barShowsTabs = true }
         }
     }
 
@@ -342,12 +343,12 @@ struct PhoneBrowser: View {
         // The bar turns back as the card grows, not once it has.
         searchingTabs = false
         tabQuery = ""
-        withAnimation(Self.motion) { barShowsTabs = false }
+        withAnimation(Motion.glide) { barShowsTabs = false }
         let room = showingPrivate ? browser.privateTabs : browser.looseTabs
         guard let target = browser.active, target.snapshot != nil, room.contains(where: { $0.id == target.id }),
               director.leave(to: target.id, done: { showingTabs = false })
         else {
-            withAnimation(.smooth(duration: 0.3)) { showingTabs = false }
+            withAnimation(Motion.settle) { showingTabs = false }
             return
         }
     }
@@ -356,7 +357,8 @@ struct PhoneBrowser: View {
     /// size it shrinks to, and no wider than the bar.
     private func compactWidth(_ tab: Tab?) -> CGFloat {
         let name = Address.label(for: tab) as NSString
-        let wide = name.size(withAttributes: [.font: UIFont.systemFont(ofSize: AddressPill<EmptyView>.compactSize)]).width
+        let size = AddressPill<EmptyView>.compactSize(at: typeSize)
+        let wide = name.size(withAttributes: [.font: UIFont.systemFont(ofSize: size)]).width
         let mark: CGFloat = (tab?.isPrivate ?? false) || tab?.url?.scheme == "http" ? 22 : 0
         return min(barWidth, (wide + mark).rounded(.up) + 24 + 8)
     }
@@ -364,7 +366,7 @@ struct PhoneBrowser: View {
     /// Typing: the field over the keyboard, grown from the one at rest.
     private var editorRow: some View {
         HStack(spacing: 10) {
-            AddressEditor(text: $typing.text, selection: $typing.selection, focus: $focused, height: 48) {
+            AddressEditor(text: $typing.text, selection: $typing.selection, focus: $focused, height: Metrics.bar) {
                 typing.submit(in: browser)
             }
             .glassEffect(.regular, in: .capsule)
@@ -372,7 +374,7 @@ struct PhoneBrowser: View {
             Button { typing.cancel() } label: {
                 Image(systemName: "xmark")
                     .font(.body.weight(.semibold))
-                    .frame(width: 48, height: 48)
+                    .frame(width: Metrics.bar, height: Metrics.bar)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -380,6 +382,7 @@ struct PhoneBrowser: View {
             .glassEffectID("tabs", in: glass)
             .accessibilityLabel("Cancel")
             .accessibilityIdentifier("cancel")
+            .accessibilityShowsLargeContentViewer { Label("Cancel", systemImage: "xmark") }
         }
     }
 
@@ -393,7 +396,7 @@ struct PhoneBrowser: View {
         // Under the field and the keyboard too, so no strip of the page
         // shows between them.
         .background(Color(.systemBackground).ignoresSafeArea())
-        .transition(Self.swap)
+        .transition(.handover)
     }
 }
 
@@ -447,7 +450,7 @@ private struct NavigationButtons: View {
             Label(title, systemImage: systemImage)
                 .labelStyle(.iconOnly)
                 .font(.title3.weight(.medium))
-                .frame(width: 48, height: 48)
+                .frame(width: Metrics.bar, height: Metrics.bar)
                 .contentShape(Rectangle())
         } primaryAction: {
             action()

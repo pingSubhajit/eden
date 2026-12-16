@@ -71,7 +71,7 @@ struct SpacesSheet: View {
                             Text(space.name)
                             Spacer(minLength: 0)
                             if space.id == browser.spaceID {
-                                Image(systemName: "checkmark").foregroundStyle(.tint).accessibilityHidden(true)
+                                Image(systemName: "checkmark").foregroundStyle(Palette.ink).accessibilityHidden(true)
                             }
                         }
                         .contentShape(Rectangle())
@@ -151,7 +151,7 @@ struct SpaceForm: View {
                             Button { icon = symbol } label: {
                                 Image(systemName: symbol)
                                     .frame(width: 40, height: 40)
-                                    .background(icon == symbol ? Color.accentColor.opacity(0.2) : .clear,
+                                    .background(icon == symbol ? Palette.selection : .clear,
                                                 in: RoundedRectangle(cornerRadius: 8))
                             }
                             .buttonStyle(.plain)
@@ -267,12 +267,12 @@ struct PinStrip: View {
                 .background(Color(.secondarySystemBackground), in: shape)
                 .overlay {
                     // The pin in front lit in its icon's own colour, as on
-                    // the Mac; in the accent, with no icon or no colour.
+                    // the Mac; outlined in ink, with no icon or no colour.
                     if active {
                         if let colour = PinMark.accent(of: pin) {
                             PinGlow(colour: colour, shape: shape)
                         } else {
-                            shape.strokeBorder(Color.accentColor, lineWidth: 2)
+                            shape.strokeBorder(Palette.ink, lineWidth: 2)
                         }
                     }
                 }
@@ -296,13 +296,14 @@ struct PinStrip: View {
             HStack(spacing: 10) {
                 PinMark(pin: pin, size: 18)
                     .frame(width: 28, height: 28)
-                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(Color(.secondarySystemBackground),
+                                in: RoundedRectangle(cornerRadius: Radius.icon, style: .continuous))
                 Text(pin.def.label).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
-            .background(active ? (PinMark.accent(of: pin) ?? Color.accentColor).opacity(0.15) : .clear,
+            .background(active ? PinMark.accent(of: pin)?.opacity(0.15) ?? Palette.selection : .clear,
                         in: RoundedRectangle(cornerRadius: 10))
             .contentShape(Rectangle())
         }

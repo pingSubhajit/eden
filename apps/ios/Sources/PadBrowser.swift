@@ -69,7 +69,7 @@ struct PadBrowser: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .listRowBackground(tab.id == browser.activeID ? Color.accentColor.opacity(0.18) : nil)
+        .listRowBackground(tab.id == browser.activeID ? Palette.selection : nil)
         .swipeActions { Button("Close", role: .destructive) { browser.close(tab) } }
         .contextMenu { Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) } }
         .accessibilityIdentifier("tab-row")
@@ -111,6 +111,8 @@ struct PadBrowser: View {
             .padding(.vertical, 8)
             .background(.bar)
             .environment(\.colorScheme, (tab?.isPrivate ?? false) ? .dark : colorScheme)
+            .tint(Palette.ink)
+            .chromeText()
 
             TabContent(browser: browser, tab: tab)
                 // Below the page, never over what is to be tapped.

@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, the browser's own controls are grey, no longer the system's blue: the loading line, the rooms in the tabs, the bar for hiding things, the iPad's bar and the tab in front in its sidebar. The tabs' ground is a plain grey, and the private room a plain dark grey instead of violet. A space's colour shows on its icon, where it says which space it is. The bar and the tabs move on the same springs as the Mac, and with Reduce Motion on, a short ease instead. They keep their shape at the largest text sizes, and picking a room is felt with a light tap (#118).
 - On the Mac, a column of hundreds of tabs stays quick: it builds only the rows in sight and some either side, so going to a tab, opening one and scrolling cost about what they do with fifty, and the column is first drawn in a fraction of the time (#114).
 - On the Mac, a message an extension's page sends keeps its answer when another of its pages answers the copy Eden relays, where the reply was lost to an empty one (#107).
 - On the Mac, an extension's page in a frame inside an empty frame loads, where it was refused and its panel never opened (#107).
