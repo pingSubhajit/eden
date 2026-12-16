@@ -1,94 +1,152 @@
 import EdenCore
 import SwiftUI
+import UIKit
 
-/// The address field at rest: the site you're on, or what to type. A tap
-/// starts typing (`edit`); the arrow beside it reloads, or stops a load.
-/// `leading`: what sits at its start (the iPhone's page menu). The field
-/// draws no surface of its own: each layout puts it on its own.
-struct AddressPill<Leading: View>: View {
+/// The address at rest, inside the bar's pill: the site's icon (a turning
+/// ring while it loads), its name in the middle, and Reload at its end with
+/// as much room kept at its start, so the name stays centred. A tap types
+/// over it; on the iPhone a hold opens the page menu. As the bar folds
+/// (`fold`, 0 to 1) everything but the name gives its room back and the name
+/// grows smaller, every step between drawn as the page scrolls. It draws no
+/// surface of its own: each layout puts it on its own.
+struct AddressPill: View {
     let tab: Tab?
     var height: CGFloat = 44
-    /// Shrunk to the site's name as the page is read (the iPhone's bar): what
-    /// is either side folds away and the name gets smaller, a tap bringing
-    /// the bar back rather than starting to type.
-    var compact = false
-    /// How wide `leading` is, for it to fold away when compact.
-    var leadingWidth: CGFloat?
-    let edit: () -> Void
-    let leading: Leading
+    /// How far the iPhone's bar has folded: 0 open, 1 the site's name alone.
+    var fold: CGFloat = 0
+    let tap: () -> Void
+    /// Held: the page menu. None, on the iPad, whose bar has its own.
+    var hold: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    init(tab: Tab?, height: CGFloat = 44, compact: Bool = false, leadingWidth: CGFloat? = nil,
-         edit: @escaping () -> Void, @ViewBuilder leading: () -> Leading) {
-        self.tab = tab
-        self.height = height
-        self.compact = compact
-        self.leadingWidth = leadingWidth
-        self.edit = edit
-        self.leading = leading()
+    var body: some View {
+        let f = max(0, min(1, fold))
+        let reload = reloadShown(f)
+        content(f)
+            .padding(.horizontal, 14 - 4 * f + Metrics.pillEnd * reload)
+            .frame(maxWidth: .infinity)
+            .frame(height: height)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
+            .accessibilityHint(f > 0.5 ? "Shows the toolbar" : "")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(f > 0.5 ? "address-tucked" : "address")
+            .accessibilityAction { tap() }
+            .accessibilityActions {
+                if let hold { Button("Page Menu", action: hold) }
+            }
+            // In the glass, not over it, and deeper than the pill's own tap.
+            .overlay(alignment: .trailing) {
+                if let tab, tab.url != nil, reload > 0 { reloadButton(tab, shown: reload) }
+            }
+            .overlay(alignment: .bottom) {
+                // Along the pill's foot, where the eye already is.
+                LoadProgress(tab: tab).clipShape(Capsule())
+            }
+            .contentShape(Capsule())
+            .gesture(Tap(action: tap))
+            .gesture(Hold(enabled: hold != nil) { hold?() })
     }
 
-    var body: some View {
-        HStack(spacing: compact ? 0 : 8) {
-            leading
-                .frame(width: compact ? 0 : leadingWidth)
-                .opacity(compact ? 0 : 1)
-                .clipped()
-            Button(action: edit) {
-                HStack(spacing: 6) {
-                    if let tab, tab.isPrivate {
-                        Image(systemName: "eye.slash").font(.footnote).foregroundStyle(.secondary)
-                    } else if let url = tab?.url, url.scheme == "http" {
+    /// What is before the name folds away with the bar, with the finger: no
+    /// step where it vanishes all at once.
+    private func content(_ f: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            if let tab, tab.isPrivate {
+                Image(systemName: "eye.slash")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Palette.muted)
+                    .collapsing(f)
+            }
+            if let tab, let url = tab.url {
+                Group {
+                    if tab.isLoading {
+                        LoadingRing()
+                    } else if url.scheme == "http" {
                         // Plain http always says so.
-                        Image(systemName: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.unsafe)
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(Palette.unsafe)
+                    } else {
+                        SiteMark(url: url, size: Metrics.pillIcon)
                     }
-                    Text(label)
-                        // The name smaller, shrunk, as Safari's: its size
-                        // itself moving from one to the other, so it is laid
-                        // out — and fits — at every size between.
-                        .modifier(EasedFont(size: compact ? Self.compactSize(at: typeSize)
-                                                    : Self.fullSize(at: typeSize)))
-                        .foregroundStyle(tab?.url == nil ? .secondary : .primary)
+                }
+                .collapsing(f)
+                if url.scheme == "http" {
+                    Text("Not Secure")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Palette.muted)
                         .lineLimit(1)
-                        .truncationMode(.middle)
+                        .collapsing(f)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(compact ? "address-tucked" : "address")
-            .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
-            .accessibilityHint(compact ? "Shows the toolbar" : "")
-
-            if let tab, tab.url != nil {
-                Button(tab.isLoading ? "Stop" : "Reload", systemImage: tab.isLoading ? "xmark" : "arrow.clockwise") {
-                    tab.isLoading ? tab.stop() : tab.reload()
-                }
-                .labelStyle(.iconOnly)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(width: compact ? 0 : 22)
-                .frame(maxHeight: .infinity)
-                .opacity(compact ? 0 : 1)
-                .allowsHitTesting(!compact)
-                .contentShape(Rectangle())
-                .accessibilityIdentifier("reload")
-            }
+            name(f)
         }
-        .padding(.horizontal, compact ? 12 : 14)
-        .frame(height: height)
-        .overlay(alignment: .bottom) { LoadProgress(tab: tab) }
+    }
+
+    /// The site's name, its size itself moving from the callout's to the
+    /// caption's so it is laid out, and fits, at every size between. An
+    /// empty tab's words in full where they fit, never cut in the middle.
+    @ViewBuilder private func name(_ f: CGFloat) -> some View {
+        let size = Self.fullSize(at: typeSize) - (Self.fullSize(at: typeSize) - Self.foldedSize(at: typeSize)) * f
+        if tab?.url == nil {
+            ViewThatFits(in: .horizontal) {
+                Text("Search or enter address")
+                Text("Search")
+            }
+            .modifier(EasedFont(size: size))
+            .foregroundStyle(Palette.muted)
+            .lineLimit(1)
+        } else {
+            Text(label)
+                .modifier(EasedFont(size: size))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+    }
+
+    /// Reload, or Stop while the page loads, inside the pill at its end.
+    private func reloadButton(_ tab: Tab, shown: CGFloat) -> some View {
+        Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+            .transaction { $0.animation = nil }
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(Palette.muted)
+            .frame(width: Metrics.pillEnd, height: height)
+            .contentShape(Rectangle())
+            // In from the end, as far as the capsule's curve.
+            .padding(.trailing, 6)
+            .gesture(Tap {
+                Feel.tick.play()
+                if tab.isLoading { tab.stop() } else { tab.reload() }
+            })
+            .opacity(Double(shown))
+            .allowsHitTesting(shown > 0.5)
+            .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("reload")
+    }
+
+    /// How much of Reload shows: all of it open, none folded half way.
+    private func reloadShown(_ f: CGFloat) -> CGFloat {
+        tab?.url == nil ? 0 : max(0, 1 - f * 2)
     }
 
     private var label: String { Address.label(for: tab) }
 }
 
 extension AddressPill {
-    /// The name's size in full, and shrunk: the body's and the footnote's,
-    /// at `size` as far as the chrome's cap (ChromeType). Worked out rather
+    /// The name's size open, and folded: the callout's and the caption's, at
+    /// `size` as far as the chrome's cap (ChromeType). Worked out rather
     /// than set by text style, so the size itself can move between the two.
-    static func fullSize(at size: DynamicTypeSize) -> CGFloat { ChromeType.pointSize(.body, at: size) }
-    static func compactSize(at size: DynamicTypeSize) -> CGFloat { ChromeType.pointSize(.footnote, at: size) }
+    static func fullSize(at size: DynamicTypeSize) -> CGFloat { ChromeType.pointSize(.callout, at: size) }
+    static func foldedSize(at size: DynamicTypeSize) -> CGFloat { ChromeType.pointSize(.caption1, at: size) }
+
+    /// How wide the site's name is folded: what the folded pill closes in on.
+    static func foldedNameWidth(_ tab: Tab?, at size: DynamicTypeSize) -> CGFloat {
+        let name = Address.label(for: tab) as NSString
+        return name.size(withAttributes: [.font: UIFont.systemFont(ofSize: foldedSize(at: size))]).width.rounded(.up)
+    }
 }
 
 /// A font whose size moves smoothly as it changes, every size between laid
@@ -106,35 +164,111 @@ private struct EasedFont: ViewModifier, Animatable {
     }
 }
 
-extension AddressPill where Leading == EmptyView {
-    init(tab: Tab?, height: CGFloat = 44, edit: @escaping () -> Void) {
-        self.init(tab: tab, height: height, edit: edit) { EmptyView() }
+/// A piece of the pill that folds away with the bar: it fades, shrinks and
+/// gives back its width and the gap after it, all in step with the fold.
+private struct Collapsing: ViewModifier {
+    let fold: CGFloat
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        let keep = max(0, 1 - fold)
+        content
+            .fixedSize()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .scaleEffect(0.6 + 0.4 * keep)
+            .opacity(Double(max(0, 1 - fold * 1.6)))
+            .frame(width: (width + 6) * keep, alignment: .leading)
+            .clipped()
     }
+}
+
+private extension View {
+    func collapsing(_ fold: CGFloat) -> some View { modifier(Collapsing(fold: fold)) }
 }
 
 extension Address {
     /// The site's name without its www, as the Mac's field shows a page at
-    /// rest; the page's own address when it has no host.
-    static func label(for tab: Tab?) -> String {
-        guard let url = tab?.url else { return "Search or enter address" }
+    /// rest; the page's own address when it has no host; `empty` for a tab
+    /// that has no page.
+    static func label(for tab: Tab?, empty: String = "Search or enter address") -> String {
+        guard let url = tab?.url else { return empty }
         if let host = url.host(), !host.isEmpty { return Address.withoutWWW(host) }
         return Address.pretty(url)
     }
 }
 
-/// How far the page in front has loaded: a line along the foot of the field.
+/// How far the page in front has loaded: a hairline along the pill's foot,
+/// moving on as the page comes in and fading once it has.
 struct LoadProgress: View {
     let tab: Tab?
 
     var body: some View {
-        if let tab, tab.isLoading, tab.progress < 1 {
-            GeometryReader { size in
-                Capsule().fill(Palette.loading)
-                    .frame(width: max(8, size.size.width * tab.progress), height: 2)
+        let loading = tab?.isLoading ?? false
+        let progress = CGFloat(tab?.progress ?? 0)
+        GeometryReader { size in
+            Rectangle()
+                .fill(Palette.loading)
+                .frame(width: size.size.width * progress, height: Metrics.loadingLine)
+                .frame(maxHeight: .infinity, alignment: .bottom)
+                .animation(Motion.loading, value: progress)
+        }
+        .opacity(loading ? 1 : 0)
+        .animation(Motion.loaded, value: loading)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// An almost closed ring, turning, in place of a loading page's icon. Turned
+/// by Core Animation: a SwiftUI animation repeating for ever would redraw
+/// the bar on the main thread every frame.
+struct LoadingRing: UIViewRepresentable {
+    func makeUIView(context: Context) -> RingView { RingView() }
+    func updateUIView(_ view: RingView, context: Context) {}
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: RingView, context: Context) -> CGSize? {
+        CGSize(width: Metrics.ring, height: Metrics.ring)
+    }
+
+    final class RingView: UIView {
+        private let ring = CAShapeLayer()
+
+        init() {
+            super.init(frame: CGRect(x: 0, y: 0, width: Metrics.ring, height: Metrics.ring))
+            isUserInteractionEnabled = false
+            ring.fillColor = nil
+            ring.lineWidth = Metrics.ringLine
+            ring.lineCap = .round
+            ring.strokeEnd = 0.78
+            layer.addSublayer(ring)
+            // Its grey is a layer's, which doesn't follow the appearance by
+            // itself.
+            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: RingView, _) in
+                view.setNeedsLayout()
             }
-            .frame(height: 2)
-            .padding(.horizontal, 18)
-            .accessibilityHidden(true)
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            ring.frame = bounds
+            let inset = Metrics.ringLine / 2
+            ring.path = UIBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).cgPath
+            ring.strokeColor = UIColor(Tokens.Palette.muted).resolvedColor(with: traitCollection).cgColor
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil, ring.animation(forKey: "turn") == nil else { return }
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = 0
+            turn.toValue = Double.pi * 2
+            turn.duration = Tokens.Motion.ringTurn
+            turn.repeatCount = .infinity
+            turn.isRemovedOnCompletion = false
+            ring.add(turn, forKey: "turn")
         }
     }
 }
@@ -230,70 +364,6 @@ struct SuggestionList: View {
         case .search: return "Search \(offer.title)"
         default: return offer.title.isEmpty ? nil : offer.key
         }
-    }
-}
-
-/// The browser's menu: what isn't a button of its own on the bar. `face`:
-/// how it looks there, the iPad's "More" unless told otherwise.
-struct BrowserMenu<Face: View>: View {
-    let browser: Browser
-    let tab: Tab?
-    @Binding var sheet: BrowserSheet?
-    let face: Face
-    @State private var renaming: Tab?
-
-    init(browser: Browser, tab: Tab?, sheet: Binding<BrowserSheet?>, @ViewBuilder face: () -> Face) {
-        self.browser = browser
-        self.tab = tab
-        _sheet = sheet
-        self.face = face()
-    }
-
-    var body: some View {
-        Menu {
-            if let tab, let url = tab.url, Continuity.page(url) != nil {
-                let kept = browser.bookmarks.contains(url)
-                Button(kept ? "Remove Bookmark" : "Add Bookmark", systemImage: kept ? "bookmark.slash" : "bookmark") {
-                    browser.bookmarks.toggle(url, title: tab.title.isEmpty ? Address.pretty(url) : tab.title)
-                }
-                ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
-                Button(tab.isReading ? "Leave Reading Mode" : "Reading Mode",
-                       systemImage: tab.isReading ? "doc.richtext" : "doc.plaintext") {
-                    browser.toggleReading(tab)
-                }
-                .accessibilityIdentifier("reading-mode")
-                Button("Hide Elements…", systemImage: "eye.slash") { browser.startHiding(tab) }
-                    .disabled(tab.shown == nil)
-                    .accessibilityIdentifier("hide-elements")
-                if !browser.veils(for: tab).isEmpty {
-                    Button("Hidden on This Site", systemImage: "eye") { sheet = .hidden }
-                        .accessibilityIdentifier("hidden-here")
-                }
-                Divider()
-            }
-            if let tab, browser.pinDef(of: tab) != nil {
-                Menu("Pin", systemImage: "pin") { PinActions(browser: browser, tab: tab, renaming: $renaming) }
-                    .accessibilityIdentifier("pin-menu")
-            } else if let tab, browser.canPin(tab) {
-                PinActions(browser: browser, tab: tab, renaming: $renaming)
-            }
-            Button("New Tab", systemImage: "plus.square") { browser.newTab() }
-            Button("New Private Tab", systemImage: "eye.slash") { browser.newTab(private: true) }
-            Divider()
-            Button("Bookmarks", systemImage: "book") { sheet = .bookmarks }
-            Button("History", systemImage: "clock") { sheet = .history }
-            Button("Settings", systemImage: "gearshape") { sheet = .settings }
-        } label: {
-            face
-        }
-        .accessibilityIdentifier("menu")
-        .pinRenaming($renaming, browser: browser)
-    }
-}
-
-extension BrowserMenu where Face == Label<Text, Image> {
-    init(browser: Browser, tab: Tab?, sheet: Binding<BrowserSheet?>) {
-        self.init(browser: browser, tab: tab, sheet: sheet) { Label("More", systemImage: "ellipsis.circle") }
     }
 }
 

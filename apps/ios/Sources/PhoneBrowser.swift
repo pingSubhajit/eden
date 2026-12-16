@@ -1,13 +1,14 @@
+import Combine
 import EdenCore
 import SwiftUI
+import UIKit
 import WebKit
 
-/// iPhone: the page takes the screen, and the controls float over its foot
-/// on glass, within the thumb's reach, as Safari's do: back (and forward,
-/// once there is somewhere to go), the address field with the page's menu
-/// folded into it, and the tabs. Reading on down the page shrinks them to
-/// the site's name; looking back up, or a tap on it, brings them back.
-/// Tapping the field brings up the keyboard with the suggestions above it.
+/// iPhone: the page takes the screen, and three pieces of glass float over
+/// its foot, within the thumb's reach: Back, the pill that names the site,
+/// and Tabs. Everything about the page starts at the pill: a tap types over
+/// it, a hold opens the page menu. Reading on down the page folds the bar to
+/// the site's name; looking back up, or a tap on it, brings it back.
 struct PhoneBrowser: View {
     let browser: Browser
     @State private var typing = Typing()
@@ -34,6 +35,12 @@ struct PhoneBrowser: View {
     /// What is typed in the overview's search, and whether it has the keyboard.
     @State private var tabQuery = ""
     @FocusState private var searchingTabs: Bool
+    /// The page menu, held up out of the pill.
+    @State private var menuShown = false
+    /// A pin being renamed, from the page menu.
+    @State private var renaming: Tab?
+    /// The find bar is up over the page: the bar steps aside for it.
+    @State private var finding = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -49,14 +56,13 @@ struct PhoneBrowser: View {
         }
         // What the bar below covers of the page running on under it. Not
         // the keyboard while typing: the page is out of sight then, and
-        // would only be laid out again twice for nothing.
+        // would only be laid out again twice for nothing. Nor while the tab
+        // overview has the bar away. The bar is as tall folded as open
+        // (bar), so the page keeps what the bar in full covers and isn't
+        // laid out again as it folds, which left a strip unpainted and
+        // stalled the bar as it went.
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { now in
-            // Nor while the tab overview has the bar away, nor while it is
-            // shrunk as the page is read: the page keeps what the bar in full
-            // covers, as Safari's does, and isn't laid out again each time it
-            // shrinks and grows — which left a strip unpainted, and stalled
-            // the bar as it went.
-            if !typing.editing, !showingTabs, !tuck.tucked { covered = now }
+            if !typing.editing, !showingTabs { covered = now }
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The overview over the page, under the bar, which is the overview's
@@ -78,9 +84,21 @@ struct PhoneBrowser: View {
                 bar(tab)
             }
         }
+        .overlay { pageMenu(tab) }
         .background(StatusBarStyle(style: statusBar(tab)))
         .sheet(item: $sheet) { which in
             BrowserSheets(which: which, browser: browser)
+        }
+        .pinRenaming($renaming, browser: browser)
+        // The find bar comes with the keyboard and goes with it.
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            followFinding()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+            followFinding()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
+            followFinding()
         }
         .onChange(of: typing.editing) { _, editing in focused = editing }
         .onChange(of: focused) { _, now in
@@ -89,15 +107,22 @@ struct PhoneBrowser: View {
         // Another tab, another page, typing or picking: the controls in
         // full, as Safari brings them back for each page, and kept so
         // while typing or picking whatever the page does.
-        .onChange(of: browser.activeID) { tuck.untuck() }
+        .onChange(of: browser.activeID) {
+            tuck.untuck()
+            menuShown = false
+            followFinding()
+        }
         .onChange(of: tab?.url) { tuck.untuck() }
-        .onChange(of: typing.editing || browser.picking != nil, initial: true) { _, busy in
+        .onChange(of: typing.editing || browser.picking != nil || menuShown, initial: true) { _, busy in
             tuck.held = busy
             tuck.untuck()
         }
+        .onChange(of: showingTabs) { _, now in if now { menuShown = false } }
     }
 
-    private var tucked: Bool { tuck.tucked }
+    /// How far the bar is folded, 0 to 1: never while typing or over the
+    /// tabs.
+    private var fold: CGFloat { tuck.tucked && !typing.editing && !barShowsTabs ? 1 : 0 }
 
     /// The status bar over the page running up under it: dark writing on a
     /// light page, light on a dark one, as Safari's. As the phone has it
@@ -115,166 +140,159 @@ struct PhoneBrowser: View {
     private func bar(_ tab: Tab?) -> some View {
         let overview = barShowsTabs
         let dark = overview ? showingPrivate : (tab?.isPrivate ?? false) && !typing.editing
-        let shrunk = tucked && !typing.editing && !overview
-        return GlassEffectContainer(spacing: 10) {
-            if !overview, typing.editing {
+        return GlassEffectContainer(spacing: Metrics.barGap) {
+            if overview {
+                overviewRow
+            } else if typing.editing {
                 editorRow
             } else {
-                slots(tab, overview: overview, shrunk: shrunk)
+                pageRow(tab)
             }
         }
         .frame(maxWidth: .infinity)
-        // Still the bar's own 20 from the sides and 10 between its pieces,
-        // not Metrics.gutter and barGap: those come with its new layout.
-        .padding(.horizontal, 20)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width - 40 } action: { barWidth = $0 }
-        .padding(.top, 6)
-        // The shrunk name sits lower, in the room above the home indicator,
-        // leaving the page as much of the screen as it can.
-        .padding(.bottom, shrunk ? -12 : 0)
+        .padding(.horizontal, Metrics.gutter)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width - Metrics.gutter * 2 } action: { barWidth = $0 }
+        .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * fold)
+        // As tall as the bar in full however far it has folded: what the
+        // page is told the bar covers (Metrics.foot) holds as it folds.
+        .frame(height: Metrics.foot(safe: 0), alignment: .bottom)
         .tint(.primary)
-        // Back, the field and the tabs flow into +, the search and Done, and
+        // Back, the pill and Tabs flow into +, the search and Done, and
         // back again, each piece of glass into the one in its place.
         .animation(Motion.glide, value: overview)
-        // The whole bar at once: forward coming or going reshapes back's
-        // glass and the field beside it together, never one after the other.
-        .animation(Motion.settle, value: tucked)
+        .animation(Motion.settle, value: fold)
         .animation(Motion.glide, value: typing.editing)
-        .animation(Motion.glide, value: tab?.canGoForward ?? false)
         .animation(Motion.glide, value: tab?.url == nil)
+        // The find bar has the foot of the screen while it is up.
+        .opacity(finding ? 0 : 1)
+        .allowsHitTesting(!finding)
+        .animation(Motion.quick, value: finding)
         // A private tab's controls are dark, whatever the phone's appearance,
-        // so which kind of tab is in front shows at a glance, as in Safari.
+        // so which kind of tab is in front shows at a glance.
         .environment(\.colorScheme, dark ? .dark : colorScheme)
         // Three pieces side by side in a fixed height: past the cap they
         // would run into each other.
         .chromeText()
     }
 
-    /// The bar's three pieces of glass, the same for the browser and the
-    /// overview, so each flows from one to the other rather than being
-    /// swapped: back (and forward) or a new tab; the address field or the
-    /// search through the cards — Return searches the web; the tabs, or Done
-    /// (Cancel while searching). The glass stays and takes its new width, as
-    /// Safari's toolbar turns into its tabs' own; what is inside cross-fades.
-    private func slots(_ tab: Tab?, overview: Bool, shrunk: Bool) -> some View {
-        let forward = tab?.canGoForward ?? false
-        // Shrunk as the page is read, as Safari's: back and the tabs give up
-        // their room, smaller and fading, closing in on the field, which
-        // narrows to the site's name and grows shorter. The same pieces,
-        // every size between drawn as it goes, so nothing blurs or doubles.
-        let side = Metrics.bar
-        let left: CGFloat = shrunk ? 0 : (overview || !forward ? side : 96)
-        let right: CGFloat = shrunk ? 0 : (overview ? (searchingTabs ? 92 : 80) : side)
-        let gap: CGFloat = shrunk ? 0 : 10
-        let middle = shrunk ? compactWidth(tab) : max(60, barWidth - left - right - gap * 2)
-        let tall: CGFloat = shrunk ? 32 : Metrics.bar
-        return HStack(spacing: gap) {
-            ZStack {
-                if overview {
-                    Button {
-                        browser.newTab(private: showingPrivate)
-                        leaveTabs(to: nil)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.title3.weight(.medium))
-                            .frame(width: Metrics.bar, height: Metrics.bar)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(showingPrivate ? "New Private Tab" : "New Tab")
-                    .accessibilityIdentifier("new-tab")
-                    // Capped with the bar (ChromeType): held, it shows large,
-                    // as the system's own bars do. Not on Back or Tabs, whose
-                    // hold opens their menus.
-                    .accessibilityShowsLargeContentViewer {
-                        Label(showingPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
-                    }
-                    .transition(.handover)
-                } else {
-                    NavigationButtons(tab: tab).transition(.handover)
-                }
+    /// Back · the pill · Tabs, folding with the page (`fold`): the pill
+    /// closes in on the site's name and grows shorter, while Back and Tabs
+    /// fade, shrink and move out of its way. Every step between is drawn,
+    /// so nothing doubles or jumps as it goes.
+    private func pageRow(_ tab: Tab?) -> some View {
+        let f = fold
+        let between = Metrics.bar + Metrics.barGap
+        let folded = min(barWidth, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
+        let inset = between + ((barWidth - folded) / 2 - between) * f
+        return ZStack(alignment: .bottom) {
+            // Folded, the bar is small: a tap anywhere about it opens it
+            // again, and a hold opens it with the page menu.
+            if f > 0.5 {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .gesture(Tap { tuck.untuck() })
+                    .gesture(Hold(action: openMenu))
+                    .accessibilityHidden(true)
             }
-            .frame(width: overview || !forward ? side : 96, height: side)
-            // What is inside shrinks and fades in the glass, which narrows
-            // to nothing round it: the glass draws apart from what it holds.
-            .scaleEffect(shrunk ? 0.4 : 1)
-            .opacity(shrunk ? 0 : 1)
-            .frame(width: left, height: tall)
-            .clipped()
-            // Its glass gone with it, nothing left to run into the field's.
-            .glassEffect(shrunk ? .identity : .regular.interactive(), in: .capsule)
+            AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f) {
+                if f > 0.5 { tuck.untuck() } else { typing.start(over: tab) }
+            } hold: {
+                openMenu()
+            }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffectID("address", in: glass)
+            .padding(.horizontal, inset)
+            // Gone, not only clear, once folded half way: a clear button
+            // kept its glass, and its taps.
+            if f < 0.5 {
+                HStack(spacing: 0) {
+                    BackButton(tab: tab)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassEffectID("navigation", in: glass)
+                        .offset(x: -Metrics.foldSlide * f)
+                    Spacer(minLength: 0)
+                    tabsButton(tab)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassEffectID("tabs", in: glass)
+                        .offset(x: Metrics.foldSlide * f)
+                }
+                .opacity(Double(1 - 2 * f))
+                .scaleEffect(1 - 0.12 * f, anchor: .bottom)
+            }
+        }
+        .frame(height: Metrics.bar, alignment: .bottom)
+    }
+
+    /// The tab overview's bar, in the same three pieces of glass: a new tab,
+    /// the search through the cards (Return searches the web), and Done, or
+    /// Cancel while searching.
+    private var overviewRow: some View {
+        HStack(spacing: Metrics.barGap) {
+            Button {
+                Feel.tick.play()
+                browser.newTab(private: showingPrivate)
+                leaveTabs(to: nil)
+            } label: {
+                Image(systemName: "plus")
+                    .font(.title3.weight(.medium))
+                    .frame(width: Metrics.bar, height: Metrics.bar)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showingPrivate ? "New Private Tab" : "New Tab")
+            .accessibilityIdentifier("new-tab")
+            // Capped with the bar (ChromeType): held, it shows large, as the
+            // system's own bars do. Not on Back or Tabs, whose hold opens
+            // their menus.
+            .accessibilityShowsLargeContentViewer {
+                Label(showingPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
+            }
+            .glassEffect(.regular.interactive(), in: .circle)
             .glassEffectID("navigation", in: glass)
 
-            ZStack {
-                if overview {
-                    HStack(spacing: 8) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                        TextField(showingPrivate ? "Search private tabs" : "Search tabs", text: $tabQuery)
-                            .focused($searchingTabs)
-                            .submitLabel(.search)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .onSubmit(searchTheWeb)
-                            .accessibilityIdentifier("tabs-search")
-                        if !tabQuery.isEmpty {
-                            Button("Clear", systemImage: "xmark.circle.fill") { tabQuery = "" }
-                                .labelStyle(.iconOnly)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .transition(.handover)
-                } else {
-                    AddressPill(tab: tab, height: tall, compact: shrunk, leadingWidth: 32) {
-                        if shrunk { tuck.untuck() } else { typing.start(over: tab) }
-                    } leading: {
-                        BrowserMenu(browser: browser, tab: tab, sheet: $sheet) {
-                            Label("Page Menu", systemImage: "text.page")
-                                .labelStyle(.iconOnly)
-                                .font(.body.weight(.medium))
-                                .frame(width: 32, height: Metrics.bar)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                    .transition(.handover)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                TextField(showingPrivate ? "Search private tabs" : "Search tabs", text: $tabQuery)
+                    .focused($searchingTabs)
+                    .submitLabel(.search)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .onSubmit(searchTheWeb)
+                    .accessibilityIdentifier("tabs-search")
+                if !tabQuery.isEmpty {
+                    Button("Clear", systemImage: "xmark.circle.fill") { tabQuery = "" }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
                 }
             }
-            .frame(width: middle, height: tall)
+            .padding(.horizontal, 16)
+            .frame(maxWidth: .infinity)
+            .frame(height: Metrics.bar)
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("address", in: glass)
 
-            ZStack {
-                if overview {
-                    Button {
-                        if searchingTabs {
-                            tabQuery = ""
-                            searchingTabs = false
-                        } else {
-                            leaveTabs(to: nil)
-                        }
-                    } label: {
-                        Text(searchingTabs ? "Cancel" : "Done")
-                            .font(.body.weight(.semibold))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(searchingTabs ? "tabs-search-cancel" : "tabs-done")
-                    .accessibilityShowsLargeContentViewer()
-                    .transition(.handover)
+            Button {
+                if searchingTabs {
+                    tabQuery = ""
+                    searchingTabs = false
                 } else {
-                    tabsButton(tab).transition(.handover)
+                    leaveTabs(to: nil)
                 }
+            } label: {
+                Text(searchingTabs ? "Cancel" : "Done")
+                    .font(.body.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Capsule())
             }
-            .frame(width: overview ? (searchingTabs ? 92 : 80) : side, height: side)
-            .scaleEffect(shrunk ? 0.4 : 1)
-            .opacity(shrunk ? 0 : 1)
-            .frame(width: right, height: tall)
-            .clipped()
-            .glassEffect(shrunk ? .identity : .regular.interactive(), in: .capsule)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(searchingTabs ? "tabs-search-cancel" : "tabs-done")
+            .accessibilityShowsLargeContentViewer()
+            .frame(width: searchingTabs ? 92 : 80, height: Metrics.bar)
+            .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("tabs", in: glass)
         }
+        .frame(height: Metrics.bar)
         .animation(Motion.glide, value: searchingTabs)
     }
 
@@ -304,10 +322,56 @@ struct PhoneBrowser: View {
                 .frame(width: Metrics.bar, height: Metrics.bar)
                 .contentShape(Circle())
         } primaryAction: {
+            Feel.tick.play()
             openTabs(tab)
         }
         .accessibilityIdentifier("tabs")
         .accessibilityLabel("Tabs")
+    }
+
+    // MARK: - the page menu
+
+    /// The page menu over everything, its foot clear of the bar; a tap
+    /// anywhere else puts it away.
+    private func pageMenu(_ tab: Tab?) -> some View {
+        ZStack(alignment: .bottom) {
+            if menuShown, let tab {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: closeMenu)
+                    .accessibilityHidden(true)
+                PageMenu(actions: PageActions(browser: browser, tab: tab) { sheet = $0 },
+                         edit: { typing.start(over: tab) }, done: closeMenu, renaming: $renaming)
+                    .padding(.bottom, Metrics.menuAbove)
+                    .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, closeMenu)
+                    .environment(\.colorScheme, tab.isPrivate ? .dark : colorScheme)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .animation(Motion.settle, value: menuShown)
+    }
+
+    /// The pill held: the page menu, felt as it opens; a folded bar opens
+    /// with it.
+    private func openMenu() {
+        guard browser.active != nil, !menuShown else { return }
+        Feel.nudge.play()
+        tuck.untuck()
+        menuShown = true
+    }
+
+    private func closeMenu() {
+        menuShown = false
+    }
+
+    /// Whether the find bar is up, asked again as the keyboard it comes with
+    /// comes and goes.
+    private func followFinding() {
+        let now = browser.active?.isFinding ?? false
+        if finding != now { finding = now }
     }
 
     // MARK: - the tab overview, zoomed into and out of
@@ -353,19 +417,9 @@ struct PhoneBrowser: View {
         }
     }
 
-    /// The field shrunk to the site's name: wide enough for the name at the
-    /// size it shrinks to, and no wider than the bar.
-    private func compactWidth(_ tab: Tab?) -> CGFloat {
-        let name = Address.label(for: tab) as NSString
-        let size = AddressPill<EmptyView>.compactSize(at: typeSize)
-        let wide = name.size(withAttributes: [.font: UIFont.systemFont(ofSize: size)]).width
-        let mark: CGFloat = (tab?.isPrivate ?? false) || tab?.url?.scheme == "http" ? 22 : 0
-        return min(barWidth, (wide + mark).rounded(.up) + 24 + 8)
-    }
-
     /// Typing: the field over the keyboard, grown from the one at rest.
     private var editorRow: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Metrics.barGap) {
             AddressEditor(text: $typing.text, selection: $typing.selection, focus: $focused, height: Metrics.bar) {
                 typing.submit(in: browser)
             }
@@ -418,43 +472,30 @@ final class BarTuck {
     }
 }
 
-/// Back, and forward beside it once there is somewhere to go: one piece of
-/// glass that stretches to hold both, as Safari's does. Holding either
-/// lists the pages that way.
-private struct NavigationButtons: View {
+/// Back, a round piece of glass on its own; held, every page behind.
+/// Forward is in the page menu, beside Back again there.
+private struct BackButton: View {
     let tab: Tab?
 
     var body: some View {
-        let forward = tab?.canGoForward ?? false
-        HStack(spacing: 0) {
-            step("Back", systemImage: "chevron.backward", pages: tab?.backList ?? []) { tab?.goBack() }
-                .disabled(!(tab?.canGoBack ?? false))
-                .accessibilityIdentifier("back")
-            if forward {
-                step("Forward", systemImage: "chevron.forward", pages: tab?.forwardList ?? []) { tab?.goForward() }
-                    .accessibilityIdentifier("forward")
-                    .transition(.blurReplace)
-            }
-        }
-    }
-
-    private func step(_ title: String, systemImage: String, pages: [WKBackForwardListItem],
-                      action: @escaping () -> Void) -> some View {
         Menu {
-            ForEach(pages, id: \.self) { page in
+            ForEach(tab?.backList ?? [], id: \.self) { page in
                 Button(page.title?.isEmpty == false ? page.title ?? "" : Address.pretty(page.url)) {
                     tab?.go(to: page)
                 }
             }
         } label: {
-            Label(title, systemImage: systemImage)
+            Label("Back", systemImage: "chevron.backward")
                 .labelStyle(.iconOnly)
                 .font(.title3.weight(.medium))
                 .frame(width: Metrics.bar, height: Metrics.bar)
-                .contentShape(Rectangle())
+                .contentShape(Circle())
         } primaryAction: {
-            action()
+            Feel.tick.play()
+            tab?.goBack()
         }
+        .disabled(!(tab?.canGoBack ?? false))
+        .accessibilityIdentifier("back")
     }
 }
 

@@ -87,12 +87,35 @@ final class EdenUITests: XCTestCase {
         waitForExpectations(timeout: timeout)
     }
 
+    /// The page menu, open: on iPhone held up out of the pill, on iPad the
+    /// More menu on its bar.
+    private func showMenu() {
+        if overview {
+            let pill = app.buttons["address"]
+            XCTAssertTrue(pill.waitForExistence(timeout: 5))
+            pill.press(forDuration: 0.6)
+            XCTAssertTrue(all("page-menu").firstMatch.waitForExistence(timeout: 5), "the page menu is up")
+        } else {
+            let menu = app.buttons["menu"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            menu.tap()
+        }
+    }
+
     private func openMenu(_ item: String) {
-        let menu = app.buttons["menu"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.tap()
+        showMenu()
         let entry = labelled(item)
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) in the menu")
+        entry.tap()
+    }
+
+    /// A new private tab, from holding Tabs on iPhone or + on iPad.
+    private func newPrivateTab() {
+        let button = app.buttons[overview ? "tabs" : "new-tab"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.press(forDuration: 1)
+        let entry = labelled("New Private Tab")
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
     }
 
@@ -231,14 +254,21 @@ final class EdenUITests: XCTestCase {
         try open("page-two.html", showing: "PAGE-TWO")
         // WebKit says it can go back a moment after the page arrives.
         expectEnabled(app.buttons["back"])
-        // On iPhone, forward shows only once there is somewhere to go.
-        if overview { XCTAssertFalse(app.buttons["forward"].exists, "nowhere to go forward yet") }
         app.buttons["back"].tap()
         expectPage("PAGE-ONE")
-        XCTAssertTrue(app.buttons["forward"].waitForExistence(timeout: 10))
-        expectEnabled(app.buttons["forward"])
-        shot("back and forward")
-        app.buttons["forward"].tap()
+        // On iPhone, forward is in the page menu, beside back again there.
+        if overview {
+            XCTAssertFalse(app.buttons["forward"].exists, "no forward in the bar")
+            showMenu()
+            let forward = app.buttons["menu-forward"]
+            expectEnabled(forward)
+            shot("back and forward")
+            forward.tap()
+        } else {
+            expectEnabled(app.buttons["forward"])
+            shot("back and forward")
+            app.buttons["forward"].tap()
+        }
         expectPage("PAGE-TWO")
     }
 
@@ -253,7 +283,7 @@ final class EdenUITests: XCTestCase {
         page.swipeUp()
         XCTAssertTrue(tucked.waitForExistence(timeout: 5), "shrunk while reading on")
         sleep(1)
-        XCTAssertFalse(app.buttons["tabs"].isHittable, "the tabs folded away")
+        XCTAssertFalse(app.buttons["tabs"].exists && app.buttons["tabs"].isHittable, "the tabs folded away")
         shot("bar shrunk")
         tucked.tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "back in full for a tap")
@@ -376,7 +406,7 @@ final class EdenUITests: XCTestCase {
     }
 
     func testAPrivateTabSaysWhatItKeeps() throws {
-        openMenu("New Private Tab")
+        newPrivateTab()
         XCTAssertTrue(all("private-note").firstMatch.waitForExistence(timeout: 5))
         shot("private")
         try open("page-one.html", showing: "PAGE-ONE")
@@ -386,23 +416,22 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(all("history-row").count, 0)
     }
 
-    func testABookmarkIsKeptAndOpens() throws {
+    /// The page menu: the address card names the page, and Find on Page
+    /// brings up the find bar, the bar stepping aside for it.
+    func testThePageMenuFindsOnThePage() throws {
         try open("page-one.html", showing: "PAGE-ONE")
-        openMenu("Add Bookmark")
-        // From another page, the bookmark takes the tab back to the first.
-        try open("page-two.html", showing: "PAGE-TWO")
-        openMenu("Bookmarks")
-        let row = all("bookmark-row").firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        shot("bookmarks")
-        row.tap()
-        expectPage("PAGE-ONE")
-        // Once the sheet has gone, the menu offers to remove it.
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: app.navigationBars["Bookmarks"])
-        waitForExpectations(timeout: 5)
-        app.buttons["menu"].firstMatch.tap()
-        XCTAssertTrue(labelled("Remove Bookmark").waitForExistence(timeout: 5))
+        showMenu()
+        XCTAssertTrue(app.buttons["menu-address"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["menu-address"].label.contains("localhost"), app.buttons["menu-address"].label)
+        shot("page menu")
+        let find = app.buttons["find"]
+        XCTAssertTrue(find.exists)
+        find.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the find bar is up")
+        field.typeText("PAGE")
+        shot("finding")
+        if overview { XCTAssertFalse(app.buttons["address"].isHittable, "the bar steps aside") }
     }
 
     func testReadingModeShowsTheArticleAloneUntilLeft() throws {
@@ -556,13 +585,13 @@ final class EdenUITests: XCTestCase {
         shot("pinned")
         hideTabs()
         try open("page-two.html", showing: "PAGE-TWO")
-        openMenu("Pin")
+        openMenu("Pinned")
         let home = labelled("Go Home")
         XCTAssertTrue(home.waitForExistence(timeout: 5))
         home.tap()
         expectPage("PAGE-ONE")
         // Closed, it rests: still a pin, its page let go.
-        openMenu("Pin")
+        openMenu("Pinned")
         let close = labelled("Close Pin")
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
@@ -572,7 +601,7 @@ final class EdenUITests: XCTestCase {
         pinTiles.firstMatch.tap()
         hideTabs()
         expectPage("PAGE-ONE")
-        openMenu("Pin")
+        openMenu("Pinned")
         let unpin = labelled("Unpin")
         XCTAssertTrue(unpin.waitForExistence(timeout: 5))
         unpin.tap()

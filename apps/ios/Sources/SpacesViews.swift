@@ -358,7 +358,7 @@ struct PinMark: View {
     }
 }
 
-private extension View {
+extension View {
     /// Its colours turned over, light for dark, when `on`.
     @ViewBuilder func turnedOver(_ on: Bool) -> some View {
         if on { colorInvert() } else { self }
@@ -387,35 +387,38 @@ struct PinActions: View {
     let browser: Browser
     let tab: Tab
     @Binding var renaming: Tab?
+    /// After any of them: the page menu closing round them.
+    var then: () -> Void = {}
 
     var body: some View {
         if let def = browser.pinDef(of: tab) {
-            Button("Go Home", systemImage: "house") { browser.goHome(tab) }
+            Button("Go Home", systemImage: "house") { browser.goHome(tab); then() }
                 .disabled(Browser.samePage(def.homeURL, tab.url))
                 .accessibilityIdentifier("pin-go-home")
-            Button("Set Current Page as Home", systemImage: "house.and.flag") { browser.setHome(tab) }
+            Button("Set Current Page as Home", systemImage: "house.and.flag") { browser.setHome(tab); then() }
                 .disabled(Browser.samePage(def.homeURL, tab.url) || Continuity.page(tab.url) == nil)
-            Button("Open as New Tab", systemImage: "plus.square.on.square") { browser.openAsNewTab(tab) }
-            Button("Rename…", systemImage: "pencil") { renaming = tab }
+            Button("Open as New Tab", systemImage: "plus.square.on.square") { browser.openAsNewTab(tab); then() }
+            Button("Rename…", systemImage: "pencil") { renaming = tab; then() }
             if browser.settings.listsPins {
                 Button(def.listed == true ? "Show as Square" : "Show as Row",
                        systemImage: def.listed == true ? "square" : "list.bullet") {
                     browser.editPin(tab) { $0.listed = $0.listed == true ? nil : true }
+                    then()
                 }
             }
             if browser.settings.usesSpaces {
                 if browser.pins.isShared(def.id) {
-                    Button("Keep in This Space", systemImage: "square") { browser.keepHere(tab) }
+                    Button("Keep in This Space", systemImage: "square") { browser.keepHere(tab); then() }
                 } else {
-                    Button("Show in Every Space", systemImage: "square.on.square") { browser.showEverywhere(tab) }
+                    Button("Show in Every Space", systemImage: "square.on.square") { browser.showEverywhere(tab); then() }
                 }
             }
-            Button("Close Pin", systemImage: "xmark") { browser.close(tab) }
+            Button("Close Pin", systemImage: "xmark") { browser.close(tab); then() }
                 .accessibilityIdentifier("pin-close")
-            Button("Unpin", systemImage: "pin.slash") { browser.unpin(tab) }
+            Button("Unpin", systemImage: "pin.slash") { browser.unpin(tab); then() }
                 .accessibilityIdentifier("pin-unpin")
         } else if browser.canPin(tab) {
-            Button("Pin Tab", systemImage: "pin") { browser.pin(tab) }
+            Button("Pin Tab", systemImage: "pin") { browser.pin(tab); then() }
                 .accessibilityIdentifier("pin-tab")
         }
     }

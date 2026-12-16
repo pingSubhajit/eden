@@ -4,15 +4,17 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
 (`packages/EdenCore`):
 
 - **Tabs and one field** for addresses and searches, with suggestions from
-  your other open tabs, bookmarks and history. On iPhone the controls float
-  at the bottom on glass, as Safari's do: back (stretching to hold forward
-  once there is somewhere to go), the field with the page's menu at its
-  start, and the tabs, a deck of cards like the iPhone's app switcher that
-  the page zooms in and out of, a room for each space and one for private.
-  Reading on down a page shrinks the controls to the site's name. The page
-  runs up under the status bar, which reads dark or light by the page
-  beneath it. On iPad the tabs run down a sidebar and the field is at the
-  top.
+  your other open tabs, bookmarks and history. On iPhone three pieces of
+  glass float at the bottom: Back, a pill that names the site, and Tabs. A
+  tap on the pill types over the address; holding it opens the page menu:
+  the address with Back, Forward, Copy Link and Reload, tiles for Share,
+  Pin, Find and Reading, the page's tools, then History, Settings and Close
+  Tab. Tabs opens a deck of cards like the iPhone's app switcher that the
+  page zooms in and out of, a room for each space and one for private.
+  Reading on down a page folds the bar to the site's name. The page runs up
+  under the status bar, which reads dark or light by the page beneath it.
+  On iPad the tabs run down a sidebar, the field is at the top, and its More
+  menu offers the same page actions.
 - **Private tabs**, with a store of their own that keeps nothing, no history,
   and a dark bar so it's plain which kind is in front.
 - **The Mac's blocker** (Shield and its YouTube rules), on unless turned off.

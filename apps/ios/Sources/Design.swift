@@ -31,6 +31,11 @@ enum Palette {
     static let selection = ink.opacity(0.10)
     /// How far a page has loaded.
     static let loading = ink.opacity(0.55)
+    /// A card or a tile on a menu's glass, a shade off the glass itself.
+    static let raised = ink.opacity(0.07)
+    /// Under a menu's glass: enough of the ground that a photo or a bright
+    /// logo on the page doesn't read through its words, and still glass.
+    static let underGlass = ground.opacity(0.55)
 
     private static func tone(_ tone: Tokens.Tone) -> Color { Color(uiColor: UIColor(tone)) }
 }
@@ -74,6 +79,10 @@ enum Motion {
     static var flight: Animation { spring(Tokens.Motion.flight) }
     /// Fades, and everything under Reduce Motion.
     static var quick: Animation { .easeOut(duration: Tokens.Motion.quick) }
+    /// The loading line moving on, and fading once the page is in. Eases,
+    /// not springs, so they stay as they are under Reduce Motion.
+    static var loading: Animation { .easeOut(duration: Tokens.Motion.loading) }
+    static var loaded: Animation { .easeOut(duration: Tokens.Motion.loaded) }
 
     /// A gesture let go into a spring, carrying on at the finger's speed:
     /// `velocity` in points per second, `distance` the points left to go.
