@@ -48,13 +48,18 @@ struct AddressPill: View {
         }
         .overlay(alignment: .bottom) {
             // Along the pill's foot, where the eye already is.
-            LoadProgress(tab: tab).clipShape(Capsule())
+            LoadProgress(tab: tab)
+                // Its own per tab: another tab's line doesn't ease across
+                // from where this one's was.
+                .id(tab?.id)
+                .clipShape(Capsule())
         }
         .contentShape(Capsule())
         // The hold before the tap, so a finger held opens the menu while it
         // is still down and lifts without typing as well.
         .onLongPressGesture(minimumDuration: Tokens.Motion.hold) {
-            hold?()
+            // Without a menu to open (the iPad's), a slow press still types.
+            if let hold { hold() } else { tap() }
         } onPressingChanged: { pressing in
             // Woken as the finger lands, so the hold is felt the moment it
             // counts rather than a beat later.

@@ -67,7 +67,7 @@ struct PageActions {
         case .hiddenHere: "Hidden on This Site"
         case .history: "History"
         case .settings: "Settings"
-        case .closeTab: "Close Tab"
+        case .closeTab: pinned ? "Close Pin" : "Close Tab"
         }
     }
 
@@ -99,8 +99,8 @@ struct PageActions {
         }
     }
 
-    /// Where an action was in the system menu before, its identifier then,
-    /// so what tests and VoiceOver find stays the same.
+    /// What the tests find each action by, on the iPhone and the iPad, kept
+    /// as it was where the action was there before.
     func identifier(_ action: PageAction) -> String {
         switch action {
         case .back: "menu-back"
@@ -194,6 +194,9 @@ struct PageMenu: View {
         .chromeText()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("page-menu")
+        // For Voice Control and Switch Control, which have no escape
+        // gesture and can't reach the page behind to tap it away.
+        .accessibilityAction(named: "Close Menu", done)
     }
 
     private var panel: some View {
@@ -221,10 +224,12 @@ struct PageMenu: View {
                 edit()
             } label: {
                 HStack(spacing: 12) {
-                    SiteMark(url: actions.page, size: Metrics.siteIcon)
-                        // Its own view per site: kept, it showed the last
-                        // site's icon a moment over the next one's name.
-                        .id(actions.page?.host())
+                    if let page = actions.page {
+                        SiteMark(url: page, size: Metrics.siteIcon)
+                            // Its own view per site: kept, it showed the last
+                            // site's icon a moment over the next one's name.
+                            .id(page.host())
+                    }
                     VStack(alignment: .leading, spacing: 1) {
                         Text(Address.label(for: tab, empty: "New Tab"))
                             .font(.callout.weight(.semibold))
@@ -335,7 +340,7 @@ struct PageMenu: View {
         return Button {
             pick(action)
         } label: {
-            HStack(spacing: 14) {
+            HStack(spacing: Metrics.menuRowGap) {
                 Image(systemName: actions.symbol(action))
                     .font(.callout)
                     .frame(width: Metrics.menuSymbol)
@@ -343,7 +348,7 @@ struct PageMenu: View {
                 Spacer(minLength: 0)
             }
             .foregroundStyle(enabled ? Palette.ink : Palette.off)
-            .padding(.horizontal, 18)
+            .padding(.horizontal, Metrics.menuRowInset)
             .frame(minHeight: Metrics.menuRow)
             .contentShape(Rectangle())
         }
@@ -451,6 +456,7 @@ struct BrowserMenu: View {
             // ShareLink, which knows where to point its popover.
             if let page = actions.page {
                 ShareLink(item: page) { Label(actions.title(action), systemImage: actions.symbol(action)) }
+                    .accessibilityIdentifier(actions.identifier(action))
             } else {
                 Button(actions.title(action), systemImage: actions.symbol(action)) {}
                     .disabled(true)
@@ -474,26 +480,25 @@ extension WKBackForwardListItem {
 }
 
 /// A site's icon, or its first letter on a square of the wash until the
-/// icon has come (SiteIcons). Nothing at all for no site.
+/// icon has come (SiteIcons).
 struct SiteMark: View {
-    let url: URL?
+    let url: URL
     let size: CGFloat
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size >= Metrics.siteIcon ? Radius.icon : Radius.smallIcon,
-                                     style: .continuous)
+        // Radius.icon at 28 points, and in proportion at every other size,
+        // so a small icon isn't rounded to a pebble.
+        let shape = RoundedRectangle(cornerRadius: size * Radius.icon / Metrics.siteIcon, style: .continuous)
         Group {
-            if url == nil {
-                Color.clear
-            } else if let icon = SiteIcons.shared.icon(for: url) {
+            if let icon = SiteIcons.shared.icon(for: url) {
                 Image(uiImage: icon)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
                     .turnedOver(SiteIcons.shared.needsTurning(icon, dark: scheme == .dark))
             } else {
-                Text(url.map { String(Address.pretty($0).prefix(1)).uppercased() } ?? "")
+                Text(String(Address.pretty(url).prefix(1)).uppercased())
                     .font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
                     .foregroundStyle(Palette.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

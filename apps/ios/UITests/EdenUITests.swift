@@ -1,7 +1,7 @@
 import XCTest
 
 /// Eden for iPhone and iPad, driven as a person would: typing in the address
-/// field, the tabs, a private tab, bookmarks, history and settings. Each test
+/// field, the tabs, a private tab, the page menu, pins, history and settings. Each test
 /// starts the app in a test world of its own with nothing in it (EDEN_PROBE,
 /// EDEN_FRESH), so nothing of anyone's browsing is read or written. Pages come
 /// from UITests/Fixtures, which scripts/test.sh serves from the Mac, and a
@@ -299,6 +299,16 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "back in full for a tap")
         page.swipeUp()
         XCTAssertTrue(tucked.waitForExistence(timeout: 5))
+        // Held folded, it opens with the page menu.
+        sleep(1)
+        tucked.press(forDuration: 0.6)
+        XCTAssertTrue(all("page-menu").firstMatch.waitForExistence(timeout: 5), "the page menu, held folded")
+        XCTAssertTrue(app.buttons["address"].exists, "unfolded with it")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        // Back up the page a way, and on down it again.
+        page.swipeDown()
+        page.swipeUp()
+        XCTAssertTrue(tucked.waitForExistence(timeout: 5))
         page.swipeDown()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "back in full looking back up")
         // Shrunk and grown again, the tabs still open.
@@ -432,11 +442,13 @@ final class EdenUITests: XCTestCase {
     func testThePageMenuFindsOnThePage() throws {
         try open("page-one.html", showing: "PAGE-ONE")
         showMenu()
-        let address = app.buttons["menu-address"]
-        XCTAssertTrue(address.waitForExistence(timeout: 5))
-        XCTAssertTrue(address.label.contains("localhost"), address.label)
         shot("page menu")
+        // The iPhone's page menu, held up out of the pill; the iPad's More
+        // menu has no address of its own.
         if overview {
+            let address = app.buttons["menu-address"]
+            XCTAssertTrue(address.waitForExistence(timeout: 5))
+            XCTAssertTrue(address.label.contains("localhost"), address.label)
             // A tap on the page above it puts it away.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
             expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: all("page-menu").firstMatch)
@@ -622,7 +634,7 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
         // Closed, it rests: still a pin, its page let go.
         openPinMenu()
-        let close = labelled("Close Pin")
+        let close = all("pin-close").firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
         showTabs()

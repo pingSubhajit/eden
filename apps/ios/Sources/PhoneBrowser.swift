@@ -17,6 +17,9 @@ struct PhoneBrowser: View {
     @State private var showingPrivate = false
     @State private var sheet: BrowserSheet?
     @State private var covered: CGFloat = 0
+    /// What lies over the page's foot now, the keyboard included: what
+    /// `covered` is told from, when it should be.
+    @State private var footInset: CGFloat = 0
     /// What the status bar covers of the page running on up under it.
     @State private var top: CGFloat = 0
     /// Whether the controls are shrunk to the site's name, the page read.
@@ -54,16 +57,16 @@ struct PhoneBrowser: View {
                 .ignoresSafeArea(edges: .bottom)
             if typing.editing { suggestions }
         }
-        // What the bar below covers of the page running on under it. Not
-        // the keyboard while typing: the page is out of sight then, and
-        // would only be laid out again twice for nothing. Nor while the tab
-        // overview has the bar away, nor while the find bar has its place.
-        // The bar's room is as tall folded as open (see `bar`), so the page
-        // keeps what the bar in full covers and isn't laid out again as it
-        // folds, which left a strip unpainted and stalled the bar as it went.
+        // What the bar below covers of the page running on under it
+        // (followFoot). The bar's room is as tall folded as open (see
+        // `bar`), so the page keeps what the bar in full covers and isn't
+        // laid out again as it folds, which left a strip unpainted and
+        // stalled the bar as it went.
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { now in
-            if !typing.editing, !showingTabs, !finding { covered = now }
+            footInset = now
+            followFoot()
         }
+        .onChange(of: finding) { followFoot() }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The overview over the page, under the bar, which is the overview's
         // own while it shows.
@@ -92,7 +95,7 @@ struct PhoneBrowser: View {
         .pinRenaming($renaming, browser: browser)
         // The find bar comes with the keyboard and goes with it: asked
         // again as the keyboard comes, changes and goes.
-        .onReceive(keyboardMoves) { _ in followFinding() }
+        .onReceive(Self.keyboardMoves) { _ in followFinding() }
         // And while it is up, every so often: a hardware keyboard sends no
         // word as the find bar goes, and the bar mustn't stay away.
         .task(id: finding) {
@@ -104,6 +107,7 @@ struct PhoneBrowser: View {
         .onChange(of: typing.editing) { _, editing in
             focused = editing
             if editing { menuShown = false }
+            followFoot()
         }
         .onChange(of: focused) { _, now in
             if now { typing.focused() } else if typing.editing { typing.cancel() }
@@ -121,16 +125,30 @@ struct PhoneBrowser: View {
             tuck.held = busy
             tuck.untuck()
         }
-        .onChange(of: showingTabs) { _, now in if now { menuShown = false } }
+        .onChange(of: showingTabs) { _, now in
+            if now { menuShown = false }
+            followFoot()
+        }
     }
 
-    /// Any word of the keyboard coming, changing or going.
-    private var keyboardMoves: AnyPublisher<Notification, Never> {
+    /// Any word of the keyboard coming, changing or going: made once, not
+    /// on every pass through `body`.
+    private static let keyboardMoves: AnyPublisher<Notification, Never> = {
         let center = NotificationCenter.default
         return Publishers.MergeMany([UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
                                      UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification,
                                      UIResponder.keyboardDidChangeFrameNotification].map { center.publisher(for: $0) })
             .eraseToAnyPublisher()
+    }()
+
+    /// The page told what the bar covers of its foot: not the keyboard
+    /// while typing, as the page is out of sight then and would only be laid
+    /// out again twice for nothing; nor while the tab overview has the bar
+    /// away, nor while the find bar has its place. Asked again as any of
+    /// them ends, so the page is never left with the keyboard's height.
+    private func followFoot() {
+        guard !typing.editing, !showingTabs, !finding, covered != footInset else { return }
+        covered = footInset
     }
 
     /// How far the bar is folded, 0 to 1: never while typing or over the
@@ -146,7 +164,8 @@ struct PhoneBrowser: View {
         guard let tab, !typing.editing, sheet == nil else { return .default }
         // A private tab's start page is dark, whatever the phone's appearance.
         guard tab.url != nil else { return tab.isPrivate ? .lightContent : .default }
-        guard let light = tab.isLight else { return .default }
+        // A page that never arrived is drawn on the system's own ground.
+        guard tab.failure == nil, let light = tab.isLight else { return .default }
         return light ? .darkContent : .lightContent
     }
 
@@ -183,6 +202,21 @@ struct PhoneBrowser: View {
         // Three pieces side by side in a fixed height: past the cap they
         // would run into each other.
         .chromeText()
+    }
+
+    /// How the bar's glass and words are drawn. A private tab's dark,
+    /// whatever the phone's appearance, so which kind of tab is in front
+    /// shows at a glance. Over a page, the page's own lightness, so a white
+    /// page in dark mode doesn't put white words on glass gone white over
+    /// it. Typing and over the tabs, the phone's own.
+    private func barScheme(_ tab: Tab?) -> ColorScheme {
+        if barShowsTabs { return showingPrivate ? .dark : colorScheme }
+        guard !typing.editing, let tab else { return colorScheme }
+        if tab.isPrivate { return .dark }
+        // A page that never arrived is drawn on the system's own ground,
+        // whatever the page before it was.
+        guard tab.url != nil, tab.failure == nil, let light = tab.isLight else { return colorScheme }
+        return light ? .light : .dark
     }
 
     /// Back · the pill · Tabs, folding with the page (`fold`): the pill
@@ -332,19 +366,6 @@ struct PhoneBrowser: View {
 
     // MARK: - the page menu
 
-    /// How the bar's glass and words are drawn. A private tab's dark,
-    /// whatever the phone's appearance, so which kind of tab is in front
-    /// shows at a glance. Over a page, the page's own lightness, so a white
-    /// page in dark mode doesn't put white words on glass gone white over
-    /// it. Typing and over the tabs, the phone's own.
-    private func barScheme(_ tab: Tab?) -> ColorScheme {
-        if barShowsTabs { return showingPrivate ? .dark : colorScheme }
-        guard !typing.editing, let tab else { return colorScheme }
-        if tab.isPrivate { return .dark }
-        guard tab.url != nil, let light = tab.isLight else { return colorScheme }
-        return light ? .light : .dark
-    }
-
     /// The page menu over everything, its foot clear of the bar; a tap
     /// anywhere else puts it away.
     private func pageMenu(_ tab: Tab?) -> some View {
@@ -473,7 +494,8 @@ struct PhoneBrowser: View {
 @MainActor @Observable
 final class BarTuck {
     private(set) var tucked = false
-    /// Typing, or picking things to hide: the controls stay in full.
+    /// Typing, picking things to hide, or the page menu up: the controls
+    /// stay in full.
     var held = false
     /// Brought back by a tap on the bar: in full until a finger next takes
     /// the page, whatever a page still coasting on from the last one does.
