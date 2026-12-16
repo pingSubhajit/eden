@@ -37,7 +37,7 @@ final class EdenUITests: XCTestCase {
     private func go(_ text: String) {
         let field = app.textFields["address-field"]
         // A new tab on iPhone raises the field by itself.
-        if !field.exists { app.buttons["address"].tap() }
+        if !field.waitForExistence(timeout: 1) { app.buttons["address"].tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // The field starts with the address in it: cleared with its own
         // button, as a person would, rather than typed after.
@@ -130,6 +130,10 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
     }
+
+    /// The iPhone, told while typing, when the bar's Tabs that `overview`
+    /// looks for is away.
+    private var overviewWhileTyping: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
     /// Whether the tabs are in the overview, as on iPhone, rather than the
     /// sidebar: the app goes by the window's width, and so do the tests.
@@ -731,15 +735,19 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(all("suggestion").firstMatch.waitForExistence(timeout: 5))
         shot("suggestions")
         // Its arrow puts it in the field, to go on typing from it.
-        // The search comes first; the page visited is the last.
-        let fills = app.buttons.matching(identifier: "suggestion-fill")
-        if fills.firstMatch.waitForExistence(timeout: 2) {
-            fills.element(boundBy: fills.count - 1).tap()
-            let filled = NSPredicate(format: "value CONTAINS 'page-one'")
-            expectation(for: filled, evaluatedWith: field)
-            waitForExpectations(timeout: 5)
-        }
-        // A tap on the page beneath puts the typing away.
+        // The page visited, filled in, and typed on from.
+        let fill = app.buttons.matching(identifier: "suggestion-fill").firstMatch
+        XCTAssertTrue(fill.waitForExistence(timeout: 5), "an arrow to fill in the page")
+        fill.tap()
+        let filled = NSPredicate(format: "value CONTAINS 'page-one'")
+        expectation(for: filled, evaluatedWith: field)
+        waitForExpectations(timeout: 5)
+        field.typeText("?x")
+        let typedOn = NSPredicate(format: "value ENDSWITH 'page-one.html?x'")
+        expectation(for: typedOn, evaluatedWith: field)
+        waitForExpectations(timeout: 5)
+        // On iPhone, a tap on the page beneath puts the typing away.
+        guard overviewWhileTyping else { return }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "the typing put away")
     }

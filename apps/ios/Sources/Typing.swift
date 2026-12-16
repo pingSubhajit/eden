@@ -39,7 +39,7 @@ final class Typing {
     /// it: a search's words with a space, a page's address.
     func fill(_ offer: Suggestion) {
         switch offer.kind {
-        case .search, .suggested, .searched: text = offer.key + " "
+        case .suggested, .searched: text = offer.key + " "
         default: text = offer.key
         }
         selection = TextSelection(insertionPoint: text.endIndex)
