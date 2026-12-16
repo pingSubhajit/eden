@@ -6,7 +6,8 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
 - **Tabs and one field** for addresses and searches, with suggestions from
   your other open tabs, bookmarks and history. On iPhone three pieces of
   glass float at the bottom: Back, a pill that names the site, and Tabs. A
-  tap on the pill types over the address; holding it opens the page menu:
+  tap on the pill types over the address, the page staying in sight under
+  the suggestions; holding it opens the page menu:
   the address with Back, Forward, Copy Link and Reload, tiles for Share,
   Pin, Find and Reading, the page's tools, then History, Settings and Close
   Tab. Tabs opens a deck of cards like the iPhone's app switcher that the

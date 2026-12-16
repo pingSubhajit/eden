@@ -416,41 +416,125 @@ struct AddressEditor: View {
     }
 }
 
-/// The rows under the address field (Suggestions).
-struct SuggestionList: View {
+/// What the typing could mean (Suggestions), in a card of glass over the
+/// page: the first, where Go goes, a shade apart; beside each that
+/// would change the field, an arrow that puts it there to go on typing from.
+struct SuggestionCard: View {
     let offers: [Suggestion]
+    /// Whether filling a suggestion in would change the field (Typing).
+    let fills: (Suggestion) -> Bool
     let pick: (Suggestion) -> Void
+    let fill: (Suggestion) -> Void
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.floating, style: .continuous) }
 
     var body: some View {
+        // Whole where it fits over the keyboard; scrolling, the first row in
+        // sight, where it doesn't: in landscape, or at the largest text.
+        ViewThatFits(in: .vertical) {
+            rows.padding(Metrics.floatingPadding)
+            // The padding inside the scrolling, so rows pass under the
+            // card's round edge rather than cut off square inside it.
+            ScrollView { rows }
+                .contentMargins(Metrics.floatingPadding, for: .scrollContent)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollIndicators(.hidden)
+        }
+        .clipShape(shape)
+        .background(Palette.underGlass, in: shape)
+        .glassEffect(.regular, in: shape)
+        // As rows come and go with each letter.
+        .animation(Motion.settle, value: offers.map(\.id))
+        // Capped as the bar's text is, on iPhone and iPad alike.
+        .chromeText()
+    }
+
+    /// A row as the card keeps it: the first, where Go goes, as one row
+    /// whatever it says, so it stays as the letters change it rather than
+    /// one going as another comes; the rest by what they offer.
+    private struct Row: Identifiable {
+        enum ID: Hashable {
+            case first
+            case offer(String)
+        }
+
+        let offer: Suggestion
+        let first: Bool
+        var id: ID { first ? .first : .offer(offer.id) }
+    }
+
+    private var rows: some View {
         VStack(spacing: 0) {
-            ForEach(offers) { offer in
-                Button { pick(offer) } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: offer.elsewhere?.kind.symbol ?? symbol(offer.kind))
-                            .frame(width: 22)
-                            .foregroundStyle(.secondary)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(primary(offer)).lineLimit(1)
-                            if let secondary = secondary(offer) {
-                                Text(secondary).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        if let elsewhere = offer.elsewhere {
-                            Text("On \(elsewhere.deviceName)").font(.footnote).foregroundStyle(.secondary)
-                        } else if offer.kind == .open {
-                            Text("Switch to Tab").font(.footnote).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("suggestion")
-                Divider().padding(.leading, 50)
+            ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0) }) { item in
+                row(item.offer, first: item.first)
             }
         }
+    }
+
+    /// The row, and beside it, apart from it so VoiceOver finds each, the
+    /// arrow that fills it in.
+    private func row(_ offer: Suggestion, first: Bool) -> some View {
+        let canFill = fills(offer)
+        return HStack(spacing: 0) {
+            Button {
+                Feel.tick.play()
+                pick(offer)
+            } label: {
+                HStack(spacing: Metrics.suggestionInset) {
+                    Image(systemName: offer.elsewhere?.kind.symbol ?? symbol(offer.kind))
+                        .font(.footnote)
+                        .frame(width: Metrics.menuSymbol)
+                        .foregroundStyle(Palette.muted)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(primary(offer))
+                            .font(.body.weight(first ? .medium : .regular))
+                            .foregroundStyle(Palette.ink)
+                            .lineLimit(1)
+                        if let secondary = secondary(offer) {
+                            Text(secondary).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    if let elsewhere = offer.elsewhere {
+                        Text("On \(elsewhere.deviceName)").font(.footnote).foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    } else if offer.kind == .open {
+                        Text("Switch to Tab").font(.footnote).foregroundStyle(Palette.muted)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, Metrics.suggestionInset)
+                .padding(.trailing, canFill ? 0 : Metrics.suggestionInset)
+                .frame(minHeight: Metrics.suggestionRow)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            // Where Go goes.
+            .accessibilityAddTraits(first ? .isSelected : [])
+            .accessibilityIdentifier("suggestion")
+            if canFill {
+                // Into the field, not gone to: to go on typing from it.
+                Button {
+                    Feel.tick.play()
+                    fill(offer)
+                } label: {
+                    Image(systemName: "arrow.up.left")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: Metrics.suggestionFill)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Fill In \(primary(offer))")
+                .accessibilityIdentifier("suggestion-fill")
+            }
+        }
+        // As tall as what it says, and no taller: the arrow, as tall as the
+        // row, would otherwise take whatever height the card is offered.
+        .fixedSize(horizontal: false, vertical: true)
+        .background(first ? Palette.wash : Color.clear,
+                    in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
     }
 
     private func symbol(_ kind: Suggestion.Kind) -> String {

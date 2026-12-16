@@ -35,8 +35,10 @@ final class EdenUITests: XCTestCase {
     /// Types into the address field, over the address it starts with, and
     /// presses Go.
     private func go(_ text: String) {
-        app.buttons["address"].tap()
         let field = app.textFields["address-field"]
+        // A new tab on iPhone raises the field by itself: callers that open
+        // one wait for the field first (newTab).
+        if !field.exists { app.buttons["address"].tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // The field starts with the address in it: cleared with its own
         // button, as a person would, rather than typed after.
@@ -146,6 +148,9 @@ final class EdenUITests: XCTestCase {
             app.buttons["tabs"].tap()
             XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
             app.buttons["new-tab"].tap()
+            // The field comes up with it, to be typed in.
+            XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+            return
         }
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
     }
@@ -373,7 +378,10 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
         shot("tabs")
         app.buttons["new-tab"].tap()
-        // A new tab: the field asks for an address, and there are two tabs.
+        // A new tab: the field is up to type in, and put away, it asks for
+        // an address; there are two tabs.
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        app.buttons["cancel"].tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["address"].label, "Search or enter address")
         app.buttons["tabs"].tap()
@@ -723,6 +731,49 @@ final class EdenUITests: XCTestCase {
         field.typeText("page-o")
         XCTAssertTrue(all("suggestion").firstMatch.waitForExistence(timeout: 5))
         shot("suggestions")
+        // The page visited, its arrow putting it in the field, and typed on
+        // from.
+        let fill = app.buttons.matching(identifier: "suggestion-fill").firstMatch
+        XCTAssertTrue(fill.waitForExistence(timeout: 5), "an arrow to fill in the page")
+        // Each row as tall as what it says, not stretched to the room above
+        // the keyboard.
+        let rows = all("suggestion")
+        XCTAssertLessThan(fill.frame.height, 80, "the arrow's row as tall as it says")
+        XCTAssertLessThan(field.frame.minY - rows.element(boundBy: 0).frame.minY, CGFloat(rows.count) * 80 + 40,
+                          "the card no taller than its rows")
+        fill.tap()
+        let filled = NSPredicate(format: "value CONTAINS 'page-one'")
+        expectation(for: filled, evaluatedWith: field)
+        waitForExpectations(timeout: 5)
+        field.typeText("?x")
+        let typedOn = NSPredicate(format: "value ENDSWITH 'page-one.html?x'")
+        expectation(for: typedOn, evaluatedWith: field)
+        waitForExpectations(timeout: 5)
+        // On iPhone, a tap on the page beneath puts the typing away.
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "the typing put away")
+    }
+
+    /// A page's own field at its foot raises the keyboard, and the page is
+    /// told of it: the field ends up clear of the bar riding the keyboard.
+    func testAPagesOwnFieldStaysClearOfTheBar() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's bar is at the top")
+        try open("form.html", showing: "FORM-TOP")
+        let page = app.webViews.firstMatch
+        let input = page.textFields["FORM-FIELD"]
+        // To the page's end, where it stops clear of the bar.
+        for _ in 0..<4 { page.swipeUp() }
+        sleep(1)
+        XCTAssertTrue(input.isHittable, "the page's field in sight")
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        // The pill, open or folded.
+        let pill = app.buttons["address"].exists ? app.buttons["address"] : app.buttons["address-tucked"]
+        XCTAssertTrue(pill.exists)
+        XCTAssertLessThanOrEqual(input.frame.maxY, pill.frame.minY + 1, "the field above the bar")
+        shot("page field")
     }
 
     /// The blocker hides an ad slot on a page, and turned off in Settings,

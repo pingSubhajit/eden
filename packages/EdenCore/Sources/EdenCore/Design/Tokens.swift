@@ -236,7 +236,9 @@ extension Tokens {
         public static let liftRiseScale: CGFloat = 40
         /// How far a finger moves on the bar before it is a swipe rather
         /// than a tap or a hold, as far as the system's own taps allow, and
-        /// its way decided from there: sideways walks, up lifts.
+        /// its way decided from there: sideways walks, up lifts. A drag on
+        /// what lies over the page (the page menu's backdrop, the veil while
+        /// typing) puts it away from as far.
         public static let barSlop: CGFloat = 10
         /// How far a finger lifts the bar for the tabs to come all the way up.
         public static let liftTravel: CGFloat = 200
@@ -284,6 +286,16 @@ extension Tokens {
         public static let ringLine: CGFloat = 1.6
         /// A site's icon in the page menu's address.
         public static let siteIcon: CGFloat = 28
+        /// A suggestion's row while typing, its room before its symbol and
+        /// between its pieces, and the column at its end its fill-in arrow
+        /// sits in.
+        public static let suggestionRow: CGFloat = 44
+        public static let suggestionInset: CGFloat = 12
+        public static let suggestionFill: CGFloat = 40
+        /// The suggestions' card's room round its rows, so a highlighted
+        /// row's corner (Radius.row) runs parallel to the card's
+        /// (Radius.floating).
+        public static let floatingPadding: CGFloat = Radius.floating - Radius.row
 
         /// What the bar covers of the screen's foot, from the safe area's
         /// `bottom` inset: what a page is told is covered, and how tall the
