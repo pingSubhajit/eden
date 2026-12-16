@@ -302,7 +302,9 @@ final class Tab: NSObject, Identifiable {
     /// (`capture`). Kept small as its card too, as `capture` keeps it. Nil
     /// with no page on screen.
     @MainActor func now() -> UIImage? {
-        guard let built, built.window != nil, url != nil, built.bounds.width > 0 else { return nil }
+        // A page that never arrived is drawn over the page by SwiftUI, which
+        // the web view's picture wouldn't show.
+        guard let built, built.window != nil, url != nil, failure == nil, built.bounds.width > 0 else { return nil }
         // Taken before drawing: a picture drawn across Clear History isn't kept.
         let ticket = PagePictures.shared.ticket()
         let format = UIGraphicsImageRendererFormat()
@@ -316,7 +318,9 @@ final class Tab: NSObject, Identifiable {
             context.fill(bounds)
             _ = built.drawHierarchy(in: bounds, afterScreenUpdates: false)
         }
-        keep(image, ticket: ticket)
+        // Kept as the card a moment later, so the motion's first frame isn't
+        // held up by the card's drawing and writing.
+        Task { @MainActor [weak self] in self?.keep(image, ticket: ticket) }
         return image
     }
 
@@ -324,10 +328,8 @@ final class Tab: NSObject, Identifiable {
     /// once it has said, the system's ground before.
     private var unpainted: UIColor {
         let traits = built?.traitCollection ?? UITraitCollection.current
-        var alpha: CGFloat = 0
-        if let colour = built?.underPageBackgroundColor?.resolvedColor(with: traits) {
-            colour.getWhite(nil, alpha: &alpha)
-            if alpha >= 1 { return colour }
+        if let colour = built?.underPageBackgroundColor?.resolvedColor(with: traits), colour.cgColor.alpha >= 1 {
+            return colour
         }
         return UIColor.systemBackground.resolvedColor(with: traits)
     }

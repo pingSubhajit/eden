@@ -82,8 +82,8 @@ struct AddressPill: View {
         return said.joined(separator: ", ")
     }
 
-    /// What is before the name folds away with the bar, with the finger: no
-    /// step where it vanishes all at once.
+    /// The page's name and what is before it, or, while a walk would land
+    /// on another tab, that tab's name, one handing over to the other.
     @ViewBuilder private func content(_ f: CGFloat) -> some View {
         if let heading {
             Text(heading)
@@ -91,12 +91,15 @@ struct AddressPill: View {
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .transition(.opacity)
+                .id(heading)
+                .transition(.handover)
         } else {
-            page(f).transition(.opacity)
+            page(f).transition(.handover)
         }
     }
 
+    /// What is before the name folds away with the bar, with the finger: no
+    /// step where it vanishes all at once.
     private func page(_ f: CGFloat) -> some View {
         HStack(spacing: 0) {
             if let tab, tab.isPrivate {

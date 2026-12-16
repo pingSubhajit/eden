@@ -128,11 +128,12 @@ struct PhoneBrowser: View {
             tuck.untuck()
             menuShown = false
             followFinding()
+            // Another tab in front, not by the walk: its pictures go.
+            walk.abandon()
         }
         .onChange(of: tab?.url) { tuck.untuck() }
         .onChange(of: typing.editing || browser.picking != nil || menuShown, initial: true) { _, busy in
             tuck.held = busy
-            tuck.untuck()
         }
         // The menu put away, perhaps for the find bar: asked a moment later,
         // as the find bar comes, with or without a keyboard notice.
@@ -192,7 +193,9 @@ struct PhoneBrowser: View {
                 // Its own view, the only one to draw again as the page moves
                 // the fold, or a finger the walk.
                 PageRow(tab: tab, tuck: tuck, walk: walk, browser: browser, width: barWidth, glass: glass) {
-                    typing.start(over: tab)
+                    // Not while a walk lands, which would type over the tab
+                    // it is leaving.
+                    if !walk.walking { typing.start(over: tab) }
                 } menu: {
                     openMenu()
                 } lift: {
@@ -400,7 +403,8 @@ struct PhoneBrowser: View {
     /// in round it (CardDeck); with no page to show, the overview simply
     /// comes in.
     private func openTabs(_ tab: Tab?) {
-        guard !showingTabs, !opening else { return }
+        // Not while a walk lands: the page in front is about to change.
+        guard !showingTabs, !opening, !walk.walking else { return }
         opening = true
         showingPrivate = tab?.isPrivate ?? false
         Task { @MainActor in
@@ -489,8 +493,6 @@ final class BarTuck {
     /// whatever a page still coasting on from the last one does.
     @ObservationIgnored private var shownByHand = false
 
-    var tucked: Bool { fold > 0.5 }
-
     /// The page moved on by `step` points (back up, less than nought): the
     /// bar folds as far, Metrics.foldTravel of it all the way.
     func follow(_ step: CGFloat) {
@@ -544,13 +546,18 @@ private struct PageRow<Tabs: View>: View {
     let lift: () -> Void
     @ViewBuilder let tabs: () -> Tabs
     @Environment(\.dynamicTypeSize) private var typeSize
-    /// Which way the finger on the bar set off.
+    /// Which way the finger on the bar set off; nil until it has.
     @State private var way: Way?
+    /// Whether a finger is dragging on the bar: false again however the drag
+    /// ends, even taken away by a menu or a sheet, which never says so to
+    /// `onEnded`.
+    @GestureState private var dragging = false
     /// How far the bar has risen with a finger swiping up, and whether the
     /// finger is past where letting go opens the tabs.
     @State private var risen: CGFloat = 0
     @State private var pastCommit = false
 
+    /// Sideways, up, or neither (down, or sideways with nowhere to walk).
     private enum Way {
         case walk, lift, neither
     }
@@ -563,7 +570,7 @@ private struct PageRow<Tabs: View>: View {
         let between = Metrics.bar + Metrics.barGap
         let folded = min(width, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
         let inset = between + ((width - folded) / 2 - between) * f
-        let heading = walk.heading(width: screen)
+        let heading = walk.heading
         ZStack(alignment: .bottom) {
             // Folded, the bar is small: a tap anywhere about it opens it
             // again, and a hold opens it with the page menu.
@@ -579,6 +586,11 @@ private struct PageRow<Tabs: View>: View {
                 if f > 0.5 { tuck.show() } else { type() }
             } hold: {
                 menu()
+            }
+            // Walking for whoever can't swipe the bar.
+            .accessibilityActions {
+                Button("Next Tab") { walk.step(1, in: browser) }
+                Button("Previous Tab") { walk.step(-1, in: browser) }
             }
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("address", in: glass)
@@ -605,14 +617,19 @@ private struct PageRow<Tabs: View>: View {
         .frame(height: Metrics.bar, alignment: .bottom)
         .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * f)
         .offset(y: -risen)
-        // Beside the pill's own tap and hold, which a finger setting off
-        // fails: one gesture for the whole bar, its way decided by the
-        // finger's first few points.
+        // Beside the pill's own tap and hold, beginning only past their own
+        // slop: one gesture for the whole bar, its way decided by the
+        // finger's first points.
         .simultaneousGesture(drag)
+        .onChange(of: dragging) { _, now in
+            // Ended without `onEnded`: the touch taken away mid-drag.
+            if !now, way != nil { abandonDrag() }
+        }
     }
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: Metrics.barSlop, coordinateSpace: .global)
+            .updating($dragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 let moved = value.translation
                 if way == nil { way = setOff(moved) }
@@ -624,12 +641,21 @@ private struct PageRow<Tabs: View>: View {
             }
             .onEnded { value in
                 switch way {
-                case .walk: walk.end(value.translation.width, speed: value.velocity.width, width: screen)
+                case .walk: walk.end(speed: value.velocity.width, width: screen)
                 case .lift: lifted(-value.translation.height, speed: -value.velocity.height)
                 case .neither, nil: break
                 }
                 way = nil
             }
+    }
+
+    /// The drag taken away before it ended: a walk springs back, the bar
+    /// settles.
+    private func abandonDrag() {
+        if way == .walk { walk.cancel() }
+        withAnimation(Motion.settle) { risen = 0 }
+        pastCommit = false
+        way = nil
     }
 
     /// One gesture, one way: whichever the finger set off in. Sideways
@@ -661,7 +687,7 @@ private struct PageRow<Tabs: View>: View {
     /// Let go: the tabs come up if the finger was still going up fast, or,
     /// at rest, had come far enough; the bar settles back either way.
     private func lifted(_ up: CGFloat, speed: CGFloat) {
-        let opens = speed > Metrics.liftFlick
+        let opens = (speed > Metrics.liftFlick && up > Metrics.liftFloor)
             || (speed >= -Metrics.liftFlick && up > Metrics.liftTravel * Metrics.liftCommit)
         withAnimation(Motion.settle) { risen = 0 }
         pastCommit = false

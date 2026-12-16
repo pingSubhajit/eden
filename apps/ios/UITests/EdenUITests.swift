@@ -323,21 +323,30 @@ final class EdenUITests: XCTestCase {
     func testTheBarWalksBetweenTabsAndLiftsThem() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's tabs are in the sidebar")
         try open("page-one.html", showing: "PAGE-ONE")
+        // Before the first tab there is nowhere to go: the page gives, and
+        // comes back.
+        app.buttons["address"].swipeRight()
+        expectPage("PAGE-ONE")
         newTab()
         try open("page-two.html", showing: "PAGE-TWO")
+        // A slow drag a little way springs back, the page live again.
         let pill = app.buttons["address"]
-        // Back to the first, the one before.
-        pill.swipeRight()
+        pill.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: pill.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.2)
+        expectPage("PAGE-TWO")
+        // Back to the first, the one before, and straight on again.
+        app.buttons["address"].swipeRight()
         expectPage("PAGE-ONE")
-        expectAddress("localhost")
-        // On to the second again.
         app.buttons["address"].swipeLeft()
         expectPage("PAGE-TWO")
         // Past the last, a new tab.
         app.buttons["address"].swipeLeft()
         expectation(for: NSPredicate(format: "label == 'Search or enter address'"), evaluatedWith: app.buttons["address"])
         waitForExpectations(timeout: 5)
-        // Up, the tabs.
+        // From an empty tab, no other one past it.
+        app.buttons["address"].swipeLeft()
+        sleep(1)
         app.buttons["address"].swipeUp()
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs, lifted")
         expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))

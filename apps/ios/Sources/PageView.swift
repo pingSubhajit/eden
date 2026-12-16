@@ -204,16 +204,17 @@ final class ScrollFollower: NSObject {
         let y = scroll.contentOffset.y
         let step = y - last
         last = y
-        // Only a finger's scrolling, and the fling after it: a page jumping
-        // to an anchor, or put back where it was read, leaves the bar be.
-        guard scroll.isDragging || scroll.isDecelerating else { return }
-        let top = -scroll.adjustedContentInset.top
-        let end = Self.end(of: scroll)
-        if y <= top + 1 {
+        // Back at the top, however it got there (a tap on the status bar
+        // too): the bar open.
+        if y <= -scroll.adjustedContentInset.top + 1 {
             heldAt = nil
             tuck?.untuck()
             return
         }
+        // Only a finger's scrolling, and the fling after it: a page jumping
+        // to an anchor, or put back where it was read, leaves the bar be.
+        guard scroll.isDragging || scroll.isDecelerating else { return }
+        let end = Self.end(of: scroll)
         // At the end: reading on to it, and the page springing back from
         // it, leave the bar as it is; a finger that takes the page there and
         // pulls it on past the end brings the bar back open, to go on from
