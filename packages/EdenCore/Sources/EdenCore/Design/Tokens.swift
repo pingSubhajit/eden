@@ -225,6 +225,8 @@ extension Tokens {
         public static let menuAddress: CGFloat = 58
         public static let menuTile: CGFloat = 72
         public static let menuRow: CGFloat = 46
+        /// Back, Forward, Copy Link and Reload under the address.
+        public static let menuButton: CGFloat = 48
         /// The column a row's symbol sits in, and where the line under the
         /// row starts: past the symbol, under the words.
         public static let menuSymbol: CGFloat = 22
