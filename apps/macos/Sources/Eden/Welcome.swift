@@ -308,7 +308,7 @@ struct WelcomePanel: View {
     private func heading(_ title: String, _ line: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
-                .displayFont(34)
+                .displayFont(Tokens.Display.title)
                 .foregroundStyle(Palette.ink)
             Text(line)
                 .font(.system(size: 14))

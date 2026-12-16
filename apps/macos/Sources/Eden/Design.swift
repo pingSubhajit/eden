@@ -42,15 +42,17 @@ enum Palette {
 
     /// The same colours for the AppKit corners of the app — a text field's
     /// ink, a window's background — which want an NSColor and keep it.
+    /// Those the iPhone shares are read from EdenCore (Tokens.Palette); the
+    /// column's own greys are the Mac's alone.
     enum NS {
-        static let ground = pair(1.0, 0.11)
-        static let ink = pair(0.09, 0.93)
-        static let muted = pair(0.55, 0.58)
-        static let faint = pair(0.83, 0.32)
-        static let hairline = pair(0.91, 0.20)
-        static let wash = pair(0.937, 0.175)
-        static let pinLive = pair(0.90, 0.21)
-        static let hover = pair(0.965, 0.15)
+        static let ground = pair(Tokens.Palette.ground)
+        static let ink = pair(Tokens.Palette.ink)
+        static let muted = pair(Tokens.Palette.muted)
+        static let faint = pair(Tokens.Palette.faint)
+        static let hairline = pair(Tokens.Palette.hairline)
+        static let wash = pair(Tokens.Palette.wash)
+        static let pinLive = pair(Tokens.Palette.pinLive)
+        static let hover = pair(Tokens.Palette.hover)
         static let frame = pair(0.955, 0.075)
         static let sideWash = pair(0.895, 0.155)
         static let sideHover = pair(0.915, 0.13)
@@ -58,21 +60,24 @@ enum Palette {
         static let sidePinLive = pair(0.86, 0.19)
         /// The resting traffic lights, drawn by hand when the app is behind.
         static let resting = pair(0.80, 0.30)
-        static let safe = tint(light: (0.08, 0.50, 0.24), dark: (0.29, 0.87, 0.50))
-        static let unsafe = tint(light: (0.71, 0.33, 0.04), dark: (0.98, 0.75, 0.14))
+        static let safe = tint(Tokens.Palette.safe)
+        static let unsafe = tint(Tokens.Palette.unsafe)
 
-        private static func tint(light: (CGFloat, CGFloat, CGFloat), dark: (CGFloat, CGFloat, CGFloat)) -> NSColor {
+        private static func tint(_ tint: Tokens.Tint) -> NSColor {
             NSColor(name: nil) { appearance in
-                let c = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
-                return NSColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1)
+                let c = tint.rgb(dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+                return NSColor(srgbRed: c.red, green: c.green, blue: c.blue, alpha: 1)
+            }
+        }
+
+        private static func pair(_ tone: Tokens.Tone) -> NSColor {
+            NSColor(name: nil) { appearance in
+                NSColor(white: tone.white(dark: appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua), alpha: 1)
             }
         }
 
         private static func pair(_ light: CGFloat, _ dark: CGFloat) -> NSColor {
-            NSColor(name: nil) { appearance in
-                let dim = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                return NSColor(white: dim ? dark : light, alpha: 1)
-            }
+            pair(Tokens.Tone(light: light, dark: dark))
         }
     }
 }
@@ -296,16 +301,21 @@ enum Motion {
         testLowPower ?? ProcessInfo.processInfo.isLowPowerModeEnabled
     }
 
+    /// The springs are the iPhone's too, from EdenCore (Tokens.Motion).
     static var glide: Animation? {
-        reduced ? nil : light ? .easeOut(duration: 0.16) : .spring(response: 0.34, dampingFraction: 0.82)
+        reduced ? nil : light ? .easeOut(duration: 0.16) : spring(Tokens.Motion.glide)
     }
 
     static var settle: Animation? {
-        reduced ? nil : light ? .easeOut(duration: 0.16) : .spring(response: 0.30, dampingFraction: 0.86)
+        reduced ? nil : light ? .easeOut(duration: 0.16) : spring(Tokens.Motion.settle)
     }
 
     static var quick: Animation? {
-        reduced ? nil : .easeOut(duration: 0.14)
+        reduced ? nil : .easeOut(duration: Tokens.Motion.quick)
+    }
+
+    private static func spring(_ spring: Tokens.Spring) -> Animation {
+        .spring(response: spring.response, dampingFraction: spring.damping)
     }
 
     /// How far a tab gives while it is pressed (see Give): enough to feel
