@@ -17,6 +17,8 @@ struct AddressPill: View {
     /// Named in place of the site while a walk to another tab is far enough
     /// to land there.
     var heading: String?
+    /// Other ways to move from here, for VoiceOver: the tabs either side.
+    var steps: [Step] = []
     let tap: () -> Void
     /// Held: the page menu. None, on the iPad, whose bar has its own.
     var hold: (() -> Void)?
@@ -44,6 +46,7 @@ struct AddressPill: View {
         .accessibilityAction { tap() }
         .accessibilityActions {
             if let hold { Button("Page Menu", action: hold) }
+            ForEach(steps) { step in Button(step.name, action: step.go) }
         }
         // In the glass, not over it, and deeper than the pill's own tap.
         .overlay(alignment: .trailing) {
@@ -195,6 +198,13 @@ struct AddressPill: View {
 }
 
 extension AddressPill {
+    /// One of the pill's accessibility actions beyond typing and the menu.
+    struct Step: Identifiable {
+        let name: String
+        let go: () -> Void
+        var id: String { name }
+    }
+
     /// The name's size open, and folded: the callout's and the caption's, at
     /// `size` as far as the chrome's cap (ChromeType). Worked out rather
     /// than set by text style, so the size itself can move between the two.

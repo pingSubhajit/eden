@@ -25,10 +25,11 @@ final class Walk {
     private(set) var heading: String?
     /// The page in front, as it was the moment the walk began.
     @ObservationIgnored private(set) var picture: UIImage?
-    /// The tab the walk began from, and those either side of it then.
+    /// The tab the walk began from, and those either side of it then: the
+    /// next, and the one before.
     @ObservationIgnored private(set) var from: Tab?
     @ObservationIgnored private(set) var next: Tab?
-    @ObservationIgnored private(set) var last: Tab?
+    @ObservationIgnored private(set) var previous: Tab?
     /// Counts the walks, so a spring back still finishing never ends the
     /// walk a finger has begun since.
     @ObservationIgnored private var generation = 0
@@ -37,12 +38,19 @@ final class Walk {
     /// The pages step aside for their pictures: the live page is hidden.
     var walking: Bool { phase != .idle }
 
+    /// The tabs walked through from `tab`: its room, as the deck shows it,
+    /// pins left out, and where it is in it. Nil for a pin's own page.
+    private static func row(of tab: Tab, in browser: Browser) -> (tabs: [Tab], index: Int)? {
+        let tabs = tab.isPrivate ? browser.privateTabs : browser.looseTabs
+        return tabs.firstIndex(where: { $0.id == tab.id }).map { (tabs, $0) }
+    }
+
     /// A walk set off from the tab in front: false where there is nowhere to
     /// walk (a pin's own page), or while one is landing.
     func begin(in browser: Browser) -> Bool {
-        guard phase != .landing, let tab = browser.active else { return false }
-        let row = tab.isPrivate ? browser.privateTabs : browser.looseTabs
-        guard let index = row.firstIndex(where: { $0.id == tab.id }) else { return false }
+        guard phase != .landing, let tab = browser.active, let (row, index) = Self.row(of: tab, in: browser) else {
+            return false
+        }
         generation += 1
         // Caught springing back: the same picture goes on from where it is.
         if phase != .settling || from !== tab {
@@ -51,7 +59,7 @@ final class Walk {
         self.browser = browser
         from = tab
         next = row.indices.contains(index + 1) ? row[index + 1] : nil
-        last = index > 0 ? row[index - 1] : nil
+        previous = index > 0 ? row[index - 1] : nil
         phase = .following
         Feel.cross.prepare()
         return true
@@ -66,7 +74,7 @@ final class Walk {
         guard phase == .following else { return }
         // Past either end where there is nothing, the page gives, and comes
         // back.
-        let open = moved < 0 ? next != nil || opensNew : last != nil
+        let open = moved < 0 ? next != nil || opensNew : previous != nil
         let now = open ? moved : moved * Metrics.walkGive
         if (abs(now) > width * Metrics.walkCommit) != (abs(offset) > width * Metrics.walkCommit) {
             Feel.cross.play()
@@ -82,7 +90,7 @@ final class Walk {
     func end(speed: CGFloat, width: CGFloat) {
         guard phase == .following else { return }
         let forward = offset < 0
-        let there = forward ? next : last
+        let there = forward ? next : previous
         let open = there != nil || (forward && opensNew)
         let landingAt = offset + speed * Metrics.walkThrow
         guard open, abs(landingAt) > width * Metrics.walkLand, (landingAt < 0) == forward else {
@@ -92,7 +100,9 @@ final class Walk {
         let end = (forward ? -1 : 1) * (width + Metrics.walkGap)
         let walk = generation
         phase = .landing
-        heading = nil
+        // Named through the landing, a flick that lands from under a third
+        // too, so the pill doesn't show the old site for a moment between.
+        heading = there.map { Address.label(for: $0, empty: "New Tab") } ?? "New Tab"
         Feel.land.prepare()
         withAnimation(Motion.thrown(velocity: speed, distance: end - offset)) {
             offset = end
@@ -103,12 +113,17 @@ final class Walk {
             var now = Transaction()
             now.disablesAnimations = true
             withTransaction(now) {
-                if let there {
-                    self.browser?.select(there)
-                } else {
-                    self.browser?.newTab(private: self.from?.isPrivate ?? false)
+                // Only where the walk began is still in front, and what it
+                // walked to still open: something else (another device, a
+                // page opening a window) may have had its say meanwhile.
+                if let browser = self.browser, browser.activeID == self.from?.id {
+                    if let there {
+                        if browser.tabs.contains(where: { $0 === there }) { browser.select(there) }
+                    } else {
+                        browser.newTab(private: self.from?.isPrivate ?? false)
+                    }
+                    Feel.land.play()
                 }
-                Feel.land.play()
                 self.finish()
             }
         }
@@ -149,7 +164,7 @@ final class Walk {
         picture = nil
         from = nil
         next = nil
-        last = nil
+        previous = nil
     }
 
     /// The tab a walk this far would land on, or a new one.
@@ -159,17 +174,21 @@ final class Walk {
             if let next { return Address.label(for: next, empty: "New Tab") }
             return opensNew ? "New Tab" : nil
         }
-        return last.map { Address.label(for: $0, empty: "New Tab") }
+        return previous.map { Address.label(for: $0, empty: "New Tab") }
     }
 
     /// For VoiceOver and the like, which can't swipe the bar: straight to
     /// the next tab or the last, where a walk would land.
     func step(_ step: Int, in browser: Browser) {
-        guard phase == .idle, let tab = browser.active else { return }
-        let row = tab.isPrivate ? browser.privateTabs : browser.looseTabs
-        guard let index = row.firstIndex(where: { $0.id == tab.id }),
+        guard phase == .idle, let tab = browser.active, let (row, index) = Self.row(of: tab, in: browser),
               row.indices.contains(index + step) else { return }
         browser.select(row[index + step])
+    }
+
+    /// Whether there is a tab `step` along from the one in front to go to.
+    func canStep(_ step: Int, in browser: Browser) -> Bool {
+        guard let tab = browser.active, let (row, index) = Self.row(of: tab, in: browser) else { return false }
+        return row.indices.contains(index + step)
     }
 }
 
@@ -225,8 +244,8 @@ private struct WalkPages: View, Animatable {
             if offset < 0 {
                 still(walk.next, private: isPrivate)
                     .offset(x: reach + offset)
-            } else if offset > 0, let last = walk.last {
-                still(last, private: isPrivate)
+            } else if offset > 0, let previous = walk.previous {
+                still(previous, private: isPrivate)
                     .offset(x: -reach + offset)
             }
             Group {
@@ -253,7 +272,8 @@ private struct WalkPages: View, Animatable {
         if let tab, tab.url != nil {
             ZStack {
                 Palette.ground
-                if let snapshot = tab.snapshot {
+                // A page that never arrived isn't the one its card shows.
+                if tab.failure == nil, let snapshot = tab.snapshot {
                     Image(uiImage: snapshot)
                         .resizable()
                         .scaledToFill()

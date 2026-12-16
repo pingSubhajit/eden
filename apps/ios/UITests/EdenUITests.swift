@@ -347,6 +347,17 @@ final class EdenUITests: XCTestCase {
         // From an empty tab, no other one past it.
         app.buttons["address"].swipeLeft()
         sleep(1)
+        // Held for the page menu, a finger moving on is the menu's: neither
+        // the tabs nor a walk.
+        let held = app.buttons["address"]
+        held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: held.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -3)))
+        XCTAssertTrue(all("page-menu").firstMatch.waitForExistence(timeout: 5), "the page menu stays")
+        XCTAssertFalse(app.buttons["tabs-done"].exists, "no tabs from a hold")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: all("page-menu").firstMatch)
+        waitForExpectations(timeout: 5)
+        sleep(1)
         app.buttons["address"].swipeUp()
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs, lifted")
         expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))

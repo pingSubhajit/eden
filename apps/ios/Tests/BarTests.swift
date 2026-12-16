@@ -1,4 +1,5 @@
 import EdenCore
+import Foundation
 import Testing
 @testable import Eden
 
@@ -43,5 +44,97 @@ struct BarTests {
         tuck.touched()
         tuck.follow(Metrics.foldTravel)
         #expect(tuck.fold == 1)
+    }
+}
+
+/// Walking between tabs from the bar (Walk): where it gives, what the pill
+/// names, and when letting go lands rather than springs back. No page is
+/// on screen, so there is no picture, which the walk does without.
+@MainActor
+struct WalkTests {
+    private let width: CGFloat = 400
+
+    /// A browser of three tabs with pages, the middle one in front.
+    private func browser() throws -> (Browser, [Tab]) {
+        let name = "eden-walk-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defaults.removePersistentDomain(forName: name)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        let browser = Browser(history: History(file: "\(name).json", read: { _ in nil }),
+                              bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
+                              settings: Settings(store: defaults),
+                              library: SpaceLibrary(file: nil, store: defaults), stores: WebsiteStores(settings: defaults),
+                              sessionFile: nil)
+        let first = try #require(browser.active)
+        first.load(try #require(URL(string: "https://a.example/")))
+        let second = browser.newTab(url: URL(string: "https://b.example/"))
+        let third = browser.newTab(url: URL(string: "https://c.example/"))
+        browser.select(second)
+        return (browser, [first, second, third])
+    }
+
+    /// What a walk let go comes to, once its motion is over: off screen,
+    /// as here, it ends at once.
+    private func settled() async throws {
+        try await Task.sleep(for: .milliseconds(200))
+    }
+
+    @Test func aWalkNamesWhereItWouldLandAndLandsPastHalfWay() async throws {
+        let (browser, tabs) = try browser()
+        let walk = Walk()
+        #expect(walk.begin(in: browser))
+        #expect(walk.next === tabs[2] && walk.previous === tabs[0])
+        walk.move(-width / 4, width: width)
+        #expect(walk.heading == nil)
+        walk.move(-width / 2.5, width: width)
+        #expect(walk.heading == "c.example")
+        // Let go at rest under half way: back where it was.
+        walk.end(speed: 0, width: width)
+        try await settled()
+        #expect(walk.phase == .idle)
+        #expect(browser.activeID == tabs[1].id)
+        // Taken past half way: it lands on the next.
+        #expect(walk.begin(in: browser))
+        walk.move(-width * 0.6, width: width)
+        walk.end(speed: 0, width: width)
+        try await settled()
+        #expect(walk.phase == .idle)
+        #expect(browser.activeID == tabs[2].id)
+    }
+
+    @Test func aFlickLandsFromLessThanHalfWay() async throws {
+        let (browser, tabs) = try browser()
+        let walk = Walk()
+        #expect(walk.begin(in: browser))
+        walk.move(width / 5, width: width)
+        walk.end(speed: 2000, width: width)
+        try await settled()
+        #expect(browser.activeID == tabs[0].id)
+    }
+
+    @Test func beforeTheFirstAndPastAnEmptyTabThePageOnlyGives() async throws {
+        let (browser, tabs) = try browser()
+        browser.select(tabs[0])
+        let walk = Walk()
+        #expect(walk.begin(in: browser))
+        walk.move(width / 2, width: width)
+        #expect(walk.offset == width / 2 * Metrics.walkGive)
+        walk.end(speed: 2000, width: width)
+        try await settled()
+        #expect(browser.activeID == tabs[0].id)
+
+        // A tab with no page last in the row: no other new one past it.
+        let empty = browser.newTab()
+        let walkOn = Walk()
+        #expect(walkOn.begin(in: browser))
+        #expect(walkOn.next == nil && walkOn.previous === tabs[2])
+        walkOn.move(-width / 2, width: width)
+        #expect(walkOn.offset == -width / 2 * Metrics.walkGive)
+        #expect(walkOn.heading == nil)
+        // Something else putting a tab in front ends it at once.
+        browser.select(tabs[1])
+        walkOn.abandon()
+        #expect(walkOn.phase == .idle && !walkOn.walking)
+        #expect(browser.tabs.contains { $0 === empty })
     }
 }

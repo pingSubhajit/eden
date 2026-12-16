@@ -509,7 +509,7 @@ final class BarTuck {
         withAnimation(Motion.settle) { fold = end }
     }
 
-    /// Open, at once in the eye's terms: a new page, the page's top.
+    /// Open, on the settle spring: a new page, the page's top.
     func untuck() {
         guard fold != 0 else { return }
         withAnimation(Motion.settle) { fold = 0 }
@@ -548,6 +548,9 @@ private struct PageRow<Tabs: View>: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Which way the finger on the bar set off; nil until it has.
     @State private var way: Way?
+    /// How far the finger had come when its way was decided: a walk follows
+    /// from there, so the page doesn't jump the slop at its first frame.
+    @State private var setOffAt: CGFloat = 0
     /// Whether a finger is dragging on the bar: false again however the drag
     /// ends, even taken away by a menu or a sheet, which never says so to
     /// `onEnded`.
@@ -564,6 +567,14 @@ private struct PageRow<Tabs: View>: View {
 
     /// The screen's width, which a walk crosses.
     private var screen: CGFloat { width + Metrics.gutter * 2 }
+
+    /// Walking for whoever can't swipe the bar: the tabs either side, where
+    /// there are any.
+    private var steps: [AddressPill.Step] {
+        [(1, "Next Tab"), (-1, "Previous Tab")].compactMap { step, name in
+            walk.canStep(step, in: browser) ? AddressPill.Step(name: name) { walk.step(step, in: browser) } : nil
+        }
+    }
 
     var body: some View {
         let f = tuck.fold
@@ -582,15 +593,10 @@ private struct PageRow<Tabs: View>: View {
                     .accessibilityHidden(true)
             }
             AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f,
-                        heading: heading) {
+                        heading: heading, steps: steps) {
                 if f > 0.5 { tuck.show() } else { type() }
             } hold: {
                 menu()
-            }
-            // Walking for whoever can't swipe the bar.
-            .accessibilityActions {
-                Button("Next Tab") { walk.step(1, in: browser) }
-                Button("Previous Tab") { walk.step(-1, in: browser) }
             }
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("address", in: glass)
@@ -625,6 +631,9 @@ private struct PageRow<Tabs: View>: View {
             // Ended without `onEnded`: the touch taken away mid-drag.
             if !now, way != nil { abandonDrag() }
         }
+        // Taken away itself mid-drag (typing, the tabs): neither of those
+        // comes then.
+        .onDisappear { if way != nil { abandonDrag() } }
     }
 
     private var drag: some Gesture {
@@ -632,9 +641,12 @@ private struct PageRow<Tabs: View>: View {
             .updating($dragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 let moved = value.translation
-                if way == nil { way = setOff(moved) }
+                if way == nil {
+                    way = setOff(moved)
+                    setOffAt = moved.width
+                }
                 switch way {
-                case .walk: walk.move(moved.width, width: screen)
+                case .walk: walk.move(moved.width - setOffAt, width: screen)
                 case .lift: rise(-moved.height)
                 case .neither, nil: break
                 }
@@ -662,6 +674,9 @@ private struct PageRow<Tabs: View>: View {
     /// walks, the bar opening first if it was folded; up lifts the tabs;
     /// down does nothing.
     private func setOff(_ moved: CGSize) -> Way {
+        // Not with the page menu up, or typing: a finger that held for the
+        // menu and moves on is the menu's, not a walk's or the tabs'.
+        guard !tuck.held else { return .neither }
         if abs(moved.width) > abs(moved.height) {
             guard walk.begin(in: browser) else { return .neither }
             tuck.untuck()

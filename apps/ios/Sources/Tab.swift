@@ -311,13 +311,17 @@ final class Tab: NSObject, Identifiable {
         format.opaque = true
         let ground = unpainted
         let bounds = built.bounds
+        var drawn = false
         let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { context in
             // Opaque, on the page's own ground first: where it hasn't painted
             // a see-through picture came out black.
             ground.setFill()
             context.fill(bounds)
-            _ = built.drawHierarchy(in: bounds, afterScreenUpdates: false)
+            drawn = built.drawHierarchy(in: bounds, afterScreenUpdates: false)
         }
+        // Nothing drawn: no picture, rather than the bare ground kept as
+        // the card over a good one.
+        guard drawn else { return nil }
         // Kept as the card a moment later, so the motion's first frame isn't
         // held up by the card's drawing and writing.
         Task { @MainActor [weak self] in self?.keep(image, ticket: ticket) }

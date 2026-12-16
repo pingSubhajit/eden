@@ -176,7 +176,7 @@ final class ScrollFollower: NSObject {
             resting?.cancel()
             tuck?.touched()
             tookAtEnd = Self.atEnd(scroll)
-        case .ended, .cancelled, .failed:
+        case .ended, .cancelled:
             resting?.cancel()
             resting = Task { [weak self, weak scroll] in
                 // A scroll view says nothing as a fling stops: asked.
@@ -212,8 +212,9 @@ final class ScrollFollower: NSObject {
             return
         }
         // Only a finger's scrolling, and the fling after it: a page jumping
-        // to an anchor, or put back where it was read, leaves the bar be.
-        guard scroll.isDragging || scroll.isDecelerating else { return }
+        // to an anchor, or put back where it was read, leaves the bar be,
+        // and so does a pinch, which moves the offset as it zooms.
+        guard scroll.isDragging || scroll.isDecelerating, !scroll.isZooming, !scroll.isZoomBouncing else { return }
         let end = Self.end(of: scroll)
         // At the end: reading on to it, and the page springing back from
         // it, leave the bar as it is; a finger that takes the page there and
