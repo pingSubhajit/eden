@@ -117,10 +117,15 @@ public enum SyncMerge {
         // A whole kind gone at once — every bookmark, every pin — is a file
         // that didn't read or a browser reset, far likelier than a choice:
         // those are not deleted everywhere, they come back from the folder.
-        let lost = Set(wholeKinds.filter { kind in
+        var lost = Set(wholeKinds.filter { kind in
             !current.keys.contains { $0.hasPrefix(kind) }
                 && base.filter { $0.key.hasPrefix(kind) && $0.value.v != nil }.count >= wholeKindFloor
         })
+        // Which folder each row is in goes with the rows: every pin lost,
+        // none of it is taken for rows moved out of their folders. Not a
+        // whole kind of its own, as rows all taken out of their folders at
+        // once is a choice.
+        if lost.contains("pin:") { lost.insert("infolder:") }
         for (key, entry) in base {
             guard let value = entry.v, current[key] == nil, understood(key, value),
                   !lost.contains(where: { key.hasPrefix($0) }) else { continue }
@@ -229,6 +234,14 @@ public struct SyncedPin: Codable, Equatable {
     public var listed: Bool?
 }
 
+/// The parts of a folder of pinned rows that sync: what it is called and
+/// looks like. Never whether it is folded, which is each device's own.
+public struct SyncedPinFolder: Codable, Equatable {
+    public var name: String
+    public var colour: String?
+    public var icon: String?
+}
+
 /// A bookmark or a folder (no url), without its place: the folder that
 /// holds it lists it.
 public struct SyncedBookmark: Codable, Equatable {
@@ -298,20 +311,28 @@ public enum SyncItems {
     public static func pinKey(_ space: String, _ id: UUID) -> String { "pin:\(space):\(id.uuidString)" }
     public static func pinOrder(_ space: String) -> String { "order:pins:\(space)" }
     public static func pinTitle(_ id: UUID) -> String { "title:pin:\(id.uuidString)" }
+    /// The folder a row is in, an item of its own beside the pin's rather
+    /// than in it: an Eden from before folders synced rewrites a pin it
+    /// renames without the field, and would take the row out of its folder
+    /// everywhere. This one it carries untouched.
+    public static func pinFolderKey(_ id: UUID) -> String { "infolder:\(id.uuidString)" }
 
     /// A profile's pins as items: each space's own, and the ones every space
-    /// shows. A pin's title is the one already agreed, if there is one.
+    /// shows. A pin's title is the one already agreed, if there is one. A
+    /// space's own row in a folder says which (pinFolderKey); shared pins
+    /// are in none.
     public static func pins(bySpace: [UUID: [PinDef]], shared: [PinDef], base: [String: String]) -> [String: String] {
         var out: [String: String] = [:]
-        func add(_ defs: [PinDef], _ space: String) {
+        func add(_ defs: [PinDef], _ space: String, own: Bool) {
             for def in defs {
                 out[pinKey(space, def.id)] = SyncMerge.text(SyncedPin(letter: def.letter, home: def.home, name: def.name, listed: def.listed))
                 out[pinTitle(def.id)] = base[pinTitle(def.id)] ?? SyncMerge.text(def.title)
+                if own, def.listed == true, let folder = def.group { out[pinFolderKey(def.id)] = SyncMerge.text(folder.uuidString) }
             }
             if !defs.isEmpty { out[pinOrder(space)] = SyncMerge.text(defs.map(\.id.uuidString)) }
         }
-        for (space, defs) in bySpace { add(defs, space.uuidString) }
-        add(shared, sharedSpace)
+        for (space, defs) in bySpace { add(defs, space.uuidString, own: true) }
+        add(shared, sharedSpace, own: false)
         return out
     }
 
@@ -322,10 +343,10 @@ public enum SyncItems {
     /// own pin of a page every space already shows gives way to that one.
     /// The one given up goes from the device that made it at its next pass,
     /// its tab carrying on as the other's (handedOver). Titles: the one agreed, else the
-    /// one this Mac had, else the page's address. Which kept group holds a row
-    /// is this Mac's alone and never syncs (#8): a pin still a row in the same
-    /// space keeps the one it had here; shared, moved or made a square, it is in
-    /// none, as only a space's own rows ever are.
+    /// one this Mac had, else the page's address. The folder a row is in is
+    /// the one the items say (pinFolderKey), while that folder is one of its
+    /// space's (applyPinFolders); otherwise, and for a square or a shared
+    /// pin, it is in none, as only a space's own rows ever are.
     ///
     /// `keepsOwnTitles`: a device that learns each pin's title from its home
     /// as it names itself (the Mac, Pins.retitle) keeps the one it learnt
@@ -336,7 +357,7 @@ public enum SyncItems {
                                  keepsOwnTitles: Bool = false)
         -> (bySpace: [UUID: [PinDef]], shared: [PinDef]) {
         let known = (Array(local.values).flatMap { $0 } + localShared)
-        func defs(_ space: String, fallback: [PinDef], groups: [UUID: UUID] = [:]) -> [PinDef] {
+        func defs(_ space: String, fallback: [PinDef], folders: Set<UUID> = []) -> [PinDef] {
             let prefix = "pin:\(space):"
             var found: [String: SyncedPin] = [:]
             for (key, text) in live where key.hasPrefix(prefix) {
@@ -351,8 +372,9 @@ public enum SyncItems {
                 let own = keepsOwnTitles ? mine.flatMap { $0.home == pin.home && !$0.title.isEmpty ? $0.title : nil } : nil
                 let title = own ?? live[pinTitle(id)].flatMap { SyncMerge.value(String.self, $0) }
                     ?? mine?.title ?? pin.home
+                let folder = live[pinFolderKey(id)].flatMap { SyncMerge.value(String.self, $0) }.flatMap(UUID.init(uuidString:))
                 return PinDef(id: id, letter: pin.letter, home: pin.home, title: title, name: pin.name, listed: pin.listed,
-                              group: pin.listed == true ? groups[id] : nil)
+                              group: pin.listed == true ? folder.flatMap { folders.contains($0) ? $0 : nil } : nil)
             }
         }
         let everyShared = defs(sharedSpace, fallback: localShared)
@@ -361,8 +383,8 @@ public enum SyncItems {
         var bySpace: [UUID: [PinDef]] = [:]
         for space in spaces {
             let here = local[space] ?? []
-            let groups = Dictionary(here.compactMap { def in def.group.map { (def.id, $0) } }) { first, _ in first }
-            let own = onePerPage(defs(space.uuidString, fallback: here, groups: groups).filter { !sharedIDs.contains($0.id) },
+            let own = onePerPage(defs(space.uuidString, fallback: here, folders: folderIDs(live, space: space.uuidString))
+                                    .filter { !sharedIDs.contains($0.id) },
                                  besides: shared)
             if !own.isEmpty { bySpace[space] = own }
         }
@@ -401,6 +423,132 @@ public enum SyncItems {
         for (space, defs) in before { hand(defs, to: (after[space] ?? []) + afterShared) }
         hand(beforeShared, to: afterShared)
         return became
+    }
+
+    // MARK: folders of pinned rows
+
+    public static func folderKey(_ space: String, _ id: UUID) -> String { "folder:\(space):\(id.uuidString)" }
+    /// The order of a space's folders. Not under "order:", which an Eden
+    /// from before reads as a list it keeps and, finding none of its own,
+    /// would delete everywhere.
+    public static func foldersOrder(_ space: String) -> String { "folderorder:\(space)" }
+
+    /// Each space's folders as items: each one's name, colour and icon, and
+    /// their order. Where a folder stands among the rows is where its rows
+    /// are in the pins' order; an empty one, after the folder before it in
+    /// this one (PinTree).
+    public static func pinFolders(_ bySpace: [UUID: [PinFolder]]) -> [String: String] {
+        var out: [String: String] = [:]
+        for (space, folders) in bySpace where !folders.isEmpty {
+            for folder in folders {
+                out[folderKey(space.uuidString, folder.id)] = SyncMerge.text(SyncedPinFolder(name: folder.name, colour: folder.colour,
+                                                                                            icon: folder.icon))
+            }
+            out[foldersOrder(space.uuidString)] = SyncMerge.text(folders.map(\.id.uuidString))
+        }
+        return out
+    }
+
+    /// The folders the merged items say each of `spaces` has, in the merged
+    /// order: names, colours and icons as merged, whether each is folded as
+    /// it was here, and one new here folded, its rows out of the way until
+    /// it is opened.
+    public static func applyPinFolders(_ live: [String: String], spaces: [UUID], local: [UUID: [PinFolder]]) -> [UUID: [PinFolder]] {
+        var out: [UUID: [PinFolder]] = [:]
+        for space in spaces {
+            let prefix = "folder:\(space.uuidString):"
+            var found: [String: SyncedPinFolder] = [:]
+            for (key, text) in live where key.hasPrefix(prefix) {
+                let id = String(key.dropFirst(prefix.count))
+                guard UUID(uuidString: id) != nil, let folder = SyncMerge.value(SyncedPinFolder.self, text) else { continue }
+                found[id] = folder
+            }
+            let here = local[space] ?? []
+            let order = live[foldersOrder(space.uuidString)].flatMap { SyncMerge.value([String].self, $0) } ?? []
+            let folders = SyncMerge.ordered(Set(found.keys), order: order, fallback: here.map(\.id.uuidString)).compactMap { text -> PinFolder? in
+                guard let id = UUID(uuidString: text), let synced = found[text] else { return nil }
+                let mine = here.first { $0.id == id }
+                return PinFolder(id: id, name: PinFolder.name(synced.name), folded: mine?.folded ?? true,
+                                 colour: synced.colour, icon: synced.icon)
+            }
+            if !folders.isEmpty { out[space] = folders }
+        }
+        return out
+    }
+
+    /// Whether an item is one of the folders' (a folder, their order, the
+    /// folder a row is in): a device speaks for them only while its folders
+    /// are in step with what was agreed (PinFolderSync).
+    public static func isPinFolderItem(_ key: String) -> Bool {
+        key.hasPrefix("folder:") || key.hasPrefix("folderorder:") || key.hasPrefix("infolder:")
+    }
+
+    /// Until a device speaks for the folders (PinFolderSync), what it is
+    /// given may lack its own, which it hasn't yet sent: a projection an
+    /// Eden from before left unfinished, finished with only what that Eden
+    /// knew. So its own folders stand after the ones given, and a row of its
+    /// own in one of them, given in none, stays in it: nothing it has is
+    /// taken away before it has gone everywhere.
+    public static func keepingOwnFolders(given folders: [UUID: [PinFolder]], pins: [UUID: [PinDef]],
+                                         local: [UUID: [PinFolder]], localPins: [UUID: [PinDef]])
+        -> (folders: [UUID: [PinFolder]], pins: [UUID: [PinDef]]) {
+        var outFolders = folders
+        for (space, mine) in local {
+            let known = Set((folders[space] ?? []).map(\.id))
+            let extra = mine.filter { !known.contains($0.id) }
+            if !extra.isEmpty { outFolders[space, default: []] += extra }
+        }
+        var outPins = pins
+        for (space, defs) in pins {
+            let ids = Set((outFolders[space] ?? []).map(\.id))
+            let had = Dictionary((localPins[space] ?? []).compactMap { def in def.group.map { (def.id, $0) } },
+                                 uniquingKeysWith: { first, _ in first })
+            outPins[space] = defs.map { def in
+                guard def.group == nil, def.listed == true, let group = had[def.id], ids.contains(group) else { return def }
+                var def = def
+                def.group = group
+                return def
+            }
+        }
+        return (outFolders, outPins)
+    }
+
+    /// The folders the merged items say each of `spaces` has, taken in by a
+    /// device out of step with them (PinFolderSync) at the end of a pass,
+    /// and nothing else: each space's folders as given, its own after them,
+    /// and each of its rows in the folder given, else the one it was in
+    /// here, while that folder is there. Its pins, spaces and the rest stay
+    /// as they are, edits made since the pass began among them.
+    public static func takeInFolders(_ live: [String: String], spaces: [UUID], local: [UUID: [PinFolder]],
+                                     localPins: [UUID: [PinDef]]) -> (folders: [UUID: [PinFolder]], pins: [UUID: [PinDef]]) {
+        var folders = applyPinFolders(live, spaces: spaces, local: local)
+        for space in spaces {
+            let known = Set((folders[space] ?? []).map(\.id))
+            let mine = (local[space] ?? []).filter { !known.contains($0.id) }
+            if !mine.isEmpty { folders[space, default: []] += mine }
+        }
+        var pins: [UUID: [PinDef]] = [:]
+        for space in spaces {
+            guard let defs = localPins[space] else { continue }
+            let ids = Set((folders[space] ?? []).map(\.id))
+            pins[space] = defs.map { def in
+                var def = def
+                let given = live[pinFolderKey(def.id)].flatMap { SyncMerge.value(String.self, $0) }.flatMap(UUID.init(uuidString:))
+                let group = given.flatMap { ids.contains($0) ? $0 : nil } ?? def.group.flatMap { ids.contains($0) ? $0 : nil }
+                def.group = def.listed == true ? group : nil
+                return def
+            }
+        }
+        return (folders, pins)
+    }
+
+    /// The ids of a space's folders the items hold.
+    private static func folderIDs(_ live: [String: String], space: String) -> Set<UUID> {
+        let prefix = "folder:\(space):"
+        return Set(live.compactMap { key, text in
+            key.hasPrefix(prefix) && SyncMerge.value(SyncedPinFolder.self, text) != nil
+                ? UUID(uuidString: String(key.dropFirst(prefix.count))) : nil
+        })
     }
 
     // MARK: bookmarks
@@ -472,6 +620,9 @@ public enum SyncItems {
         if key.hasPrefix("space:") { return SyncMerge.value(SyncedSpace.self, text) != nil }
         if key.hasPrefix("pin:") { return SyncMerge.value(SyncedPin.self, text) != nil }
         if key.hasPrefix("bm:") { return SyncMerge.value(SyncedBookmark.self, text) != nil }
+        if key.hasPrefix("folder:") { return SyncMerge.value(SyncedPinFolder.self, text) != nil }
+        if key.hasPrefix("folderorder:") { return SyncMerge.value([String].self, text) != nil }
+        if key.hasPrefix("infolder:") { return SyncMerge.value(String.self, text) != nil }
         if key.hasPrefix("order:") || key.hasPrefix("kids:") { return SyncMerge.value([String].self, text) != nil }
         if key.hasPrefix("title:pin:") { return SyncMerge.value(String.self, text) != nil }
         if key.hasPrefix("set:") { return knownSettings.contains(String(key.dropFirst(4))) }
