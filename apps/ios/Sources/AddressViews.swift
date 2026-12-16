@@ -432,12 +432,14 @@ struct SuggestionCard: View {
         // Whole where it fits over the keyboard; scrolling, the first row in
         // sight, where it doesn't: in landscape, or at the largest text.
         ViewThatFits(in: .vertical) {
-            rows
+            rows.padding(Metrics.floatingPadding)
+            // The padding inside the scrolling, so rows pass under the
+            // card's round edge rather than cut off square inside it.
             ScrollView { rows }
+                .contentMargins(Metrics.floatingPadding, for: .scrollContent)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
         }
-        .padding(Metrics.floatingPadding)
         .clipShape(shape)
         .background(Palette.underGlass, in: shape)
         .glassEffect(.regular, in: shape)
@@ -447,10 +449,19 @@ struct SuggestionCard: View {
         .chromeText()
     }
 
+    /// A row as the card keeps it: the first, where Go goes, as one row
+    /// whatever it says, so it stays as the letters change it rather than
+    /// one going as another comes; the rest by what they offer.
+    private struct Row: Identifiable {
+        let offer: Suggestion
+        let first: Bool
+        var id: String { first ? "first" : offer.id }
+    }
+
     private var rows: some View {
         VStack(spacing: 0) {
-            ForEach(Array(offers.enumerated()), id: \.element.id) { index, offer in
-                row(offer, first: index == 0)
+            ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0) }) { item in
+                row(item.offer, first: item.first)
             }
         }
     }
@@ -458,7 +469,8 @@ struct SuggestionCard: View {
     /// The row, and beside it, apart from it so VoiceOver finds each, the
     /// arrow that fills it in.
     private func row(_ offer: Suggestion, first: Bool) -> some View {
-        HStack(spacing: 0) {
+        let fills = fills(offer)
+        return HStack(spacing: 0) {
             Button {
                 Feel.tick.play()
                 pick(offer)
@@ -487,7 +499,7 @@ struct SuggestionCard: View {
                     }
                 }
                 .padding(.leading, Metrics.suggestionInset)
-                .padding(.trailing, fills(offer) ? 0 : Metrics.suggestionInset)
+                .padding(.trailing, fills ? 0 : Metrics.suggestionInset)
                 .frame(minHeight: Metrics.suggestionRow)
                 .contentShape(Rectangle())
             }
@@ -495,7 +507,7 @@ struct SuggestionCard: View {
             // Where Go goes.
             .accessibilityAddTraits(first ? .isSelected : [])
             .accessibilityIdentifier("suggestion")
-            if fills(offer) {
+            if fills {
                 // Into the field, not gone to: to go on typing from it.
                 Button {
                     Feel.tick.play()
@@ -513,6 +525,9 @@ struct SuggestionCard: View {
                 .accessibilityIdentifier("suggestion-fill")
             }
         }
+        // As tall as what it says, and no taller: the arrow, as tall as the
+        // row, would otherwise take whatever height the card is offered.
+        .fixedSize(horizontal: false, vertical: true)
         .background(first ? Palette.wash : Color.clear,
                     in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
     }

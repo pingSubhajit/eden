@@ -37,7 +37,7 @@ final class EdenUITests: XCTestCase {
     private func go(_ text: String) {
         let field = app.textFields["address-field"]
         // A new tab on iPhone raises the field by itself.
-        if !field.waitForExistence(timeout: 1) { app.buttons["address"].tap() }
+        if !field.exists { app.buttons["address"].tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // The field starts with the address in it: cleared with its own
         // button, as a person would, rather than typed after.
@@ -734,6 +734,12 @@ final class EdenUITests: XCTestCase {
         // from.
         let fill = app.buttons.matching(identifier: "suggestion-fill").firstMatch
         XCTAssertTrue(fill.waitForExistence(timeout: 5), "an arrow to fill in the page")
+        // Each row as tall as what it says, not stretched to the room above
+        // the keyboard.
+        let rows = all("suggestion")
+        for index in 0..<rows.count {
+            XCTAssertLessThan(rows.element(boundBy: index).frame.height, 80, "row \(index) as tall as it says")
+        }
         fill.tap()
         let filled = NSPredicate(format: "value CONTAINS 'page-one'")
         expectation(for: filled, evaluatedWith: field)
@@ -762,10 +768,10 @@ final class EdenUITests: XCTestCase {
         input.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
         sleep(1)
-        // Tabs' circle is as tall as the bar.
-        let tabs = app.buttons["tabs"]
-        XCTAssertTrue(tabs.exists)
-        XCTAssertLessThanOrEqual(input.frame.maxY, tabs.frame.minY + 1, "the field above the bar")
+        // The pill, open or folded.
+        let pill = app.buttons["address"].exists ? app.buttons["address"] : app.buttons["address-tucked"]
+        XCTAssertTrue(pill.exists)
+        XCTAssertLessThanOrEqual(input.frame.maxY, pill.frame.minY + 1, "the field above the bar")
         shot("page field")
     }
 

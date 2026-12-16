@@ -132,7 +132,10 @@ struct PhoneBrowser: View {
             // page's foot is its height then, which the page isn't told. A
             // page's own field's keyboard is the page's to be told of.
             switch note.name {
-            case UIResponder.keyboardWillShowNotification: if typing.editing { fieldKeyboardUp = true }
+            case UIResponder.keyboardWillShowNotification:
+                // Whoever's it is now, whatever was cut short before it.
+                fieldKeyboardUp = typing.editing
+                followFoot()
             case UIResponder.keyboardDidHideNotification:
                 fieldKeyboardUp = false
                 followFoot()
@@ -252,6 +255,9 @@ struct PhoneBrowser: View {
                     editorRow
                 }
                 .padding(.bottom, Metrics.barLift)
+                // A tap between the card and the field, or beside them, is
+                // the typing's, not the veil's beneath.
+                .contentShape(Rectangle())
                 .animation(Motion.settle, value: offers.isEmpty)
                 // The keyboard's escape puts the typing away, wherever in it
                 // VoiceOver is.
