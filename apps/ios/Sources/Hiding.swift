@@ -341,6 +341,8 @@ struct HidingBar: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
+        // In the bar's place, in the bar's ink rather than the system's blue.
+        .tint(Palette.ink)
         // A container of its own, so its buttons keep their names.
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("hiding-bar")
@@ -355,6 +357,8 @@ struct HidingBar: View {
             .accessibilityIdentifier("hide-widen")
         Button("Hide", systemImage: "eye.slash") { browser.hideOffer() }
             .buttonStyle(.borderedProminent)
+            // On a fill of ink, the ground's colour reads in light and dark.
+            .foregroundStyle(Palette.ground)
             .accessibilityIdentifier("hide-confirm")
     }
 }
@@ -396,7 +400,7 @@ struct HiddenSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .swipeActions { Button("Restore") { restore(veil) }.tint(.accentColor) }
+                    .swipeActions { Button("Restore") { restore(veil) }.tint(.gray) }
                     .contextMenu { Button("Restore", systemImage: "eye") { restore(veil) } }
                     .accessibilityIdentifier("hidden-row")
                     .accessibilityAction(named: "Restore") { restore(veil) }

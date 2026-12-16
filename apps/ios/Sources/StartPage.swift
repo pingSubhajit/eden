@@ -48,7 +48,7 @@ struct StartPage: View {
                     let closed = Elsewhere.closed(on: browser.elsewhere, now: now, openHere: browser.openHere)
                     if !closed.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Recently Closed on Your Other Devices").displayFont(26)
+                            Text("Recently Closed on Your Other Devices").displayFont(Tokens.Display.heading)
                             ForEach(Array(closed.enumerated()), id: \.offset) { _, offer in
                                 Button { browser.open(offer, in: tab) } label: {
                                     HStack(spacing: 12) {
@@ -73,7 +73,7 @@ struct StartPage: View {
                 // The space's pins, a tap away; never in a private tab.
                 if tab?.isPrivate != true, !browser.shownPins.isEmpty {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("Pins").displayFont(26)
+                        Text("Pins").displayFont(Tokens.Display.heading)
                         PinStrip(browser: browser, container: "start")
                     }
                 }
@@ -99,7 +99,7 @@ struct StartPage: View {
     private func continuing(_ offer: Elsewhere.Offer) -> some View {
         Button { browser.open(offer, in: tab) } label: {
             HStack(spacing: 14) {
-                Image(systemName: offer.kind.symbol).font(.title2).foregroundStyle(.tint).frame(width: 34)
+                Image(systemName: offer.kind.symbol).font(.title2).foregroundStyle(Palette.ink).frame(width: 34)
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Continue from \(offer.deviceName)").font(.footnote).foregroundStyle(.secondary)
                     Text(offer.page.shownTitle).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
@@ -108,7 +108,7 @@ struct StartPage: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(.tint)
+                Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(Palette.ink)
             }
             .padding(14)
             .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
@@ -121,7 +121,7 @@ struct StartPage: View {
 
     private func section(_ title: String, sites: [(String, URL)]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).displayFont(26)
+            Text(title).displayFont(Tokens.Display.heading)
             ForEach(Array(sites.enumerated()), id: \.offset) { _, site in
                 Button {
                     if let tab { tab.load(site.1); browser.select(tab) } else { browser.newTab(url: site.1) }

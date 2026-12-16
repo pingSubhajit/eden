@@ -16,6 +16,7 @@ struct AddressPill<Leading: View>: View {
     var leadingWidth: CGFloat?
     let edit: () -> Void
     let leading: Leading
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(tab: Tab?, height: CGFloat = 44, compact: Bool = false, leadingWidth: CGFloat? = nil,
          edit: @escaping () -> Void, @ViewBuilder leading: () -> Leading) {
@@ -39,13 +40,14 @@ struct AddressPill<Leading: View>: View {
                         Image(systemName: "eye.slash").font(.footnote).foregroundStyle(.secondary)
                     } else if let url = tab?.url, url.scheme == "http" {
                         // Plain http always says so.
-                        Image(systemName: "exclamationmark.triangle").font(.footnote).foregroundStyle(.orange)
+                        Image(systemName: "exclamationmark.triangle").font(.footnote).foregroundStyle(Palette.unsafe)
                     }
                     Text(label)
                         // The name smaller, shrunk, as Safari's: its size
                         // itself moving from one to the other, so it is laid
                         // out — and fits — at every size between.
-                        .modifier(EasedFont(size: compact ? AddressPill.compactSize : AddressPill.fullSize))
+                        .modifier(EasedFont(size: compact ? Self.compactSize(at: typeSize)
+                                                    : Self.fullSize(at: typeSize)))
                         .foregroundStyle(tab?.url == nil ? .secondary : .primary)
                         .lineLimit(1)
                         .truncationMode(.middle)
@@ -82,9 +84,11 @@ struct AddressPill<Leading: View>: View {
 }
 
 extension AddressPill {
-    /// The name's size in full, and shrunk: the body's and the footnote's.
-    static var fullSize: CGFloat { UIFont.preferredFont(forTextStyle: .body).pointSize }
-    static var compactSize: CGFloat { UIFont.preferredFont(forTextStyle: .footnote).pointSize }
+    /// The name's size in full, and shrunk: the body's and the footnote's,
+    /// at `size` as far as the chrome's cap (ChromeType). Worked out rather
+    /// than set by text style, so the size itself can move between the two.
+    static func fullSize(at size: DynamicTypeSize) -> CGFloat { ChromeType.pointSize(.body, at: size) }
+    static func compactSize(at size: DynamicTypeSize) -> CGFloat { ChromeType.pointSize(.footnote, at: size) }
 }
 
 /// A font whose size moves smoothly as it changes, every size between laid
@@ -125,7 +129,7 @@ struct LoadProgress: View {
     var body: some View {
         if let tab, tab.isLoading, tab.progress < 1 {
             GeometryReader { size in
-                Capsule().fill(Color.accentColor)
+                Capsule().fill(Palette.loading)
                     .frame(width: max(8, size.size.width * tab.progress), height: 2)
             }
             .frame(height: 2)

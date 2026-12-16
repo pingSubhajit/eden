@@ -6,9 +6,9 @@ import SwiftUI
 // through sideways — the one you were just on at the front, the rest
 // stacked behind it to the left, the newer sliding away right as you go
 // back. Swipe a card up to close it; tap it and it grows back into its page
-// (PhoneBrowser's zoom). Each space is a room of its own, in its colour, and
-// private a dark one; the room's pins sit above the deck. iPad has its
-// sidebar instead.
+// (PhoneBrowser's zoom). Each space is a room of its own, wearing its colour
+// only on its icon, and private a dark one; the room's pins sit above the
+// deck. iPad has its sidebar instead.
 
 /// Between the browser and the deck, for the page's zoom into its card and
 /// out of it again (PhoneBrowser): the page the overview opens from, which
@@ -28,7 +28,7 @@ final class DeckDirector {
     /// it has no card in sight to grow, for the overview simply to fade.
     func leave(to tab: Tab.ID, done: @escaping () -> Void) -> Bool {
         guard let deck, deck.leave(to: tab, done: done) else { return false }
-        withAnimation(.easeOut(duration: 0.2)) { chrome = false }
+        withAnimation(Motion.quick) { chrome = false }
         return true
     }
 }
@@ -47,7 +47,6 @@ struct TabOverview: View {
 
     /// The card at the front of the deck.
     @State private var focus: Tab.ID?
-    @State private var closes = 0
     @State private var managingSpaces = false
     @State private var showingDevices = false
     @State private var screen = CGSize(width: 402, height: 874)
@@ -85,7 +84,6 @@ struct TabOverview: View {
     }
 
     private var hasPins: Bool { !showingPrivate && !browser.shownPins.isEmpty }
-    private var mood: Color? { browser.settings.usesSpaces ? browser.space.tint : nil }
 
     var body: some View {
         let cards = deck
@@ -94,10 +92,11 @@ struct TabOverview: View {
                 header
                 if hasPins {
                     PinStrip(browser: browser, container: "tabs") { leave(browser.active) }
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, Metrics.gutter)
                         .padding(.top, 12)
                 }
             }
+            .chromeText()
             .opacity(director.chrome ? 1 : 0)
             .offset(y: director.chrome ? 0 : -10)
             if cards.isEmpty {
@@ -113,17 +112,17 @@ struct TabOverview: View {
         // Over the deck, not in its way: the deck keeps its size.
         // The controls come in a moment after the page has begun to shrink,
         // so the eye stays on it.
-        .onAppear { withAnimation(.smooth(duration: 0.35).delay(0.12)) { director.chrome = true } }
+        .onAppear { withAnimation(Motion.settle.delay(0.12)) { director.chrome = true } }
+        // The deck's own grey, the same in every room; the private room is
+        // told it is dark below, and so takes the dark grey whatever the
+        // phone's appearance.
         .background {
-            RoomBackdrop(tint: mood, isPrivate: showingPrivate)
+            Palette.deck
                 .ignoresSafeArea()
                 .onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0 }
-                .animation(.smooth(duration: 0.5), value: showingPrivate)
-                .animation(.smooth(duration: 0.5), value: browser.spaceID)
+                .animation(Motion.glide, value: showingPrivate)
         }
         .environment(\.colorScheme, showingPrivate ? .dark : colorScheme)
-        .sensoryFeedback(.impact(weight: .light), trigger: closes)
-        .sensoryFeedback(.selection, trigger: showingPrivate)
         .sheet(isPresented: $managingSpaces) { SpacesSheet(browser: browser) }
         .sheet(isPresented: $showingDevices) {
             DevicesSheet(browser: browser) {
@@ -160,7 +159,7 @@ struct TabOverview: View {
                 .accessibilityIdentifier("other-devices")
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, Metrics.gutter)
         .padding(.top, 6)
         .tint(.primary)
     }
@@ -176,13 +175,13 @@ struct TabOverview: View {
             browser.announce("Closed “\(closed.title)”", symbol: "xmark",
                              action: Toast.Action("Reopen", identifier: "reopen-tab") { reopen(closed) })
         }
-        withAnimation(.smooth(duration: 0.35)) { browser.close(tab) }
-        closes += 1
+        withAnimation(Motion.closeUp) { browser.close(tab) }
+        Feel.tick.play()
     }
 
     private func reopen(_ closed: Closed) {
         let after = closed.after.flatMap { id in browser.tabs.first { $0.id == id } }
-        withAnimation(.smooth(duration: 0.35)) {
+        withAnimation(Motion.closeUp) {
             let back = browser.newTab(url: closed.url, private: closed.isPrivate, select: false, after: after)
             focus = back.id
         }
@@ -192,9 +191,12 @@ struct TabOverview: View {
 
     private var emptyRoom: some View {
         VStack(spacing: 16) {
+            // A space's icon wears its colour, as everywhere it is shown;
+            // private, and a space with none, are grey.
+            let tint = browser.settings.usesSpaces && !showingPrivate ? browser.space.tint : nil
             Image(systemName: showingPrivate ? "eye.slash" : browser.space.symbol)
                 .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(showingPrivate ? Color.purple.opacity(0.9) : (mood ?? .accentColor))
+                .foregroundStyle(tint ?? Palette.muted)
                 .frame(width: 84, height: 84)
                 .glassEffect(.regular, in: .circle)
             VStack(spacing: 6) {
@@ -235,8 +237,8 @@ struct TabOverview: View {
         }
     }
 
-    /// The rooms: each space, in its colour, and private; or, with spaces
-    /// off, tabs and private. The room shown says its name; tapped again,
+    /// The rooms: each space, its icon in its colour, and private; or, with
+    /// spaces off, tabs and private. The room shown says its name; tapped again,
     /// a space shows every space, to make, change or delete one.
     private var rooms: some View {
         HStack(spacing: 4) {
@@ -261,7 +263,7 @@ struct TabOverview: View {
                     focus = browser.activeID
                 }
             }
-            chip("Private", symbol: "eye.slash", tint: .purple, on: showingPrivate,
+            chip("Private", symbol: "eye.slash", tint: nil, on: showingPrivate,
                  named: !browser.settings.usesSpaces || showingPrivate, id: "room-private") {
                 showingPrivate = true
                 focus = room.last?.id
@@ -271,26 +273,32 @@ struct TabOverview: View {
         .glassEffect(.regular, in: .capsule)
     }
 
+    /// A room to pick. The one shown is lit in the grey of a selection,
+    /// never a colour: a space's colour is on its icon alone, which says
+    /// which space it is.
     private func chip(_ title: String, symbol: String, tint: Color?, on: Bool, named: Bool, id: String,
                       label: String? = nil, pick: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(.smooth(duration: 0.4)) { pick() }
+            Feel.tick.play()
+            withAnimation(Motion.glide) { pick() }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol)
+                Image(systemName: symbol).foregroundStyle(tint ?? (on ? Palette.ink : Palette.muted))
                 if named { Text(title).lineLimit(1) }
             }
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(on ? Color.primary : Color.secondary)
+            .foregroundStyle(on ? Palette.ink : Palette.muted)
             .padding(.horizontal, named ? 14 : 12)
             .frame(height: 38)
-            .background(on ? (tint ?? .accentColor).opacity(0.32) : .clear, in: Capsule())
+            .background(on ? Palette.selection : .clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label ?? title)
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier(id)
+        // Capped with the rest of the deck's head: held, it shows large.
+        .accessibilityShowsLargeContentViewer { Label(label ?? title, systemImage: symbol) }
     }
 }
 
@@ -320,7 +328,12 @@ private struct DeckView: UIViewRepresentable {
     let open: (Tab.ID) -> Void
     let close: (Tab.ID) -> Void
 
-    func makeUIView(context: Context) -> CardDeck { CardDeck() }
+    func makeUIView(context: Context) -> CardDeck {
+        let deck = CardDeck()
+        // The cards' names are chrome, and grow no further than the bar's.
+        deck.maximumContentSizeCategory = UIContentSizeCategory(ChromeType.cap)
+        return deck
+    }
 
     func updateUIView(_ deck: CardDeck, context: Context) {
         deck.open = open
@@ -354,11 +367,11 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
 
     /// The page's zoom into its card as the overview opens, or a card's out
     /// to the page as it closes.
-    private enum Motion {
+    private enum Zoom {
         case arriving(Tab.ID)
         case leaving(Tab.ID, done: () -> Void)
     }
-    private var motion: Motion?
+    private var motion: Zoom?
     /// How far the zoom has come: nought with the page on the whole screen,
     /// one with every card in its place.
     private var progress: CGFloat = 1
@@ -366,8 +379,13 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     private var began: CFTimeInterval = 0
     private var from: CGFloat = 1
     private var to: CGFloat = 1
-    /// Long enough for the zoom's spring to have settled.
-    private static let settle: CFTimeInterval = 0.62
+    /// This zoom is a short ease rather than its spring: Reduce Motion was
+    /// on as it began, decided once so a zoom never changes curve halfway.
+    private var eased = false
+    /// The zoom's spring: the page lands in its card, and back, with no
+    /// overshoot; and how long it takes to settle.
+    private static let spring = Tokens.Motion.land
+    private static let settles = spring.duration()
 
     private let scroll = DeckScroll()
     private var items: [DeckItem] = []
@@ -570,7 +588,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     }
 
     /// The screen's own corners: rounded on an iPhone with no home button.
-    private var screenCorner: CGFloat { (window?.safeAreaInsets.bottom ?? 0) > 0 ? 55 : 0 }
+    private var screenCorner: CGFloat { (window?.safeAreaInsets.bottom ?? 0) > 0 ? Radius.screen : 0 }
 
     private static func mix(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
         CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
@@ -610,6 +628,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         to = end
         progress = start
         began = CACurrentMediaTime()
+        eased = Motion.reduced
         link?.invalidate()
         let ticking = CADisplayLink(target: self, selector: #selector(tick))
         ticking.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
@@ -620,8 +639,9 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
 
     @objc private func tick() {
         let elapsed = CACurrentMediaTime() - began
-        let settled = elapsed >= Self.settle
-        progress = settled ? to : from + (to - from) * Self.spring(elapsed)
+        let length = eased ? Tokens.Motion.quick : Self.settles
+        let settled = elapsed >= length
+        progress = settled ? to : from + (to - from) * Self.travelled(elapsed, length: length, eased: eased)
         place()
         if settled { finish() }
     }
@@ -644,12 +664,14 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// The zoom's spring, nought to one: quick, with the least overshoot.
-    private static func spring(_ t: CFTimeInterval) -> CGFloat {
-        let damping = 0.86, omega = 2 * Double.pi / 0.42
-        let decay = exp(-damping * omega * t)
-        let ringing = omega * (1 - damping * damping).squareRoot()
-        return CGFloat(1 - decay * (cos(ringing * t) + damping * omega / ringing * sin(ringing * t)))
+    /// How far the zoom has come after `t` of its `length`, nought to one:
+    /// on its spring, or `eased`, a short ease-out.
+    private static func travelled(_ t: CFTimeInterval, length: CFTimeInterval, eased: Bool) -> CGFloat {
+        guard !eased else {
+            let left = 1 - min(1, t / length)
+            return CGFloat(1 - left * left * left)
+        }
+        return CGFloat(spring.value(at: t))
     }
 
     override func didMoveToWindow() {
@@ -774,11 +796,13 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         self.id = id
         super.init(frame: .zero)
         icon.contentMode = .scaleAspectFit
-        icon.layer.cornerRadius = 7
+        icon.layer.cornerRadius = Radius.icon
         icon.layer.cornerCurve = .continuous
         icon.clipsToBounds = true
         icon.tintColor = .secondaryLabel
         title.font = .preferredFont(forTextStyle: .headline)
+        // Following Dynamic Type as far as the deck's cap (DeckView).
+        title.adjustsFontForContentSizeCategory = true
         title.textColor = .label
         // Its end fades rather than stopping hard, where room runs out.
         fade.startPoint = CGPoint(x: 0, y: 0.5)
@@ -883,7 +907,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         if picture.image !== image { picture.image = image }
         standIn.isHidden = image != nil
         if item.picture == nil {
-            let colour = item.accent ?? (item.isPrivate ? .systemPurple : .systemGray)
+            let colour = item.accent ?? .systemGray
             wash.colors = [colour.withAlphaComponent(0.5).cgColor, colour.withAlphaComponent(0.12).cgColor]
             bigIcon.image = item.icon
             bigIcon.isHidden = item.icon == nil
@@ -918,6 +942,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         let travel = pan.translation(in: superview).y, speed = pan.velocity(in: superview).y
         switch pan.state {
         case .began, .changed:
+            if pan.state == .began { Feel.tick.prepare() }
             settling?.stopAnimation(true)
             settling = nil
             // Up follows the finger; down gives only a little.
@@ -948,36 +973,6 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         default:
             break
         }
-    }
-}
-
-// MARK: - the room's light
-
-/// A room's light: its space's colour, washed across the top and fading
-/// down into a dusk; a deep violet dark for private; a soft grey with no
-/// colour.
-private struct RoomBackdrop: View {
-    let tint: Color?
-    let isPrivate: Bool
-
-    var body: some View {
-        let base = Color(.systemGroupedBackground)
-        let light: Color = isPrivate ? Color(red: 0.36, green: 0.22, blue: 0.62) : (tint ?? Color(.systemGray3))
-        let strength = isPrivate ? 0.6 : (tint == nil ? 0.4 : 0.5)
-        MeshGradient(
-            width: 3, height: 3,
-            points: [
-                [0, 0], [0.5, 0], [1, 0],
-                [0, 0.5], [0.55, 0.45], [1, 0.55],
-                [0, 1], [0.5, 1], [1, 1],
-            ],
-            colors: [
-                light.opacity(strength), light.opacity(strength * 0.75), light.opacity(strength * 0.9),
-                light.opacity(strength * 0.35), light.opacity(strength * 0.15), light.opacity(strength * 0.3),
-                light.opacity(strength * 0.2), base.opacity(0), light.opacity(strength * 0.15),
-            ]
-        )
-        .background(base)
     }
 }
 
@@ -1053,7 +1048,7 @@ private struct ContinueCard: View {
                         .multilineTextAlignment(.leading)
                     if let read = offer.page.scroll, read > 0.02 {
                         ProgressView(value: min(1, read))
-                            .tint(icon.flatMap(SiteIcons.shared.accent(of:)) ?? .accentColor)
+                            .tint(icon.flatMap(SiteIcons.shared.accent(of:)) ?? Palette.ink)
                             .accessibilityLabel("Read \(Int(read * 100)) percent")
                     }
                 }
