@@ -211,6 +211,29 @@ extension Tokens {
         public static let foldTravel: CGFloat = 44
         /// Between two pages while walking from one tab to the next.
         public static let walkGap: CGFloat = 12
+        /// Walking: how far the page moves before it has stepped all the way
+        /// back from the screen, and how much smaller it is then; how much
+        /// of the finger's way it follows past the first tab, where there is
+        /// nothing to walk to; how far across the screen a walk goes before
+        /// letting go lands it; and how much of the finger's speed, in
+        /// seconds of it, counts towards that.
+        public static let walkEase: CGFloat = 60
+        public static let walkShrink: CGFloat = 0.04
+        public static let walkGive: CGFloat = 0.25
+        public static let walkCommit: CGFloat = 1.0 / 3
+        public static let walkThrow: CGFloat = 0.15
+        /// Swiping up: how far up the finger goes before letting go opens
+        /// the tabs (of liftTravel), and the speed, in points a second, that
+        /// opens them whatever the distance.
+        public static let liftCommit: CGFloat = 0.3
+        public static let liftFlick: CGFloat = 120
+        /// The bar rising with a finger swiping up, at most this far, giving
+        /// less the further it goes (over this many points of the finger's).
+        public static let liftRise: CGFloat = 8
+        public static let liftRiseScale: CGFloat = 40
+        /// How far a finger moves on the bar before its way is decided:
+        /// sideways walks, up lifts.
+        public static let barSlop: CGFloat = 3
         /// How far a finger lifts the bar for the tabs to come all the way up.
         public static let liftTravel: CGFloat = 200
         /// The page menu's foot above the safe area, clear of the bar.
@@ -236,6 +259,11 @@ extension Tokens {
         public static let menuRowGap: CGFloat = 14
         public static let menuLineInset: CGFloat = menuRowInset + menuSymbol + menuRowGap
 
+        /// Inside the address pill: its room at either end, open and folded,
+        /// and between the pieces before the name.
+        public static let pillEdge: CGFloat = 14
+        public static let pillEdgeFolded: CGFloat = 10
+        public static let pillGap: CGFloat = 6
         /// Inside the address pill: the column Reload sits in at its end,
         /// kept as wide at its start so the site's name stays in the middle.
         public static let pillEnd: CGFloat = 40
@@ -280,6 +308,8 @@ extension Tokens {
         public static let card: CGFloat = 22
         /// A screen with no home button, which a card zooms from and to.
         public static let screen: CGFloat = 55
+        /// A page walked away from, at its furthest from the screen.
+        public static let walking: CGFloat = 44
         /// A pin's tile.
         public static let pin: CGFloat = 13
         /// A site's icon at 28 to 30 points, and at 18.
