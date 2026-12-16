@@ -22,8 +22,10 @@ struct PhoneBrowser: View {
     @State private var footInset: CGFloat = 0
     /// What the status bar covers of the page running on up under it.
     @State private var top: CGFloat = 0
-    /// Whether the controls are shrunk to the site's name, the page read.
+    /// How far the bar has folded to the site's name, the page read.
     @State private var tuck = BarTuck()
+    /// Walking to the next tab or the last with a sideways swipe on the bar.
+    @State private var walk = Walk()
     @Namespace private var glass
     /// The page's zoom into its card in the tab overview, and out again.
     @State private var director = DeckDirector()
@@ -55,6 +57,10 @@ struct PhoneBrowser: View {
                 .environment(\.pageTop, top)
                 .environment(\.barTuck, tuck)
                 .ignoresSafeArea(edges: .bottom)
+                // Hidden, not moved, while its picture is walked: the live
+                // page stays where it is, at its size.
+                .opacity(walk.walking ? 0 : 1)
+            if walk.walking { WalkStage(walk: walk, browser: browser, top: top) }
             if typing.editing { suggestions }
         }
         // What the bar below covers of the page running on under it
@@ -161,10 +167,6 @@ struct PhoneBrowser: View {
         covered = footInset
     }
 
-    /// How far the bar is folded, 0 to 1: never while typing or over the
-    /// tabs.
-    private var fold: CGFloat { tuck.tucked && !typing.editing && !barShowsTabs ? 1 : 0 }
-
     /// The status bar over the page running up under it: dark writing on a
     /// light page, light on a dark one, as Safari's. As the phone has it
     /// over anything else: typing, a sheet, the tabs.
@@ -183,17 +185,26 @@ struct PhoneBrowser: View {
         let overview = barShowsTabs
         return GlassEffectContainer(spacing: Metrics.barGap) {
             if overview {
-                overviewRow
+                overviewRow.padding(.bottom, Metrics.barLift)
             } else if typing.editing {
-                editorRow
+                editorRow.padding(.bottom, Metrics.barLift)
             } else {
-                pageRow(tab)
+                // Its own view, the only one to draw again as the page moves
+                // the fold, or a finger the walk.
+                PageRow(tab: tab, tuck: tuck, walk: walk, browser: browser, width: barWidth, glass: glass) {
+                    typing.start(over: tab)
+                } menu: {
+                    openMenu()
+                } lift: {
+                    openTabs(tab)
+                } tabs: {
+                    tabsButton(tab)
+                }
             }
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, Metrics.gutter)
         .onGeometryChange(for: CGFloat.self) { $0.size.width - Metrics.gutter * 2 } action: { barWidth = $0 }
-        .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * fold)
         // As tall as the bar in full however far it has folded: what the
         // page is told the bar covers (Metrics.foot) holds as it folds.
         .frame(height: Metrics.foot(safe: 0), alignment: .bottom)
@@ -201,7 +212,6 @@ struct PhoneBrowser: View {
         // Back, the pill and Tabs flow into +, the search and Done, and
         // back again, each piece of glass into the one in its place.
         .animation(Motion.glide, value: overview)
-        .animation(Motion.settle, value: fold)
         .animation(Motion.glide, value: typing.editing)
         .animation(Motion.glide, value: tab?.url == nil)
         // The find bar has the foot of the screen while it is up.
@@ -227,45 +237,6 @@ struct PhoneBrowser: View {
         // whatever the page before it was.
         guard tab.url != nil, tab.failure == nil, let light = tab.isLight else { return colorScheme }
         return light ? .light : .dark
-    }
-
-    /// Back · the pill · Tabs, folding with the page (`fold`): the pill
-    /// closes in on the site's name and grows shorter, while Back and Tabs
-    /// fade, shrink and move out of its way. Laid out from the fold itself,
-    /// so whatever moves it, every step between has its own layout.
-    private func pageRow(_ tab: Tab?) -> some View {
-        let f = fold
-        let between = Metrics.bar + Metrics.barGap
-        let folded = min(barWidth, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
-        let inset = between + ((barWidth - folded) / 2 - between) * f
-        return ZStack(alignment: .bottom) {
-            AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f) {
-                if f > 0.5 { tuck.show() } else { typing.start(over: tab) }
-            } hold: {
-                openMenu()
-            }
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .glassEffectID("address", in: glass)
-            .padding(.horizontal, inset)
-            // Gone, not only clear, once folded half way: a clear button
-            // kept its glass, and its taps.
-            if f < 0.5 {
-                HStack(spacing: 0) {
-                    BackButton(tab: tab)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .glassEffectID("navigation", in: glass)
-                        .offset(x: -Metrics.foldSlide * f)
-                    Spacer(minLength: 0)
-                    tabsButton(tab)
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .glassEffectID("tabs", in: glass)
-                        .offset(x: Metrics.foldSlide * f)
-                }
-                .opacity(Double(1 - 2 * f))
-                .scaleEffect(1 - 0.12 * f, anchor: .bottom)
-            }
-        }
-        .frame(height: Metrics.bar, alignment: .bottom)
     }
 
     /// The tab overview's bar, in the same three pieces of glass: a new tab,
@@ -405,6 +376,8 @@ struct PhoneBrowser: View {
     /// with it.
     private func openMenu() {
         guard browser.active != nil, !menuShown else { return }
+        // A finger that set off a walk and then held still meant the hold.
+        walk.cancel()
         Feel.nudge.play()
         tuck.untuck()
         menuShown = true
@@ -501,25 +474,43 @@ struct PhoneBrowser: View {
     }
 }
 
-/// Whether the iPhone's controls are shrunk while the page is read, as its
-/// scrolling says (PageView): on down it, shrunk; back up, in full.
+/// How far the iPhone's bar has folded while the page is read, 0 open to 1
+/// the site's name alone: moved by the page's scrolling itself (PageView),
+/// a little at a time, and settling to the nearer end when the page stops.
 @MainActor @Observable
 final class BarTuck {
-    private(set) var tucked = false
-    /// Typing, picking things to hide, or the page menu up: the controls
-    /// stay in full.
-    var held = false
-    /// Brought back by a tap on the bar: in full until a finger next takes
-    /// the page, whatever a page still coasting on from the last one does.
+    private(set) var fold: CGFloat = 0
+    /// Typing, picking things to hide, or the page menu up: the bar stays
+    /// open.
+    var held = false {
+        didSet { if held { untuck() } }
+    }
+    /// Opened by a tap on the bar: open until a finger next takes the page,
+    /// whatever a page still coasting on from the last one does.
     @ObservationIgnored private var shownByHand = false
 
-    func scrolled(_ move: PageScroll) {
-        let shrink = move == .down && !held && !shownByHand
-        if shrink != tucked { tucked = shrink }
+    var tucked: Bool { fold > 0.5 }
+
+    /// The page moved on by `step` points (back up, less than nought): the
+    /// bar folds as far, Metrics.foldTravel of it all the way.
+    func follow(_ step: CGFloat) {
+        guard !held, !shownByHand else { return }
+        let next = min(1, max(0, fold + step / Metrics.foldTravel))
+        if next != fold { fold = next }
     }
 
+    /// The page has stopped: the bar settles to whichever end is nearer.
+    func rest() {
+        guard !held, !shownByHand else { return }
+        let end: CGFloat = fold > 0.5 ? 1 : 0
+        guard end != fold else { return }
+        withAnimation(Motion.settle) { fold = end }
+    }
+
+    /// Open, at once in the eye's terms: a new page, the page's top.
     func untuck() {
-        if tucked { tucked = false }
+        guard fold != 0 else { return }
+        withAnimation(Motion.settle) { fold = 0 }
     }
 
     /// A tap on the folded bar.
@@ -528,9 +519,153 @@ final class BarTuck {
         untuck()
     }
 
-    /// A finger has taken the page: its scrolling says again.
+    /// A finger has taken the page: its scrolling moves the bar again.
     func touched() {
         shownByHand = false
+    }
+}
+
+/// Back · the pill · Tabs, folding with the page (`BarTuck.fold`): the pill
+/// closes in on the site's name and grows shorter, while Back and Tabs fade,
+/// shrink and move out of its way. Laid out from the fold itself, which the
+/// page's scrolling moves a little at a time, so every step between is
+/// drawn. A finger swiping sideways on it walks to the next tab or the last
+/// (Walk); swiping up, it lifts the tabs.
+private struct PageRow<Tabs: View>: View {
+    let tab: Tab?
+    let tuck: BarTuck
+    let walk: Walk
+    let browser: Browser
+    /// The bar's width, between the gutters.
+    let width: CGFloat
+    let glass: Namespace.ID
+    let type: () -> Void
+    let menu: () -> Void
+    let lift: () -> Void
+    @ViewBuilder let tabs: () -> Tabs
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// Which way the finger on the bar set off.
+    @State private var way: Way?
+    /// How far the bar has risen with a finger swiping up, and whether the
+    /// finger is past where letting go opens the tabs.
+    @State private var risen: CGFloat = 0
+    @State private var pastCommit = false
+
+    private enum Way {
+        case walk, lift, neither
+    }
+
+    /// The screen's width, which a walk crosses.
+    private var screen: CGFloat { width + Metrics.gutter * 2 }
+
+    var body: some View {
+        let f = tuck.fold
+        let between = Metrics.bar + Metrics.barGap
+        let folded = min(width, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
+        let inset = between + ((width - folded) / 2 - between) * f
+        let heading = walk.heading(width: screen)
+        ZStack(alignment: .bottom) {
+            // Folded, the bar is small: a tap anywhere about it opens it
+            // again, and a hold opens it with the page menu.
+            if f > 0.5 {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onLongPressGesture(minimumDuration: Tokens.Motion.hold, perform: menu)
+                    .onTapGesture { tuck.show() }
+                    .accessibilityHidden(true)
+            }
+            AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f,
+                        heading: heading) {
+                if f > 0.5 { tuck.show() } else { type() }
+            } hold: {
+                menu()
+            }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffectID("address", in: glass)
+            .padding(.horizontal, inset)
+            .animation(Motion.quick, value: heading)
+            // Gone, not only clear, once folded half way: a clear button
+            // kept its glass, and its taps.
+            if f < 0.5 {
+                HStack(spacing: 0) {
+                    BackButton(tab: tab)
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassEffectID("navigation", in: glass)
+                        .offset(x: -Metrics.foldSlide * f)
+                    Spacer(minLength: 0)
+                    tabs()
+                        .glassEffect(.regular.interactive(), in: .circle)
+                        .glassEffectID("tabs", in: glass)
+                        .offset(x: Metrics.foldSlide * f)
+                }
+                .opacity(Double(1 - 2 * f))
+                .scaleEffect(1 - 0.12 * f, anchor: .bottom)
+            }
+        }
+        .frame(height: Metrics.bar, alignment: .bottom)
+        .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * f)
+        .offset(y: -risen)
+        // Beside the pill's own tap and hold, which a finger setting off
+        // fails: one gesture for the whole bar, its way decided by the
+        // finger's first few points.
+        .simultaneousGesture(drag)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: Metrics.barSlop, coordinateSpace: .global)
+            .onChanged { value in
+                let moved = value.translation
+                if way == nil { way = setOff(moved) }
+                switch way {
+                case .walk: walk.move(moved.width, width: screen)
+                case .lift: rise(-moved.height)
+                case .neither, nil: break
+                }
+            }
+            .onEnded { value in
+                switch way {
+                case .walk: walk.end(value.translation.width, speed: value.velocity.width, width: screen)
+                case .lift: lifted(-value.translation.height, speed: -value.velocity.height)
+                case .neither, nil: break
+                }
+                way = nil
+            }
+    }
+
+    /// One gesture, one way: whichever the finger set off in. Sideways
+    /// walks, the bar opening first if it was folded; up lifts the tabs;
+    /// down does nothing.
+    private func setOff(_ moved: CGSize) -> Way {
+        if abs(moved.width) > abs(moved.height) {
+            guard walk.begin(in: browser) else { return .neither }
+            tuck.untuck()
+            return .walk
+        }
+        guard moved.height < 0 else { return .neither }
+        Feel.cross.prepare()
+        return .lift
+    }
+
+    /// The bar rising a little with a finger swiping up, giving less the
+    /// further it goes, and felt as it passes where letting go opens the
+    /// tabs.
+    private func rise(_ up: CGFloat) {
+        let past = up > Metrics.liftTravel * Metrics.liftCommit
+        if past != pastCommit {
+            Feel.cross.play()
+            pastCommit = past
+        }
+        risen = Metrics.liftRise * (1 - exp(-max(0, up) / Metrics.liftRiseScale))
+    }
+
+    /// Let go: the tabs come up if the finger was still going up fast, or,
+    /// at rest, had come far enough; the bar settles back either way.
+    private func lifted(_ up: CGFloat, speed: CGFloat) {
+        let opens = speed > Metrics.liftFlick
+            || (speed >= -Metrics.liftFlick && up > Metrics.liftTravel * Metrics.liftCommit)
+        withAnimation(Motion.settle) { risen = 0 }
+        pastCommit = false
+        if opens { lift() }
     }
 }
 

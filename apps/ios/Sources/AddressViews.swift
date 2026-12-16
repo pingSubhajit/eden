@@ -14,6 +14,9 @@ struct AddressPill: View {
     var height: CGFloat = 44
     /// How far the iPhone's bar has folded: 0 open, 1 the site's name alone.
     var fold: CGFloat = 0
+    /// Named in place of the site while a walk to another tab is far enough
+    /// to land there.
+    var heading: String?
     let tap: () -> Void
     /// Held: the page menu. None, on the iPad, whose bar has its own.
     var hold: (() -> Void)?
@@ -22,7 +25,7 @@ struct AddressPill: View {
     var body: some View {
         let f = max(0, min(1, fold))
         let reload = reloadShown(f)
-        let edge = 14 - 4 * f
+        let edge = Metrics.pillEdge - (Metrics.pillEdge - Metrics.pillEdgeFolded) * f
         // The name in the middle, as much room kept at the start as Reload
         // takes at the end, where it fits; where it doesn't, the room at the
         // start goes before the name is cut short.
@@ -81,7 +84,20 @@ struct AddressPill: View {
 
     /// What is before the name folds away with the bar, with the finger: no
     /// step where it vanishes all at once.
-    private func content(_ f: CGFloat) -> some View {
+    @ViewBuilder private func content(_ f: CGFloat) -> some View {
+        if let heading {
+            Text(heading)
+                .modifier(EasedFont(size: nameSize(f)))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .transition(.opacity)
+        } else {
+            page(f).transition(.opacity)
+        }
+    }
+
+    private func page(_ f: CGFloat) -> some View {
         HStack(spacing: 0) {
             if let tab, tab.isPrivate {
                 Image(systemName: "eye.slash")
@@ -119,7 +135,7 @@ struct AddressPill: View {
     /// caption's so it is laid out, and fits, at every size between. An
     /// empty tab's words in full where they fit, never cut in the middle.
     @ViewBuilder private func name(_ f: CGFloat) -> some View {
-        let size = Self.fullSize(at: typeSize) - (Self.fullSize(at: typeSize) - Self.foldedSize(at: typeSize)) * f
+        let size = nameSize(f)
         if tab?.url == nil {
             ViewThatFits(in: .horizontal) {
                 Text("Search or enter address")
@@ -135,6 +151,11 @@ struct AddressPill: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
+    }
+
+    /// The name's size `f` of the way from open to folded.
+    private func nameSize(_ f: CGFloat) -> CGFloat {
+        Self.fullSize(at: typeSize) - (Self.fullSize(at: typeSize) - Self.foldedSize(at: typeSize)) * f
     }
 
     /// Reload, or Stop while the page loads, inside the pill at its end: a
@@ -154,16 +175,17 @@ struct AddressPill: View {
         }
         .buttonStyle(.plain)
         // In from the end, as far as the capsule's curve.
-        .padding(.trailing, 6)
+        .padding(.trailing, Metrics.pillGap)
         .opacity(Double(shown))
         .allowsHitTesting(shown > 0.5)
         .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
         .accessibilityIdentifier("reload")
     }
 
-    /// How much of Reload shows: all of it open, none folded half way.
+    /// How much of Reload shows: all of it open, none folded half way, nor
+    /// while a walk names another tab.
     private func reloadShown(_ f: CGFloat) -> CGFloat {
-        tab?.url == nil ? 0 : max(0, 1 - f * 2)
+        tab?.url == nil || heading != nil ? 0 : max(0, 1 - f * 2)
     }
 
     private var label: String { Address.label(for: tab) }
@@ -202,17 +224,40 @@ private struct EasedFont: ViewModifier, Animatable {
 /// gives back its width and the gap after it, all in step with the fold.
 private struct Collapsing: ViewModifier {
     let fold: CGFloat
-    @State private var width: CGFloat = 0
 
     func body(content: Content) -> some View {
         let keep = max(0, 1 - fold)
-        content
-            .fixedSize()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
-            .scaleEffect(0.6 + 0.4 * keep)
-            .opacity(Double(max(0, 1 - fold * 1.6)))
-            .frame(width: (width + 6) * keep, alignment: .leading)
-            .clipped()
+        FoldingWidth(keep: keep) {
+            content
+                .fixedSize()
+                .scaleEffect(0.6 + 0.4 * keep)
+                .opacity(Double(max(0, 1 - fold * 1.6)))
+        }
+        .clipped()
+    }
+}
+
+/// Lays out its one piece at its own width and asks only `keep` of that
+/// width, and of the gap after it, for itself: worked out as it is laid
+/// out, with nothing kept from the last layout, so every candidate a
+/// ViewThatFits weighs is measured right the first time.
+private struct FoldingWidth: Layout {
+    var keep: CGFloat
+
+    var animatableData: CGFloat {
+        get { keep }
+        set { keep = newValue }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let piece = subviews.first else { return .zero }
+        let size = piece.sizeThatFits(.unspecified)
+        return CGSize(width: (size.width + Metrics.pillGap) * keep, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let piece = subviews.first else { return }
+        piece.place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .unspecified)
     }
 }
 

@@ -318,6 +318,32 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs open after shrinking")
     }
 
+    /// iPhone's bar walks between tabs with a sideways swipe, the page
+    /// following, and a swipe up brings up the tabs.
+    func testTheBarWalksBetweenTabsAndLiftsThem() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's tabs are in the sidebar")
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        let pill = app.buttons["address"]
+        // Back to the first, the one before.
+        pill.swipeRight()
+        expectPage("PAGE-ONE")
+        expectAddress("localhost")
+        // On to the second again.
+        app.buttons["address"].swipeLeft()
+        expectPage("PAGE-TWO")
+        // Past the last, a new tab.
+        app.buttons["address"].swipeLeft()
+        expectation(for: NSPredicate(format: "label == 'Search or enter address'"), evaluatedWith: app.buttons["address"])
+        waitForExpectations(timeout: 5)
+        // Up, the tabs.
+        app.buttons["address"].swipeUp()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs, lifted")
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))
+        waitForExpectations(timeout: 5)
+    }
+
     /// iPhone's tabs: the overview of cards. iPad has its sidebar instead.
     func testTabsOpenSwitchAndClose() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad shows its tabs in the sidebar")
