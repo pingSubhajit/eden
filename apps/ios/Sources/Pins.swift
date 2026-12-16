@@ -13,12 +13,20 @@ import Observation
 // stays where it was. Closing a pin rests it — its page let go, back to its
 // home when it is next shown if Settings › Return Pins Home is on — and
 // unpinning keeps the page, as an ordinary tab.
+//
+// A space's pinned rows can be kept in folders, as on the Mac, where they
+// are its kept groups: one level deep, each row in at most one. They are
+// kept beside pins.json, in pin-folders.json (PinFoldersFile), rather than
+// in it: an Eden from before reads pins.json as nothing but lists of pins.
 
-/// pins.json: what every pin is.
+/// pins.json: what every pin is; and pin-folders.json, each space's folders.
 @Observable
 final class PinStore {
     private(set) var catalog: PinCatalog
+    /// Each space's folders of pinned rows, in order.
+    private(set) var folders: [UUID: [PinFolder]]
     @ObservationIgnored private let file: URL?
+    @ObservationIgnored private let foldersFile: URL?
     @ObservationIgnored private let store: UserDefaults
     /// The file wouldn't read, or is gone though it was written: what it
     /// held isn't known, and must not be taken for nothing (Syncing).
@@ -28,12 +36,15 @@ final class PinStore {
     @ObservationIgnored var changed: (() -> Void)?
 
     static let keptKey = "pins.kept"
+    static let foldersKeptKey = "pins.folders.kept"
 
-    /// `file`: nil keeps nothing (tests).
+    /// `file`: nil keeps nothing (tests). The folders are kept beside it.
     init(file: URL? = Store.file("pins.json"), store: UserDefaults = Store.settings) {
         self.file = file
+        foldersFile = file?.deletingLastPathComponent().appendingPathComponent(PinFoldersFile.name)
         self.store = store
         var catalog = PinCatalog()
+        var folders: [UUID: [PinFolder]] = [:]
         if let file {
             if let data = try? Data(contentsOf: file) {
                 do { catalog = try PinsFile.decode(data) } catch {
@@ -44,7 +55,26 @@ final class PinStore {
                 damaged = store.bool(forKey: PinStore.keptKey)
             }
         }
+        if let foldersFile {
+            if let data = try? Data(contentsOf: foldersFile) {
+                if let read = PinFoldersFile.decode(data) {
+                    folders = read.bySpace
+                    // Read in part: what the rest held isn't known, and the
+                    // file is set aside before it is next written over.
+                    if !read.whole {
+                        Store.quarantine(foldersFile)
+                        damaged = true
+                    }
+                } else {
+                    Store.quarantine(foldersFile)
+                    damaged = true
+                }
+            } else if store.bool(forKey: PinStore.foldersKeptKey) {
+                damaged = true
+            }
+        }
         self.catalog = catalog
+        self.folders = folders
     }
 
     /// What it holds is known again (Syncing).
@@ -127,9 +157,11 @@ final class PinStore {
         }
     }
 
-    /// A deleted space's own pins gone with it; the shared ones stay.
+    /// A deleted space's own pins gone with it, and its folders; the shared
+    /// ones stay.
     func forget(space: UUID) {
         change { $0.bySpace[space] = nil }
+        changeFolders { $0[space] = nil }
     }
 
     /// The pins as another device left them (Syncing): each of `spaces`
@@ -142,13 +174,54 @@ final class PinStore {
         }
     }
 
-    /// The file written as it is, changed or not: for sync to know it is on
-    /// disk (Disk.drain(since:)).
+    // MARK: - folders
+
+    /// A space's folders of pinned rows, in order.
+    func folders(in space: UUID) -> [PinFolder] { folders[space] ?? [] }
+
+    /// A space's pinned rows and folders as they are drawn (PinTree).
+    func tree(in space: UUID) -> [PinTree.Item] {
+        PinTree.items(rows: catalog.pins(of: space).filter { $0.listed == true }, folders: folders(in: space))
+    }
+
+    /// The folders as another device left them (Syncing), each of `spaces`
+    /// given its list; before the pins, so the rows find theirs. Not told
+    /// back as a change of this device's.
+    func adoptFolders(_ bySpace: [UUID: [PinFolder]], in spaces: [UUID]) {
+        changeFolders(told: false) { folders in
+            for space in spaces { folders[space] = bySpace[space] }
+        }
+    }
+
+    /// Both files written as they are, changed or not: for sync to know
+    /// they are on disk (Disk.drain(since:)).
     func save() {
+        savePins()
+        saveFolders()
+    }
+
+    private func savePins() {
         guard let file else { return }
         let written = catalog
         Disk.write(file) { try? PinsFile.encode(written) }
         store.set(true, forKey: PinStore.keptKey)
+    }
+
+    private func saveFolders() {
+        guard let foldersFile else { return }
+        let written = folders
+        Disk.write(foldersFile) { try? PinFoldersFile.encode(written) }
+        store.set(true, forKey: PinStore.foldersKeptKey)
+    }
+
+    private func changeFolders(told: Bool = true, _ edit: (inout [UUID: [PinFolder]]) -> Void) {
+        var next = folders
+        edit(&next)
+        for (space, list) in next where list.isEmpty { next[space] = nil }
+        guard next != folders else { return }
+        folders = next
+        saveFolders()
+        if told { changed?() }
     }
 
     private func change(told: Bool = true, _ edit: (inout PinCatalog) -> Void) {
@@ -158,7 +231,7 @@ final class PinStore {
         for (profile, defs) in next.sharedByProfile where defs.isEmpty { next.sharedByProfile[profile] = nil }
         guard next != catalog else { return }
         catalog = next
-        save()
+        savePins()
         if told { changed?() }
     }
 }

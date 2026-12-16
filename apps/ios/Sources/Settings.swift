@@ -104,6 +104,7 @@ final class Settings {
         static let currentSpace = "space.current"
         static let ownership = "sync.ownership"
         static let deletingSpaces = "spaces.deleting"
+        static let foldersFingerprint = "sync.folders"
     }
 
     init(store: UserDefaults = Store.settings) {
@@ -165,6 +166,18 @@ final class Settings {
     var deletingSpaces: Set<UUID> {
         get { Set((store.stringArray(forKey: Keys.deletingSpaces) ?? []).compactMap(UUID.init(uuidString:))) }
         set { store.set(newValue.map(\.uuidString).sorted(), forKey: Keys.deletingSpaces) }
+    }
+
+    /// The fingerprint of the folders of pinned rows a sync scope last took
+    /// in (PinFolderSync): this device's alone. Nil when it never has.
+    func foldersFingerprint(of scope: String) -> String? {
+        (store.dictionary(forKey: Keys.foldersFingerprint) as? [String: String])?[scope]
+    }
+
+    func setFoldersFingerprint(_ fingerprint: String, of scope: String) {
+        var all = store.dictionary(forKey: Keys.foldersFingerprint) as? [String: String] ?? [:]
+        all[scope] = fingerprint
+        store.set(all, forKey: Keys.foldersFingerprint)
     }
 
     func setOwnership(_ version: Int, of scope: String) {
