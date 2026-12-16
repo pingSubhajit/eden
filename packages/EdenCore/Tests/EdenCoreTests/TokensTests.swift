@@ -85,6 +85,18 @@ struct TokensTests {
         #expect(Tokens.Metrics.foot(safe: safe) == safe + 70)
         #expect(Tokens.Metrics.foot(safe: safe, folded: true) == safe + 36)
     }
+
+    /// The blur under the bar grows toward the screen's edge: each band
+    /// starts lower and blurs more than the one before.
+    @Test func theBlurRisesTowardTheEdge() {
+        let steps = Tokens.Blur.steps
+        #expect(steps.first?.from == 0)
+        for (upper, lower) in zip(steps, steps.dropFirst()) {
+            #expect(lower.from > upper.from)
+            #expect(lower.strength > upper.strength)
+        }
+        #expect(steps.allSatisfy { $0.from < 1 && $0.strength < 1 })
+    }
 }
 
 extension Tokens.Spring: CustomTestStringConvertible {

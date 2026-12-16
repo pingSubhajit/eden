@@ -265,6 +265,13 @@ private struct WalkPages: View, Animatable {
                         .scaledToFill()
                         .frame(width: size.width, height: size.height, alignment: .top)
                         .clipped()
+                        // The page's own colour behind the clock, which the
+                        // picture of the page alone doesn't have.
+                        .overlay(alignment: .top) {
+                            if let colour = walk.from?.behindClock {
+                                Color(uiColor: colour).frame(height: top)
+                            }
+                        }
                 } else {
                     still(walk.from, private: isPrivate)
                 }
@@ -289,6 +296,10 @@ private struct WalkPages: View, Animatable {
                         .scaledToFill()
                         .frame(width: size.width, height: size.height, alignment: .top)
                         .clipped()
+                        // Its own colour behind the clock, as it will have.
+                        .overlay(alignment: .top) {
+                            if let colour = tab.behindClock { Color(uiColor: colour).frame(height: top) }
+                        }
                 } else {
                     Text(Address.label(for: tab))
                         .font(.callout)

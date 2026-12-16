@@ -15,7 +15,8 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   Swiping sideways on the bar walks to the next tab or the one before,
   and swiping up brings up the tabs. Reading on down a page folds the bar
   to the site's name, following the page. The page runs up under the
-  status bar, which reads dark or light by the page beneath it.
+  status bar, with the colour at its top carried up behind the clock, and
+  softens under the bar toward the screen's edge.
   On iPad the tabs run down a sidebar, the field is at the top, and its More
   menu offers the same page actions.
 - **Private tabs**, with a store of their own that keeps nothing, no history,

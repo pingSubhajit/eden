@@ -1,3 +1,4 @@
+import EdenCore
 import SwiftUI
 import UIKit
 import WebKit
@@ -40,7 +41,12 @@ struct PageView: UIViewRepresentable {
             host.show(page)
             context.coordinator.follow(page.scrollView)
         }
-        host.edges(top: top, bottom: covered)
+        host.edges(bottom: covered)
+        host.lightness(tab.isLight)
+        // The strip under the bar lower as the bar folds, told by the bar's
+        // own fold rather than through this view, which isn't drawn again
+        // as the page scrolls.
+        tuck?.foldMoved = { [weak host] fold, animated in host?.folded(fold, animated: animated) }
         // The page told what lies over it — the status bar above, the bar
         // and the home indicator below — so it starts clear of the one and
         // ends clear of the other, scrolling on under both, and what it
@@ -62,50 +68,40 @@ struct PageView: UIViewRepresentable {
     }
 }
 
-/// Holds the page shown, with a strip over each of its edges where
-/// something lies over it: the system blurs the page softly under each, as
-/// under Safari's status bar and toolbar, so what lies there stays legible
-/// on any page.
+/// Holds the page shown, and over its foot where the bar lies a blur that
+/// softens the page toward the screen's edge (LayeredBlur), so what lies
+/// there stays legible on any page while the page under the bar is still
+/// the page. As tall as the bar covers, lower as the bar folds, and drawn
+/// in the page's own lightness, so a white page in dark mode isn't darkened
+/// under the bar. The status bar has the page's own colour behind it
+/// instead (ClockBand).
 final class PageHost: UIView {
-    private let topStrip = UIView()
-    private let bottomStrip = UIView()
-    private let topEdge = UIScrollEdgeElementContainerInteraction()
-    private let bottomEdge = UIScrollEdgeElementContainerInteraction()
-    private var topHeight: NSLayoutConstraint?
-    private var bottomHeight: NSLayoutConstraint?
+    private let blur = LayeredBlur()
+    private var blurHeight: NSLayoutConstraint?
+    /// What the bar covers open, the home indicator's room beneath it
+    /// included.
+    private var covered: CGFloat = 0
+    private var fold: CGFloat = 0
 
     init() {
         super.init(frame: .zero)
         backgroundColor = .systemBackground
-        topEdge.edge = .top
-        bottomEdge.edge = .bottom
-        for (strip, edge) in [(topStrip, topEdge), (bottomStrip, bottomEdge)] {
-            // Only says where the edges are: every touch goes to the page.
-            strip.isUserInteractionEnabled = false
-            strip.translatesAutoresizingMaskIntoConstraints = false
-            strip.addInteraction(edge)
-            addSubview(strip)
-        }
-        let topHeight = topStrip.heightAnchor.constraint(equalToConstant: 0)
-        let bottomHeight = bottomStrip.heightAnchor.constraint(equalToConstant: 0)
+        blur.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(blur)
+        let blurHeight = blur.heightAnchor.constraint(equalToConstant: 0)
         NSLayoutConstraint.activate([
-            topStrip.topAnchor.constraint(equalTo: topAnchor),
-            topStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topStrip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            topHeight,
-            bottomStrip.bottomAnchor.constraint(equalTo: bottomAnchor),
-            bottomStrip.leadingAnchor.constraint(equalTo: leadingAnchor),
-            bottomStrip.trailingAnchor.constraint(equalTo: trailingAnchor),
-            bottomHeight,
+            blur.bottomAnchor.constraint(equalTo: bottomAnchor),
+            blur.leadingAnchor.constraint(equalTo: leadingAnchor),
+            blur.trailingAnchor.constraint(equalTo: trailingAnchor),
+            blurHeight,
         ])
-        self.topHeight = topHeight
-        self.bottomHeight = bottomHeight
+        self.blurHeight = blurHeight
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// `page` in place of the one shown, under the strips.
+    /// `page` in place of the one shown, under the blur.
     func show(_ page: WKWebView) {
         subviews.filter { $0 is WKWebView }.forEach { $0.removeFromSuperview() }
         page.translatesAutoresizingMaskIntoConstraints = false
@@ -116,18 +112,150 @@ final class PageHost: UIView {
             page.topAnchor.constraint(equalTo: topAnchor),
             page.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        topEdge.scrollView = page.scrollView
-        bottomEdge.scrollView = page.scrollView
-        // A soft fade under the status bar and the controls, as Safari's,
-        // never the hard band the system may choose on its own.
-        page.scrollView.topEdgeEffect.style = .soft
-        page.scrollView.bottomEdgeEffect.style = .soft
+        // The blur under the bar is Eden's own, and the page's own colour
+        // runs up behind the clock: none of the system's edges.
+        page.scrollView.topEdgeEffect.isHidden = true
+        page.scrollView.bottomEdgeEffect.isHidden = true
     }
 
-    /// How much lies over the page at its top and its bottom.
-    func edges(top: CGFloat, bottom: CGFloat) {
-        if topHeight?.constant != top { topHeight?.constant = top }
-        if bottomHeight?.constant != bottom { bottomHeight?.constant = bottom }
+    /// How much the bar covers of the page's foot, open.
+    func edges(bottom: CGFloat) {
+        guard bottom != covered else { return }
+        covered = bottom
+        place(animated: false)
+    }
+
+    /// The bar folded this far: the blur lower with it, on the bar's own
+    /// spring when it settles.
+    func folded(_ fold: CGFloat, animated: Bool) {
+        guard fold != self.fold else { return }
+        self.fold = fold
+        place(animated: animated)
+    }
+
+    /// The page's lightness, which the blur under the bar is drawn in.
+    func lightness(_ light: Bool?) {
+        let style: UIUserInterfaceStyle = light.map { $0 ? .light : .dark } ?? .unspecified
+        if blur.overrideUserInterfaceStyle != style { blur.overrideUserInterfaceStyle = style }
+    }
+
+    private func place(animated: Bool) {
+        // Folded, the bar covers this much less, whatever the home
+        // indicator's room beneath it; never below nothing (an iPad's page
+        // has no bar below).
+        let saved = Tokens.Metrics.foot(safe: 0) - Tokens.Metrics.foot(safe: 0, folded: true)
+        let folded = max(0, covered - saved)
+        let height = covered - (covered - folded) * fold
+        // Nothing to blur where nothing lies over the page's foot.
+        blur.isHidden = height == 0
+        guard blurHeight?.constant != height else { return }
+        blurHeight?.constant = height
+        guard animated, window != nil else { return }
+        if Motion.reduced {
+            UIView.animate(withDuration: Tokens.Motion.quick, delay: 0, options: .curveEaseOut) {
+                self.layoutIfNeeded()
+            }
+        } else {
+            let spring = Tokens.Motion.settle
+            UIView.animate(springDuration: spring.response, bounce: 1 - spring.damping) {
+                self.layoutIfNeeded()
+            }
+        }
+    }
+}
+
+/// A blur that grows toward its foot, with no tint of its own: the page
+/// shows through, only softer the lower it is. UIKit has no public blur
+/// that varies, so it is a few plain blurs of rising strength
+/// (Tokens.Blur), each held part-way through its animation, where the
+/// radius has moved and the material's tint not yet, and each shown over a
+/// band that overlaps the next. With Reduce Transparency on, none: the page
+/// as it is.
+final class LayeredBlur: UIView {
+    private var layers: [(view: UIVisualEffectView, mask: GradientView)] = []
+    private var animators: [UIViewPropertyAnimator] = []
+
+    init() {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        accessibilityElementsHidden = true
+        for step in Tokens.Blur.steps {
+            let view = UIVisualEffectView(effect: nil)
+            // A mask view, not a mask layer: an effect view drops its blur
+            // under a layer's mask.
+            let mask = GradientView()
+            let start = max(0, step.from - Tokens.Blur.fadeAbove)
+            let end = min(1, step.from + Tokens.Blur.fadeBelow)
+            mask.gradient?.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
+            mask.gradient?.locations = [NSNumber(value: Double(start)), NSNumber(value: Double(end))]
+            view.mask = mask
+            addSubview(view)
+            layers.append((view, mask))
+        }
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(hold),
+                           name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
+        // A blur held part-way loses its place while the app is away.
+        center.addObserver(self, selector: #selector(hold), name: UIApplication.didBecomeActiveNotification, object: nil)
+        // Held with the look they were made in: made again as it changes.
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: LayeredBlur, _) in
+            view.hold()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    @objc private func hold() {
+        release()
+        // Held only in a window, where they take.
+        guard window != nil else { return }
+        let solid = UIAccessibility.isReduceTransparencyEnabled
+        for (layer, step) in zip(layers, Tokens.Blur.steps) {
+            layer.view.effect = nil
+            layer.view.isHidden = solid
+            guard !solid else { continue }
+            let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
+                layer.view.effect = UIBlurEffect(style: .regular)
+            }
+            animator.pausesOnCompletion = true
+            animator.fractionComplete = step.strength
+            animators.append(animator)
+        }
+    }
+
+    /// Held once in a window, and let go out of one: a paused animator is
+    /// never left to be released mid-way.
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { hold() } else { release() }
+    }
+
+    private func release() {
+        animators.forEach { $0.stopAnimation(true) }
+        animators = []
+    }
+
+    // Should it go without leaving a window first, still never a paused
+    // animator let go mid-way.
+    isolated deinit {
+        release()
+    }
+
+    // Laid out with the strip, inside its spring as it folds, so the bands
+    // grow and shrink with it rather than jump to their end.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for layer in layers {
+            layer.view.frame = bounds
+            layer.mask.frame = layer.view.bounds
+        }
+    }
+
+    /// A view drawn as a vertical gradient, for a mask.
+    final class GradientView: UIView {
+        override class var layerClass: AnyClass { CAGradientLayer.self }
+        var gradient: CAGradientLayer? { layer as? CAGradientLayer }
     }
 }
 

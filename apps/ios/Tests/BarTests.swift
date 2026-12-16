@@ -1,6 +1,7 @@
 import EdenCore
 import Foundation
 import Testing
+import UIKit
 @testable import Eden
 
 /// The iPhone's bar folding as the page is read (BarTuck): it follows the
@@ -25,6 +26,20 @@ struct BarTests {
         #expect(tuck.fold == 1)
         tuck.follow(-Metrics.foldTravel * 4)
         #expect(tuck.fold == 0)
+    }
+
+    /// The blur under the bar hears each move, on its spring or not, and
+    /// where the fold is the moment it listens.
+    @Test func theFoldIsToldAsItMoves() {
+        let tuck = BarTuck()
+        tuck.follow(Metrics.foldTravel)
+        var heard: [(CGFloat, Bool)] = []
+        tuck.foldMoved = { heard.append(($0, $1)) }
+        #expect(heard.count == 1 && heard[0].0 == 1 && !heard[0].1)
+        tuck.follow(-Metrics.foldTravel / 4)
+        #expect(heard.last.map { !$0.1 } == true)
+        tuck.untuck()
+        #expect(heard.last.map { $0.0 == 0 && $0.1 } == true)
     }
 
     @Test func heldOrOpenedByHandItStaysOpen() {
@@ -138,5 +153,21 @@ struct WalkTests {
         walkOn.abandon()
         #expect(walkOn.phase == .idle && !walkOn.walking)
         #expect(browser.tabs.contains { $0 === empty })
+    }
+}
+
+/// The colour behind the clock, as the page's top says it in CSS.
+struct ClockColourTests {
+    @Test func cssColoursAreReadAndClearOnesLeftOut() throws {
+        let orange = try #require(Tab.colour(css: "rgb(255, 102, 0)"))
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        #expect(orange.getRed(&red, green: &green, blue: &blue, alpha: &alpha))
+        #expect(abs(red - 1) < 0.001 && abs(green - 0.4) < 0.001 && blue == 0 && alpha == 1)
+        // Mostly see-through is no colour to stand behind the clock.
+        #expect(Tab.colour(css: "rgba(255, 255, 255, 0.2)") == nil)
+        #expect(Tab.colour(css: "rgba(10, 20, 30, 0.9)") != nil)
+        #expect(Tab.colour(css: "transparent") == nil)
+        // A part that doesn't read is no colour, not the others moved along.
+        #expect(Tab.colour(css: "rgba(255, x, 0, 1)") == nil)
     }
 }

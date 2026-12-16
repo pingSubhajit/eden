@@ -51,10 +51,23 @@ final class Tab: NSObject, Identifiable {
     /// The page stripped back to its article (EdenCore's ReadingMode), until
     /// the next page or a reload.
     private(set) var isReading = false
-    /// Whether the page is light, by the colour it shows behind itself, so
-    /// the status bar over its top reads dark on it, as in Safari; nil until
-    /// it has said.
-    private(set) var isLight: Bool?
+    /// Whether the page is light, by the colour it is painted, so the bar
+    /// over its foot reads on it; nil until it has said.
+    var isLight: Bool? { Tab.isLight(ground) }
+    /// What is at the very top of the page as it shows now (its bar, its
+    /// header, its banner), read from the page itself and again as it
+    /// scrolls: what goes behind the clock.
+    private var edge: UIColor?
+    /// The colour the page names for itself (its theme-color), for when
+    /// nothing at its top says.
+    private var themeColor: UIColor?
+    /// The colour the page is painted, for when it names none either.
+    private var ground: UIColor?
+    /// When the colour at the top was last asked for, and whether another
+    /// ask waits for the next turn: a page scrolled on to rest is read where
+    /// it came to rest.
+    @ObservationIgnored private var edgeReadAt: CFTimeInterval = 0
+    @ObservationIgnored private var edgeReadWaiting = false
     /// The page as it last showed, small: its card in the tab overview.
     /// Kept on disk too for the next launch, never a private tab's
     /// (CardPictures).
@@ -391,7 +404,12 @@ final class Tab: NSObject, Identifiable {
             guard let self, let built else { return false }
             return self.generation == asked && self.built === built && built.url == page
         }
-        if outcome == .read { isReading = true }
+        if outcome == .read {
+            isReading = true
+            // The article in place of the page, with no new page to say so:
+            // its own colour behind the clock.
+            readEdge(force: true)
+        }
         return outcome
     }
 
@@ -437,7 +455,12 @@ final class Tab: NSObject, Identifiable {
                 MainActor.assumeIsolated { if let url = view.url { self?.url = url } }
             },
             view.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.progress = view.estimatedProgress }
+                MainActor.assumeIsolated {
+                    self?.progress = view.estimatedProgress
+                    // Far enough in that the page's top has likely drawn:
+                    // its colour, long before the page has finished.
+                    if view.estimatedProgress >= 0.3 { self?.readEdge(force: false) }
+                }
             },
             view.observe(\.isLoading, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.isLoading = view.isLoading }
@@ -450,18 +473,126 @@ final class Tab: NSObject, Identifiable {
             },
             view.observe(\.underPageBackgroundColor, options: [.initial, .new]) { [weak self] view, _ in
                 MainActor.assumeIsolated {
-                    let light = Tab.isLight(view.underPageBackgroundColor, as: view.traitCollection)
-                    if self?.isLight != light { self?.isLight = light }
+                    let ground = view.underPageBackgroundColor?.resolvedColor(with: view.traitCollection)
+                    if self?.ground != ground { self?.ground = ground }
+                    // The page painting itself as it arrives: its top too,
+                    // long before it has finished.
+                    self?.readEdge(force: false)
+                }
+            },
+            view.observe(\.themeColor, options: [.initial, .new]) { [weak self] view, _ in
+                MainActor.assumeIsolated {
+                    let theme = view.themeColor?.resolvedColor(with: view.traitCollection)
+                    if self?.themeColor != theme { self?.themeColor = theme }
                 }
             },
         ]
     }
 
-    /// Whether `color` is light enough that dark writing reads on it; nil
-    /// for one too clear to tell.
-    private static func isLight(_ color: UIColor?, as traits: UITraitCollection) -> Bool? {
+    // MARK: - behind the clock
+
+    /// What goes behind the clock: what is at the top of the page, else the
+    /// colour it names for itself, else the one it is painted. Nothing for
+    /// a page that never arrived, drawn on the app's own ground.
+    var behindClock: UIColor? {
+        guard failure == nil else { return nil }
+        return edge ?? Tab.opaque(themeColor) ?? Tab.opaque(ground)
+    }
+
+    /// Whether dark writing reads on what is behind the clock: the status
+    /// bar's own, there. Its colours are resolved already.
+    var clockIsLight: Bool? { Tab.isLight(behindClock) }
+
+    /// `colour` as a solid one, or nil for one too clear to stand behind the
+    /// clock.
+    private static func opaque(_ colour: UIColor?) -> UIColor? {
+        guard let colour, colour.cgColor.alpha > 0.5 else { return nil }
+        return colour.withAlphaComponent(1)
+    }
+
+    /// The colour at the top of the page, asked of the page: `force` at
+    /// once, otherwise no more often than Tokens.Motion.edgeRead, as it
+    /// scrolls.
+    private func readEdge(force: Bool) {
+        guard let built, url != nil, failure == nil else {
+            if edge != nil { edge = nil }
+            return
+        }
+        let now = CACurrentMediaTime()
+        let wait = edgeReadAt + Tokens.Motion.edgeRead - now
+        guard force || wait <= 0 else {
+            // Read once more when the wait is over, so where the page comes
+            // to rest is always read.
+            guard !edgeReadWaiting else { return }
+            edgeReadWaiting = true
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(wait))
+                self?.edgeReadWaiting = false
+                self?.readEdge(force: true)
+            }
+            return
+        }
+        edgeReadAt = now
+        let page = generation
+        Task { @MainActor [weak self, weak built] in
+            guard let built else { return }
+            let css: String?
+            do {
+                css = try await built.evaluateJavaScript(Tab.edgeScript, contentWorld: Tab.world) as? String
+            } catch {
+                return
+            }
+            // Only for the page it was asked of. No colour found is an
+            // answer too: the colour named or painted then.
+            guard let self, self.generation == page else { return }
+            let colour = css.flatMap(Tab.colour(css:))
+            if colour != self.edge { self.edge = colour }
+        }
+    }
+
+    /// The first element under the top of the page with a colour of its
+    /// own, from the left where logos don't sit, the middle and the right:
+    /// two that agree win, else the left's, else the body's. Any colour as
+    /// rgb(), a canvas turning whatever CSS gives (oklch, a name) into one.
+    private static let edgeScript = """
+    (function(){
+      var pen = null;
+      function rgb(c){ if (!c || /^rgba?\\(/.test(c)) return c;
+        pen = pen || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+        pen.clearRect(0, 0, 1, 1); pen.fillStyle = 'rgba(0,0,0,0)'; pen.fillStyle = c; pen.fillRect(0, 0, 1, 1);
+        var d = pen.getImageData(0, 0, 1, 1).data; return 'rgba(' + d[0] + ',' + d[1] + ',' + d[2] + ',' + (d[3] / 255) + ')'; }
+      function bg(e){ while (e && e.nodeType === 1) {
+        var c = rgb(getComputedStyle(e).backgroundColor);
+        var m = c && c.match(/rgba?\\(([^)]+)\\)/);
+        if (m) { var p = m[1].split(','); if (p.length < 4 || parseFloat(p[3]) > 0.5) return c; }
+        e = e.parentElement; } return null; }
+      var w = window.innerWidth, picks = [6, w / 2, w - 6], seen = {}, left = null;
+      for (var i = 0; i < picks.length; i++) {
+        var c = bg(document.elementFromPoint(picks[i], 1));
+        if (i === 0) left = c;
+        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return c; }
+      }
+      return left || bg(document.body) || bg(document.documentElement);
+    })()
+    """
+
+    /// "rgb(1, 2, 3)" or "rgba(1, 2, 3, 0.9)" as a colour; nil for one too
+    /// clear to stand behind the clock.
+    static func colour(css: String) -> UIColor? {
+        guard let open = css.firstIndex(of: "("), let close = css.lastIndex(of: ")") else { return nil }
+        let pieces = css[css.index(after: open)..<close].split(separator: ",")
+        let parts = pieces.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        // Every part a number, or no colour: one that didn't read would move
+        // the others along.
+        guard parts.count == pieces.count, parts.count >= 3, (parts.count > 3 ? parts[3] : 1) > 0.5 else { return nil }
+        return UIColor(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: 1)
+    }
+
+    /// Whether `color`, resolved already, is light enough that dark writing
+    /// reads on it; nil for one too clear to tell.
+    private static func isLight(_ color: UIColor?) -> Bool? {
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        guard let color, color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha),
+        guard let color, color.getRed(&red, green: &green, blue: &blue, alpha: &alpha),
               alpha > 0.5 else { return nil }
         return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.55
     }
@@ -474,6 +605,9 @@ final class Tab: NSObject, Identifiable {
         if fraction != readFraction { readFraction = fraction }
         let step = DeviceTabs.Page.scroll(fraction)
         if step != readStep { readStep = step }
+        // What is at the top changes as the page scrolls under the clock,
+        // however it scrolls: a finger, a tap on the status bar, an anchor.
+        readEdge(force: false)
     }
 
     /// A page from another device, shown as it was left there: now, when
@@ -564,11 +698,15 @@ extension Tab: WKNavigationDelegate {
         // A new page is read from its top, whatever the last had come to.
         readFraction = 0
         readStep = 0
+        // Its own colour at its top, not the last page's: read as it draws.
+        edge = nil
+        readEdge(force: true)
         browser?.pageChanged(in: self)
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         settled(webView)
+        readEdge(force: true)
         guard let url = webView.url else { return }
         self.url = url
         if !isPrivate, ["http", "https"].contains(url.scheme?.lowercased()) {
