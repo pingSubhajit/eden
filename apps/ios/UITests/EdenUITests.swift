@@ -131,10 +131,6 @@ final class EdenUITests: XCTestCase {
         entry.tap()
     }
 
-    /// The iPhone, told while typing, when the bar's Tabs that `overview`
-    /// looks for is away.
-    private var overviewWhileTyping: Bool { UIDevice.current.userInterfaceIdiom == .phone }
-
     /// Whether the tabs are in the overview, as on iPhone, rather than the
     /// sidebar: the app goes by the window's width, and so do the tests.
     private var overview: Bool {
@@ -734,8 +730,8 @@ final class EdenUITests: XCTestCase {
         field.typeText("page-o")
         XCTAssertTrue(all("suggestion").firstMatch.waitForExistence(timeout: 5))
         shot("suggestions")
-        // Its arrow puts it in the field, to go on typing from it.
-        // The page visited, filled in, and typed on from.
+        // The page visited, its arrow putting it in the field, and typed on
+        // from.
         let fill = app.buttons.matching(identifier: "suggestion-fill").firstMatch
         XCTAssertTrue(fill.waitForExistence(timeout: 5), "an arrow to fill in the page")
         fill.tap()
@@ -747,9 +743,30 @@ final class EdenUITests: XCTestCase {
         expectation(for: typedOn, evaluatedWith: field)
         waitForExpectations(timeout: 5)
         // On iPhone, a tap on the page beneath puts the typing away.
-        guard overviewWhileTyping else { return }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "the typing put away")
+    }
+
+    /// A page's own field at its foot raises the keyboard, and the page is
+    /// told of it: the field ends up clear of the bar riding the keyboard.
+    func testAPagesOwnFieldStaysClearOfTheBar() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's bar is at the top")
+        try open("form.html", showing: "FORM-TOP")
+        let page = app.webViews.firstMatch
+        let input = page.textFields["FORM-FIELD"]
+        // To the page's end, where it stops clear of the bar.
+        for _ in 0..<4 { page.swipeUp() }
+        sleep(1)
+        XCTAssertTrue(input.isHittable, "the page's field in sight")
+        input.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        sleep(1)
+        // Tabs' circle is as tall as the bar.
+        let tabs = app.buttons["tabs"]
+        XCTAssertTrue(tabs.exists)
+        XCTAssertLessThanOrEqual(input.frame.maxY, tabs.frame.minY + 1, "the field above the bar")
+        shot("page field")
     }
 
     /// The blocker hides an ad slot on a page, and turned off in Settings,

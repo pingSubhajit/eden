@@ -417,10 +417,12 @@ struct AddressEditor: View {
 }
 
 /// What the typing could mean (Suggestions), in a card of glass over the
-/// quietened page: the first, where Go goes, a shade apart; each with an
-/// arrow that puts it in the field to go on typing from it.
+/// quietened page: the first, where Go goes, a shade apart; beside each that
+/// would change the field, an arrow that puts it there to go on typing from.
 struct SuggestionCard: View {
     let offers: [Suggestion]
+    /// Whether filling a suggestion in would change the field (Typing).
+    let fills: (Suggestion) -> Bool
     let pick: (Suggestion) -> Void
     let fill: (Suggestion) -> Void
 
@@ -441,6 +443,8 @@ struct SuggestionCard: View {
         .glassEffect(.regular, in: shape)
         // As rows come and go with each letter.
         .animation(Motion.settle, value: offers.map(\.id))
+        // Capped as the bar's text is, on iPhone and iPad alike.
+        .chromeText()
     }
 
     private var rows: some View {
@@ -488,6 +492,8 @@ struct SuggestionCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            // Where Go goes.
+            .accessibilityAddTraits(first ? .isSelected : [])
             .accessibilityIdentifier("suggestion")
             if fills(offer) {
                 // Into the field, not gone to: to go on typing from it.
@@ -498,7 +504,8 @@ struct SuggestionCard: View {
                     Image(systemName: "arrow.up.left")
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(Palette.muted)
-                        .frame(width: Metrics.suggestionFill, height: Metrics.suggestionRow)
+                        .frame(width: Metrics.suggestionFill)
+                        .frame(maxHeight: .infinity)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -508,13 +515,6 @@ struct SuggestionCard: View {
         }
         .background(first ? Palette.wash : Color.clear,
                     in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
-    }
-
-    /// Whether filling it in would change the field: not the typed words or
-    /// address themselves, nor a tab or another device's page, which are
-    /// gone to rather than typed from.
-    private func fills(_ offer: Suggestion) -> Bool {
-        offer.elsewhere == nil && ![.open, .search, .known].contains(offer.kind)
     }
 
     private func symbol(_ kind: Suggestion.Kind) -> String {

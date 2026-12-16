@@ -124,6 +124,8 @@ struct PadBrowser: View {
                         let offers = typing.offers(in: browser)
                         if !offers.isEmpty {
                             SuggestionCard(offers: offers) {
+                                typing.filling($0) != nil
+                            } pick: {
                                 typing.pick($0, in: browser)
                             } fill: {
                                 typing.fill($0)

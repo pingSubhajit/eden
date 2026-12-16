@@ -35,13 +35,25 @@ final class Typing {
         editing = false
     }
 
-    /// A suggestion put in the field to go on typing from, the caret after
-    /// it: a search's words with a space, a page's address.
-    func fill(_ offer: Suggestion) {
+    /// What putting `offer` in the field would leave there to go on typing
+    /// from: a search's words with a space, a page's address. Nil where it
+    /// would change nothing, and for a tab or another device's page, which
+    /// are gone to rather than typed from.
+    func filling(_ offer: Suggestion) -> String? {
+        let filled: String
         switch offer.kind {
-        case .suggested, .searched: text = offer.key + " "
-        default: text = offer.key
+        case .open, .elsewhere, .command: return nil
+        case .search, .suggested, .searched: filled = offer.key + " "
+        case .visited, .bookmark, .known: filled = offer.key
         }
+        let typed = text.trimmingCharacters(in: .whitespaces)
+        return filled.trimmingCharacters(in: .whitespaces) == typed ? nil : filled
+    }
+
+    /// A suggestion put in the field, the caret after it.
+    func fill(_ offer: Suggestion) {
+        guard let filled = filling(offer) else { return }
+        text = filled
         selection = TextSelection(insertionPoint: text.endIndex)
     }
 
