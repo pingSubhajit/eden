@@ -319,8 +319,7 @@ extension Tokens {
         public static let floating: CGFloat = 24
         /// A highlighted row inside a floating card.
         public static let row: CGFloat = 18
-        /// A tab's card in the deck, once its look is redrawn; the deck still
-        /// draws its older 26 (CardView).
+        /// A tab's card in the deck.
         public static let card: CGFloat = 22
         /// A screen with no home button, which a card zooms from and to.
         public static let screen: CGFloat = 55

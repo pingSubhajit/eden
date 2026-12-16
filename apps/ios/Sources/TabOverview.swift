@@ -233,7 +233,7 @@ struct TabOverview: View {
             let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
             return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
                             letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
-                            isPrivate: tab.isPrivate)
+                            isPrivate: tab.isPrivate, isLoading: tab.isLoading)
         }
     }
 
@@ -317,6 +317,8 @@ private struct DeckItem: Equatable {
     /// The site's first letter; nil for a tab with no page.
     let letter: String?
     let isPrivate: Bool
+    /// Its page is on its way: a turning ring in place of its icon.
+    let isLoading: Bool
 }
 
 /// The deck, as UIKit draws it (CardDeck): SwiftUI hands it the cards and
@@ -396,6 +398,15 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     private var pending: Tab.ID?
     /// Where the deck stood, in cards, as the finger took it.
     private var dragStart: CGFloat = 0
+    /// The finger is walking the deck, or it is still moving on from one
+    /// let go: each card coming to the front is felt. Not as the deck is
+    /// moved for it, closing up or bringing a card forward.
+    private var walking = false
+    /// Let go standing still between two cards: the deck glides on to one
+    /// after the finger has gone, and is still being walked until it lands.
+    private var gliding = false
+    /// The card felt last at the front while walking.
+    private var felt = 0
 
     private var width: CGFloat = 0
     private var height: CGFloat = 0
@@ -407,7 +418,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     private var step: CGFloat { width * 0.875 }
 
     /// Room above a card for its site's icon and name.
-    static let label: CGFloat = 42
+    static let label: CGFloat = 30
     /// From one card to the next, the curve grows by this much.
     private static let ratio: CGFloat = 3.24
 
@@ -485,6 +496,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         if changed {
             // The card that was at the front stays there; the rest close up
             // round it, or make room.
+            movedForThem()
             let at = standing.flatMap(index(of:)) ?? min(frontIndex, new.count - 1)
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
@@ -496,10 +508,18 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             place()
         }
         if let wanted, wanted != asked, let at = index(of: wanted), at != frontIndex {
+            movedForThem()
             scroll.setContentOffset(CGPoint(x: CGFloat(at) * step, y: 0), animated: true)
         }
         asked = wanted
         arriveIfAsked()
+    }
+
+    /// The deck about to be moved for the person, not by them: the cards
+    /// passing are felt as nothing, and a glide this cuts short is over.
+    private func movedForThem() {
+        walking = false
+        gliding = false
     }
 
     private func made(_ id: Tab.ID) -> CardView {
@@ -545,8 +565,9 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             }
             frames[index] = frame
         }
-        // Names and icons come in over the last of the zoom, and go first.
-        let labels = hero == nil ? 1 : min(1, max(0, (zoom - 0.55) / 0.45))
+        // Names and icons come in over the middle of the zoom, settled
+        // before the card is, and go early as it leaves.
+        let labels = hero == nil ? 1 : min(1, max(0, (zoom - 0.15) / 0.6))
         for (index, item) in items.enumerated() {
             guard let card = cards[item.id], !card.leaving else { continue }
             guard let frame = frames[index] else {
@@ -567,7 +588,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             card.shade = zooming ? zoom : 1
             // Its name stops short of the next card's icon.
             let next = frames.indices.contains(index + 1) ? frames[index + 1] : nil
-            card.titleRoom = next.map { $0.minX - frame.minX - 46 } ?? .greatestFiniteMagnitude
+            card.titleRoom = next.map { $0.minX - frame.minX - CardView.titleStart - 8 } ?? .greatestFiniteMagnitude
         }
     }
 
@@ -617,6 +638,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         // It stops sliding, and takes no more touches on its way out.
         scroll.setContentOffset(scroll.contentOffset, animated: false)
         scroll.isUserInteractionEnabled = false
+        movedForThem()
         scroll.bringSubviewToFront(card)
         motion = .leaving(id, done: done)
         run(from: progress, to: 0)
@@ -682,10 +704,31 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         }
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { place() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        place()
+        // A tick for each card passing the middle, as a dial's notches.
+        guard walking, frontIndex != felt else { return }
+        felt = frontIndex
+        Feel.tick.play()
+    }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         dragStart = step > 0 ? scrollView.contentOffset.x / step : 0
+        walking = true
+        gliding = false
+        felt = frontIndex
+        Feel.tick.prepare()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate, !gliding { walking = false }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { walking = false }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        walking = false
+        gliding = false
     }
 
     /// Let go: on to wherever the scroll would slow to, settled on a card.
@@ -710,6 +753,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         target.pointee.x = card * step
         // Let go standing still, UIKit wouldn't move to it: glide there.
         if velocity.x == 0, abs(scrollView.contentOffset.x - card * step) > 0.5 {
+            gliding = true
             DispatchQueue.main.async { scrollView.setContentOffset(CGPoint(x: card * self.step, y: 0), animated: true) }
         }
     }
@@ -755,9 +799,9 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             setNeedsLayout()
         }
     }
-    /// How much of its shadow shows: none on the whole screen.
+    /// How much of its shadow and edge show: none on the whole screen.
     var shade: CGFloat = 1 {
-        didSet { if shade != oldValue { holder.layer.shadowOpacity = Float(0.28 * shade) } }
+        didSet { if shade != oldValue { restyle() } }
     }
     /// How far its name may run before the next card's icon.
     var titleRoom: CGFloat = .greatestFiniteMagnitude {
@@ -770,6 +814,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     private let fade = CAGradientLayer()
 
     private let icon = UIImageView()
+    private let ring = LoadingRing.RingView()
     private let title = UILabel()
     private let holder = UIView()
     private let picture = UIImageView()
@@ -783,7 +828,20 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
 
-    static let corner: CGFloat = 26
+    static let corner = Radius.card
+    /// The site's icon, and where its name starts after it.
+    static let iconSize: CGFloat = 18
+    static let titleStart: CGFloat = iconSize + 6
+    /// Its shadow: light on the light ground, where a heavy one reads as
+    /// dirt, and stronger on the dark, where a light one wouldn't show.
+    private static let shadowLight: CGFloat = 0.16
+    private static let shadowDark: CGFloat = 0.40
+    private static let shadowRadius: CGFloat = 16
+    private static let shadowDrop: CGFloat = 6
+    /// How much of the faint grey its edge is drawn in.
+    private static let edge: CGFloat = 0.35
+    /// Thrown up past this much of its height, it goes when let go.
+    private static let throwLine: CGFloat = 0.2
     private var shadowFor: CGRect = .zero
 
     /// The page's place within the card: from the card's own size, so it is
@@ -796,29 +854,33 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         self.id = id
         super.init(frame: .zero)
         icon.contentMode = .scaleAspectFit
-        icon.layer.cornerRadius = Radius.icon
+        icon.layer.cornerRadius = Radius.smallIcon
         icon.layer.cornerCurve = .continuous
         icon.clipsToBounds = true
-        icon.tintColor = .secondaryLabel
-        title.font = .preferredFont(forTextStyle: .headline)
+        icon.tintColor = UIColor(Tokens.Palette.muted)
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        ring.isHidden = true
+        title.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13, weight: .semibold))
         // Following Dynamic Type as far as the deck's cap (DeckView).
         title.adjustsFontForContentSizeCategory = true
-        title.textColor = .label
+        title.textColor = UIColor(Tokens.Palette.ink)
         // Its end fades rather than stopping hard, where room runs out.
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
         fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         // A shadow drawn from its outline, once, not blurred every frame.
         holder.layer.shadowColor = UIColor.black.cgColor
-        holder.layer.shadowOpacity = 0.28
-        holder.layer.shadowRadius = 14
-        holder.layer.shadowOffset = CGSize(width: 0, height: 8)
+        holder.layer.shadowRadius = Self.shadowRadius
+        holder.layer.shadowOffset = CGSize(width: 0, height: Self.shadowDrop)
         picture.contentMode = .scaleAspectFill
         picture.clipsToBounds = true
         picture.layer.cornerRadius = Self.corner
         picture.layer.cornerCurve = .continuous
-        picture.layer.borderWidth = 1
-        picture.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
+        // A faint edge, so a white page holds its shape on a light ground
+        // and a dark one on the dark.
+        picture.layer.borderWidth = 0.5
+        restyle()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: CardView, _) in card.restyle() }
         standIn.backgroundColor = .systemBackground
         standIn.layer.addSublayer(wash)
         bigIcon.contentMode = .scaleAspectFit
@@ -833,6 +895,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         standIn.addSubview(letter)
         picture.addSubview(standIn)
         addSubview(icon)
+        addSubview(ring)
         addSubview(title)
         addSubview(holder)
         holder.addSubview(picture)
@@ -854,9 +917,12 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        icon.frame = CGRect(x: 0, y: 1, width: 30, height: 30)
-        let room = max(0, min(bounds.width - 38, titleRoom))
-        title.frame = CGRect(x: 38, y: 0, width: room, height: 32)
+        let mark = CGRect(x: 0, y: (CardDeck.label - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize)
+        icon.frame = mark
+        ring.frame = CGRect(x: mark.midX - Metrics.ring / 2, y: mark.midY - Metrics.ring / 2,
+                            width: Metrics.ring, height: Metrics.ring)
+        let room = max(0, min(bounds.width - Self.titleStart, titleRoom))
+        title.frame = CGRect(x: Self.titleStart, y: 0, width: room, height: CardDeck.label)
         let long = title.intrinsicContentSize.width > room + 0.5
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -894,9 +960,20 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         standIn.isHidden = image != nil
     }
 
+    /// Its edge and shadow for the look it is drawn in, as much as `shade`
+    /// says: a shadow that shows on the dark ground is a heavy one on the
+    /// light.
+    private func restyle() {
+        let edge = UIColor(Tokens.Palette.faint).withAlphaComponent(Self.edge * shade)
+        picture.layer.borderColor = edge.resolvedColor(with: traitCollection).cgColor
+        let strength = traitCollection.userInterfaceStyle == .dark ? Self.shadowDark : Self.shadowLight
+        holder.layer.shadowOpacity = Float(strength * shade)
+    }
+
     private func label() {
         let icons = labels
         if icon.alpha != icons { icon.alpha = icons }
+        if ring.alpha != icons { ring.alpha = icons }
         let named = naming * labels
         if title.alpha != named { title.alpha = named }
     }
@@ -918,8 +995,12 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             icon.image = mark
             icon.contentMode = item.icon == nil ? .center : .scaleAspectFit
         }
+        // Loading, the ring turns where its icon was.
+        icon.isHidden = item.isLoading
+        ring.isHidden = !item.isLoading
         if title.text != item.title { title.text = item.title }
         accessibilityLabel = item.title
+        accessibilityValue = item.isLoading ? "Loading" : nil
     }
 
     @objc private func tapped() {
@@ -942,20 +1023,32 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         let travel = pan.translation(in: superview).y, speed = pan.velocity(in: superview).y
         switch pan.state {
         case .began, .changed:
-            if pan.state == .began { Feel.tick.prepare() }
+            if pan.state == .began {
+                Feel.tick.prepare()
+                Feel.cross.prepare()
+            }
             settling?.stopAnimation(true)
             settling = nil
+            let was = transform.ty
             // Up follows the finger; down gives only a little.
             let lift = travel < 0 ? travel : 60 * (1 - 1 / (travel / 120 + 1))
             transform = CGAffineTransform(translationX: 0, y: lift)
+            alpha = fading(lift)
+            // Felt where letting go would throw it, and where it wouldn't.
+            if pan.state == .changed, past(was) != past(lift) { Feel.cross.play() }
         case .ended, .cancelled:
             let lift = transform.ty
-            if pan.state == .ended, lift < -bounds.height * 0.2 || (speed < -700 && lift < 0) {
+            if pan.state == .ended, past(lift) || (speed < -700 && lift < 0) {
                 leaving = true
                 let away = -(window?.bounds.height ?? 900) - bounds.height
                 let flight = UIViewPropertyAnimator(duration: 0.42, timingParameters: UISpringTimingParameters(
                     dampingRatio: 1, initialVelocity: CGVector(dx: 0, dy: away != lift ? speed / (away - lift) : 0)))
                 flight.addAnimations { self.transform = CGAffineTransform(translationX: 0, y: away) }
+                // Gone about as far up as the fade says, not drawn out over
+                // the whole flight off the screen.
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                    self.alpha = 0
+                }
                 flight.addCompletion { _ in
                     self.removeFromSuperview()
                     self.gone()
@@ -966,13 +1059,25 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             } else {
                 let back = UIViewPropertyAnimator(duration: 0.45, timingParameters: UISpringTimingParameters(
                     dampingRatio: 1, initialVelocity: CGVector(dx: 0, dy: lift != 0 ? speed / -lift : 0)))
-                back.addAnimations { self.transform = .identity }
+                back.addAnimations {
+                    self.transform = .identity
+                    self.alpha = 1
+                }
                 back.startAnimation()
                 settling = back
             }
         default:
             break
         }
+    }
+
+    /// Lifted this far, whether letting go throws it.
+    private func past(_ lift: CGFloat) -> Bool { lift < -bounds.height * Self.throwLine }
+
+    /// How much of it shows lifted this far: fading as it rises, gone a
+    /// little beyond its own height.
+    private func fading(_ lift: CGFloat) -> CGFloat {
+        max(0, 1 + min(0, lift) / (max(1, page.height) * 1.4))
     }
 }
 
