@@ -236,7 +236,9 @@ extension Tokens {
         public static let liftRiseScale: CGFloat = 40
         /// How far a finger moves on the bar before it is a swipe rather
         /// than a tap or a hold, as far as the system's own taps allow, and
-        /// its way decided from there: sideways walks, up lifts.
+        /// its way decided from there: sideways walks, up lifts. A drag on
+        /// what lies over the page (the page menu's backdrop, the veil while
+        /// typing) puts it away from as far.
         public static let barSlop: CGFloat = 10
         /// How far a finger lifts the bar for the tabs to come all the way up.
         public static let liftTravel: CGFloat = 200
