@@ -47,6 +47,9 @@ struct PhoneBrowser: View {
     @State private var renaming: Tab?
     /// The find bar is up over the page: the bar steps aside for it.
     @State private var finding = false
+    /// How long the keyboard's last move took: the next takes as long, and
+    /// the field moves with it on its own curve.
+    @State private var keyboardTime: TimeInterval = 0.25
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
@@ -62,7 +65,15 @@ struct PhoneBrowser: View {
                 // page stays where it is, at its size.
                 .opacity(walk.walking ? 0 : 1)
             if walk.walking { WalkStage(walk: walk, browser: browser, top: top) }
-            if typing.editing { suggestions }
+            // Typing: the page stays, under a veil, a tap on which puts the
+            // typing away.
+            if typing.editing {
+                Palette.veil
+                    .ignoresSafeArea()
+                    .onTapGesture { typing.cancel() }
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
         }
         // What the bar below covers of the page running on under it
         // (followFoot). The bar's room is as tall folded as open (see
@@ -102,7 +113,13 @@ struct PhoneBrowser: View {
         .pinRenaming($renaming, browser: browser)
         // The find bar comes with the keyboard and goes with it: asked
         // again as the keyboard comes, changes and goes.
-        .onReceive(Self.keyboardMoves) { _ in followFinding() }
+        .onReceive(Self.keyboardMoves) { note in
+            followFinding()
+            // How long the keyboard takes, for the field to move with it.
+            if let duration = note.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? Double, duration > 0 {
+                keyboardTime = duration
+            }
+        }
         // And while it is up, every so often: a hardware keyboard sends no
         // word as the find bar goes, and the bar mustn't stay away.
         .task(id: finding) {
@@ -189,7 +206,20 @@ struct PhoneBrowser: View {
             if overview {
                 overviewRow.padding(.bottom, Metrics.barLift)
             } else if typing.editing {
-                editorRow.padding(.bottom, Metrics.barLift)
+                VStack(spacing: Metrics.barGap) {
+                    let offers = typing.offers(in: browser)
+                    if !offers.isEmpty {
+                        SuggestionCard(offers: offers) {
+                            typing.pick($0, in: browser)
+                        } fill: {
+                            typing.fill($0)
+                        }
+                        .transition(.scale(scale: 0.98, anchor: .bottom).combined(with: .opacity))
+                    }
+                    editorRow
+                }
+                .padding(.bottom, Metrics.barLift)
+                .animation(Motion.settle, value: typing.offers(in: browser).isEmpty)
             } else {
                 // Its own view, the only one to draw again as the page moves
                 // the fold, or a finger the walk.
@@ -211,12 +241,16 @@ struct PhoneBrowser: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width - Metrics.gutter * 2 } action: { barWidth = $0 }
         // As tall as the bar in full however far it has folded: what the
         // page is told the bar covers (Metrics.foot) holds as it folds.
-        .frame(height: Metrics.foot(safe: 0), alignment: .bottom)
+        // Typing, as tall as the suggestions over the field: the page isn't
+        // told then.
+        .frame(height: typing.editing ? nil : Metrics.foot(safe: 0), alignment: .bottom)
         .tint(.primary)
         // Back, the pill and Tabs flow into +, the search and Done, and
         // back again, each piece of glass into the one in its place.
         .animation(Motion.glide, value: overview)
-        .animation(Motion.glide, value: typing.editing)
+        // The pill becomes the field, and the field the pill, on the
+        // keyboard's curve and in its time, so the two travel as one.
+        .animation(Motion.keyboard(duration: keyboardTime), value: typing.editing)
         .animation(Motion.glide, value: tab?.url == nil)
         // The find bar has the foot of the screen while it is up.
         .opacity(finding ? 0 : 1)
@@ -250,8 +284,11 @@ struct PhoneBrowser: View {
         HStack(spacing: Metrics.barGap) {
             Button {
                 Feel.tick.play()
-                browser.newTab(private: showingPrivate)
+                // A new tab is to be typed in: the field and the keyboard up
+                // at once.
+                let tab = browser.newTab(private: showingPrivate)
                 leaveTabs(to: nil)
+                typing.start(over: tab)
             } label: {
                 Image(systemName: "plus")
                     .font(.title3.weight(.medium))
@@ -329,8 +366,12 @@ struct PhoneBrowser: View {
     /// The tabs: a tap shows them all; holding it opens or closes one.
     private func tabsButton(_ tab: Tab?) -> some View {
         Menu {
-            Button("New Tab", systemImage: "plus.square.on.square") { browser.newTab() }
-            Button("New Private Tab", systemImage: "eye.slash") { browser.newTab(private: true) }
+            Button("New Tab", systemImage: "plus.square.on.square") {
+                typing.start(over: browser.newTab())
+            }
+            Button("New Private Tab", systemImage: "eye.slash") {
+                typing.start(over: browser.newTab(private: true))
+            }
             if let tab {
                 Divider()
                 Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) }
@@ -463,19 +504,6 @@ struct PhoneBrowser: View {
             .accessibilityIdentifier("cancel")
             .accessibilityShowsLargeContentViewer { Label("Cancel", systemImage: "xmark") }
         }
-    }
-
-    /// What the typing could mean, filling the screen above the field.
-    private var suggestions: some View {
-        ScrollView {
-            SuggestionList(offers: typing.offers(in: browser)) { typing.pick($0, in: browser) }
-        }
-        .defaultScrollAnchor(.bottom)
-        .scrollDismissesKeyboard(.interactively)
-        // Under the field and the keyboard too, so no strip of the page
-        // shows between them.
-        .background(Color(.systemBackground).ignoresSafeArea())
-        .transition(.handover)
     }
 }
 

@@ -123,11 +123,13 @@ struct PadBrowser: View {
                     if typing.editing {
                         let offers = typing.offers(in: browser)
                         if !offers.isEmpty {
-                            SuggestionList(offers: offers) { typing.pick($0, in: browser) }
-                                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-                                .frame(maxWidth: 640)
-                                .padding(.top, 4)
-                                .shadow(radius: 12, y: 4)
+                            SuggestionCard(offers: offers) {
+                                typing.pick($0, in: browser)
+                            } fill: {
+                                typing.fill($0)
+                            }
+                            .frame(maxWidth: 640)
+                            .padding(.top, 4)
                         }
                     }
                 }

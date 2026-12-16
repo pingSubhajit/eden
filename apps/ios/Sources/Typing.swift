@@ -35,6 +35,16 @@ final class Typing {
         editing = false
     }
 
+    /// A suggestion put in the field to go on typing from, the caret after
+    /// it: a search's words with a space, a page's address.
+    func fill(_ offer: Suggestion) {
+        switch offer.kind {
+        case .search, .suggested, .searched: text = offer.key + " "
+        default: text = offer.key
+        }
+        selection = TextSelection(insertionPoint: text.endIndex)
+    }
+
     /// Return: what was typed opened in the tab in front, or a new tab.
     func submit(in browser: Browser) {
         if browser.go(text, in: browser.active) { editing = false }

@@ -35,8 +35,9 @@ final class EdenUITests: XCTestCase {
     /// Types into the address field, over the address it starts with, and
     /// presses Go.
     private func go(_ text: String) {
-        app.buttons["address"].tap()
         let field = app.textFields["address-field"]
+        // A new tab on iPhone raises the field by itself.
+        if !field.exists { app.buttons["address"].tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // The field starts with the address in it: cleared with its own
         // button, as a person would, rather than typed after.
@@ -146,6 +147,9 @@ final class EdenUITests: XCTestCase {
             app.buttons["tabs"].tap()
             XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
             app.buttons["new-tab"].tap()
+            // The field comes up with it, to be typed in.
+            XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+            return
         }
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
     }
@@ -373,7 +377,10 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
         shot("tabs")
         app.buttons["new-tab"].tap()
-        // A new tab: the field asks for an address, and there are two tabs.
+        // A new tab: the field is up to type in, and put away, it asks for
+        // an address; there are two tabs.
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        app.buttons["cancel"].tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["address"].label, "Search or enter address")
         app.buttons["tabs"].tap()
@@ -723,6 +730,18 @@ final class EdenUITests: XCTestCase {
         field.typeText("page-o")
         XCTAssertTrue(all("suggestion").firstMatch.waitForExistence(timeout: 5))
         shot("suggestions")
+        // Its arrow puts it in the field, to go on typing from it.
+        // The search comes first; the page visited is the last.
+        let fills = app.buttons.matching(identifier: "suggestion-fill")
+        if fills.firstMatch.waitForExistence(timeout: 2) {
+            fills.element(boundBy: fills.count - 1).tap()
+            let filled = NSPredicate(format: "value CONTAINS 'page-one'")
+            expectation(for: filled, evaluatedWith: field)
+            waitForExpectations(timeout: 5)
+        }
+        // A tap on the page beneath puts the typing away.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1)).tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "the typing put away")
     }
 
     /// The blocker hides an ad slot on a page, and turned off in Settings,
