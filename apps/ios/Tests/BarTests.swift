@@ -28,6 +28,20 @@ struct BarTests {
         #expect(tuck.fold == 0)
     }
 
+    /// The blur under the bar hears each move, on its spring or not, and
+    /// where the fold is the moment it listens.
+    @Test func theFoldIsToldAsItMoves() {
+        let tuck = BarTuck()
+        tuck.follow(Metrics.foldTravel)
+        var heard: [(CGFloat, Bool)] = []
+        tuck.foldMoved = { heard.append(($0, $1)) }
+        #expect(heard.count == 1 && heard[0].0 == 1 && !heard[0].1)
+        tuck.follow(-Metrics.foldTravel / 4)
+        #expect(heard.last.map { !$0.1 } == true)
+        tuck.untuck()
+        #expect(heard.last.map { $0.0 == 0 && $0.1 } == true)
+    }
+
     @Test func heldOrOpenedByHandItStaysOpen() {
         let tuck = BarTuck()
         tuck.follow(Metrics.foldTravel)

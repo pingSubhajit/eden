@@ -561,7 +561,10 @@ final class BarTuck {
     }
     /// Told each time the fold moves, and whether it settles on its spring
     /// or follows the page: the blur under the bar (PageHost) follows it.
-    @ObservationIgnored var foldMoved: ((CGFloat, Bool) -> Void)?
+    /// Told the fold as it is at once, too.
+    @ObservationIgnored var foldMoved: ((CGFloat, Bool) -> Void)? {
+        didSet { foldMoved?(fold, false) }
+    }
     @ObservationIgnored private var animating = false
     /// Typing, picking things to hide, or the page menu up: the bar stays
     /// open.

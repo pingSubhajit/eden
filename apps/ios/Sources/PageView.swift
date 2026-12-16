@@ -146,12 +146,20 @@ final class PageHost: UIView {
         let saved = Tokens.Metrics.foot(safe: 0) - Tokens.Metrics.foot(safe: 0, folded: true)
         let folded = max(0, covered - saved)
         let height = covered - (covered - folded) * fold
+        // Nothing to blur where nothing lies over the page's foot.
+        blur.isHidden = height == 0
         guard blurHeight?.constant != height else { return }
         blurHeight?.constant = height
         guard animated, window != nil else { return }
-        let spring = Tokens.Motion.settle
-        UIView.animate(springDuration: spring.response, bounce: 1 - spring.damping) {
-            self.layoutIfNeeded()
+        if Motion.reduced {
+            UIView.animate(withDuration: Tokens.Motion.quick, delay: 0, options: .curveEaseOut) {
+                self.layoutIfNeeded()
+            }
+        } else {
+            let spring = Tokens.Motion.settle
+            UIView.animate(springDuration: spring.response, bounce: 1 - spring.damping) {
+                self.layoutIfNeeded()
+            }
         }
     }
 }
@@ -199,8 +207,9 @@ final class LayeredBlur: UIView {
     required init?(coder: NSCoder) { nil }
 
     @objc private func hold() {
-        animators.forEach { $0.stopAnimation(true) }
-        animators = []
+        release()
+        // Held only in a window, where they take.
+        guard window != nil else { return }
         let solid = UIAccessibility.isReduceTransparencyEnabled
         for (layer, step) in zip(layers, Tokens.Blur.steps) {
             layer.view.effect = nil
@@ -215,22 +224,26 @@ final class LayeredBlur: UIView {
         }
     }
 
-    /// Blurs held before the view is in a window don't take: held again once
-    /// it is.
+    /// Held once in a window, and let go out of one: a paused animator is
+    /// never left to be released mid-way.
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil { hold() }
+        if window != nil { hold() } else { release() }
     }
 
+    private func release() {
+        animators.forEach { $0.stopAnimation(true) }
+        animators = []
+    }
+
+    // Laid out with the strip, inside its spring as it folds, so the bands
+    // grow and shrink with it rather than jump to their end.
     override func layoutSubviews() {
         super.layoutSubviews()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
         for layer in layers {
             layer.view.frame = bounds
             layer.mask.frame = layer.view.bounds
         }
-        CATransaction.commit()
     }
 
     /// A view drawn as a vertical gradient, for a mask.
