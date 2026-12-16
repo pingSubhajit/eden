@@ -4,7 +4,7 @@ import UIKit
 
 /// Walking from one tab to the next with a sideways swipe on the bar: the
 /// page follows the finger, as a picture taken the moment the finger sets
-/// off (Tab.now), with the next or the last tab's page beside it. Let go far
+/// off (Tab.now), with the next tab's page or the one before's beside it. Let go far
 /// enough, or fast enough, and that tab lands in front; otherwise the page
 /// springs back. Past the last tab is a new one; before the first, the page
 /// only gives a little.
@@ -52,7 +52,8 @@ final class Walk {
             return false
         }
         generation += 1
-        // Caught springing back: the same picture goes on from where it is.
+        // Caught springing back: the live page is still hidden behind the
+        // picture, so the same picture serves.
         if phase != .settling || from !== tab {
             picture = tab.now()
         }
@@ -67,7 +68,7 @@ final class Walk {
 
     /// Whether walking on past the last tab makes a new one: not from a tab
     /// with no page, which would only pile empty tabs up.
-    private var opensNew: Bool { from?.url != nil }
+    var opensNew: Bool { from?.url != nil }
 
     /// The finger `moved` points sideways, the page `width` wide.
     func move(_ moved: CGFloat, width: CGFloat) {
@@ -104,10 +105,17 @@ final class Walk {
         // too, so the pill doesn't show the old site for a moment between.
         heading = there.map { Address.label(for: $0, empty: "New Tab") } ?? "New Tab"
         Feel.land.prepare()
+        // Should the motion's end never be told, the walk still ends: the
+        // live page can't stay hidden behind a picture.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard let self, self.generation == walk, self.phase == .landing else { return }
+            self.finish()
+        }
         withAnimation(Motion.thrown(velocity: speed, distance: end - offset)) {
             offset = end
         } completion: { [weak self] in
-            guard let self, self.generation == walk else { return }
+            guard let self, self.generation == walk, self.phase == .landing else { return }
             // The landed picture is the whole page already: the live page
             // takes its place without a motion of its own.
             var now = Transaction()
@@ -178,11 +186,13 @@ final class Walk {
     }
 
     /// For VoiceOver and the like, which can't swipe the bar: straight to
-    /// the next tab or the last, where a walk would land.
+    /// the next tab or the one before, where a walk would land.
     func step(_ step: Int, in browser: Browser) {
         guard phase == .idle, let tab = browser.active, let (row, index) = Self.row(of: tab, in: browser),
               row.indices.contains(index + step) else { return }
-        browser.select(row[index + step])
+        let there = row[index + step]
+        browser.select(there)
+        UIAccessibility.post(notification: .announcement, argument: Address.label(for: there, empty: "New Tab"))
     }
 
     /// Whether there is a tab `step` along from the one in front to go to.
@@ -241,7 +251,7 @@ private struct WalkPages: View, Animatable {
         let away = min(1, min(abs(offset), max(0, reach - abs(offset))) / Metrics.walkEase)
         let isPrivate = walk.from?.isPrivate ?? false
         ZStack {
-            if offset < 0 {
+            if offset < 0, walk.next != nil || walk.opensNew {
                 still(walk.next, private: isPrivate)
                     .offset(x: reach + offset)
             } else if offset > 0, let previous = walk.previous {

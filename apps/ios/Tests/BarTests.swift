@@ -73,10 +73,12 @@ struct WalkTests {
         return (browser, [first, second, third])
     }
 
-    /// What a walk let go comes to, once its motion is over: off screen,
-    /// as here, it ends at once.
-    private func settled() async throws {
-        try await Task.sleep(for: .milliseconds(200))
+    /// What a walk let go comes to, once its motion is over.
+    private func settled(_ walk: Walk) async throws {
+        for _ in 0..<40 where walk.phase != .idle {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(walk.phase == .idle)
     }
 
     @Test func aWalkNamesWhereItWouldLandAndLandsPastHalfWay() async throws {
@@ -90,14 +92,14 @@ struct WalkTests {
         #expect(walk.heading == "c.example")
         // Let go at rest under half way: back where it was.
         walk.end(speed: 0, width: width)
-        try await settled()
+        try await settled(walk)
         #expect(walk.phase == .idle)
         #expect(browser.activeID == tabs[1].id)
         // Taken past half way: it lands on the next.
         #expect(walk.begin(in: browser))
         walk.move(-width * 0.6, width: width)
         walk.end(speed: 0, width: width)
-        try await settled()
+        try await settled(walk)
         #expect(walk.phase == .idle)
         #expect(browser.activeID == tabs[2].id)
     }
@@ -108,7 +110,7 @@ struct WalkTests {
         #expect(walk.begin(in: browser))
         walk.move(width / 5, width: width)
         walk.end(speed: 2000, width: width)
-        try await settled()
+        try await settled(walk)
         #expect(browser.activeID == tabs[0].id)
     }
 
@@ -120,7 +122,7 @@ struct WalkTests {
         walk.move(width / 2, width: width)
         #expect(walk.offset == width / 2 * Metrics.walkGive)
         walk.end(speed: 2000, width: width)
-        try await settled()
+        try await settled(walk)
         #expect(browser.activeID == tabs[0].id)
 
         // A tab with no page last in the row: no other new one past it.

@@ -179,7 +179,8 @@ final class ScrollFollower: NSObject {
         case .ended, .cancelled:
             resting?.cancel()
             resting = Task { [weak self, weak scroll] in
-                // A scroll view says nothing as a fling stops: asked.
+                // The page's scroll view is WebKit's, its delegate WebKit's
+                // too: asked, rather than told, when the fling stops.
                 while let scroll, scroll.isDecelerating, !Task.isCancelled {
                     try? await Task.sleep(for: .milliseconds(50))
                 }
@@ -234,6 +235,8 @@ final class ScrollFollower: NSObject {
             guard y < heldAt - Self.leave else { return }
             self.heldAt = nil
         }
+        // A page too short to scroll only bounces: no reading on.
+        guard end > -scroll.adjustedContentInset.top else { return }
         tuck?.follow(step)
     }
 }

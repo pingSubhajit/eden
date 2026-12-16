@@ -24,7 +24,8 @@ struct PhoneBrowser: View {
     @State private var top: CGFloat = 0
     /// How far the bar has folded to the site's name, the page read.
     @State private var tuck = BarTuck()
-    /// Walking to the next tab or the last with a sideways swipe on the bar.
+    /// Walking to the next tab or the one before with a sideways swipe on the
+    /// bar.
     @State private var walk = Walk()
     @Namespace private var glass
     /// The page's zoom into its card in the tab overview, and out again.
@@ -531,7 +532,7 @@ final class BarTuck {
 /// closes in on the site's name and grows shorter, while Back and Tabs fade,
 /// shrink and move out of its way. Laid out from the fold itself, which the
 /// page's scrolling moves a little at a time, so every step between is
-/// drawn. A finger swiping sideways on it walks to the next tab or the last
+/// drawn. A finger swiping sideways on it walks to the next tab or the one before
 /// (Walk); swiping up, it lifts the tabs.
 private struct PageRow<Tabs: View>: View {
     let tab: Tab?
@@ -541,7 +542,7 @@ private struct PageRow<Tabs: View>: View {
     /// The bar's width, between the gutters.
     let width: CGFloat
     let glass: Namespace.ID
-    let type: () -> Void
+    let edit: () -> Void
     let menu: () -> Void
     let lift: () -> Void
     @ViewBuilder let tabs: () -> Tabs
@@ -594,7 +595,7 @@ private struct PageRow<Tabs: View>: View {
             }
             AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f,
                         heading: heading, steps: steps) {
-                if f > 0.5 { tuck.show() } else { type() }
+                if f > 0.5 { tuck.show() } else { edit() }
             } hold: {
                 menu()
             }
