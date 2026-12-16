@@ -218,19 +218,23 @@ extension Tokens {
         /// The page menu at its widest, and its room from the screen's sides.
         public static let menuWidth: CGFloat = 440
         public static let menuInset: CGFloat = 12
-        /// Inside the page menu: the room round and between its cards, so a
-        /// card's corner (Radius.panelCard) runs parallel to the panel's.
-        public static let menuPadding: CGFloat = Radius.panel - Radius.panelCard
+        /// Inside the page menu: the room round and between its cards (whose
+        /// corner, Radius.panelCard, is the panel's less this, so the two run
+        /// parallel).
+        public static let menuPadding: CGFloat = 10
         /// The page menu's address, its big tiles, and its rows.
         public static let menuAddress: CGFloat = 58
         public static let menuTile: CGFloat = 72
         public static let menuRow: CGFloat = 46
         /// Back, Forward, Copy Link and Reload under the address.
         public static let menuButton: CGFloat = 48
-        /// The column a row's symbol sits in, and where the line under the
-        /// row starts: past the symbol, under the words.
+        /// A row's room at its sides, the column its symbol sits in and the
+        /// gap before its words; the line under the row starts under the
+        /// words, past the symbol.
+        public static let menuRowInset: CGFloat = 18
         public static let menuSymbol: CGFloat = 22
-        public static let menuLineInset: CGFloat = 54
+        public static let menuRowGap: CGFloat = 14
+        public static let menuLineInset: CGFloat = menuRowInset + menuSymbol + menuRowGap
 
         /// Inside the address pill: the column Reload sits in at its end,
         /// kept as wide at its start so the site's name stays in the middle.
@@ -264,7 +268,7 @@ extension Tokens {
         /// The page menu's panel, and the cards inside its 10 points of
         /// padding, so the two curves run parallel.
         public static let panel: CGFloat = 30
-        public static let panelCard: CGFloat = panel - 10
+        public static let panelCard: CGFloat = panel - Metrics.menuPadding
         /// The page menu's big tiles, and another device's page as a tile.
         public static let tile: CGFloat = 18
         /// A card floating over the page: the suggestions, a link's preview.
