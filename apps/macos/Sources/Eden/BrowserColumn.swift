@@ -157,8 +157,7 @@ extension Browser {
     @discardableResult
     func newKeptGroup(named name: String = "New Folder", holding tab: Tab? = nil, rename: Bool = true) -> UUID? {
         if let tab, !fitsKeptGroup(tab) { return nil }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let made = TabGroup(id: UUID(), name: trimmed.isEmpty ? "New Folder" : String(trimmed.prefix(200)), collapsed: false)
+        let made = TabGroup(id: UUID(), name: PinFolder.name(name), collapsed: false)
         saveKeptGroups(keptGroups + [made])
         if let tab {
             move(tab, to: ColumnPlace(area: .kept, group: made.id))

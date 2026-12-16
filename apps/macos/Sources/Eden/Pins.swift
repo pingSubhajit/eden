@@ -105,6 +105,11 @@ enum Pins {
             sharedBy = saved.sharedByProfile
             return
         }
+        // Made again from the sessions, the pins have their ids but not
+        // which folder each row was in: the folders are not known to be in
+        // step until they are taken in again (Sync.foldersLost), so no row
+        // is taken out of its folder everywhere for it.
+        Sync.foldersLost()
         for space in Spaces.read() {
             let defs = Session.read(space: space.id).tabs.compactMap { entry -> PinDef? in
                 guard let letter = entry.pin else { return nil }
@@ -189,9 +194,28 @@ enum Pins {
         let files = FileManager.default
         var read: KeptGroupsFile.Read?
         var migrating = false
+        // What the groups were isn't known when the file won't read, or
+        // reads only in part, or is gone though it was written: sync must not
+        // take that for none, but bring them back from what every device
+        // agreed before it speaks for them again (Sync.foldersLost).
         if let data = try? Data(contentsOf: groupsFile) {
             read = KeptGroupsFile.decode(data)
             if read == nil { Store.quarantine(groupsFile) }
+            // Read whole, it is a file this Mac has: from now on its being
+            // gone is a loss, though an earlier build wrote it.
+            if read?.whole == true { Store.settings.set(true, forKey: groupsKeptKey) } else { Sync.foldersLost() }
+            // Read in part, written again as read, the file as it was set
+            // aside first: what didn't read is set to come back from sync,
+            // the next launch isn't out of step for it again, and with sync
+            // off what it held is still there to be looked at.
+            if let read, !read.whole {
+                Store.quarantine(groupsFile)
+                groupsBySpace = read.bySpace
+                moved = read.moved
+                saveGroups()
+            }
+        } else if Store.settings.bool(forKey: groupsKeptKey) {
+            Sync.foldersLost()
         }
         if read == nil, let data = try? Data(contentsOf: legacyGroupsFile) {
             read = LegacyPinFolders.decode(data)
@@ -216,7 +240,12 @@ enum Pins {
     private static func saveGroups() {
         let read = KeptGroupsFile.Read(bySpace: groupsBySpace, moved: moved)
         Disk.write(groupsFile) { KeptGroupsFile.encode(read) }
+        Store.settings.set(true, forKey: groupsKeptKey)
     }
+
+    /// Set once kept-groups.json has been written: from then on, its being
+    /// gone is a loss, not a Mac that never had groups.
+    private static let groupsKeptKey = "pins.groups.kept"
 
     /// The shared pins as they now are, passed to the other windows, which
     /// take them into every space they hold. True when they changed.
@@ -233,18 +262,32 @@ enum Pins {
 
     /// Pins as another device left them (see Sync.swift): each of `spaces`
     /// given its list and the profile its shared one, and every window
-    /// told of what changed, as when another window changes them.
-    static func adopt(_ defs: [UUID: [PinDef]], in spaces: [UUID], shared: [PinDef], profile: UUID) {
+    /// told of what changed, as when another window changes them. With
+    /// `groups`, each of `spaces` given its kept groups too, before the rows
+    /// rebuilt for the pins look for theirs.
+    static func adopt(_ defs: [UUID: [PinDef]], in spaces: [UUID], shared: [PinDef], profile: UUID,
+                      groups: [UUID: [TabGroup]]? = nil) {
         load()
         var changed: [UUID] = []
+        if let groups {
+            var regrouped = false
+            for space in spaces where (groupsBySpace[space] ?? []) != (groups[space] ?? []) {
+                groupsBySpace[space] = groups[space].flatMap { $0.isEmpty ? nil : $0 }
+                changed.append(space)
+                regrouped = true
+            }
+            if regrouped { saveGroups() }
+        }
+        var repinned = false
         for space in spaces where (bySpace[space] ?? []) != (defs[space] ?? []) {
             bySpace[space] = defs[space].flatMap { $0.isEmpty ? nil : $0 }
-            changed.append(space)
+            if !changed.contains(space) { changed.append(space) }
+            repinned = true
         }
         let sharedChanged = (sharedBy[profile] ?? []) != shared
         if sharedChanged { sharedBy[profile] = shared.isEmpty ? nil : shared }
         guard !changed.isEmpty || sharedChanged else { return }
-        save()
+        if repinned || sharedChanged { save() }
         for space in changed {
             NotificationCenter.default.post(name: Pins.changed, object: nil, userInfo: ["space": space])
         }

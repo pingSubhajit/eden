@@ -393,21 +393,29 @@ final class SyncTests: XCTestCase {
         XCTAssertEqual(Array(back.bySpace.keys), [mine])
     }
 
-    /// Which kept group holds a row is this Mac's own, never synced: a rename or
-    /// a new order from another device leaves it there; shared, moved to
-    /// another space or made a square, it is in none.
-    func testARowKeepsItsGroupHereThroughAnEditFromElsewhere() {
+    /// The kept group a row is in syncs with it, as a folder of pinned rows
+    /// (#8): kept through a rename and a new order from elsewhere, even
+    /// from an Eden that wrote the pin without it; shared, moved to another
+    /// space or made a square, it is in none.
+    func testARowKeepsItsGroupThroughAnEditFromElsewhere() throws {
         let s = UUID(), other = UUID(), group = UUID()
         var mail = pin("M", "https://mail.example/", listed: true)
         mail.group = group
         let cal = pin("C", "https://cal.example/", listed: true)
         let local = [s: [mail, cal]]
+        let folders = SyncItems.pinFolders([s: [PinFolder(id: group, name: "Work")]])
+        var items = SyncItems.pins(bySpace: local, shared: [], base: [:])
+        items.merge(folders) { a, _ in a }
 
-        // Renamed and moved to the end elsewhere: still in its group.
+        // Renamed and moved to the end elsewhere, by an Eden that writes the
+        // pin without its group: still in its group.
         var renamed = mail
         renamed.name = "Post"
         renamed.group = nil
-        let edited = SyncItems.pins(bySpace: [s: [cal, renamed]], shared: [], base: [:])
+        var edited = items
+        for (key, value) in SyncItems.pins(bySpace: [s: [cal, renamed]], shared: [], base: [:]) where !SyncItems.isPinFolderItem(key) {
+            edited[key] = value
+        }
         let back = SyncItems.applyPins(edited, spaces: [s], local: local, localShared: [])
         XCTAssertEqual(back.bySpace[s]?.map(\.id), [cal.id, mail.id])
         XCTAssertEqual(back.bySpace[s]?.last?.group, group)
@@ -416,19 +424,46 @@ final class SyncTests: XCTestCase {
         // Made a square: no group.
         var square = renamed
         square.listed = nil
-        let squared = SyncItems.applyPins(SyncItems.pins(bySpace: [s: [square]], shared: [], base: [:]),
-                                          spaces: [s], local: local, localShared: [])
-        XCTAssertNil(squared.bySpace[s]?.first?.group)
+        var squared = edited
+        let key = SyncItems.pinKey(s.uuidString, mail.id)
+        squared[key] = try XCTUnwrap(SyncItems.pins(bySpace: [s: [square]], shared: [], base: [:])[key])
+        XCTAssertNil(SyncItems.applyPins(squared, spaces: [s], local: local, localShared: []).bySpace[s]?.last?.group)
 
         // Shared: no group.
-        let shared = SyncItems.applyPins(SyncItems.pins(bySpace: [:], shared: [renamed], base: [:]),
-                                         spaces: [s], local: local, localShared: [])
-        XCTAssertNil(shared.shared.first?.group)
+        var shared = SyncItems.pins(bySpace: [:], shared: [renamed], base: [:])
+        shared.merge(folders) { a, _ in a }
+        XCTAssertNil(SyncItems.applyPins(shared, spaces: [s], local: local, localShared: []).shared.first?.group)
 
         // Moved to another space: no group there.
-        let moved = SyncItems.applyPins(SyncItems.pins(bySpace: [other: [renamed]], shared: [], base: [:]),
-                                        spaces: [s, other], local: local, localShared: [])
-        XCTAssertNil(moved.bySpace[other]?.first?.group)
+        var moved = SyncItems.pins(bySpace: [other: [mail]], shared: [], base: [:])
+        moved.merge(folders) { a, _ in a }
+        XCTAssertNil(SyncItems.applyPins(moved, spaces: [s, other], local: local, localShared: []).bySpace[other]?.first?.group)
+    }
+
+    /// A kept group goes as a folder and comes back the same: its colour by
+    /// name, Stone as none, its icon as it is kept, its fold this Mac's.
+    func testAKeptGroupGoesAndComesBackAsAFolder() {
+        let s = UUID()
+        let plain = TabGroup(id: UUID(), name: "Plain", collapsed: true)
+        let dressed = TabGroup(id: UUID(), name: "Leaves", collapsed: false, colour: .sage, icon: .emoji("🌿"))
+        XCTAssertNil(plain.pinFolder.colour)
+        XCTAssertEqual(dressed.pinFolder.colour, "sage")
+        XCTAssertEqual(dressed.pinFolder.icon, "emoji:🌿")
+        let live = SyncItems.pinFolders([s: [plain.pinFolder, dressed.pinFolder]])
+        let back = SyncItems.applyPinFolders(live, spaces: [s], local: [s: [plain.pinFolder, dressed.pinFolder]])
+        XCTAssertEqual(back[s]?.map(TabGroup.init), [plain, dressed])
+        let odd = TabGroup(PinFolder(name: "Odd", colour: "teal", icon: "glyph:x"))
+        XCTAssertEqual(odd.colour, .stone, "a colour unknown here")
+        XCTAssertNil(odd.icon)
+        // Sent back as it came, not taken away everywhere.
+        let agreed = SyncItems.pinFolders([s: [PinFolder(id: odd.id, name: "Odd", colour: "teal", icon: "glyph:x")]])
+        let returned = odd.pinFolder(agreed: agreed[SyncItems.folderKey(s.uuidString, odd.id)])
+        XCTAssertEqual(returned.colour, "teal")
+        XCTAssertEqual(returned.icon, "glyph:x")
+        // One chosen here is this Mac's.
+        var chosen = odd
+        chosen.colour = .sky
+        XCTAssertEqual(chosen.pinFolder(agreed: agreed[SyncItems.folderKey(s.uuidString, odd.id)]).colour, "sky")
     }
 
     // MARK: - bookmarks

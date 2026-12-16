@@ -26,10 +26,10 @@ import os
 //     or a page that isn't on the web.
 //   "profile-<id>" (ProfileScope): a profile's spaces (name, colour, icon,
 //     order, whether it has sign-ins of its own — never the sign-ins
-//     themselves, its cookies, tabs or downloads folder), pins, bookmarks
-//     and history. Personal is the same profile on every device; the iPhone
-//     and iPad have only it.
-// What never syncs: passwords, cookies and site data, tab groups, private
+//     themselves, its cookies, tabs or downloads folder), pins and their
+//     folders (the kept groups), bookmarks and history. Personal is the same
+//     profile on every device; the iPhone and iPad have only it.
+// What never syncs: passwords, cookies and site data, open tab groups, private
 // windows, extensions, the downloads folder, window sizes.
 //
 // When: CKSyncEngine sends what changed here and fetches what changed
@@ -593,12 +593,45 @@ final class Sync: ObservableObject {
         }
         var out = SyncItems.spaces(spaces, base: base)
         out.merge(SyncItems.pins(bySpace: bySpace, shared: Pins.shared(profile), base: base)) { a, _ in a }
+        let folders = Dictionary(spaces.map { space in
+            (space.id, Pins.groups(space.id).map { $0.pinFolder(agreed: base[SyncItems.folderKey(space.id.uuidString, $0.id)]) })
+        }, uniquingKeysWith: { first, _ in first })
+        out.merge(SyncItems.pinFolders(folders)) { a, _ in a }
         out.merge(SyncItems.bookmarks(Profiles.bookmarks(profile).roots)) { a, _ in a }
         return out
     }
 
+    /// The kept groups the merged items say a profile's spaces have, taken
+    /// in, and the rows in them, and nothing else (SyncItems.takeInFolders).
+    static func takeInFolders(_ live: [String: String], to profile: Profile) {
+        let ids = Spaces.read(profile: profile.id).map(\.id)
+        var local: [UUID: [PinFolder]] = [:], localPins: [UUID: [PinDef]] = [:]
+        for space in ids {
+            local[space] = Pins.groups(space).map(\.pinFolder)
+            localPins[space] = Pins.defs(space)
+        }
+        let taken = SyncItems.takeInFolders(live, spaces: ids, local: local, localPins: localPins)
+        Pins.adopt(taken.pins, in: ids, shared: Pins.shared(profile.id), profile: profile.id,
+                   groups: taken.folders.mapValues { $0.map(TabGroup.init) })
+    }
+
+    /// Where the fingerprint of a profile's folders, as last taken in, is
+    /// kept (PinFolderSync).
+    static func foldersKey(_ profile: UUID) -> String { "sync.folders." + profile.uuidString }
+
+    /// The kept groups' file was lost or wouldn't read: no profile's folders
+    /// are known to be in step, so none speaks for them until each has taken
+    /// them in again. One file holds every profile's.
+    static func foldersLost() {
+        for key in Store.settings.dictionaryRepresentation().keys where key.hasPrefix("sync.folders.") {
+            Store.settings.removeObject(forKey: key)
+        }
+    }
+
     /// The merged items made so: spaces first, so pins have their space.
-    static func apply(_ live: [String: String], to profile: Profile) {
+    /// `foldersOwned`: this Mac speaks for the kept groups; until it does,
+    /// its own stay beside what it is given (SyncItems.keepingOwnFolders).
+    static func apply(_ live: [String: String], to profile: Profile, foldersOwned: Bool) {
         let id = profile.id
         let home = id == Profile.personalID ? Space.firstID : profile.home
         let local = Spaces.read(profile: id)
@@ -616,7 +649,18 @@ final class Sync: ObservableObject {
         for space in spaces { localPins[space.id] = Pins.defs(space.id) }
         let pins = SyncItems.applyPins(live, spaces: spaces.map(\.id), local: localPins, localShared: Pins.shared(id),
                                        keepsOwnTitles: true)
-        Pins.adopt(pins.bySpace, in: spaces.map(\.id), shared: pins.shared, profile: id)
+        // The kept groups with them: the folders of pinned rows every
+        // device has, each folded or not as it was here.
+        let here = Dictionary(spaces.map { ($0.id, Pins.groups($0.id).map(\.pinFolder)) }, uniquingKeysWith: { first, _ in first })
+        var folders = SyncItems.applyPinFolders(live, spaces: spaces.map(\.id), local: here)
+        var bySpace = pins.bySpace
+        if !foldersOwned {
+            (folders, bySpace) = SyncItems.keepingOwnFolders(given: folders, pins: bySpace, local: here, localPins: localPins)
+        }
+        // A colour or an icon this Mac can't show is none here, and goes
+        // back as it came (TabGroup.pinFolder(agreed:)).
+        Pins.adopt(bySpace, in: spaces.map(\.id), shared: pins.shared, profile: id,
+                   groups: folders.mapValues { $0.map(TabGroup.init) })
 
         Profiles.bookmarks(id).adopt(SyncItems.applyBookmarks(live))
     }
@@ -718,19 +762,52 @@ private final class ProfileScope: SyncScope {
     /// other devices have would then look deleted here.
     var isReady: Bool { history.isLoaded }
 
+    /// Whether this Mac's kept groups are those it last took in, and so
+    /// whether it speaks for the folders (PinFolderSync): worked out as each
+    /// pass begins, from what was agreed and the fingerprint kept.
+    private var folderStep = PinFolderSync(agreed: [:], kept: nil)
+    /// Out of step, the folders were taken in this pass with what else it
+    /// was given (apply), so the pass's end needn't take them in again.
+    private var tookIn = false
+
     func snapshot(agreed: [String: String]) -> [String: String] {
-        var items = Sync.items(of: profile.id, base: agreed)
+        // The kept groups read first: a file found lost or damaged as they
+        // are read takes the fingerprint away (Sync.foldersLost).
+        Pins.load()
+        folderStep = PinFolderSync(agreed: agreed, kept: Store.settings.string(forKey: Sync.foldersKey(profile.id)))
+        tookIn = false
+        var items = folderStep.snapshot(Sync.items(of: profile.id, base: agreed), agreed: agreed)
         items.merge(history.syncItems()) { mine, _ in mine }
         return items
     }
 
     func owns(_ key: String, _ text: String) -> Bool {
-        SyncItems.understood(key, text) || history.understands(key)
+        if SyncItems.isPinFolderItem(key) { return folderStep.owns(key, text) }
+        return SyncItems.understood(key, text) || history.understands(key)
     }
 
     func apply(_ live: [String: String]) {
-        Sync.apply(live, to: profile)
+        if !folderStep.inStep { tookIn = true }
+        Sync.apply(live, to: profile, foldersOwned: folderStep.inStep)
         history.applySynced(live)
+    }
+
+    /// The pass is over and this Mac holds what every device agreed. Its
+    /// folders out of step, they are taken in now, its own kept beside them:
+    /// the engine gives a scope only what changed, and an Eden from before
+    /// carried the folders without that being news. Only the folders, and
+    /// which a row is in: anything else made here since the pass began, an
+    /// edit not yet sent, stays. Then, on disk, the fingerprint of what was
+    /// agreed is kept, and this Mac speaks for them.
+    func settled(_ live: [String: String]) {
+        if !folderStep.inStep, !tookIn {
+            let mark = Disk.mark()
+            Sync.takeInFolders(live, to: profile)
+            Pins.write()
+            guard Disk.drain(since: mark) else { return }
+        }
+        let fingerprint = PinFolderSync.digest(live), key = Sync.foldersKey(profile.id)
+        if Store.settings.string(forKey: key) != fingerprint { Store.settings.set(fingerprint, forKey: key) }
     }
 
     func persist() {
