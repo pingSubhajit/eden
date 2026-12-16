@@ -1,0 +1,257 @@
+import CoreGraphics
+import Foundation
+
+// The numbers Eden is drawn with, kept once for every device: the greys, the
+// springs, the sizes and the corners. Two apps that share a look should share
+// the numbers that make it, not each keep a copy that drifts. Only numbers
+// live here, no AppKit and no UIKit: each app turns them into its own colours
+// and animations (Design.swift on the Mac and on the iPhone), so a change
+// here reaches both.
+
+/// Eden's design tokens. Each one has a single meaning, said beside it; a
+/// view that wants something the tokens don't say asks for a new one rather
+/// than picking a number of its own.
+public enum Tokens {}
+
+// MARK: - palette
+
+extension Tokens {
+    /// A grey, as a white level for a light window and one for a dark: 0 is
+    /// black and 1 white.
+    public struct Tone: Equatable, Sendable {
+        public let light: CGFloat
+        public let dark: CGFloat
+
+        public init(light: CGFloat, dark: CGFloat) {
+            self.light = light
+            self.dark = dark
+        }
+
+        /// The white level in a window that is dark, or light.
+        public func white(dark isDark: Bool) -> CGFloat { isDark ? dark : light }
+    }
+
+    /// A colour that isn't grey, for a light window and a dark one.
+    public struct Tint: Equatable, Sendable {
+        public struct RGB: Equatable, Sendable {
+            public let red, green, blue: CGFloat
+
+            public init(red: CGFloat, green: CGFloat, blue: CGFloat) {
+                self.red = red
+                self.green = green
+                self.blue = blue
+            }
+        }
+
+        public let light: RGB
+        public let dark: RGB
+
+        public init(light: RGB, dark: RGB) {
+            self.light = light
+            self.dark = dark
+        }
+
+        public func rgb(dark isDark: Bool) -> RGB { isDark ? dark : light }
+    }
+
+    /// Eden's colours. Everything the browser draws is one of these greys:
+    /// the page is the only colour on the screen. No accent colour, no brand
+    /// colour; the dusk of the icon and the welcome painting stays there.
+    public enum Palette {
+        /// What chrome sits on: sheets, the start page, under a menu's glass.
+        public static let ground = Tone(light: 1.0, dark: 0.11)
+        /// Text and symbols on chrome.
+        public static let ink = Tone(light: 0.09, dark: 0.93)
+        /// Secondary text and symbols at rest.
+        public static let muted = Tone(light: 0.55, dark: 0.58)
+        /// Quieter still: an address under its title, a card's edge.
+        public static let faint = Tone(light: 0.83, dark: 0.32)
+        /// A choice that can't be made now, on glass: still readable, plainly off.
+        public static let off = Tone(light: 0.58, dark: 0.44)
+        /// Separators.
+        public static let hairline = Tone(light: 0.91, dark: 0.20)
+        /// A filled row or tile at rest: the live tab, a pin, a stand-in.
+        public static let wash = Tone(light: 0.937, dark: 0.175)
+        /// The pin you are on, among pins that already wear the wash.
+        public static let pinLive = Tone(light: 0.90, dark: 0.21)
+        /// A row under the pointer or the finger.
+        public static let hover = Tone(light: 0.965, dark: 0.15)
+        /// Behind pages while they move between each other.
+        public static let backdrop = Tone(light: 0.86, dark: 0.04)
+        /// The ground of the tab deck. The private room is always the dark
+        /// value, whatever the device's appearance.
+        public static let deck = Tone(light: 0.95, dark: 0.07)
+
+        /// The only two colours that aren't grey: a deep green, lighter on
+        /// a dark window, for a connection nobody can read on the way, and
+        /// an amber for one anybody can.
+        public static let safe = Tint(light: Tint.RGB(red: 0.08, green: 0.50, blue: 0.24),
+                                      dark: Tint.RGB(red: 0.29, green: 0.87, blue: 0.50))
+        public static let unsafe = Tint(light: Tint.RGB(red: 0.71, green: 0.33, blue: 0.04),
+                                        dark: Tint.RGB(red: 0.98, green: 0.75, blue: 0.14))
+    }
+}
+
+// MARK: - motion
+
+extension Tokens {
+    /// A spring, as SwiftUI describes one: `response` is how long one swing
+    /// takes undamped, in seconds, and `damping` how much of the swing is
+    /// taken out, 1 settling with no overshoot at all.
+    public struct Spring: Equatable, Sendable {
+        public let response: Double
+        public let damping: Double
+
+        /// `response` above nought, `damping` nought or more: anything else
+        /// is no spring, and would move a view to infinity.
+        public init(response: Double, damping: Double) {
+            precondition(response > 0 && damping >= 0, "A spring needs a response above 0 and damping of 0 or more")
+            self.response = response
+            self.damping = damping
+        }
+
+        /// How far the spring has come from 0 towards 1 after `time` seconds,
+        /// starting at `velocity` (in distances per second, so a finger's
+        /// speed divided by the distance left). For a view moved by hand,
+        /// frame by frame, as UIKit's display link moves the deck; SwiftUI
+        /// and Core Animation work out their own.
+        public func value(at time: Double, velocity: Double = 0) -> Double {
+            guard time > 0 else { return 0 }
+            let omega = 2 * Double.pi / response
+            if damping < 1 {
+                let decay = damping * omega
+                let ringing = omega * (1 - damping * damping).squareRoot()
+                let sway = (decay - velocity) / ringing
+                return 1 - exp(-decay * time) * (cos(ringing * time) + sway * sin(ringing * time))
+            }
+            if damping == 1 {
+                return 1 - exp(-omega * time) * (1 + (omega - velocity) * time)
+            }
+            // Over-damped: two decays, the slower one last to settle.
+            let spread = (damping * damping - 1).squareRoot()
+            let fast = -omega * (damping + spread), slow = -omega * (damping - spread)
+            let share = (-velocity - fast) / (slow - fast)
+            return 1 - share * exp(slow * time) - (1 - share) * exp(fast * time)
+        }
+
+        /// How long until the spring stays within `tolerance` of where it is
+        /// going: when a hand-driven motion can stop and call itself done.
+        public func duration(velocity: Double = 0, within tolerance: Double = 0.001) -> Double {
+            let frame = 1.0 / 240
+            var last = 0.0
+            var time = frame
+            // Long past what any of Eden's springs takes, so a mistaken one
+            // still ends.
+            while time < 4 {
+                if abs(1 - value(at: time, velocity: velocity)) > tolerance { last = time }
+                time += frame
+            }
+            return last + frame
+        }
+    }
+
+    /// The handful of curves everything in Eden moves on. Using the same few
+    /// everywhere is most of why the app feels like one piece of software
+    /// rather than a pile of views.
+    public enum Motion {
+        /// Something moving between two places: rooms switching, the bar
+        /// changing shape, welcome pages.
+        public static let glide = Spring(response: 0.34, damping: 0.82)
+        /// Something arriving or leaving: a menu, a panel, the bar folding
+        /// and coming to rest.
+        public static let settle = Spring(response: 0.30, damping: 0.86)
+        /// Things making room for each other, with a little give: the rest
+        /// closing up round a tab gone, a snap back, pins reordering.
+        public static let closeUp = Spring(response: 0.38, damping: 0.74)
+        /// The page into its card and back, a walk between tabs landing: no
+        /// overshoot, since the page is coming to rest where it is read.
+        public static let land = Spring(response: 0.38, damping: 1.0)
+        /// A card thrown away.
+        public static let flight = Spring(response: 0.28, damping: 0.95)
+        /// Any gesture let go into a spring, which carries on at the finger's
+        /// speed (see `thrownLimit`).
+        public static let thrown = Spring(response: 0.34, damping: 0.86)
+        /// A finger's speed handed to `thrown`, as distances per second, is
+        /// held within this either way, so a flick over a short way doesn't
+        /// shoot past it.
+        public static let thrownLimit: Double = 12
+        /// Fades, and every motion when the person has asked for less of it:
+        /// an ease-out this long, in seconds.
+        public static let quick: Double = 0.14
+    }
+}
+
+// MARK: - sizes
+
+extension Tokens {
+    /// Lengths of the touch chrome, the iPhone's and the iPad's, in points.
+    /// The Mac's window has its own (Metrics there).
+    public enum Metrics {
+        /// From the screen's sides to the bar, the deck and the menus. The
+        /// bar's own layout still keeps its older 20 and 10 until it is
+        /// redrawn on these (PhoneBrowser).
+        public static let gutter: CGFloat = 16
+        /// The bar's pieces: Back, the address and Tabs. Folded while a page
+        /// is read, the address alone, this tall.
+        public static let bar: CGFloat = 48
+        public static let barFolded: CGFloat = 30
+        /// Between the bar's pieces.
+        public static let barGap: CGFloat = 8
+        /// The bar's foot above the safe area, at rest and folded.
+        public static let barLift: CGFloat = 8
+        public static let barLiftFolded: CGFloat = 2
+        /// How far a page scrolls to fold the bar all the way.
+        public static let foldTravel: CGFloat = 44
+        /// Between two pages while walking from one tab to the next.
+        public static let walkGap: CGFloat = 12
+        /// How far a finger lifts the bar for the tabs to come all the way up.
+        public static let liftTravel: CGFloat = 200
+        /// The page menu's foot above the safe area, clear of the bar.
+        public static let menuAbove: CGFloat = bar + 18
+        /// The page menu at its widest, and its room from the screen's sides.
+        public static let menuWidth: CGFloat = 440
+        public static let menuInset: CGFloat = 12
+
+        /// What the bar covers of the screen's foot, from the safe area's
+        /// `bottom` inset: what a page is told is covered, and how tall the
+        /// blur under the bar is. Folded, the address alone.
+        public static func foot(safe bottom: CGFloat, folded: Bool = false) -> CGFloat {
+            folded ? bottom + barLiftFolded + barFolded + 4 : bottom + barLift + bar + 14
+        }
+    }
+
+    /// How round corners are, in points, always drawn continuous. Round
+    /// pieces (the bar's, buttons, toasts) are capsules and circles, and
+    /// need no number.
+    public enum Radius {
+        /// The page menu's panel, and the cards inside its 10 points of
+        /// padding, so the two curves run parallel.
+        public static let panel: CGFloat = 30
+        public static let panelCard: CGFloat = panel - 10
+        /// The page menu's big tiles, and another device's page as a tile.
+        public static let tile: CGFloat = 18
+        /// A card floating over the page: the suggestions, a link's preview.
+        public static let floating: CGFloat = 24
+        /// A highlighted row inside a floating card.
+        public static let row: CGFloat = 18
+        /// A tab's card in the deck, once its look is redrawn; the deck still
+        /// draws its older 26 (CardView).
+        public static let card: CGFloat = 22
+        /// A screen with no home button, which a card zooms from and to.
+        public static let screen: CGFloat = 55
+        /// A pin's tile.
+        public static let pin: CGFloat = 13
+        /// A site's icon at 28 to 30 points, and at 18.
+        public static let icon: CGFloat = 7
+        public static let smallIcon: CGFloat = 5
+    }
+
+    /// Sizes for Astheric, the face for headings (Typeface), before Dynamic
+    /// Type scales them. Everything else is SF, set by text style.
+    public enum Display {
+        /// A screen's sections, as the start page's.
+        public static let heading: CGFloat = 26
+        /// The welcome's titles.
+        public static let title: CGFloat = 34
+    }
+}
