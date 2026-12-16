@@ -250,7 +250,8 @@ struct LoadProgress: View {
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .opacity(loading ? 1 : 0)
-        .animation(Motion.loaded, value: loading)
+        // In at once as a load starts; fading only once it is done.
+        .animation(loading ? nil : Motion.loaded, value: loading)
         .onChange(of: progress, initial: true) { last, now in
             if now >= last {
                 withAnimation(Motion.loading) { shown = now }

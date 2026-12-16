@@ -74,7 +74,8 @@ struct TokensTests {
 
     /// The page menu's cards run parallel to its edge, inside its padding.
     @Test func panelCardsSitInsideThePanel() {
-        #expect(Tokens.Radius.panel - Tokens.Radius.panelCard == 10)
+        #expect(Tokens.Radius.panel - Tokens.Radius.panelCard == Tokens.Metrics.menuPadding)
+        #expect(Tokens.Metrics.menuPadding == 10)
     }
 
     /// What the bar covers of the screen's foot: the bar, the air above

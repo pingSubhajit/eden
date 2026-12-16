@@ -1,7 +1,8 @@
 import XCTest
 
 /// Eden for iPhone and iPad, driven as a person would: typing in the address
-/// field, the tabs, a private tab, the page menu, pins, history and settings. Each test
+/// field, the tabs, a private tab, the page menu, pins, history and
+/// settings. Each test
 /// starts the app in a test world of its own with nothing in it (EDEN_PROBE,
 /// EDEN_FRESH), so nothing of anyone's browsing is read or written. Pages come
 /// from UITests/Fixtures, which scripts/test.sh serves from the Mac, and a

@@ -298,6 +298,7 @@ struct PageMenu: View {
             }
             .buttonStyle(Pressed())
             .tileShape(label: actions.title(action), identifier: actions.identifier(action))
+            .accessibilityHint("Shows the pin's actions")
         case .button:
             let enabled = actions.isEnabled(action)
             Button { pick(action) } label: { tileFace(action, enabled: enabled) }

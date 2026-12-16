@@ -33,8 +33,9 @@ enum Palette {
     static let loading = ink.opacity(0.55)
     /// A card or a tile on a menu's glass, a shade off the glass itself.
     static let raised = ink.opacity(0.07)
-    /// Under a menu's glass: enough of the ground that a photo or a bright
-    /// logo on the page doesn't read through its words, and still glass.
+    /// Over a menu's glass and under its words: enough of the ground that a
+    /// photo or a bright logo on the page doesn't read through, and still
+    /// glass.
     static let underGlass = ground.opacity(0.55)
 
     private static func tone(_ tone: Tokens.Tone) -> Color { Color(uiColor: UIColor(tone)) }

@@ -105,9 +105,12 @@ struct PhoneBrowser: View {
             }
         }
         .onChange(of: typing.editing) { _, editing in
+            // Still focused, the keyboard is still up and footInset its
+            // height: its going brings the geometry change that asks again.
+            let keyboardUp = focused
             focused = editing
             if editing { menuShown = false }
-            followFoot()
+            if !keyboardUp { followFoot() }
         }
         .onChange(of: focused) { _, now in
             if now { typing.focused() } else if typing.editing { typing.cancel() }
@@ -124,6 +127,13 @@ struct PhoneBrowser: View {
         .onChange(of: typing.editing || browser.picking != nil || menuShown, initial: true) { _, busy in
             tuck.held = busy
             tuck.untuck()
+        }
+        // The menu put away, perhaps for the find bar: asked a moment later,
+        // as the find bar comes, with or without a keyboard notice.
+        .task(id: menuShown) {
+            guard !menuShown else { return }
+            try? await Task.sleep(for: .milliseconds(300))
+            followFinding()
         }
         .onChange(of: showingTabs) { _, now in
             if now { menuShown = false }
@@ -375,6 +385,8 @@ struct PhoneBrowser: View {
                     .contentShape(Rectangle())
                     .ignoresSafeArea()
                     .onTapGesture(perform: closeMenu)
+                    // A finger setting off to scroll the page puts it away too.
+                    .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in closeMenu() })
                     .accessibilityHidden(true)
                 PageMenu(actions: PageActions(browser: browser, tab: tab) { sheet = $0 },
                          edit: { typing.start(over: tab) }, done: closeMenu, renaming: $renaming)
