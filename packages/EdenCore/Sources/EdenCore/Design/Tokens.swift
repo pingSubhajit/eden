@@ -178,6 +178,15 @@ extension Tokens {
         /// Fades, and every motion when the person has asked for less of it:
         /// an ease-out this long, in seconds.
         public static let quick: Double = 0.14
+        /// The loading line moving on as the page comes in, and fading once
+        /// it has: ease-outs this long, in seconds.
+        public static let loading: Double = 0.22
+        public static let loaded: Double = 0.3
+        /// How long a finger stays on the bar for its hold to count, in
+        /// seconds: the page menu opens then.
+        public static let hold: Double = 0.35
+        /// One turn of the ring a loading page shows, in seconds.
+        public static let ringTurn: Double = 0.85
     }
 }
 
@@ -187,9 +196,7 @@ extension Tokens {
     /// Lengths of the touch chrome, the iPhone's and the iPad's, in points.
     /// The Mac's window has its own (Metrics there).
     public enum Metrics {
-        /// From the screen's sides to the bar, the deck and the menus. The
-        /// bar's own layout still keeps its older 20 and 10 until it is
-        /// redrawn on these (PhoneBrowser).
+        /// From the screen's sides to the bar, the deck and the menus.
         public static let gutter: CGFloat = 16
         /// The bar's pieces: Back, the address and Tabs. Folded while a page
         /// is read, the address alone, this tall.
@@ -211,6 +218,40 @@ extension Tokens {
         /// The page menu at its widest, and its room from the screen's sides.
         public static let menuWidth: CGFloat = 440
         public static let menuInset: CGFloat = 12
+        /// Inside the page menu: the room round and between its cards (whose
+        /// corner, Radius.panelCard, is the panel's less this, so the two run
+        /// parallel).
+        public static let menuPadding: CGFloat = 10
+        /// The page menu's address, its big tiles, and its rows.
+        public static let menuAddress: CGFloat = 58
+        public static let menuTile: CGFloat = 72
+        public static let menuRow: CGFloat = 46
+        /// Back, Forward, Copy Link and Reload under the address.
+        public static let menuButton: CGFloat = 48
+        /// A row's room at its sides, the column its symbol sits in and the
+        /// gap before its words; the line under the row starts under the
+        /// words, past the symbol.
+        public static let menuRowInset: CGFloat = 18
+        public static let menuSymbol: CGFloat = 22
+        public static let menuRowGap: CGFloat = 14
+        public static let menuLineInset: CGFloat = menuRowInset + menuSymbol + menuRowGap
+
+        /// Inside the address pill: the column Reload sits in at its end,
+        /// kept as wide at its start so the site's name stays in the middle.
+        public static let pillEnd: CGFloat = 40
+        /// The site's icon before its name.
+        public static let pillIcon: CGFloat = 15
+        /// Folded, the pill closes in on the site's name, this much wider.
+        public static let pillFoldedRoom: CGFloat = 36
+        /// Back and Tabs move this far outwards as the bar folds.
+        public static let foldSlide: CGFloat = 28
+        /// The loading line along the pill's foot.
+        public static let loadingLine: CGFloat = 2
+        /// The ring a loading page shows in place of its icon, and its line.
+        public static let ring: CGFloat = 12
+        public static let ringLine: CGFloat = 1.6
+        /// A site's icon in the page menu's address.
+        public static let siteIcon: CGFloat = 28
 
         /// What the bar covers of the screen's foot, from the safe area's
         /// `bottom` inset: what a page is told is covered, and how tall the
@@ -227,7 +268,7 @@ extension Tokens {
         /// The page menu's panel, and the cards inside its 10 points of
         /// padding, so the two curves run parallel.
         public static let panel: CGFloat = 30
-        public static let panelCard: CGFloat = panel - 10
+        public static let panelCard: CGFloat = panel - Metrics.menuPadding
         /// The page menu's big tiles, and another device's page as a tile.
         public static let tile: CGFloat = 18
         /// A card floating over the page: the suggestions, a link's preview.

@@ -1,7 +1,8 @@
 import XCTest
 
 /// Eden for iPhone and iPad, driven as a person would: typing in the address
-/// field, the tabs, a private tab, bookmarks, history and settings. Each test
+/// field, the tabs, a private tab, the page menu, pins, history and
+/// settings. Each test
 /// starts the app in a test world of its own with nothing in it (EDEN_PROBE,
 /// EDEN_FRESH), so nothing of anyone's browsing is read or written. Pages come
 /// from UITests/Fixtures, which scripts/test.sh serves from the Mac, and a
@@ -87,12 +88,45 @@ final class EdenUITests: XCTestCase {
         waitForExpectations(timeout: timeout)
     }
 
+    /// The page menu, open: on iPhone held up out of the pill, on iPad the
+    /// More menu on its bar.
+    private func showMenu() {
+        if overview {
+            let pill = app.buttons["address"]
+            XCTAssertTrue(pill.waitForExistence(timeout: 5))
+            pill.press(forDuration: 0.6)
+            XCTAssertTrue(all("page-menu").firstMatch.waitForExistence(timeout: 5), "the page menu is up")
+            XCTAssertFalse(app.textFields["address-field"].exists, "the hold didn't also start typing")
+        } else {
+            let menu = app.buttons["menu"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 5))
+            menu.tap()
+        }
+    }
+
     private func openMenu(_ item: String) {
-        let menu = app.buttons["menu"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 5))
-        menu.tap()
+        showMenu()
         let entry = labelled(item)
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) in the menu")
+        entry.tap()
+    }
+
+    /// The pin's own menu, from the page menu: found by its identifier, as
+    /// the iPad's sidebar has a section of the same name.
+    private func openPinMenu() {
+        showMenu()
+        let entry = all("pin-menu").firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "the pin's menu in the page menu")
+        entry.tap()
+    }
+
+    /// A new private tab, from holding Tabs on iPhone or + on iPad.
+    private func newPrivateTab() {
+        let button = app.buttons[overview ? "tabs" : "new-tab"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.press(forDuration: 1)
+        let entry = labelled("New Private Tab")
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
     }
 
@@ -231,14 +265,21 @@ final class EdenUITests: XCTestCase {
         try open("page-two.html", showing: "PAGE-TWO")
         // WebKit says it can go back a moment after the page arrives.
         expectEnabled(app.buttons["back"])
-        // On iPhone, forward shows only once there is somewhere to go.
-        if overview { XCTAssertFalse(app.buttons["forward"].exists, "nowhere to go forward yet") }
         app.buttons["back"].tap()
         expectPage("PAGE-ONE")
-        XCTAssertTrue(app.buttons["forward"].waitForExistence(timeout: 10))
-        expectEnabled(app.buttons["forward"])
-        shot("back and forward")
-        app.buttons["forward"].tap()
+        // On iPhone, forward is in the page menu, beside back again there.
+        if overview {
+            XCTAssertFalse(app.buttons["forward"].exists, "no forward in the bar")
+            showMenu()
+            let forward = app.buttons["menu-forward"]
+            expectEnabled(forward)
+            shot("back and forward")
+            forward.tap()
+        } else {
+            expectEnabled(app.buttons["forward"])
+            shot("back and forward")
+            app.buttons["forward"].tap()
+        }
         expectPage("PAGE-TWO")
     }
 
@@ -253,10 +294,20 @@ final class EdenUITests: XCTestCase {
         page.swipeUp()
         XCTAssertTrue(tucked.waitForExistence(timeout: 5), "shrunk while reading on")
         sleep(1)
-        XCTAssertFalse(app.buttons["tabs"].isHittable, "the tabs folded away")
+        XCTAssertFalse(app.buttons["tabs"].exists && app.buttons["tabs"].isHittable, "the tabs folded away")
         shot("bar shrunk")
         tucked.tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "back in full for a tap")
+        page.swipeUp()
+        XCTAssertTrue(tucked.waitForExistence(timeout: 5))
+        // Held folded, it opens with the page menu.
+        sleep(1)
+        tucked.press(forDuration: 0.6)
+        XCTAssertTrue(all("page-menu").firstMatch.waitForExistence(timeout: 5), "the page menu, held folded")
+        XCTAssertTrue(app.buttons["address"].exists, "unfolded with it")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+        // Back up the page a way, and on down it again.
+        page.swipeDown()
         page.swipeUp()
         XCTAssertTrue(tucked.waitForExistence(timeout: 5))
         page.swipeDown()
@@ -376,7 +427,7 @@ final class EdenUITests: XCTestCase {
     }
 
     func testAPrivateTabSaysWhatItKeeps() throws {
-        openMenu("New Private Tab")
+        newPrivateTab()
         XCTAssertTrue(all("private-note").firstMatch.waitForExistence(timeout: 5))
         shot("private")
         try open("page-one.html", showing: "PAGE-ONE")
@@ -386,23 +437,44 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(all("history-row").count, 0)
     }
 
-    func testABookmarkIsKeptAndOpens() throws {
+    /// The page menu: a tap outside puts it away, the address card types
+    /// over the address, and Find on Page brings up the find bar, the bar
+    /// stepping aside for it and coming back once it has gone.
+    func testThePageMenuFindsOnThePage() throws {
         try open("page-one.html", showing: "PAGE-ONE")
-        openMenu("Add Bookmark")
-        // From another page, the bookmark takes the tab back to the first.
-        try open("page-two.html", showing: "PAGE-TWO")
-        openMenu("Bookmarks")
-        let row = all("bookmark-row").firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5))
-        shot("bookmarks")
-        row.tap()
-        expectPage("PAGE-ONE")
-        // Once the sheet has gone, the menu offers to remove it.
-        let gone = NSPredicate(format: "exists == false")
-        expectation(for: gone, evaluatedWith: app.navigationBars["Bookmarks"])
+        showMenu()
+        shot("page menu")
+        // The iPhone's page menu, held up out of the pill; the iPad's More
+        // menu has no address of its own.
+        if overview {
+            let address = app.buttons["menu-address"]
+            XCTAssertTrue(address.waitForExistence(timeout: 5))
+            XCTAssertTrue(address.label.contains("localhost"), address.label)
+            // A tap on the page above it puts it away.
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
+            expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: all("page-menu").firstMatch)
+            waitForExpectations(timeout: 5)
+            // The address card types over the address.
+            showMenu()
+            app.buttons["menu-address"].tap()
+            XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5), "typing over the address")
+            app.buttons["cancel"].tap()
+            XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+            showMenu()
+        }
+        let find = app.buttons["find"]
+        XCTAssertTrue(find.waitForExistence(timeout: 5))
+        find.tap()
+        let field = app.searchFields.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), "the find bar is up")
+        field.typeText("PAGE")
+        shot("finding")
+        guard overview else { return }
+        let pill = app.buttons["address"]
+        XCTAssertFalse(pill.exists && pill.isHittable, "the bar steps aside")
+        app.buttons["Close"].firstMatch.tap()
+        expectation(for: NSPredicate(format: "isHittable == true"), evaluatedWith: pill)
         waitForExpectations(timeout: 5)
-        app.buttons["menu"].firstMatch.tap()
-        XCTAssertTrue(labelled("Remove Bookmark").waitForExistence(timeout: 5))
     }
 
     func testReadingModeShowsTheArticleAloneUntilLeft() throws {
@@ -556,14 +628,14 @@ final class EdenUITests: XCTestCase {
         shot("pinned")
         hideTabs()
         try open("page-two.html", showing: "PAGE-TWO")
-        openMenu("Pin")
+        openPinMenu()
         let home = labelled("Go Home")
         XCTAssertTrue(home.waitForExistence(timeout: 5))
         home.tap()
         expectPage("PAGE-ONE")
         // Closed, it rests: still a pin, its page let go.
-        openMenu("Pin")
-        let close = labelled("Close Pin")
+        openPinMenu()
+        let close = all("pin-close").firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
         showTabs()
@@ -572,7 +644,7 @@ final class EdenUITests: XCTestCase {
         pinTiles.firstMatch.tap()
         hideTabs()
         expectPage("PAGE-ONE")
-        openMenu("Pin")
+        openPinMenu()
         let unpin = labelled("Unpin")
         XCTAssertTrue(unpin.waitForExistence(timeout: 5))
         unpin.tap()

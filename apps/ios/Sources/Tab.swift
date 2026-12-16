@@ -141,6 +141,8 @@ final class Tab: NSObject, Identifiable {
         let view = WKWebView(frame: .zero, configuration: configuration)
         view.allowsBackForwardNavigationGestures = true
         view.allowsLinkPreview = true
+        // Find on Page, from the page menu or ⌘F.
+        view.isFindInteractionEnabled = true
         view.isInspectable = true
         view.navigationDelegate = self
         view.uiDelegate = self
@@ -347,6 +349,14 @@ final class Tab: NSObject, Identifiable {
     }
 
     func stop() { built?.stopLoading() }
+
+    /// The system's find bar over the page, its keyboard with it.
+    func find() {
+        built?.findInteraction?.presentFindNavigator(showingReplace: false)
+    }
+
+    /// Whether the find bar is up over the page.
+    var isFinding: Bool { built?.findInteraction?.isFindNavigatorVisible ?? false }
 
     @objc private func pulled(_ control: UIRefreshControl) {
         reload()
