@@ -292,6 +292,49 @@ final class Tab: NSObject, Identifiable {
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = false
         guard let image = try? await built.takeSnapshot(configuration: configuration) else { return nil }
+        keep(image, ticket: ticket)
+        return image
+    }
+
+    /// The page as it is on screen, now: drawn from what the screen already
+    /// shows, in this very frame, for a motion that starts under the finger
+    /// and can't wait the frame or two WebKit's own picture takes
+    /// (`capture`). Kept small as its card too, as `capture` keeps it. Nil
+    /// with no page on screen.
+    @MainActor func now() -> UIImage? {
+        guard let built, built.window != nil, url != nil, built.bounds.width > 0 else { return nil }
+        // Taken before drawing: a picture drawn across Clear History isn't kept.
+        let ticket = PagePictures.shared.ticket()
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = true
+        let ground = unpainted
+        let bounds = built.bounds
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { context in
+            // Opaque, on the page's own ground first: where it hasn't painted
+            // a see-through picture came out black.
+            ground.setFill()
+            context.fill(bounds)
+            _ = built.drawHierarchy(in: bounds, afterScreenUpdates: false)
+        }
+        keep(image, ticket: ticket)
+        return image
+    }
+
+    /// What lies behind the page where it hasn't painted: its own colour
+    /// once it has said, the system's ground before.
+    private var unpainted: UIColor {
+        let traits = built?.traitCollection ?? UITraitCollection.current
+        var alpha: CGFloat = 0
+        if let colour = built?.underPageBackgroundColor?.resolvedColor(with: traits) {
+            colour.getWhite(nil, alpha: &alpha)
+            if alpha >= 1 { return colour }
+        }
+        return UIColor.systemBackground.resolvedColor(with: traits)
+    }
+
+    /// `image` kept small as the page's card, and on disk for the next
+    /// launch, never a private tab's (CardPictures).
+    @MainActor private func keep(_ image: UIImage, ticket: PagePictures.Ticket) {
         // Sharp at a card's size in the tab overview, about two thirds of
         // the screen across.
         let width: CGFloat = 290
@@ -303,11 +346,9 @@ final class Tab: NSObject, Identifiable {
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         snapshot = picture
-        // Kept for the next launch, never a private tab's (CardPictures).
         if !isPrivate, let url {
             CardPictures.shared.keep(picture, for: url, store: storeID, ticket: ticket)
         }
-        return image
     }
 
     /// A picture of its page found for it (CardPictures), while it has none
