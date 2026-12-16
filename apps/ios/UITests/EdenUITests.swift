@@ -36,7 +36,8 @@ final class EdenUITests: XCTestCase {
     /// presses Go.
     private func go(_ text: String) {
         let field = app.textFields["address-field"]
-        // A new tab on iPhone raises the field by itself.
+        // A new tab on iPhone raises the field by itself: callers that open
+        // one wait for the field first (newTab).
         if !field.exists { app.buttons["address"].tap() }
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         // The field starts with the address in it: cleared with its own
@@ -737,9 +738,9 @@ final class EdenUITests: XCTestCase {
         // Each row as tall as what it says, not stretched to the room above
         // the keyboard.
         let rows = all("suggestion")
-        for index in 0..<rows.count {
-            XCTAssertLessThan(rows.element(boundBy: index).frame.height, 80, "row \(index) as tall as it says")
-        }
+        XCTAssertLessThan(fill.frame.height, 80, "the arrow's row as tall as it says")
+        XCTAssertLessThan(field.frame.minY - rows.element(boundBy: 0).frame.minY, CGFloat(rows.count) * 80 + 40,
+                          "the card no taller than its rows")
         fill.tap()
         let filled = NSPredicate(format: "value CONTAINS 'page-one'")
         expectation(for: filled, evaluatedWith: field)

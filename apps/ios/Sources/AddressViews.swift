@@ -417,7 +417,7 @@ struct AddressEditor: View {
 }
 
 /// What the typing could mean (Suggestions), in a card of glass over the
-/// quietened page: the first, where Go goes, a shade apart; beside each that
+/// page: the first, where Go goes, a shade apart; beside each that
 /// would change the field, an arrow that puts it there to go on typing from.
 struct SuggestionCard: View {
     let offers: [Suggestion]
@@ -453,9 +453,14 @@ struct SuggestionCard: View {
     /// whatever it says, so it stays as the letters change it rather than
     /// one going as another comes; the rest by what they offer.
     private struct Row: Identifiable {
+        enum ID: Hashable {
+            case first
+            case offer(String)
+        }
+
         let offer: Suggestion
         let first: Bool
-        var id: String { first ? "first" : offer.id }
+        var id: ID { first ? .first : .offer(offer.id) }
     }
 
     private var rows: some View {
@@ -469,7 +474,7 @@ struct SuggestionCard: View {
     /// The row, and beside it, apart from it so VoiceOver finds each, the
     /// arrow that fills it in.
     private func row(_ offer: Suggestion, first: Bool) -> some View {
-        let fills = fills(offer)
+        let canFill = fills(offer)
         return HStack(spacing: 0) {
             Button {
                 Feel.tick.play()
@@ -499,7 +504,7 @@ struct SuggestionCard: View {
                     }
                 }
                 .padding(.leading, Metrics.suggestionInset)
-                .padding(.trailing, fills ? 0 : Metrics.suggestionInset)
+                .padding(.trailing, canFill ? 0 : Metrics.suggestionInset)
                 .frame(minHeight: Metrics.suggestionRow)
                 .contentShape(Rectangle())
             }
@@ -507,7 +512,7 @@ struct SuggestionCard: View {
             // Where Go goes.
             .accessibilityAddTraits(first ? .isSelected : [])
             .accessibilityIdentifier("suggestion")
-            if fills {
+            if canFill {
                 // Into the field, not gone to: to go on typing from it.
                 Button {
                     Feel.tick.play()

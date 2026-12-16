@@ -50,7 +50,8 @@ struct PhoneBrowser: View {
     /// How long the keyboard's last move took: the next takes as long, and
     /// the field moves with it on its own curve.
     @State private var keyboardTime: TimeInterval = 0.25
-    /// The address field's software keyboard is up, or on its way down.
+    /// The address field's software keyboard is coming up, up, or on its
+    /// way down.
     @State private var fieldKeyboardUp = false
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -133,7 +134,8 @@ struct PhoneBrowser: View {
             // page's own field's keyboard is the page's to be told of.
             switch note.name {
             case UIResponder.keyboardWillShowNotification:
-                // Whoever's it is now, whatever was cut short before it.
+                // Set either way: a hide cut short by a page's own field
+                // sends no did-hide, and would leave this true.
                 fieldKeyboardUp = typing.editing
                 followFoot()
             case UIResponder.keyboardDidHideNotification:
@@ -255,8 +257,8 @@ struct PhoneBrowser: View {
                     editorRow
                 }
                 .padding(.bottom, Metrics.barLift)
-                // A tap between the card and the field, or beside them, is
-                // the typing's, not the veil's beneath.
+                // A tap between the card and the field is the typing's, not
+                // the veil's beneath.
                 .contentShape(Rectangle())
                 .animation(Motion.settle, value: offers.isEmpty)
                 // The keyboard's escape puts the typing away, wherever in it
