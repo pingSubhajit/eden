@@ -186,6 +186,7 @@ final class ScrollFollower: NSObject {
     /// Each new touch on the page: whether it took the page at its end.
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         guard pan.state == .began, let scroll else { return }
+        tuck?.touched()
         tookAtEnd = Self.atEnd(scroll)
     }
 

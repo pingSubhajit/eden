@@ -33,6 +33,20 @@ struct PageActions {
     var tools: [PageAction] { browser.veils(for: tab).isEmpty ? [.hideElements] : [.hideElements, .hiddenHere] }
     /// The app's own, apart from the page's.
     static let app: [PageAction] = [.history, .settings, .closeTab]
+    /// The same as a system menu's sections, on the iPad, whose bar has
+    /// Back, Forward and Reload of its own.
+    var menuSections: [[PageAction]] { [[.copyLink] + Self.tiles, tools, Self.app] }
+
+    /// How an action is offered: most are done at once; a pin's opens its
+    /// own menu, as on its tile in the tabs, for there is more to it than
+    /// pinning.
+    enum Kind {
+        case button, pinMenu
+    }
+
+    func kind(_ action: PageAction) -> Kind {
+        action == .pin && pinned ? .pinMenu : .button
+    }
 
     /// The web page shown, if it is one: what is shared, copied or pinned.
     var page: URL? { Continuity.page(tab.url) }
@@ -62,7 +76,7 @@ struct PageActions {
         switch action {
         case .pin: pinned ? "Pinned" : "Pin"
         case .find: "Find"
-        case .reading: tab.isReading ? "Leave" : "Reading"
+        case .reading: "Reading"
         default: title(action)
         }
     }
@@ -76,7 +90,7 @@ struct PageActions {
         case .share: "square.and.arrow.up"
         case .pin: pinned ? "pin.fill" : "pin"
         case .find: "text.magnifyingglass"
-        case .reading: tab.isReading ? "doc.richtext" : "doc.plaintext"
+        case .reading: tab.isReading ? "doc.plaintext.fill" : "doc.plaintext"
         case .hideElements: "eye.slash"
         case .hiddenHere: "eye"
         case .history: "clock"
@@ -85,7 +99,7 @@ struct PageActions {
         }
     }
 
-    /// Kept as they were in the system menu where they were there before,
+    /// Where an action was in the system menu before, its identifier then,
     /// so what tests and VoiceOver find stays the same.
     func identifier(_ action: PageAction) -> String {
         switch action {
@@ -118,8 +132,8 @@ struct PageActions {
         }
     }
 
-    /// Does it. A pin's own menu is drawn as the menu it opens, so it does
-    /// nothing here.
+    /// Does it. A pin's own menu (`kind`) is drawn as the menu it opens, so
+    /// it does nothing here.
     func perform(_ action: PageAction) {
         switch action {
         case .back: tab.goBack()
@@ -244,14 +258,12 @@ struct PageMenu: View {
         let enabled = actions.isEnabled(action)
         let pages = actions.pages(action)
         return Button {
-            Feel.tick.play()
-            actions.perform(action)
-            done()
+            pick(action)
         } label: {
             Image(systemName: actions.symbol(action))
                 .font(.body.weight(.medium))
                 .foregroundStyle(enabled ? Palette.ink : Palette.off)
-                .frame(maxWidth: .infinity, minHeight: Metrics.bar)
+                .frame(maxWidth: .infinity, minHeight: Metrics.menuButton)
                 .contentShape(Rectangle())
         }
         .buttonStyle(Pressed())
@@ -260,7 +272,7 @@ struct PageMenu: View {
         .accessibilityIdentifier(actions.identifier(action))
         .contextMenu {
             ForEach(pages, id: \.self) { page in
-                Button(page.title?.isEmpty == false ? page.title ?? "" : Address.pretty(page.url)) {
+                Button(page.label) {
                     actions.tab.go(to: page)
                     done()
                 }
@@ -271,11 +283,9 @@ struct PageMenu: View {
     // MARK: - the tiles
 
     @ViewBuilder private func tile(_ action: PageAction) -> some View {
-        let enabled = actions.isEnabled(action)
-        switch action {
-        case .pin where actions.pinned:
-            // A pin has more to it than pinning: its own menu, as on its tile
-            // in the tabs, every choice of which closes this menu too.
+        switch actions.kind(action) {
+        case .pinMenu:
+            // Every choice in the pin's own menu closes this one too.
             Menu {
                 PinActions(browser: actions.browser, tab: actions.tab, renaming: $renaming, then: done)
             } label: {
@@ -283,22 +293,13 @@ struct PageMenu: View {
             }
             .buttonStyle(Pressed())
             .tileShape(label: actions.title(action), identifier: actions.identifier(action))
-        default:
-            tileButton(action, enabled: enabled) {
-                // Pinning is felt as a hold's opening is: something of the
-                // page kept.
-                if action == .pin { Feel.nudge.play() } else { Feel.tick.play() }
-                done()
-                actions.perform(action)
-            }
+        case .button:
+            let enabled = actions.isEnabled(action)
+            Button { pick(action) } label: { tileFace(action, enabled: enabled) }
+                .buttonStyle(Pressed())
+                .disabled(!enabled)
+                .tileShape(label: actions.title(action), identifier: actions.identifier(action))
         }
-    }
-
-    private func tileButton(_ action: PageAction, enabled: Bool, perform: @escaping () -> Void) -> some View {
-        Button(action: perform) { tileFace(action, enabled: enabled) }
-            .buttonStyle(Pressed())
-            .disabled(!enabled)
-            .tileShape(label: actions.title(action), identifier: actions.identifier(action))
     }
 
     /// A tile's symbol over its caption.
@@ -306,7 +307,6 @@ struct PageMenu: View {
         VStack(spacing: 7) {
             Image(systemName: actions.symbol(action))
                 .font(.title3)
-                .frame(height: 24)
             Text(actions.caption(action))
                 .font(.caption)
                 .lineLimit(1)
@@ -333,9 +333,7 @@ struct PageMenu: View {
     private func row(_ action: PageAction) -> some View {
         let enabled = actions.isEnabled(action)
         return Button {
-            Feel.tick.play()
-            done()
-            actions.perform(action)
+            pick(action)
         } label: {
             HStack(spacing: 14) {
                 Image(systemName: actions.symbol(action))
@@ -352,6 +350,16 @@ struct PageMenu: View {
         .buttonStyle(Pressed())
         .disabled(!enabled)
         .accessibilityIdentifier(actions.identifier(action))
+    }
+
+    /// An action picked: felt, the menu put away, then done, so what it
+    /// opens (a sheet, the find bar, the share sheet) comes up over the page
+    /// rather than over the menu. Pinning is felt as a hold's opening is:
+    /// something of the page kept.
+    private func pick(_ action: PageAction) {
+        (action == .pin ? Feel.nudge : Feel.tick).play()
+        done()
+        actions.perform(action)
     }
 
     /// A group of rows on the glass, a shade off it.
@@ -386,7 +394,8 @@ enum ShareSheet {
         while let presented = top.presentedViewController { top = presented }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = window
-        sheet.popoverPresentationController?.sourceRect = CGRect(x: window.bounds.midX, y: window.bounds.maxY, width: 1, height: 1)
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: window.bounds.midX, y: window.bounds.maxY,
+                                                                 width: 1, height: 1)
         top.present(sheet, animated: true)
     }
 }
@@ -396,12 +405,13 @@ enum ShareSheet {
 struct Pressed: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(configuration.isPressed ? Palette.hover : Color.clear)
+            // A shade deeper than the card it is on, whatever the look.
+            .background(configuration.isPressed ? Palette.selection : Color.clear)
     }
 }
 
 /// The iPad's More menu: the same actions as the iPhone's page menu, as a
-/// system menu on its bar. No Back, Forward or Reload, which its bar has.
+/// system menu on its bar, and new tabs, for when the sidebar is hidden.
 struct BrowserMenu: View {
     let browser: Browser
     let tab: Tab?
@@ -410,11 +420,15 @@ struct BrowserMenu: View {
 
     var body: some View {
         Menu {
+            Section {
+                Button("New Tab", systemImage: "plus.square") { browser.newTab() }
+                Button("New Private Tab", systemImage: "eye.slash") { browser.newTab(private: true) }
+            }
             if let tab {
                 let actions = PageActions(browser: browser, tab: tab) { sheet = $0 }
-                Section { ForEach([.copyLink] + PageActions.tiles) { item($0, actions) } }
-                Section { ForEach(actions.tools) { item($0, actions) } }
-                Section { ForEach(PageActions.app) { item($0, actions) } }
+                ForEach(Array(actions.menuSections.enumerated()), id: \.offset) { _, section in
+                    Section { ForEach(section) { item($0, actions) } }
+                }
             } else {
                 Button("History", systemImage: "clock") { sheet = .history }
                 Button("Settings", systemImage: "gearshape") { sheet = .settings }
@@ -427,21 +441,35 @@ struct BrowserMenu: View {
     }
 
     @ViewBuilder private func item(_ action: PageAction, _ actions: PageActions) -> some View {
-        switch action {
-        case .share:
-            if let page = actions.page {
-                ShareLink(item: page) { Label(actions.title(action), systemImage: actions.symbol(action)) }
-            }
-        case .pin where actions.pinned:
+        switch (action, actions.kind(action)) {
+        case (_, .pinMenu):
             Menu(actions.title(action), systemImage: actions.symbol(action)) {
                 PinActions(browser: browser, tab: actions.tab, renaming: $renaming)
             }
             .accessibilityIdentifier(actions.identifier(action))
-        default:
-            Button(actions.title(action), systemImage: actions.symbol(action)) { actions.perform(action) }
+        case (.share, .button):
+            // ShareLink, which knows where to point its popover.
+            if let page = actions.page {
+                ShareLink(item: page) { Label(actions.title(action), systemImage: actions.symbol(action)) }
+            } else {
+                Button(actions.title(action), systemImage: actions.symbol(action)) {}
+                    .disabled(true)
+            }
+        case (_, .button):
+            Button(actions.title(action), systemImage: actions.symbol(action),
+                   role: action == .closeTab ? .destructive : nil) { actions.perform(action) }
                 .disabled(!actions.isEnabled(action))
                 .accessibilityIdentifier(actions.identifier(action))
         }
+    }
+}
+
+extension WKBackForwardListItem {
+    /// What a page behind or ahead is called in a list of them: its title,
+    /// or its address without one.
+    var label: String {
+        if let title, !title.isEmpty { return title }
+        return Address.pretty(url)
     }
 }
 
@@ -456,7 +484,9 @@ struct SiteMark: View {
         let shape = RoundedRectangle(cornerRadius: size >= Metrics.siteIcon ? Radius.icon : Radius.smallIcon,
                                      style: .continuous)
         Group {
-            if let icon = SiteIcons.shared.icon(for: url) {
+            if url == nil {
+                Color.clear
+            } else if let icon = SiteIcons.shared.icon(for: url) {
                 Image(uiImage: icon)
                     .resizable()
                     .interpolation(.high)

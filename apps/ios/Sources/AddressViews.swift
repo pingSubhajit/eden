@@ -22,30 +22,56 @@ struct AddressPill: View {
     var body: some View {
         let f = max(0, min(1, fold))
         let reload = reloadShown(f)
-        content(f)
-            .padding(.horizontal, 14 - 4 * f + Metrics.pillEnd * reload)
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
-            .accessibilityHint(f > 0.5 ? "Shows the toolbar" : "")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier(f > 0.5 ? "address-tucked" : "address")
-            .accessibilityAction { tap() }
-            .accessibilityActions {
-                if let hold { Button("Page Menu", action: hold) }
-            }
-            // In the glass, not over it, and deeper than the pill's own tap.
-            .overlay(alignment: .trailing) {
-                if let tab, tab.url != nil, reload > 0 { reloadButton(tab, shown: reload) }
-            }
-            .overlay(alignment: .bottom) {
-                // Along the pill's foot, where the eye already is.
-                LoadProgress(tab: tab).clipShape(Capsule())
-            }
-            .contentShape(Capsule())
-            .gesture(Tap(action: tap))
-            .gesture(Hold(enabled: hold != nil) { hold?() })
+        let edge = 14 - 4 * f
+        // The name in the middle, as much room kept at the start as Reload
+        // takes at the end, where it fits; where it doesn't, the room at the
+        // start goes before the name is cut short.
+        ViewThatFits(in: .horizontal) {
+            content(f).padding(.horizontal, edge + Metrics.pillEnd * reload)
+            content(f).padding(.leading, edge).padding(.trailing, edge + Metrics.pillEnd * reload)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
+        .accessibilityValue(spokenState)
+        .accessibilityHint(f > 0.5 ? "Shows the toolbar" : hold == nil ? "" : "Hold for the page menu")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier(f > 0.5 ? "address-tucked" : "address")
+        .accessibilityAction { tap() }
+        .accessibilityActions {
+            if let hold { Button("Page Menu", action: hold) }
+        }
+        // In the glass, not over it, and deeper than the pill's own tap.
+        .overlay(alignment: .trailing) {
+            if let tab, tab.url != nil, reload > 0 { reloadButton(tab, shown: reload) }
+        }
+        .overlay(alignment: .bottom) {
+            // Along the pill's foot, where the eye already is.
+            LoadProgress(tab: tab).clipShape(Capsule())
+        }
+        .contentShape(Capsule())
+        // The hold before the tap, so a finger held opens the menu while it
+        // is still down and lifts without typing as well.
+        .onLongPressGesture(minimumDuration: Tokens.Motion.hold) {
+            hold?()
+        } onPressingChanged: { pressing in
+            // Woken as the finger lands, so the hold is felt the moment it
+            // counts rather than a beat later.
+            if pressing, hold != nil { Feel.nudge.prepare() }
+        }
+        .onTapGesture(perform: tap)
+    }
+
+    /// What the pill shows beside the name, for VoiceOver, which hears the
+    /// pill as one button.
+    private var spokenState: String {
+        guard let tab else { return "" }
+        var said: [String] = []
+        if tab.isPrivate { said.append("Private") }
+        if tab.url?.scheme == "http" { said.append("Not Secure") }
+        if tab.isLoading { said.append("Loading") }
+        return said.joined(separator: ", ")
     }
 
     /// What is before the name folds away with the bar, with the finger: no
@@ -106,25 +132,28 @@ struct AddressPill: View {
         }
     }
 
-    /// Reload, or Stop while the page loads, inside the pill at its end.
+    /// Reload, or Stop while the page loads, inside the pill at its end: a
+    /// button of its own, deeper than the pill, so its tap is never the
+    /// pill's.
     private func reloadButton(_ tab: Tab, shown: CGFloat) -> some View {
-        Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
-            .transaction { $0.animation = nil }
-            .font(.footnote.weight(.semibold))
-            .foregroundStyle(Palette.muted)
-            .frame(width: Metrics.pillEnd, height: height)
-            .contentShape(Rectangle())
-            // In from the end, as far as the capsule's curve.
-            .padding(.trailing, 6)
-            .gesture(Tap {
-                Feel.tick.play()
-                if tab.isLoading { tab.stop() } else { tab.reload() }
-            })
-            .opacity(Double(shown))
-            .allowsHitTesting(shown > 0.5)
-            .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("reload")
+        Button {
+            Feel.tick.play()
+            if tab.isLoading { tab.stop() } else { tab.reload() }
+        } label: {
+            Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                .transaction { $0.animation = nil }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(Palette.muted)
+                .frame(width: Metrics.pillEnd, height: height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // In from the end, as far as the capsule's curve.
+        .padding(.trailing, 6)
+        .opacity(Double(shown))
+        .allowsHitTesting(shown > 0.5)
+        .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
+        .accessibilityIdentifier("reload")
     }
 
     /// How much of Reload shows: all of it open, none folded half way.
@@ -201,6 +230,10 @@ extension Address {
 /// moving on as the page comes in and fading once it has.
 struct LoadProgress: View {
     let tab: Tab?
+    /// The line's length now: eased on as the page comes in, but put back
+    /// at once when a new load starts, or it would run backwards from where
+    /// the last page ended.
+    @State private var shown: CGFloat = 0
 
     var body: some View {
         let loading = tab?.isLoading ?? false
@@ -208,12 +241,18 @@ struct LoadProgress: View {
         GeometryReader { size in
             Rectangle()
                 .fill(Palette.loading)
-                .frame(width: size.size.width * progress, height: Metrics.loadingLine)
+                .frame(width: size.size.width * shown, height: Metrics.loadingLine)
                 .frame(maxHeight: .infinity, alignment: .bottom)
-                .animation(Motion.loading, value: progress)
         }
         .opacity(loading ? 1 : 0)
         .animation(Motion.loaded, value: loading)
+        .onChange(of: progress, initial: true) { last, now in
+            if now >= last {
+                withAnimation(Motion.loading) { shown = now }
+            } else {
+                shown = now
+            }
+        }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
@@ -246,6 +285,10 @@ struct LoadingRing: UIViewRepresentable {
             registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: RingView, _) in
                 view.setNeedsLayout()
             }
+            // The system takes a layer's animations away while the app is
+            // in the background: turned again on its way back.
+            NotificationCenter.default.addObserver(self, selector: #selector(turn),
+                                                   name: UIApplication.willEnterForegroundNotification, object: nil)
         }
 
         @available(*, unavailable)
@@ -261,7 +304,12 @@ struct LoadingRing: UIViewRepresentable {
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
-            guard window != nil, ring.animation(forKey: "turn") == nil else { return }
+            turn()
+        }
+
+        @objc private func turn() {
+            guard window != nil else { return }
+            ring.removeAnimation(forKey: "turn")
             let turn = CABasicAnimation(keyPath: "transform.rotation.z")
             turn.fromValue = 0
             turn.toValue = Double.pi * 2

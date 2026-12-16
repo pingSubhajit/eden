@@ -381,8 +381,8 @@ struct PinGlow<Edge: InsettableShape>: View {
     }
 }
 
-/// What can be done to a pin, or to a tab that could be one: in the
-/// browser's menu and on each pin.
+/// What can be done to a pin, or to a tab that could be one: in the page
+/// menu and on each pin.
 struct PinActions: View {
     let browser: Browser
     let tab: Tab
@@ -410,7 +410,10 @@ struct PinActions: View {
                 if browser.pins.isShared(def.id) {
                     Button("Keep in This Space", systemImage: "square") { browser.keepHere(tab); then() }
                 } else {
-                    Button("Show in Every Space", systemImage: "square.on.square") { browser.showEverywhere(tab); then() }
+                    Button("Show in Every Space", systemImage: "square.on.square") {
+                        browser.showEverywhere(tab)
+                        then()
+                    }
                 }
             }
             Button("Close Pin", systemImage: "xmark") { browser.close(tab); then() }

@@ -57,12 +57,12 @@ struct PhoneBrowser: View {
         // What the bar below covers of the page running on under it. Not
         // the keyboard while typing: the page is out of sight then, and
         // would only be laid out again twice for nothing. Nor while the tab
-        // overview has the bar away. The bar is as tall folded as open
-        // (bar), so the page keeps what the bar in full covers and isn't
-        // laid out again as it folds, which left a strip unpainted and
-        // stalled the bar as it went.
+        // overview has the bar away, nor while the find bar has its place.
+        // The bar's room is as tall folded as open (see `bar`), so the page
+        // keeps what the bar in full covers and isn't laid out again as it
+        // folds, which left a strip unpainted and stalled the bar as it went.
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { now in
-            if !typing.editing, !showingTabs { covered = now }
+            if !typing.editing, !showingTabs, !finding { covered = now }
         }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The overview over the page, under the bar, which is the overview's
@@ -90,17 +90,21 @@ struct PhoneBrowser: View {
             BrowserSheets(which: which, browser: browser)
         }
         .pinRenaming($renaming, browser: browser)
-        // The find bar comes with the keyboard and goes with it.
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            followFinding()
+        // The find bar comes with the keyboard and goes with it: asked
+        // again as the keyboard comes, changes and goes.
+        .onReceive(keyboardMoves) { _ in followFinding() }
+        // And while it is up, every so often: a hardware keyboard sends no
+        // word as the find bar goes, and the bar mustn't stay away.
+        .task(id: finding) {
+            while finding, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                followFinding()
+            }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
-            followFinding()
+        .onChange(of: typing.editing) { _, editing in
+            focused = editing
+            if editing { menuShown = false }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidHideNotification)) { _ in
-            followFinding()
-        }
-        .onChange(of: typing.editing) { _, editing in focused = editing }
         .onChange(of: focused) { _, now in
             if now { typing.focused() } else if typing.editing { typing.cancel() }
         }
@@ -118,6 +122,15 @@ struct PhoneBrowser: View {
             tuck.untuck()
         }
         .onChange(of: showingTabs) { _, now in if now { menuShown = false } }
+    }
+
+    /// Any word of the keyboard coming, changing or going.
+    private var keyboardMoves: AnyPublisher<Notification, Never> {
+        let center = NotificationCenter.default
+        return Publishers.MergeMany([UIResponder.keyboardWillShowNotification, UIResponder.keyboardDidShowNotification,
+                                     UIResponder.keyboardWillHideNotification, UIResponder.keyboardDidHideNotification,
+                                     UIResponder.keyboardDidChangeFrameNotification].map { center.publisher(for: $0) })
+            .eraseToAnyPublisher()
     }
 
     /// How far the bar is folded, 0 to 1: never while typing or over the
@@ -139,7 +152,6 @@ struct PhoneBrowser: View {
 
     private func bar(_ tab: Tab?) -> some View {
         let overview = barShowsTabs
-        let dark = overview ? showingPrivate : (tab?.isPrivate ?? false) && !typing.editing
         return GlassEffectContainer(spacing: Metrics.barGap) {
             if overview {
                 overviewRow
@@ -167,9 +179,7 @@ struct PhoneBrowser: View {
         .opacity(finding ? 0 : 1)
         .allowsHitTesting(!finding)
         .animation(Motion.quick, value: finding)
-        // A private tab's controls are dark, whatever the phone's appearance,
-        // so which kind of tab is in front shows at a glance.
-        .environment(\.colorScheme, dark ? .dark : colorScheme)
+        .environment(\.colorScheme, barScheme(tab))
         // Three pieces side by side in a fixed height: past the cap they
         // would run into each other.
         .chromeText()
@@ -177,25 +187,16 @@ struct PhoneBrowser: View {
 
     /// Back · the pill · Tabs, folding with the page (`fold`): the pill
     /// closes in on the site's name and grows shorter, while Back and Tabs
-    /// fade, shrink and move out of its way. Every step between is drawn,
-    /// so nothing doubles or jumps as it goes.
+    /// fade, shrink and move out of its way. Laid out from the fold itself,
+    /// so whatever moves it, every step between has its own layout.
     private func pageRow(_ tab: Tab?) -> some View {
         let f = fold
         let between = Metrics.bar + Metrics.barGap
         let folded = min(barWidth, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
         let inset = between + ((barWidth - folded) / 2 - between) * f
         return ZStack(alignment: .bottom) {
-            // Folded, the bar is small: a tap anywhere about it opens it
-            // again, and a hold opens it with the page menu.
-            if f > 0.5 {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(Tap { tuck.untuck() })
-                    .gesture(Hold(action: openMenu))
-                    .accessibilityHidden(true)
-            }
             AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f) {
-                if f > 0.5 { tuck.untuck() } else { typing.start(over: tab) }
+                if f > 0.5 { tuck.show() } else { typing.start(over: tab) }
             } hold: {
                 openMenu()
             }
@@ -331,6 +332,19 @@ struct PhoneBrowser: View {
 
     // MARK: - the page menu
 
+    /// How the bar's glass and words are drawn. A private tab's dark,
+    /// whatever the phone's appearance, so which kind of tab is in front
+    /// shows at a glance. Over a page, the page's own lightness, so a white
+    /// page in dark mode doesn't put white words on glass gone white over
+    /// it. Typing and over the tabs, the phone's own.
+    private func barScheme(_ tab: Tab?) -> ColorScheme {
+        if barShowsTabs { return showingPrivate ? .dark : colorScheme }
+        guard !typing.editing, let tab else { return colorScheme }
+        if tab.isPrivate { return .dark }
+        guard tab.url != nil, let light = tab.isLight else { return colorScheme }
+        return light ? .light : .dark
+    }
+
     /// The page menu over everything, its foot clear of the bar; a tap
     /// anywhere else puts it away.
     private func pageMenu(_ tab: Tab?) -> some View {
@@ -461,14 +475,28 @@ final class BarTuck {
     private(set) var tucked = false
     /// Typing, or picking things to hide: the controls stay in full.
     var held = false
+    /// Brought back by a tap on the bar: in full until a finger next takes
+    /// the page, whatever a page still coasting on from the last one does.
+    @ObservationIgnored private var shownByHand = false
 
     func scrolled(_ move: PageScroll) {
-        let shrink = move == .down && !held
+        let shrink = move == .down && !held && !shownByHand
         if shrink != tucked { tucked = shrink }
     }
 
     func untuck() {
         if tucked { tucked = false }
+    }
+
+    /// A tap on the folded bar.
+    func show() {
+        shownByHand = true
+        untuck()
+    }
+
+    /// A finger has taken the page: its scrolling says again.
+    func touched() {
+        shownByHand = false
     }
 }
 
@@ -480,9 +508,7 @@ private struct BackButton: View {
     var body: some View {
         Menu {
             ForEach(tab?.backList ?? [], id: \.self) { page in
-                Button(page.title?.isEmpty == false ? page.title ?? "" : Address.pretty(page.url)) {
-                    tab?.go(to: page)
-                }
+                Button(page.label) { tab?.go(to: page) }
             }
         } label: {
             Label("Back", systemImage: "chevron.backward")
