@@ -366,13 +366,22 @@ struct LoadingRing: UIViewRepresentable {
             ring.strokeColor = UIColor(Tokens.Palette.muted).resolvedColor(with: traitCollection).cgColor
         }
 
+        // Hidden, as a tab's card keeps it until its page loads, it stops,
+        // so a deck of cards isn't turning a ring behind every icon.
+        override var isHidden: Bool {
+            didSet { if isHidden != oldValue { turn() } }
+        }
+
         override func didMoveToWindow() {
             super.didMoveToWindow()
             turn()
         }
 
         @objc private func turn() {
-            guard window != nil else { return }
+            guard window != nil, !isHidden else {
+                ring.removeAnimation(forKey: "turn")
+                return
+            }
             ring.removeAnimation(forKey: "turn")
             let turn = CABasicAnimation(keyPath: "transform.rotation.z")
             turn.fromValue = 0

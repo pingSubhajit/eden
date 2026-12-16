@@ -126,7 +126,8 @@ typealias Radius = Tokens.Radius
 /// without a look. A gesture that may end in one prepares it as it begins,
 /// so it is felt the moment the gesture commits, not a beat later.
 enum Feel {
-    /// A tap on chrome: a button, a room, a card opened or closed.
+    /// A tap on chrome: a button, a room, a card opened or closed; and each
+    /// card passing the middle as the deck is walked.
     case tick
     /// A hold that opens something: a menu, a preview; pinning.
     case nudge

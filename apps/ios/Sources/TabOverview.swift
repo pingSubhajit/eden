@@ -8,7 +8,8 @@ import SwiftUI
 // back. Swipe a card up to close it; tap it and it grows back into its page
 // (PhoneBrowser's zoom). Each space is a room of its own, wearing its colour
 // only on its icon, and private a dark one; the room's pins sit above the
-// deck. iPad has its sidebar instead.
+// deck, and beside the rooms a More menu holds what the deck does less
+// often. iPad has its sidebar instead.
 
 /// Between the browser and the deck, for the page's zoom into its card and
 /// out of it again (PhoneBrowser): the page the overview opens from, which
@@ -49,6 +50,10 @@ struct TabOverview: View {
     @State private var focus: Tab.ID?
     @State private var managingSpaces = false
     @State private var showingDevices = false
+    @State private var showingSettings = false
+    @State private var confirmingCloseAll = false
+    /// The selected room's capsule, which slides from chip to chip.
+    @Namespace private var roomSpace
     @State private var screen = CGSize(width: 402, height: 874)
     @Environment(\.colorScheme) private var colorScheme
 
@@ -62,13 +67,17 @@ struct TabOverview: View {
         _focus = State(initialValue: browser.activeID)
     }
 
-    /// A tab closed, as much of it as Reopen brings back.
-    private struct Closed {
+    /// A tab thrown away here, as much of it as the toast's Reopen brings
+    /// back.
+    private struct Thrown {
         let title: String
         let url: URL
         let isPrivate: Bool
         let after: Tab.ID?
     }
+
+    /// What the search asks for, nothing when it is empty or only spaces.
+    private var searchWords: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
     /// The room's tabs, in their own order: each keeps its place, and the
     /// deck opens at the one in front, wherever it is.
@@ -76,7 +85,7 @@ struct TabOverview: View {
 
     /// Those the search matches, by name or address; all of them unsearched.
     private var deck: [Tab] {
-        let words = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let words = searchWords
         guard !words.isEmpty else { return room }
         return room.filter { tab in
             tab.title.lowercased().contains(words) || (tab.url?.absoluteString.lowercased().contains(words) ?? false)
@@ -124,6 +133,7 @@ struct TabOverview: View {
         }
         .environment(\.colorScheme, showingPrivate ? .dark : colorScheme)
         .sheet(isPresented: $managingSpaces) { SpacesSheet(browser: browser) }
+        .sheet(isPresented: $showingSettings) { SettingsSheet(settings: browser.settings, browser: browser) }
         .sheet(isPresented: $showingDevices) {
             DevicesSheet(browser: browser) {
                 showingDevices = false
@@ -136,32 +146,111 @@ struct TabOverview: View {
             CardPictures.shared.want(cards.indices.sorted { abs($0 - front) < abs($1 - front) }.map { cards[$0] })
         }
         .onDisappear { CardPictures.shared.stop() }
+        // The space changed from elsewhere, as by turning spaces off in
+        // Settings: the deck opens at the tab in front there.
+        .onChange(of: browser.spaceID) { focus = browser.activeID }
     }
 
     // MARK: - the room's head
 
-    /// The rooms, to switch between, and your other devices' tabs: the
-    /// room says itself, so there is no title over it, and no count.
+    /// The rooms, to switch between, and the More menu: the room says
+    /// itself, so there is no title over it, and no count.
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Metrics.barGap) {
             rooms
             Spacer(minLength: 0)
-            if !showingPrivate, browser.elsewhere.contains(where: \.hasTabs) {
-                Button { showingDevices = true } label: {
-                    Image(systemName: "laptopcomputer.and.iphone")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("On Your Other Devices")
-                .accessibilityIdentifier("other-devices")
-            }
+            more
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 6)
         .tint(.primary)
+    }
+
+    /// What the deck does less often than walking and closing: what was
+    /// closed a moment ago, your other devices' tabs, closing the room's
+    /// every tab, and Settings.
+    private var more: some View {
+        Menu {
+            if !showingPrivate {
+                let closed = recentlyClosed
+                // An empty submenu would be left out of the menu; shown off,
+                // it keeps its place.
+                if closed.isEmpty {
+                    Button("Recently Closed", systemImage: "clock.arrow.circlepath") {}
+                        .disabled(true)
+                } else {
+                    Menu("Recently Closed", systemImage: "clock.arrow.circlepath") {
+                        ForEach(Array(closed.enumerated()), id: \.offset) { _, page in
+                            Button(Self.name(page.title, URL(string: page.url)) ?? page.url) { bringBack(page) }
+                        }
+                    }
+                }
+                Button("On Your Other Devices", systemImage: "laptopcomputer.and.iphone") { showingDevices = true }
+                    .disabled(!browser.elsewhere.contains(where: \.hasTabs))
+                    .accessibilityIdentifier("other-devices")
+            }
+            // Not while a search narrows the deck: it would close more than
+            // the cards in sight.
+            Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) { confirmingCloseAll = true }
+                .disabled(room.isEmpty || !searchWords.isEmpty)
+                .accessibilityIdentifier("close-all-tabs")
+            Divider()
+            Button("Settings", systemImage: "gear") { showingSettings = true }
+                .accessibilityIdentifier("tabs-settings")
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: Self.moreSize, height: Self.moreSize)
+                .contentShape(Circle())
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        // Asked from the button it was chosen from, pointing at it.
+        .confirmationDialog(closeAllTitle, isPresented: $confirmingCloseAll, titleVisibility: .visible) {
+            Button(room.count == 1 ? "Close Tab" : "Close \(room.count) Tabs", role: .destructive) { closeAll() }
+                .accessibilityIdentifier("close-all-confirm")
+        } message: {
+            if showingPrivate {
+                Text("Private tabs can't be reopened.")
+            } else if hasPins {
+                Text("Pinned tabs stay.")
+            }
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("tabs-more")
+        .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
+    }
+
+    /// The More button: a little smaller than the bar's, as the head is
+    /// lighter than the foot.
+    private static let moreSize: CGFloat = 40
+
+    /// The pages closed in this space a few minutes ago, newest first and
+    /// each once, but not one open here again (Browser.recentlyClosed keeps
+    /// them for your other devices, and so only for a few minutes, and never
+    /// a private one).
+    private var recentlyClosed: [DeviceTabs.Closed] {
+        var seen = Set(room.compactMap { $0.url.map(History.identity(for:)) })
+        let now = Date().timeIntervalSince1970
+        return DeviceTabs.recent(browser.recentlyClosed, now: now).reversed().filter { page in
+            guard page.space == browser.spaceID, let url = URL(string: page.url) else { return false }
+            return seen.insert(History.identity(for: url)).inserted
+        }
+    }
+
+    /// What a page is called: its title, else its address made readable;
+    /// nil with neither.
+    private static func name(_ title: String, _ url: URL?) -> String? {
+        title.isEmpty ? url.map(Address.pretty) : title
+    }
+
+    private var closeAllTitle: String {
+        switch (room.count == 1, showingPrivate) {
+        case (true, false): "Close this tab?"
+        case (true, true): "Close this private tab?"
+        case (false, false): "Close all \(room.count) tabs?"
+        case (false, true): "Close all \(room.count) private tabs?"
+        }
     }
 
     // MARK: - closing, and bringing back
@@ -170,19 +259,53 @@ struct TabOverview: View {
     private func close(_ tab: Tab) {
         let ids = deck.map(\.id)
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
-            let closed = Closed(title: tab.title.isEmpty ? Address.pretty(url) : tab.title, url: url,
+            let thrown = Thrown(title: Self.name(tab.title, url) ?? url.absoluteString, url: url,
                                 isPrivate: tab.isPrivate, after: at > 0 ? ids[at - 1] : nil)
-            browser.announce("Closed “\(closed.title)”", symbol: "xmark",
-                             action: Toast.Action("Reopen", identifier: "reopen-tab") { reopen(closed) })
+            browser.announce("Closed “\(thrown.title)”", symbol: "xmark",
+                             action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
+                             key: Self.reopenKey(url, owner: tab.owner))
         }
         withAnimation(Motion.closeUp) { browser.close(tab) }
         Feel.tick.play()
     }
 
-    private func reopen(_ closed: Closed) {
-        let after = closed.after.flatMap { id in browser.tabs.first { $0.id == id } }
+    /// Every tab in the room gone, its pins kept, and the browser back on
+    /// whichever is in front after, as when the last card is thrown: a pin
+    /// of the space, else an empty tab; from the private room, the space's.
+    private func closeAll() {
+        Feel.tick.play()
+        browser.closeAll(private: showingPrivate)
+        leave(nil)
+    }
+
+    /// A page from Recently Closed, back in the deck at the front.
+    private func bringBack(_ page: DeviceTabs.Closed) {
+        guard let url = URL(string: page.url) else { return }
+        Feel.tick.play()
+        // The toast's Reopen for this same page would bring it back a second
+        // time; one for another page, a private one perhaps, stays.
+        if let key = Self.reopenKey(url, owner: .space(browser.spaceID)), browser.toasts.current?.key == key {
+            browser.toasts.dismiss()
+        }
         withAnimation(Motion.closeUp) {
-            let back = browser.newTab(url: closed.url, private: closed.isPrivate, select: false, after: after)
+            focus = browser.newTab(url: url, select: false).id
+        }
+    }
+
+    private static let reopenID = "reopen-tab"
+
+    /// The toast offering `url` back, closed from `owner`, as Recently Closed
+    /// knows it: by its space, as each space lists its own; never a private
+    /// tab's, which Recently Closed never lists.
+    private static func reopenKey(_ url: URL, owner: TabOwner) -> String? {
+        guard case .space(let space) = owner else { return nil }
+        return "reopen:\(space.uuidString):" + History.identity(for: url)
+    }
+
+    private func reopen(_ thrown: Thrown) {
+        let after = thrown.after.flatMap { id in browser.tabs.first { $0.id == id } }
+        withAnimation(Motion.closeUp) {
+            let back = browser.newTab(url: thrown.url, private: thrown.isPrivate, select: false, after: after)
             focus = back.id
         }
     }
@@ -229,11 +352,11 @@ struct TabOverview: View {
     private func items(_ cards: [Tab]) -> [DeckItem] {
         cards.map { tab in
             let icon = SiteIcons.shared.icon(for: tab.url)
-            let title = tab.title.isEmpty ? (tab.url.map(Address.pretty) ?? "New Tab") : tab.title
+            let title = Self.name(tab.title, tab.url) ?? "New Tab"
             let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
             return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
                             letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
-                            isPrivate: tab.isPrivate)
+                            isPrivate: tab.isPrivate, isLoading: tab.isLoading)
         }
     }
 
@@ -269,13 +392,14 @@ struct TabOverview: View {
                 focus = room.last?.id
             }
         }
-        .padding(3)
+        .padding(2)
         .glassEffect(.regular, in: .capsule)
     }
 
     /// A room to pick. The one shown is lit in the grey of a selection,
     /// never a colour: a space's colour is on its icon alone, which says
-    /// which space it is.
+    /// which space it is. The lit capsule is one, sliding to the room
+    /// picked, so the eye follows it there.
     private func chip(_ title: String, symbol: String, tint: Color?, on: Bool, named: Bool, id: String,
                       label: String? = nil, pick: @escaping () -> Void) -> some View {
         Button {
@@ -289,8 +413,13 @@ struct TabOverview: View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(on ? Palette.ink : Palette.muted)
             .padding(.horizontal, named ? 14 : 12)
-            .frame(height: 38)
-            .background(on ? Palette.selection : .clear, in: Capsule())
+            .frame(height: Self.chipHeight)
+            .background {
+                if on {
+                    Capsule().fill(Palette.selection)
+                        .matchedGeometryEffect(id: "selected-room", in: roomSpace)
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -300,6 +429,10 @@ struct TabOverview: View {
         // Capped with the rest of the deck's head: held, it shows large.
         .accessibilityShowsLargeContentViewer { Label(label ?? title, systemImage: symbol) }
     }
+
+    /// A room's chip, as tall as the More button beside it less the room
+    /// row's own padding.
+    private static let chipHeight: CGFloat = 36
 }
 
 // MARK: - the deck
@@ -317,6 +450,8 @@ private struct DeckItem: Equatable {
     /// The site's first letter; nil for a tab with no page.
     let letter: String?
     let isPrivate: Bool
+    /// Its page is on its way: a turning ring in place of its icon.
+    let isLoading: Bool
 }
 
 /// The deck, as UIKit draws it (CardDeck): SwiftUI hands it the cards and
@@ -396,6 +531,15 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     private var pending: Tab.ID?
     /// Where the deck stood, in cards, as the finger took it.
     private var dragStart: CGFloat = 0
+    /// The finger is walking the deck, or it is still moving on from one
+    /// let go: each card coming to the front is felt. Not as the deck is
+    /// moved for it, closing up or bringing a card forward.
+    private var walking = false
+    /// Let go standing still between two cards: the deck glides on to one
+    /// after the finger has gone, and is still being walked until it lands.
+    private var gliding = false
+    /// The card felt last at the front while walking.
+    private var felt = 0
 
     private var width: CGFloat = 0
     private var height: CGFloat = 0
@@ -407,7 +551,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     private var step: CGFloat { width * 0.875 }
 
     /// Room above a card for its site's icon and name.
-    static let label: CGFloat = 42
+    static let label: CGFloat = 30
     /// From one card to the next, the curve grows by this much.
     private static let ratio: CGFloat = 3.24
 
@@ -478,13 +622,16 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         // Newer over older: each card over the one before.
         if changed { for item in new { if let card = cards[item.id] { scroll.bringSubviewToFront(card) } } }
         guard step > 0 else {
-            pending = wanted ?? new.last?.id
+            // One asked for that isn't among these (a tab of the space just
+            // left), the newest instead, as the deck opens anywhere else.
+            pending = wanted.flatMap { id in new.contains { $0.id == id } ? id : nil } ?? new.last?.id
             asked = wanted
             return
         }
         if changed {
             // The card that was at the front stays there; the rest close up
             // round it, or make room.
+            movedForThem()
             let at = standing.flatMap(index(of:)) ?? min(frontIndex, new.count - 1)
             UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
                            options: [.allowUserInteraction, .beginFromCurrentState]) {
@@ -496,10 +643,18 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             place()
         }
         if let wanted, wanted != asked, let at = index(of: wanted), at != frontIndex {
+            movedForThem()
             scroll.setContentOffset(CGPoint(x: CGFloat(at) * step, y: 0), animated: true)
         }
         asked = wanted
         arriveIfAsked()
+    }
+
+    /// The deck about to be moved for the person, not by them: the cards
+    /// passing are felt as nothing, and a glide this cuts short is over.
+    private func movedForThem() {
+        walking = false
+        gliding = false
     }
 
     private func made(_ id: Tab.ID) -> CardView {
@@ -545,8 +700,9 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             }
             frames[index] = frame
         }
-        // Names and icons come in over the last of the zoom, and go first.
-        let labels = hero == nil ? 1 : min(1, max(0, (zoom - 0.55) / 0.45))
+        // Names and icons come in over the middle of the zoom, settled
+        // before the card is, and go early as it leaves.
+        let labels = hero == nil ? 1 : min(1, max(0, (zoom - 0.15) / 0.6))
         for (index, item) in items.enumerated() {
             guard let card = cards[item.id], !card.leaving else { continue }
             guard let frame = frames[index] else {
@@ -567,7 +723,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             card.shade = zooming ? zoom : 1
             // Its name stops short of the next card's icon.
             let next = frames.indices.contains(index + 1) ? frames[index + 1] : nil
-            card.titleRoom = next.map { $0.minX - frame.minX - 46 } ?? .greatestFiniteMagnitude
+            card.titleRoom = next.map { $0.minX - frame.minX - CardView.titleStart - 8 } ?? .greatestFiniteMagnitude
         }
     }
 
@@ -617,6 +773,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         // It stops sliding, and takes no more touches on its way out.
         scroll.setContentOffset(scroll.contentOffset, animated: false)
         scroll.isUserInteractionEnabled = false
+        movedForThem()
         scroll.bringSubviewToFront(card)
         motion = .leaving(id, done: done)
         run(from: progress, to: 0)
@@ -682,10 +839,31 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         }
     }
 
-    func scrollViewDidScroll(_ scrollView: UIScrollView) { place() }
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        place()
+        // A tick for each card passing the middle, as a dial's notches.
+        guard walking, frontIndex != felt else { return }
+        felt = frontIndex
+        Feel.tick.play()
+    }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         dragStart = step > 0 ? scrollView.contentOffset.x / step : 0
+        walking = true
+        gliding = false
+        felt = frontIndex
+        Feel.tick.prepare()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate, !gliding { walking = false }
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { walking = false }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        walking = false
+        gliding = false
     }
 
     /// Let go: on to wherever the scroll would slow to, settled on a card.
@@ -710,6 +888,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         target.pointee.x = card * step
         // Let go standing still, UIKit wouldn't move to it: glide there.
         if velocity.x == 0, abs(scrollView.contentOffset.x - card * step) > 0.5 {
+            gliding = true
             DispatchQueue.main.async { scrollView.setContentOffset(CGPoint(x: card * self.step, y: 0), animated: true) }
         }
     }
@@ -755,9 +934,9 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             setNeedsLayout()
         }
     }
-    /// How much of its shadow shows: none on the whole screen.
+    /// How much of its shadow and edge show: none on the whole screen.
     var shade: CGFloat = 1 {
-        didSet { if shade != oldValue { holder.layer.shadowOpacity = Float(0.28 * shade) } }
+        didSet { if shade != oldValue { restyle() } }
     }
     /// How far its name may run before the next card's icon.
     var titleRoom: CGFloat = .greatestFiniteMagnitude {
@@ -770,6 +949,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     private let fade = CAGradientLayer()
 
     private let icon = UIImageView()
+    private let ring = LoadingRing.RingView()
     private let title = UILabel()
     private let holder = UIView()
     private let picture = UIImageView()
@@ -783,7 +963,20 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     private lazy var pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
 
-    static let corner: CGFloat = 26
+    static let corner = Radius.card
+    /// The site's icon, and where its name starts after it.
+    static let iconSize: CGFloat = 18
+    static let titleStart: CGFloat = iconSize + 6
+    /// Its shadow: light on the light ground, where a heavy one reads as
+    /// dirt, and stronger on the dark, where a light one wouldn't show.
+    private static let shadowLight: CGFloat = 0.16
+    private static let shadowDark: CGFloat = 0.40
+    private static let shadowRadius: CGFloat = 16
+    private static let shadowDrop: CGFloat = 6
+    /// How much of the faint grey its edge is drawn in.
+    private static let edge: CGFloat = 0.35
+    /// Thrown up past this much of its height, it goes when let go.
+    private static let throwLine: CGFloat = 0.2
     private var shadowFor: CGRect = .zero
 
     /// The page's place within the card: from the card's own size, so it is
@@ -796,29 +989,33 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         self.id = id
         super.init(frame: .zero)
         icon.contentMode = .scaleAspectFit
-        icon.layer.cornerRadius = Radius.icon
+        icon.layer.cornerRadius = Radius.smallIcon
         icon.layer.cornerCurve = .continuous
         icon.clipsToBounds = true
-        icon.tintColor = .secondaryLabel
-        title.font = .preferredFont(forTextStyle: .headline)
+        icon.tintColor = UIColor(Tokens.Palette.muted)
+        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        ring.isHidden = true
+        title.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13, weight: .semibold))
         // Following Dynamic Type as far as the deck's cap (DeckView).
         title.adjustsFontForContentSizeCategory = true
-        title.textColor = .label
+        title.textColor = UIColor(Tokens.Palette.ink)
         // Its end fades rather than stopping hard, where room runs out.
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
         fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
         // A shadow drawn from its outline, once, not blurred every frame.
         holder.layer.shadowColor = UIColor.black.cgColor
-        holder.layer.shadowOpacity = 0.28
-        holder.layer.shadowRadius = 14
-        holder.layer.shadowOffset = CGSize(width: 0, height: 8)
+        holder.layer.shadowRadius = Self.shadowRadius
+        holder.layer.shadowOffset = CGSize(width: 0, height: Self.shadowDrop)
         picture.contentMode = .scaleAspectFill
         picture.clipsToBounds = true
         picture.layer.cornerRadius = Self.corner
         picture.layer.cornerCurve = .continuous
-        picture.layer.borderWidth = 1
-        picture.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
+        // A faint edge, so a white page holds its shape on a light ground
+        // and a dark one on the dark.
+        picture.layer.borderWidth = 0.5
+        restyle()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: CardView, _) in card.restyle() }
         standIn.backgroundColor = .systemBackground
         standIn.layer.addSublayer(wash)
         bigIcon.contentMode = .scaleAspectFit
@@ -833,6 +1030,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         standIn.addSubview(letter)
         picture.addSubview(standIn)
         addSubview(icon)
+        addSubview(ring)
         addSubview(title)
         addSubview(holder)
         holder.addSubview(picture)
@@ -854,9 +1052,12 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        icon.frame = CGRect(x: 0, y: 1, width: 30, height: 30)
-        let room = max(0, min(bounds.width - 38, titleRoom))
-        title.frame = CGRect(x: 38, y: 0, width: room, height: 32)
+        let mark = CGRect(x: 0, y: (CardDeck.label - Self.iconSize) / 2, width: Self.iconSize, height: Self.iconSize)
+        icon.frame = mark
+        ring.frame = CGRect(x: mark.midX - Metrics.ring / 2, y: mark.midY - Metrics.ring / 2,
+                            width: Metrics.ring, height: Metrics.ring)
+        let room = max(0, min(bounds.width - Self.titleStart, titleRoom))
+        title.frame = CGRect(x: Self.titleStart, y: 0, width: room, height: CardDeck.label)
         let long = title.intrinsicContentSize.width > room + 0.5
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -894,9 +1095,20 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         standIn.isHidden = image != nil
     }
 
+    /// Its edge and shadow for the look it is drawn in, as much as `shade`
+    /// says: a shadow that shows on the dark ground is a heavy one on the
+    /// light.
+    private func restyle() {
+        let edge = UIColor(Tokens.Palette.faint).withAlphaComponent(Self.edge * shade)
+        picture.layer.borderColor = edge.resolvedColor(with: traitCollection).cgColor
+        let strength = traitCollection.userInterfaceStyle == .dark ? Self.shadowDark : Self.shadowLight
+        holder.layer.shadowOpacity = Float(strength * shade)
+    }
+
     private func label() {
         let icons = labels
         if icon.alpha != icons { icon.alpha = icons }
+        if ring.alpha != icons { ring.alpha = icons }
         let named = naming * labels
         if title.alpha != named { title.alpha = named }
     }
@@ -918,8 +1130,12 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             icon.image = mark
             icon.contentMode = item.icon == nil ? .center : .scaleAspectFit
         }
+        // Loading, the ring turns where its icon was.
+        icon.isHidden = item.isLoading
+        ring.isHidden = !item.isLoading
         if title.text != item.title { title.text = item.title }
         accessibilityLabel = item.title
+        accessibilityValue = item.isLoading ? "Loading" : nil
     }
 
     @objc private func tapped() {
@@ -942,20 +1158,32 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         let travel = pan.translation(in: superview).y, speed = pan.velocity(in: superview).y
         switch pan.state {
         case .began, .changed:
-            if pan.state == .began { Feel.tick.prepare() }
+            if pan.state == .began {
+                Feel.tick.prepare()
+                Feel.cross.prepare()
+            }
             settling?.stopAnimation(true)
             settling = nil
+            let was = transform.ty
             // Up follows the finger; down gives only a little.
             let lift = travel < 0 ? travel : 60 * (1 - 1 / (travel / 120 + 1))
             transform = CGAffineTransform(translationX: 0, y: lift)
+            alpha = fading(lift)
+            // Felt where letting go would throw it, and where it wouldn't.
+            if pan.state == .changed, past(was) != past(lift) { Feel.cross.play() }
         case .ended, .cancelled:
             let lift = transform.ty
-            if pan.state == .ended, lift < -bounds.height * 0.2 || (speed < -700 && lift < 0) {
+            if pan.state == .ended, past(lift) || (speed < -700 && lift < 0) {
                 leaving = true
                 let away = -(window?.bounds.height ?? 900) - bounds.height
                 let flight = UIViewPropertyAnimator(duration: 0.42, timingParameters: UISpringTimingParameters(
                     dampingRatio: 1, initialVelocity: CGVector(dx: 0, dy: away != lift ? speed / (away - lift) : 0)))
                 flight.addAnimations { self.transform = CGAffineTransform(translationX: 0, y: away) }
+                // Gone about as far up as the fade says, not drawn out over
+                // the whole flight off the screen.
+                UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                    self.alpha = 0
+                }
                 flight.addCompletion { _ in
                     self.removeFromSuperview()
                     self.gone()
@@ -966,13 +1194,25 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             } else {
                 let back = UIViewPropertyAnimator(duration: 0.45, timingParameters: UISpringTimingParameters(
                     dampingRatio: 1, initialVelocity: CGVector(dx: 0, dy: lift != 0 ? speed / -lift : 0)))
-                back.addAnimations { self.transform = .identity }
+                back.addAnimations {
+                    self.transform = .identity
+                    self.alpha = 1
+                }
                 back.startAnimation()
                 settling = back
             }
         default:
             break
         }
+    }
+
+    /// Lifted this far, whether letting go throws it.
+    private func past(_ lift: CGFloat) -> Bool { lift < -bounds.height * Self.throwLine }
+
+    /// How much of it shows lifted this far: fading as it rises, gone a
+    /// little beyond its own height.
+    private func fading(_ lift: CGFloat) -> CGFloat {
+        max(0, 1 + min(0, lift) / (max(1, page.height) * 1.4))
     }
 }
 
