@@ -182,6 +182,12 @@ extension Tokens {
         /// it has: ease-outs this long, in seconds.
         public static let loading: Double = 0.22
         public static let loaded: Double = 0.3
+        /// One colour giving way to the next behind the clock as the page
+        /// scrolls or changes: an ease-out this long, in seconds.
+        public static let recolour: Double = 0.2
+        /// The colour at the page's top read again as it scrolls, at most
+        /// this often, in seconds.
+        public static let edgeRead: Double = 0.15
         /// How long a finger stays on the bar for its hold to count, in
         /// seconds: the page menu opens then.
         public static let hold: Double = 0.35
@@ -330,6 +336,28 @@ extension Tokens {
         /// A site's icon at 28 to 30 points, and at 18.
         public static let icon: CGFloat = 7
         public static let smallIcon: CGFloat = 5
+    }
+
+    /// The blur under the iPhone's bar: the page softening toward the
+    /// screen's edge, still readable through the upper part. Built of a few
+    /// plain blurs of rising strength, each held part-way (`strength`, of a
+    /// full blur) and laid over a band of the strip from `from` (0 its top,
+    /// 1 the screen's edge) down, fading in over `fadeAbove` before it and
+    /// `fadeBelow` after, so no band's edge shows.
+    public enum Blur {
+        public struct Step: Equatable, Sendable {
+            public let strength: CGFloat
+            public let from: CGFloat
+        }
+
+        public static let steps = [
+            Step(strength: 0.03, from: 0),
+            Step(strength: 0.06, from: 0.35),
+            Step(strength: 0.11, from: 0.6),
+            Step(strength: 0.18, from: 0.85),
+        ]
+        public static let fadeAbove: CGFloat = 0.25
+        public static let fadeBelow: CGFloat = 0.15
     }
 
     /// Sizes for Astheric, the face for headings (Typeface), before Dynamic
