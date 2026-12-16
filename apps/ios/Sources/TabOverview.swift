@@ -8,7 +8,8 @@ import SwiftUI
 // back. Swipe a card up to close it; tap it and it grows back into its page
 // (PhoneBrowser's zoom). Each space is a room of its own, wearing its colour
 // only on its icon, and private a dark one; the room's pins sit above the
-// deck. iPad has its sidebar instead.
+// deck, and beside the rooms a More menu holds what the deck does less
+// often. iPad has its sidebar instead.
 
 /// Between the browser and the deck, for the page's zoom into its card and
 /// out of it again (PhoneBrowser): the page the overview opens from, which
@@ -49,6 +50,10 @@ struct TabOverview: View {
     @State private var focus: Tab.ID?
     @State private var managingSpaces = false
     @State private var showingDevices = false
+    @State private var showingSettings = false
+    @State private var confirmingCloseAll = false
+    /// The selected room's capsule, which slides from chip to chip.
+    @Namespace private var roomSpace
     @State private var screen = CGSize(width: 402, height: 874)
     @Environment(\.colorScheme) private var colorScheme
 
@@ -62,13 +67,17 @@ struct TabOverview: View {
         _focus = State(initialValue: browser.activeID)
     }
 
-    /// A tab closed, as much of it as Reopen brings back.
-    private struct Closed {
+    /// A tab thrown away here, as much of it as the toast's Reopen brings
+    /// back.
+    private struct Thrown {
         let title: String
         let url: URL
         let isPrivate: Bool
         let after: Tab.ID?
     }
+
+    /// What the search asks for, nothing when it is empty or only spaces.
+    private var searchWords: String { query.trimmingCharacters(in: .whitespaces).lowercased() }
 
     /// The room's tabs, in their own order: each keeps its place, and the
     /// deck opens at the one in front, wherever it is.
@@ -76,7 +85,7 @@ struct TabOverview: View {
 
     /// Those the search matches, by name or address; all of them unsearched.
     private var deck: [Tab] {
-        let words = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let words = searchWords
         guard !words.isEmpty else { return room }
         return room.filter { tab in
             tab.title.lowercased().contains(words) || (tab.url?.absoluteString.lowercased().contains(words) ?? false)
@@ -124,6 +133,7 @@ struct TabOverview: View {
         }
         .environment(\.colorScheme, showingPrivate ? .dark : colorScheme)
         .sheet(isPresented: $managingSpaces) { SpacesSheet(browser: browser) }
+        .sheet(isPresented: $showingSettings) { SettingsSheet(settings: browser.settings, browser: browser) }
         .sheet(isPresented: $showingDevices) {
             DevicesSheet(browser: browser) {
                 showingDevices = false
@@ -136,32 +146,111 @@ struct TabOverview: View {
             CardPictures.shared.want(cards.indices.sorted { abs($0 - front) < abs($1 - front) }.map { cards[$0] })
         }
         .onDisappear { CardPictures.shared.stop() }
+        // The space changed from elsewhere, as by turning spaces off in
+        // Settings: the deck opens at the tab in front there.
+        .onChange(of: browser.spaceID) { focus = browser.activeID }
     }
 
     // MARK: - the room's head
 
-    /// The rooms, to switch between, and your other devices' tabs: the
-    /// room says itself, so there is no title over it, and no count.
+    /// The rooms, to switch between, and the More menu: the room says
+    /// itself, so there is no title over it, and no count.
     private var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: Metrics.barGap) {
             rooms
             Spacer(minLength: 0)
-            if !showingPrivate, browser.elsewhere.contains(where: \.hasTabs) {
-                Button { showingDevices = true } label: {
-                    Image(systemName: "laptopcomputer.and.iphone")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .glassEffect(.regular.interactive(), in: .circle)
-                .accessibilityLabel("On Your Other Devices")
-                .accessibilityIdentifier("other-devices")
-            }
+            more
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 6)
         .tint(.primary)
+    }
+
+    /// What the deck does less often than walking and closing: what was
+    /// closed a moment ago, your other devices' tabs, closing the room's
+    /// every tab, and Settings.
+    private var more: some View {
+        Menu {
+            if !showingPrivate {
+                let closed = recentlyClosed
+                // An empty submenu would be left out of the menu; shown off,
+                // it keeps its place.
+                if closed.isEmpty {
+                    Button("Recently Closed", systemImage: "clock.arrow.circlepath") {}
+                        .disabled(true)
+                } else {
+                    Menu("Recently Closed", systemImage: "clock.arrow.circlepath") {
+                        ForEach(Array(closed.enumerated()), id: \.offset) { _, page in
+                            Button(Self.name(page.title, URL(string: page.url)) ?? page.url) { bringBack(page) }
+                        }
+                    }
+                }
+                Button("On Your Other Devices", systemImage: "laptopcomputer.and.iphone") { showingDevices = true }
+                    .disabled(!browser.elsewhere.contains(where: \.hasTabs))
+                    .accessibilityIdentifier("other-devices")
+            }
+            // Not while a search narrows the deck: it would close more than
+            // the cards in sight.
+            Button("Close All Tabs", systemImage: "xmark.square", role: .destructive) { confirmingCloseAll = true }
+                .disabled(room.isEmpty || !searchWords.isEmpty)
+                .accessibilityIdentifier("close-all-tabs")
+            Divider()
+            Button("Settings", systemImage: "gear") { showingSettings = true }
+                .accessibilityIdentifier("tabs-settings")
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: Self.moreSize, height: Self.moreSize)
+                .contentShape(Circle())
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        // Asked from the button it was chosen from, pointing at it.
+        .confirmationDialog(closeAllTitle, isPresented: $confirmingCloseAll, titleVisibility: .visible) {
+            Button(room.count == 1 ? "Close Tab" : "Close \(room.count) Tabs", role: .destructive) { closeAll() }
+                .accessibilityIdentifier("close-all-confirm")
+        } message: {
+            if showingPrivate {
+                Text("Private tabs can't be reopened.")
+            } else if hasPins {
+                Text("Pinned tabs stay.")
+            }
+        }
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("tabs-more")
+        .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
+    }
+
+    /// The More button: a little smaller than the bar's, as the head is
+    /// lighter than the foot.
+    private static let moreSize: CGFloat = 40
+
+    /// The pages closed in this space a few minutes ago, newest first and
+    /// each once, but not one open here again (Browser.recentlyClosed keeps
+    /// them for your other devices, and so only for a few minutes, and never
+    /// a private one).
+    private var recentlyClosed: [DeviceTabs.Closed] {
+        var seen = Set(room.compactMap { $0.url.map(History.identity(for:)) })
+        let now = Date().timeIntervalSince1970
+        return DeviceTabs.recent(browser.recentlyClosed, now: now).reversed().filter { page in
+            guard page.space == browser.spaceID, let url = URL(string: page.url) else { return false }
+            return seen.insert(History.identity(for: url)).inserted
+        }
+    }
+
+    /// What a page is called: its title, else its address made readable;
+    /// nil with neither.
+    private static func name(_ title: String, _ url: URL?) -> String? {
+        title.isEmpty ? url.map(Address.pretty) : title
+    }
+
+    private var closeAllTitle: String {
+        switch (room.count == 1, showingPrivate) {
+        case (true, false): "Close this tab?"
+        case (true, true): "Close this private tab?"
+        case (false, false): "Close all \(room.count) tabs?"
+        case (false, true): "Close all \(room.count) private tabs?"
+        }
     }
 
     // MARK: - closing, and bringing back
@@ -170,19 +259,53 @@ struct TabOverview: View {
     private func close(_ tab: Tab) {
         let ids = deck.map(\.id)
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
-            let closed = Closed(title: tab.title.isEmpty ? Address.pretty(url) : tab.title, url: url,
+            let thrown = Thrown(title: Self.name(tab.title, url) ?? url.absoluteString, url: url,
                                 isPrivate: tab.isPrivate, after: at > 0 ? ids[at - 1] : nil)
-            browser.announce("Closed “\(closed.title)”", symbol: "xmark",
-                             action: Toast.Action("Reopen", identifier: "reopen-tab") { reopen(closed) })
+            browser.announce("Closed “\(thrown.title)”", symbol: "xmark",
+                             action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
+                             key: Self.reopenKey(url, owner: tab.owner))
         }
         withAnimation(Motion.closeUp) { browser.close(tab) }
         Feel.tick.play()
     }
 
-    private func reopen(_ closed: Closed) {
-        let after = closed.after.flatMap { id in browser.tabs.first { $0.id == id } }
+    /// Every tab in the room gone, its pins kept, and the browser back on
+    /// whichever is in front after, as when the last card is thrown: a pin
+    /// of the space, else an empty tab; from the private room, the space's.
+    private func closeAll() {
+        Feel.tick.play()
+        browser.closeAll(private: showingPrivate)
+        leave(nil)
+    }
+
+    /// A page from Recently Closed, back in the deck at the front.
+    private func bringBack(_ page: DeviceTabs.Closed) {
+        guard let url = URL(string: page.url) else { return }
+        Feel.tick.play()
+        // The toast's Reopen for this same page would bring it back a second
+        // time; one for another page, a private one perhaps, stays.
+        if let key = Self.reopenKey(url, owner: .space(browser.spaceID)), browser.toasts.current?.key == key {
+            browser.toasts.dismiss()
+        }
         withAnimation(Motion.closeUp) {
-            let back = browser.newTab(url: closed.url, private: closed.isPrivate, select: false, after: after)
+            focus = browser.newTab(url: url, select: false).id
+        }
+    }
+
+    private static let reopenID = "reopen-tab"
+
+    /// The toast offering `url` back, closed from `owner`, as Recently Closed
+    /// knows it: by its space, as each space lists its own; never a private
+    /// tab's, which Recently Closed never lists.
+    private static func reopenKey(_ url: URL, owner: TabOwner) -> String? {
+        guard case .space(let space) = owner else { return nil }
+        return "reopen:\(space.uuidString):" + History.identity(for: url)
+    }
+
+    private func reopen(_ thrown: Thrown) {
+        let after = thrown.after.flatMap { id in browser.tabs.first { $0.id == id } }
+        withAnimation(Motion.closeUp) {
+            let back = browser.newTab(url: thrown.url, private: thrown.isPrivate, select: false, after: after)
             focus = back.id
         }
     }
@@ -229,7 +352,7 @@ struct TabOverview: View {
     private func items(_ cards: [Tab]) -> [DeckItem] {
         cards.map { tab in
             let icon = SiteIcons.shared.icon(for: tab.url)
-            let title = tab.title.isEmpty ? (tab.url.map(Address.pretty) ?? "New Tab") : tab.title
+            let title = Self.name(tab.title, tab.url) ?? "New Tab"
             let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
             return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
                             letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
@@ -269,13 +392,14 @@ struct TabOverview: View {
                 focus = room.last?.id
             }
         }
-        .padding(3)
+        .padding(2)
         .glassEffect(.regular, in: .capsule)
     }
 
     /// A room to pick. The one shown is lit in the grey of a selection,
     /// never a colour: a space's colour is on its icon alone, which says
-    /// which space it is.
+    /// which space it is. The lit capsule is one, sliding to the room
+    /// picked, so the eye follows it there.
     private func chip(_ title: String, symbol: String, tint: Color?, on: Bool, named: Bool, id: String,
                       label: String? = nil, pick: @escaping () -> Void) -> some View {
         Button {
@@ -289,8 +413,13 @@ struct TabOverview: View {
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(on ? Palette.ink : Palette.muted)
             .padding(.horizontal, named ? 14 : 12)
-            .frame(height: 38)
-            .background(on ? Palette.selection : .clear, in: Capsule())
+            .frame(height: Self.chipHeight)
+            .background {
+                if on {
+                    Capsule().fill(Palette.selection)
+                        .matchedGeometryEffect(id: "selected-room", in: roomSpace)
+                }
+            }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -300,6 +429,10 @@ struct TabOverview: View {
         // Capped with the rest of the deck's head: held, it shows large.
         .accessibilityShowsLargeContentViewer { Label(label ?? title, systemImage: symbol) }
     }
+
+    /// A room's chip, as tall as the More button beside it less the room
+    /// row's own padding.
+    private static let chipHeight: CGFloat = 36
 }
 
 // MARK: - the deck
@@ -489,7 +622,9 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         // Newer over older: each card over the one before.
         if changed { for item in new { if let card = cards[item.id] { scroll.bringSubviewToFront(card) } } }
         guard step > 0 else {
-            pending = wanted ?? new.last?.id
+            // One asked for that isn't among these (a tab of the space just
+            // left), the newest instead, as the deck opens anywhere else.
+            pending = wanted.flatMap { id in new.contains { $0.id == id } ? id : nil } ?? new.last?.id
             asked = wanted
             return
         }

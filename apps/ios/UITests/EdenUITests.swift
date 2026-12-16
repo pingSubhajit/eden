@@ -437,6 +437,68 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-TWO")
     }
 
+    /// The deck's More menu: a page thrown away comes back from Recently
+    /// Closed, Settings opens over the deck, and Close All Tabs asks first,
+    /// then leaves the room with one empty tab.
+    func testTheDecksMoreMenuReopensAndClosesAll() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad shows its tabs in the sidebar")
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
+        let cards = all("tab-card")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: cards)
+        waitForExpectations(timeout: 5)
+
+        // Thrown away, then picked from Recently Closed.
+        frontCard(behind: 1).swipeUp()
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: cards)
+        waitForExpectations(timeout: 5)
+        // The toast offering Reopen sits over the head until it goes.
+        XCTAssertTrue(app.buttons["reopen-tab"].waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: app.buttons["reopen-tab"])
+        waitForExpectations(timeout: 15)
+        let more = app.buttons["tabs-more"]
+        more.tap()
+        let recent = labelled("Recently Closed")
+        XCTAssertTrue(recent.waitForExistence(timeout: 5))
+        recent.tap()
+        let page = labelled("Page One")
+        XCTAssertTrue(page.waitForExistence(timeout: 5), "the page thrown away is offered back")
+        shot("recently closed")
+        page.tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: cards)
+        waitForExpectations(timeout: 5)
+
+        // Settings, over the deck.
+        more.tap()
+        let settings = all("tabs-settings").firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        let sheet = app.navigationBars["Settings"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5))
+        sheet.buttons["Done"].tap()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
+
+        // Close All asks first, then the room's tabs go.
+        more.tap()
+        let closeAll = all("close-all-tabs").firstMatch
+        XCTAssertTrue(closeAll.waitForExistence(timeout: 5))
+        closeAll.tap()
+        let confirm = app.buttons["close-all-confirm"].firstMatch
+        XCTAssertTrue(confirm.waitForExistence(timeout: 5), "closing every tab asks first")
+        shot("close all asks")
+        confirm.tap()
+        // Back on the one empty tab left.
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        expectAddress("Search or enter address")
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: cards)
+        waitForExpectations(timeout: 5)
+    }
+
     /// At a page's end, as in Safari: reading on to it leaves the controls
     /// shrunk; pulling the page on past its end brings them back in full,
     /// and they stay so through another pull.

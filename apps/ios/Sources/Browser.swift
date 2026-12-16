@@ -53,7 +53,7 @@ final class Browser {
     /// written again.
     @ObservationIgnored private var written: [UUID: Session] = [:]
     /// Pages closed here a moment ago, for your other devices to offer
-    /// (Syncing); never a private tab's.
+    /// (Syncing) and for the deck's Recently Closed; never a private tab's.
     @ObservationIgnored private(set) var recentlyClosed: [DeviceTabs.Closed] = []
     /// Told when the ordinary tabs change, so sync shows them on your other
     /// devices (Syncing).
@@ -445,9 +445,11 @@ final class Browser {
 
     /// A toast at the top (Toasts), read out by VoiceOver: `look` what it
     /// tells, done or gone wrong; `symbol` before a note; `action` the one
-    /// thing it offers.
-    func announce(_ line: String, look: Toast.Look = .note, symbol: String? = nil, action: Toast.Action? = nil) {
-        toasts.show(Toast(line, look: look, symbol: symbol, action: action))
+    /// thing it offers; `key` what it is about, for another view to tell, and
+    /// one said again with the same key changes the toast already showing.
+    func announce(_ line: String, look: Toast.Look = .note, symbol: String? = nil, action: Toast.Action? = nil,
+                  key: String? = nil) {
+        toasts.show(Toast(line, look: look, symbol: symbol, action: action, key: key))
     }
 
     /// The tab's page as its article, or back to the page. "Nothing to read"
