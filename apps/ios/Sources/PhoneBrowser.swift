@@ -231,9 +231,9 @@ struct PhoneBrowser: View {
         guard let tab, !typing.editing, sheet == nil else { return .default }
         // A private tab's start page is dark, whatever the phone's appearance.
         guard tab.url != nil else { return tab.isPrivate ? .lightContent : .default }
-        // A page that never arrived is drawn on the system's own ground.
-        // Otherwise the colour behind the clock, or the page's own.
-        guard tab.failure == nil, let light = tab.clockIsLight ?? tab.isLight else { return .default }
+        // On the colour behind the clock; none over a page that never
+        // arrived, drawn on the system's own ground.
+        guard let light = tab.clockIsLight else { return .default }
         return light ? .darkContent : .lightContent
     }
 

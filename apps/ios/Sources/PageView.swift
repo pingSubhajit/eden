@@ -236,6 +236,12 @@ final class LayeredBlur: UIView {
         animators = []
     }
 
+    // Should it go without leaving a window first, still never a paused
+    // animator let go mid-way.
+    isolated deinit {
+        release()
+    }
+
     // Laid out with the strip, inside its spring as it folds, so the bands
     // grow and shrink with it rather than jump to their end.
     override func layoutSubviews() {

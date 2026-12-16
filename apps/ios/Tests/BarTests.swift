@@ -167,5 +167,7 @@ struct ClockColourTests {
         #expect(Tab.colour(css: "rgba(255, 255, 255, 0.2)") == nil)
         #expect(Tab.colour(css: "rgba(10, 20, 30, 0.9)") != nil)
         #expect(Tab.colour(css: "transparent") == nil)
+        // A part that doesn't read is no colour, not the others moved along.
+        #expect(Tab.colour(css: "rgba(255, x, 0, 1)") == nil)
     }
 }
