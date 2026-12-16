@@ -15,11 +15,15 @@ struct SyncOwnershipTests {
 
     private let home = Space(id: Space.firstID, name: "Home", colour: 1, icon: "house")
     private let work = Space(id: UUID(), name: "Work", colour: 2, icon: "terminal", sharesSignIns: false)
-    private let mail = PinDef(id: UUID(), letter: "M", home: "https://mail.example/", title: "Mail", listed: true)
+    private let reading = PinFolder(name: "Reading", colour: "sage")
+    private let later = PinFolder(name: "Later")
+    private let mail: PinDef
+    private let news = PinDef(id: UUID(), letter: "N", home: "https://news.example/", title: "News", listed: true)
     private let docs = PinDef(id: UUID(), letter: "D", home: "https://docs.example/", title: "Docs")
     private let notes = PinDef(id: UUID(), letter: "N", home: "https://notes.example/", title: "Notes")
 
     init() throws {
+        mail = PinDef(id: UUID(), letter: "M", home: "https://mail.example/", title: "Mail", listed: true, group: reading.id)
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("eden-ownership-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let name = "eden-ownership-\(UUID().uuidString)"
@@ -60,7 +64,8 @@ struct SyncOwnershipTests {
 
     private var macPersonal: [String: String] {
         var items = SyncItems.spaces([work, home])
-        items.merge(SyncItems.pins(bySpace: [home.id: [mail], work.id: [docs]], shared: [notes], base: [:])) { a, _ in a }
+        items.merge(SyncItems.pins(bySpace: [home.id: [news, mail], work.id: [docs]], shared: [notes], base: [:])) { a, _ in a }
+        items.merge(SyncItems.pinFolders([home.id: [reading, later]])) { a, _ in a }
         items.merge(SyncItems.bookmarks([Bookmark.site("Example", URL(string: "https://example.com/")!)])) { a, _ in a }
         return items
     }
@@ -127,7 +132,10 @@ struct SyncOwnershipTests {
         #expect(browser.library.spaces.map(\.id) == [work.id, Space.firstID], "the Mac's order, home moved")
         #expect(browser.library.space(Space.firstID)?.name == "Home")
         #expect(browser.library.space(work.id)?.sharesSignIns == false)
-        #expect(browser.pins.catalog.pins(of: Space.firstID).map(\.id) == [mail.id])
+        #expect(browser.pins.catalog.pins(of: Space.firstID).map(\.id) == [news.id, mail.id])
+        #expect(browser.pins.catalog.pins(of: Space.firstID).map(\.group) == [nil, reading.id], "in the Mac's folder")
+        #expect(browser.pins.folders(in: Space.firstID).map(\.id) == [reading.id, later.id])
+        #expect(browser.pins.folders(in: Space.firstID).first?.colour == "sage")
         #expect(browser.pins.catalog.pins(of: work.id).map(\.id) == [docs.id])
         #expect(browser.pins.shared.map(\.id) == [notes.id])
         #expect(browser.settings.usesSpaces)
@@ -173,7 +181,7 @@ struct SyncOwnershipTests {
         #expect(again.pins.damaged)
         _ = await upgraded(again)
         #expect(held == before, "no pin deleted everywhere")
-        #expect(again.pins.catalog.pins(of: Space.firstID).map(\.id) == [mail.id], "back from what was agreed")
+        #expect(again.pins.catalog.pins(of: Space.firstID).map(\.id) == [news.id, mail.id], "back from what was agreed")
         #expect(!again.pins.damaged)
     }
 
@@ -189,7 +197,10 @@ struct SyncOwnershipTests {
         let personal = Syncing.personal + "/"
         let gone = personal + SyncItems.pinKey(Space.firstID.uuidString, mail.id)
         #expect(server.value(gone) == nil)
-        for (key, entry) in before where key != gone && !key.hasPrefix(personal + "order:pins") && !key.hasPrefix(personal + "title:pin") {
+        let itsFolder = personal + SyncItems.pinFolderKey(mail.id)
+        #expect(server.value(itsFolder) == nil, "nor in its folder")
+        for (key, entry) in before where key != gone && key != itsFolder && !key.hasPrefix(personal + "order:pins")
+            && !key.hasPrefix(personal + "title:pin") {
             #expect(held[key] == entry, "\(key) untouched")
         }
     }
@@ -211,10 +222,89 @@ struct SyncOwnershipTests {
         #expect(first.settings.ownership(of: Syncing.personal) == SyncOwnership.version)
         Disk.drain()
         let kept = try PinsFile.decode(Data(contentsOf: pinsFile))
-        #expect(kept.pins(of: Space.firstID).map(\.id) == [mail.id], "written, though nothing changed since")
+        #expect(kept.pins(of: Space.firstID).map(\.id) == [news.id, mail.id], "written, though nothing changed since")
         let relaunched = browser()
         _ = await upgraded(relaunched)
         #expect(held == before)
+    }
+
+    /// An iPhone that kept spaces and pins before folders synced carried the
+    /// Mac's folders without holding them. This build holds them as they
+    /// are, and only then speaks for them: none is read as deleted here.
+    @Test func foldersCarriedBeforeAreHeldNotDeleted() async throws {
+        let mac = await sync([Held("app", macApp), Held(Syncing.personal, macPersonal)], as: "mac", replica: "mac.sqlite")
+        _ = mac.stop(forgetting: false)
+        let oldApp = Held("app")
+        let oldPersonal = Held(Syncing.personal, keeps: { !SyncItems.isPinFolderItem($0) })
+        let old = await sync([oldApp, oldPersonal], as: "iphone", replica: "iphone.sqlite")
+        _ = old.stop(forgetting: false)
+        // What that build held, in its files, its spaces and pins its own.
+        Settings(store: defaults).applySynced(oldApp.items)
+        BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")).adopt(SyncItems.applyBookmarks(oldPersonal.items))
+        let library = SpaceLibrary(file: folder.appendingPathComponent("spaces.json"), store: defaults)
+        library.adopt(SyncItems.applySpaces(oldPersonal.items, to: library.spaces, profile: Space.personalProfileID,
+                                            home: Space.firstID))
+        library.save()
+        let ids = library.spaces.map(\.id)
+        let pins = PinStore(file: folder.appendingPathComponent("pins.json"), store: defaults)
+        let held = SyncItems.applyPins(oldPersonal.items, spaces: ids, local: [:], localShared: [])
+        pins.adopt(held.bySpace, in: ids, shared: held.shared)
+        pins.save()
+        let settings = Settings(store: defaults)
+        settings.setOwnership(SyncOwnership.version, of: Syncing.personal)
+        settings.setOwnership(SyncOwnership.version, of: "app")
+        Disk.drain()
+        #expect(pins.folders.isEmpty)
+
+        // Personal's items, where the folders are: the settings in "app"
+        // this test leaves as the iPhone has them.
+        let personal = Syncing.personal + "/"
+        var heldHere: [String: SyncEntry] { self.held.filter { $0.key.hasPrefix(personal) } }
+        let before = heldHere
+        let browser = browser()
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        #expect(heldHere == before, "no folder deleted, nothing edited")
+        #expect(browser.pins.folders(in: Space.firstID).map(\.id) == [reading.id, later.id])
+        #expect(browser.pins.catalog.pins(of: Space.firstID).map(\.group) == [nil, reading.id])
+        #expect(browser.settings.foldersFingerprint(of: Syncing.personal) != nil, "its to speak for from now on")
+        await cloud.refresh()
+        #expect(heldHere == before)
+    }
+
+    /// A folders file that won't read is set aside and the folders taken
+    /// over again from what every device agreed: none is deleted for it.
+    @Test func aFoldersFileThatWontReadIsTakenOverAgainNotTakenForNothing() async throws {
+        await upgradeFrom()
+        let first = browser()
+        _ = await upgraded(first)
+        let before = held
+        Disk.drain()
+        try Data("{not json".utf8).write(to: folder.appendingPathComponent(PinFoldersFile.name))
+
+        let again = browser()
+        #expect(again.pins.damaged)
+        _ = await upgraded(again)
+        #expect(held == before, "no folder deleted everywhere")
+        #expect(again.pins.folders(in: Space.firstID).map(\.id) == [reading.id, later.id], "back from what was agreed")
+        #expect(!again.pins.damaged)
+    }
+
+    /// Once its own, a folder deleted here goes everywhere, its row kept.
+    @Test func aFolderDeletedHereGoesEverywhereItsRowsKept() async throws {
+        await upgradeFrom()
+        let browser = browser()
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        await cloud.refresh()
+        browser.pins.adoptFolders([Space.firstID: [later]], in: [Space.firstID])
+        browser.pins.edit(mail.id) { $0.group = nil }
+        await cloud.refresh()
+        let personal = Syncing.personal + "/"
+        #expect(server.value(personal + SyncItems.folderKey(Space.firstID.uuidString, reading.id)) == nil)
+        #expect(server.value(personal + SyncItems.pinFolderKey(mail.id)) == nil)
+        #expect(server.value(personal + SyncItems.pinKey(Space.firstID.uuidString, mail.id)) != nil, "the row kept")
+        #expect(server.value(personal + SyncItems.folderKey(Space.firstID.uuidString, later.id)) != nil)
     }
 
     @Test func aSpaceDeletedHereTakesItsPinsWithItEverywhere() async throws {

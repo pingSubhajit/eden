@@ -66,23 +66,35 @@ enum GroupIcon: Codable, Equatable {
     case emoji(String)
     case symbol(String)
 
-    init(from decoder: Decoder) throws {
-        let text = try decoder.singleValueContainer().decode(String.self)
+    /// From its one string; nil for one this Eden doesn't know.
+    init?(text: String) {
         if text.hasPrefix("emoji:"), text.count > 6 {
             self = .emoji(String(text.dropFirst(6)))
         } else if text.hasPrefix("symbol:"), text.count > 7 {
             self = .symbol(String(text.dropFirst(7)))
         } else {
-            throw DecodingError.dataCorruptedError(in: try decoder.singleValueContainer(),
-                                                   debugDescription: "An icon this Eden doesn't know")
+            return nil
         }
+    }
+
+    /// As it is kept: "emoji:🌿" or "symbol:leaf.fill".
+    var text: String {
+        switch self {
+        case .emoji(let text): return "emoji:" + text
+        case .symbol(let name): return "symbol:" + name
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        guard let icon = GroupIcon(text: try c.decode(String.self)) else {
+            throw DecodingError.dataCorruptedError(in: c, debugDescription: "An icon this Eden doesn't know")
+        }
+        self = icon
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
-        switch self {
-        case .emoji(let text): try c.encode("emoji:" + text)
-        case .symbol(let name): try c.encode("symbol:" + name)
-        }
+        try c.encode(text)
     }
 }

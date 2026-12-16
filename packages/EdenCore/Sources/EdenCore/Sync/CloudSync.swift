@@ -326,7 +326,12 @@ public final class CloudSync: SyncTransportDelegate {
         }
         replica.applied(target, to: scope.name)
         replica.projecting[scope.name] = nil
-        return keep()
+        guard keep() else { return false }
+        // Finished, the scope holds what every device agreed, as at the end
+        // of any pass: told, so what it keeps of that (as the fingerprint of
+        // the folders it took in, PinFolderSync) is not a pass behind.
+        scope.settled(SyncMerge.live(target))
+        return true
     }
 
     // MARK: - the transport's events

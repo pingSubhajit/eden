@@ -453,8 +453,7 @@ struct PinShelf {
 
     /// A group always has a name.
     static func folderName(_ title: String) -> String {
-        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "New Folder" : String(trimmed.prefix(200))
+        PinFolder.name(title)
     }
 
     /// A pin's page, as sync tells one pin of a page from another

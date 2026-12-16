@@ -129,49 +129,15 @@ enum ColumnTree {
     /// keeps them.
     static func items<Member>(_ members: [Member], group: (Member) -> UUID?, groups: [TabGroup],
                               keepingEmpty: Bool) -> [ColumnItem<Member>] {
-        let byID = Dictionary(groups.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        func home(_ member: Member) -> UUID? { group(member).flatMap { byID[$0] == nil ? nil : $0 } }
-        var buckets: [UUID: [Member]] = [:]
-        for member in members { if let id = home(member) { buckets[id, default: []].append(member) } }
-        var seen = Set<UUID>()
-        var out: [ColumnItem<Member>] = []
-        for member in members {
-            guard let id = home(member), let held = byID[id] else {
-                out.append(.tab(member))
-                continue
-            }
-            if seen.insert(id).inserted { out.append(.group(held, buckets[id] ?? [])) }
-        }
-        guard keepingEmpty else { return out }
-        // Each empty group noted under the group before it, then put in as
-        // the items are laid down again: looked for in `out` one by one,
-        // a window's pins in 750 folded folders, none of them with a tab,
-        // took 88 ms in a test build on every change to a pin.
-        var after: [UUID?: [TabGroup]] = [:]
-        var before: UUID?
-        for held in groups {
-            if seen.insert(held.id).inserted { after[before, default: []].append(held) }
-            before = held.id
-        }
-        guard !after.isEmpty else { return out }
-        var laid: [ColumnItem<Member>] = []
-        laid.reserveCapacity(out.count + after.values.reduce(0) { $0 + $1.count })
-        // Right after the group it follows, and the groups following it
-        // right after it in turn; of two put after the same group, the
-        // later one first, as inserting each there in turn had them.
-        func lay(after id: UUID?) {
-            var next = after[id] ?? []
-            while let group = next.popLast() {
-                laid.append(.group(group, []))
-                next += after[group.id] ?? []
+        // The rule pinned rows and their folders are laid out by on every
+        // device (EdenCore's PinTree), so the iPhone's folders stand where
+        // the Mac's kept groups do.
+        PinTree.lay(members, folder: group, folders: groups, id: \.id, keepingEmpty: keepingEmpty).map { laid in
+            switch laid {
+            case .member(let member): return .tab(member)
+            case .folder(let group, let members): return .group(group, members)
             }
         }
-        lay(after: nil)
-        for item in out {
-            laid.append(item)
-            if let id = item.group?.id { lay(after: id) }
-        }
-        return laid
     }
 
     /// The items laid flat again: every tab in order with the group it is

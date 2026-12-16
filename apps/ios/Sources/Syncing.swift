@@ -17,7 +17,8 @@ import os
 //     the Mac's own settings items; and this device's open tabs, one item
 //     written by it alone (DeviceTabs) — never a private tab.
 //   "profile-<Personal>" (PersonalScope): the bookmarks, as the same tree
-//     the Mac keeps, history, and Personal's spaces and pins.
+//     the Mac keeps, history, and Personal's spaces, pins and the folders
+//     of pinned rows.
 // What it doesn't keep — the Mac's other settings, other profiles — it
 // carries along untouched: only what this device owns can be found missing
 // here and deleted everywhere.
@@ -432,7 +433,17 @@ final class PersonalScope: SyncScope {
             && !browser.library.damaged && !browser.pins.damaged
     }
 
+    /// Whether this device's folders are those it last took in, and so
+    /// whether it speaks for them (PinFolderSync): worked out as each pass
+    /// begins, from what was agreed and the fingerprint kept.
+    private var folderStep = PinFolderSync(agreed: [:], kept: nil)
+    /// Out of step, the folders were taken in this pass, with what else it
+    /// was given (apply), so the pass's end needn't take them in again.
+    private var tookIn = false
+
     func snapshot(agreed: [String: String]) -> [String: String] {
+        folderStep = PinFolderSync(agreed: agreed, kept: browser.settings.foldersFingerprint(of: name))
+        tookIn = false
         if !owned { takeOwnership(of: agreed) }
         let agreedSpaces = agreed.keys.compactMap { key in key.hasPrefix("space:") ? String(key.dropFirst(6)) : nil }
         spokenFor = Set(browser.library.spaces.map(\.id.uuidString)).union(agreedSpaces)
@@ -443,7 +454,9 @@ final class PersonalScope: SyncScope {
         items.merge(SyncItems.spaces(spaces, base: agreed)) { mine, _ in mine }
         let bySpace = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, browser.pins.catalog.pins(of: $0.id)) })
         items.merge(SyncItems.pins(bySpace: bySpace, shared: browser.pins.shared, base: agreed)) { mine, _ in mine }
-        return items
+        let folders = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, browser.pins.folders(in: $0.id)) })
+        items.merge(SyncItems.pinFolders(folders)) { mine, _ in mine }
+        return folderStep.snapshot(items, agreed: agreed)
     }
 
     /// The spaces and pins taken over: made what every device agreed, with
@@ -472,9 +485,14 @@ final class PersonalScope: SyncScope {
                                             besides: (fromAgreed.bySpace[space] ?? []) + shared)
             if !mine.isEmpty { bySpace[space, default: []] += mine }
         }
-        pins.adopt(bySpace, in: ids, shared: shared)
+        // The folders every device agreed, and this device's own after them,
+        // its rows still in them: first, so the rows find theirs.
+        let taken = SyncItems.keepingOwnFolders(given: SyncItems.applyPinFolders(agreed, spaces: ids, local: pins.folders),
+                                                pins: bySpace, local: pins.folders, localPins: catalog.bySpace)
+        pins.adoptFolders(taken.folders, in: ids)
+        pins.adopt(taken.pins, in: ids, shared: shared)
         browser.pinsMerged(SyncItems.handedOver(before: before.bySpace, beforeShared: before.shared,
-                                                after: bySpace, afterShared: shared))
+                                                after: taken.pins, afterShared: shared))
         browser.pinsChanged()
         // Both written now, changed or not: a write that failed last time,
         // with nothing changed since, must still be known to have landed.
@@ -489,7 +507,34 @@ final class PersonalScope: SyncScope {
     func owns(_ key: String, _ text: String) -> Bool {
         if key.hasPrefix("bm:") || key.hasPrefix("kids:") { return SyncItems.understood(key, text) }
         if browser.history.understands(key) { return true }
+        if SyncItems.isPinFolderItem(key), !folderStep.owns(key, text) { return false }
         return owned && ownsSpaceOrPin(key, text)
+    }
+
+    /// The pass is over and this device holds what every device agreed. Its
+    /// folders out of step, they are taken in now, its own kept beside them:
+    /// the engine gives a scope only what changed, and an Eden from before
+    /// carried the folders without that being news. Only the folders, and
+    /// which a row is in: anything else made here since the pass began, an
+    /// edit not yet sent, stays. Then, on disk, the fingerprint of what was
+    /// agreed is kept, and this device speaks for them.
+    func settled(_ live: [String: String]) {
+        guard owned else { return }
+        // Given what changed this pass, it took that in with its own kept
+        // already (apply); otherwise it takes it in now.
+        if !folderStep.inStep, !tookIn {
+            let mark = Disk.mark()
+            let pins = browser.pins, ids = browser.library.spaces.map(\.id)
+            let taken = SyncItems.takeInFolders(live, spaces: ids, local: pins.folders, localPins: pins.catalog.bySpace)
+            pins.adoptFolders(taken.folders, in: ids)
+            pins.adopt(taken.pins, in: ids, shared: pins.shared)
+            pins.save()
+            guard Disk.drain(since: mark) else { return }
+        }
+        let fingerprint = PinFolderSync.digest(live)
+        if browser.settings.foldersFingerprint(of: name) != fingerprint {
+            browser.settings.setFoldersFingerprint(fingerprint, of: name)
+        }
     }
 
     /// Personal's spaces and pins, as this build reads them: a space, their
@@ -509,6 +554,12 @@ final class PersonalScope: SyncScope {
             return list(parts[1]) && UUID(uuidString: parts[2]) != nil && SyncMerge.value(SyncedPin.self, text) != nil
         case ("title", 3) where parts[1] == "pin":
             return UUID(uuidString: parts[2]) != nil && SyncMerge.value(String.self, text) != nil
+        case ("folder", 3), ("folderorder", 2):
+            // Folders are a space's own: only a space's it speaks for.
+            return spokenFor.contains(parts[1])
+        case ("infolder", 2):
+            // Spoken for, or not, by PinFolderSync alone.
+            return true
         default:
             return false
         }
@@ -529,11 +580,20 @@ final class PersonalScope: SyncScope {
         let ids = library.spaces.map(\.id)
         let before = (bySpace: browser.pins.catalog.bySpace, shared: browser.pins.shared)
         let pins = SyncItems.applyPins(live, spaces: ids, local: before.bySpace, localShared: before.shared)
-        browser.pins.adopt(pins.bySpace, in: ids, shared: pins.shared)
+        var folders = SyncItems.applyPinFolders(live, spaces: ids, local: browser.pins.folders)
+        var bySpace = pins.bySpace
+        if !folderStep.inStep {
+            tookIn = true
+            (folders, bySpace) = SyncItems.keepingOwnFolders(given: folders, pins: bySpace, local: browser.pins.folders,
+                                                             localPins: before.bySpace)
+        }
+        // The folders before the pins, so the rows find theirs.
+        browser.pins.adoptFolders(folders, in: ids)
+        browser.pins.adopt(bySpace, in: ids, shared: pins.shared)
         // Whichever device merged two pins of a page first, this one's tab
         // of the one given up carries on as the one kept.
         browser.pinsMerged(SyncItems.handedOver(before: before.bySpace, beforeShared: before.shared,
-                                                after: pins.bySpace, afterShared: pins.shared))
+                                                after: bySpace, afterShared: pins.shared))
         browser.pinsChanged()
     }
 

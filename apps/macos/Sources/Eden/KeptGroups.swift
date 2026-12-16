@@ -33,21 +33,29 @@ enum KeptGroupsFile {
     struct Read: Equatable {
         var bySpace: [UUID: [TabGroup]] = [:]
         var moved: [UUID: [UUID: UUID]] = [:]
+        /// Every space's list read: one that didn't is a space whose groups
+        /// aren't known, not one with none.
+        var whole = true
     }
 
-    /// Leniently: a space whose list won't read is a space with no groups,
-    /// never a file that loses every other space's. Nil only for a file
-    /// that isn't one at all, to be set aside rather than written over.
+    /// Leniently: a space whose list won't read is passed by, and the file
+    /// said not to be whole, never a file that loses every other space's.
+    /// Nil only for a file that isn't one at all, to be set aside rather
+    /// than written over.
     static func decode(_ data: Data) -> Read? {
         guard let top = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var out = Read(moved: moves(top[movedKey]))
         for (key, value) in top {
-            guard let space = UUID(uuidString: key),
-                  let raw = try? JSONSerialization.data(withJSONObject: value),
-                  let read = try? JSONDecoder().decode([TabGroup].self, from: raw), !read.isEmpty
-            else { continue }
+            guard let space = UUID(uuidString: key) else { continue }
+            guard let raw = try? JSONSerialization.data(withJSONObject: value),
+                  let read = try? JSONDecoder().decode([TabGroup].self, from: raw)
+            else {
+                out.whole = false
+                continue
+            }
             var seen = Set<UUID>()
-            out.bySpace[space] = read.filter { seen.insert($0.id).inserted }
+            let groups = read.filter { seen.insert($0.id).inserted }
+            if !groups.isEmpty { out.bySpace[space] = groups }
         }
         return out
     }
@@ -164,5 +172,33 @@ enum LegacyPinFolders {
             pin.group = top
             return pin
         }
+    }
+}
+
+/// A kept group as the other devices know it, a folder of pinned rows
+/// (EdenCore's PinFolder, which syncs): the same id, name and fold, its
+/// colour by name, Stone being none, and its icon as it is kept.
+extension TabGroup {
+    var pinFolder: PinFolder {
+        PinFolder(id: id, name: name, folded: collapsed, colour: colour == .stone ? nil : colour.rawValue, icon: icon?.text)
+    }
+
+    /// As it is sent, given what was last agreed for it (its item's text):
+    /// a colour or an icon another device gave it, which this Mac can't
+    /// show and so keeps as Stone or none, goes back as it came rather than
+    /// taken away everywhere.
+    func pinFolder(agreed text: String?) -> PinFolder {
+        var folder = pinFolder
+        guard let agreed = text.flatMap({ SyncMerge.value(SyncedPinFolder.self, $0) }) else { return folder }
+        if colour == .stone, let other = agreed.colour, GroupColour(rawValue: other) == nil { folder.colour = other }
+        if icon == nil, let other = agreed.icon, GroupIcon(text: other) == nil { folder.icon = other }
+        return folder
+    }
+
+    /// A colour or an icon this Eden doesn't know is none here.
+    init(_ folder: PinFolder) {
+        self.init(id: folder.id, name: folder.name, collapsed: folder.folded,
+                  colour: folder.colour.flatMap(GroupColour.init(rawValue:)) ?? .stone,
+                  icon: folder.icon.flatMap(GroupIcon.init(text:)))
     }
 }

@@ -201,6 +201,41 @@ final class PinFolderColumnTests: XCTestCase {
 
     // MARK: - pin-folders.json, taken in once
 
+    /// The kept groups' file won't read, reads only in part, or is gone
+    /// though it was written: no profile speaks for the folders until it has
+    /// taken them in again (Sync.foldersLost), one file holding every
+    /// profile's. Read whole, nothing changes.
+    func testAGroupsFileLostOrDamagedStopsEveryProfileSpeakingForFolders() throws {
+        _ = makeBrowser()
+        let file = Store.file(KeptGroupsFile.name)
+        let keys = [Sync.foldersKey(UUID()), Sync.foldersKey(UUID())]
+        func keep() { for key in keys { Store.settings.set("fingerprint", forKey: key) } }
+        func kept() -> [String?] { keys.map { Store.settings.string(forKey: $0) } }
+        defer { for key in keys { Store.settings.removeObject(forKey: key) } }
+
+        keep()
+        Pins.write()
+        Disk.drain()
+        Pins.readGroups()
+        XCTAssertEqual(kept(), ["fingerprint", "fingerprint"], "read whole")
+
+        try Data("{not json".utf8).write(to: file)
+        Pins.readGroups()
+        XCTAssertEqual(kept(), [nil, nil], "won't read")
+
+        keep()
+        try Data(#"{"\#(UUID().uuidString)": [{"name": 3}]}"#.utf8).write(to: file)
+        Pins.readGroups()
+        XCTAssertEqual(kept(), [nil, nil], "read in part")
+
+        keep()
+        try? FileManager.default.removeItem(at: file)
+        Pins.readGroups()
+        XCTAssertEqual(kept(), [nil, nil], "gone, once written")
+        Pins.write()
+        Disk.drain()
+    }
+
     /// The folders of before come over whole — the group of each the folder
     /// of its id, so every row stays in it, its name, fold, colour and icon
     /// with it; folders inside folders flattened, and the moves the old file
