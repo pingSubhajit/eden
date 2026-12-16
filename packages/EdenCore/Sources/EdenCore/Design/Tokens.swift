@@ -284,12 +284,15 @@ extension Tokens {
         public static let ringLine: CGFloat = 1.6
         /// A site's icon in the page menu's address.
         public static let siteIcon: CGFloat = 28
-        /// The suggestions' rows while typing, and the card's room round
-        /// them, so a highlighted row's corner (Radius.row) runs parallel to
-        /// the card's (Radius.floating).
+        /// A suggestion's row while typing, its room before its symbol and
+        /// between its pieces, and the column at its end its fill-in arrow
+        /// sits in.
         public static let suggestionRow: CGFloat = 44
-        /// The column at a suggestion's end its fill-in arrow sits in.
+        public static let suggestionInset: CGFloat = 12
         public static let suggestionFill: CGFloat = 40
+        /// The suggestions' card's room round its rows, so a highlighted
+        /// row's corner (Radius.row) runs parallel to the card's
+        /// (Radius.floating).
         public static let floatingPadding: CGFloat = Radius.floating - Radius.row
 
         /// What the bar covers of the screen's foot, from the safe area's
