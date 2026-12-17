@@ -45,6 +45,7 @@ struct TabOverview: View {
     @State private var positions: [UUID: UUID] = [:]
     @State private var editing: GroupEdit?
     @State private var groupName = ""
+    @State private var deletingPin: ShownPin?
     @State private var closing: Elsewhere.Offer?
     @State private var closingGroup: DeviceTabs.Group?
     @State private var showingSettings = false
@@ -131,6 +132,14 @@ struct TabOverview: View {
             Button("Close Group", role: .destructive) { browser.closeWithUndo(browser.members(of: group.id)) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in Text("All tabs in this group will close.") }
+        .alert("Delete Pin?",
+               isPresented: Binding(get: { deletingPin != nil }, set: { if !$0 { deletingPin = nil } }),
+               presenting: deletingPin) { pin in
+            Button("Delete Pin", role: .destructive) { browser.deleteClosedPin(pin) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pin in
+            Text("This removes “\(pin.def.label)” from everywhere it’s pinned, including synced devices.")
+        }
         .alert("Close tab on \(closing?.deviceName ?? "")?",
                isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
                presenting: closing) { target in
@@ -371,8 +380,26 @@ struct TabOverview: View {
             guard let item = cards.first(where: { $0.id == id }) else { return [] }
             return actions(item)
         }
-        let remove: (UUID) -> Void = { id in
-            if let tab = room.first(where: { $0.id == id }) { close(tab) }
+        // Only fly out a card removed now. While a decision is pending,
+        // settle it back so Cancel leaves the deck as it was.
+        let remove: (UUID) -> Bool = { id in
+            guard let item = cards.first(where: { $0.id == id }), !item.isStack else { return false }
+            if let offer = item.remote {
+                closing = offer
+                return false
+            }
+            if let pin = item.pin {
+                guard pin.tab.browser === browser, pin.tab.pin == pin.id else { return false }
+                if pin.tab.restsAtHome {
+                    deletingPin = pin
+                    return false
+                }
+                browser.closeWithUndo(pin.tab)
+                return true
+            }
+            guard let tab = room.first(where: { $0.id == id }) else { return false }
+            close(tab)
+            return true
         }
         return DeckView(items: cards, front: wanted, jump: jump, director: director,
                         levels: levels, stacks: stacks, back: back, drop: drop,
@@ -478,7 +505,11 @@ struct TabOverview: View {
                 if pin.shared { browser.keepHere(tab) } else { browser.showEverywhere(tab) }
             })
         }
-        list.append(TabAction("Close Tab", "xmark") { browser.closeWithUndo(tab) })
+        if tab.restsAtHome {
+            list.append(TabAction("Delete Pin…", "trash", destructive: true) { deletingPin = pin })
+        } else {
+            list.append(TabAction("Close Tab", "xmark") { browser.closeWithUndo(tab) })
+        }
         list.append(TabAction("Unpin", "pin.slash") { browser.unpin(tab) })
         return list
     }
@@ -1111,7 +1142,7 @@ private struct DeckView: UIViewRepresentable {
     /// A card picked: tapped, or pulled down at a speed (DeckDirector's).
     let open: (Tab.ID, CGFloat) -> Void
     let menu: (Tab.ID) -> [TabAction]
-    let close: (Tab.ID) -> Void
+    let close: (Tab.ID) -> Bool
 
     func makeUIView(context: Context) -> CardDeck {
         let deck = CardDeck()
@@ -1173,7 +1204,7 @@ private struct DeckView: UIViewRepresentable {
 private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     var open: (Tab.ID, CGFloat) -> Void = { _, _ in }
     var menu: (Tab.ID) -> [TabAction] = { _ in [] }
-    var close: (Tab.ID) -> Void = { _ in }
+    var close: (Tab.ID) -> Bool = { _ in false }
     private var context: [StackContext] = []
     private var indices: [UUID: Int] = [:]
     private var visible = Set<UUID>()
@@ -1378,7 +1409,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         card.accept = { [weak self] source, destination in self?.drop(source, destination) }
         card.open = { [weak self] in self?.open(id, 0) }
         card.actions = { [weak self] in self?.menu(id) ?? [] }
-        card.thrown = { [weak self] in self?.close(id) }
+        card.thrown = { [weak self] in self?.close(id) ?? false }
         card.gone = { [weak self] in self?.cards[id] = nil }
         card.pull = { [weak self] pull in self?.pulled(id, pull) }
         // Tapped only with the deck at rest and still; pulled or thrown
@@ -1847,7 +1878,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     var id: Tab.ID
     var open: () -> Void = {}
     /// Thrown: the deck closes its tab and closes up, as it flies.
-    var thrown: () -> Void = {}
+    var thrown: () -> Bool = { false }
     /// Out of sight: the deck lets it go.
     var gone: () -> Void = {}
     /// Pulled down: the deck's zoom follows the finger back to the page.
@@ -2194,7 +2225,8 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         // Loading, the ring turns where its icon was.
         icon.isHidden = item.isLoading
         ring.isHidden = !item.isLoading
-        let suffix = stack ? " · \(item.pageCount)" : nil
+        let closed = item.pin?.tab.restsAtHome == true
+        let suffix = stack ? " · \(item.pageCount)" : closed ? " · Closed" : nil
         if title.text != item.title || count.text != suffix {
             title.text = item.title
             count.text = suffix
@@ -2207,7 +2239,8 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         if let folder = item.folder { accessibilityIdentifier = "tabs-folder-\(folder.id.uuidString)" }
         accessibilityLabel = item.title
         if let pin = item.pin {
-            accessibilityValue = pin.shared ? "Pinned in every space" : "Pinned"
+            let scope = pin.shared ? "Pinned in every space" : "Pinned"
+            accessibilityValue = closed ? "\(scope), closed" : scope
         } else if let remote = item.remote {
             let progress = remote.page.scroll.map { "\(Int(min(1, max(0, $0)) * 100)) percent read" }
             accessibilityValue = [remote.deviceName, item.space, remote.page.address?.host(), progress]
@@ -2284,7 +2317,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         if pan.state == .began {
             // Down opens it, up throws it: whichever way the finger set off.
             let down = catchingFold() || (travel == 0 ? speed > 0 : travel > 0)
-            way = !canMove() || leaving ? .ignored : down ? .pulling : synthetic ? .ignored : .throwing
+            way = !canMove() || leaving ? .ignored : down ? .pulling : stack ? .ignored : .throwing
             pullFrom = travel
         }
         switch way {
@@ -2334,7 +2367,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
             let lift = transform.ty
             // Not once the page is on its way, a second finger having set it
             // off: the card settles back instead.
-            if state == .ended, canMove(), past(lift) || (speed < -700 && lift < 0) {
+            if state == .ended, canMove(), past(lift) || (speed < -700 && lift < 0), thrown() {
                 leaving = true
                 let away = -(window?.bounds.height ?? 900) - bounds.height
                 let flight = UIViewPropertyAnimator(duration: 0.42, timingParameters: UISpringTimingParameters(
@@ -2350,8 +2383,6 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
                     self.gone()
                 }
                 flight.startAnimation()
-                // The rest close up now, as it flies, not once it has gone.
-                thrown()
             } else {
                 let back = UIViewPropertyAnimator(duration: 0.45, timingParameters: UISpringTimingParameters(
                     dampingRatio: 1, initialVelocity: CGVector(dx: 0, dy: lift != 0 ? speed / -lift : 0)))

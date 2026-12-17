@@ -336,6 +336,17 @@ extension Browser {
         }
     }
 
+    /// A sync or a reopen can change the pin while confirmation is up.
+    /// Leave the pin attached until reconciliation discards its resting tab.
+    func deleteClosedPin(_ pin: ShownPin) {
+        guard let current = shownPins.first(where: { $0.id == pin.id }),
+              current.tab === pin.tab, current.def == pin.def, current.shared == pin.shared,
+              pin.tab.restsAtHome, !pin.tab.isBuilt, pin.tab.id != activeID else { return }
+        if let home = pin.def.homeURL { removePendingPage(home) }
+        pins.remove(pin.id)
+        pinsChanged()
+    }
+
     /// Whether the space in front has anything to show among its pins: a
     /// pin with its tab, or a folder, an empty one too, so it can still be
     /// deleted. Asked without laying them out.
