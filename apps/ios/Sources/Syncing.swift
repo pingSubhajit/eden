@@ -94,6 +94,7 @@ final class Syncing {
         made.stoppedItself = { [weak self] problem in self?.stopped(by: problem) }
         made.scopes = [AppScope(syncing: self, browser: browser), PersonalScope(browser: browser)]
         cloud = made
+        browser.selectionChanged = { [weak self] in self?.cloud?.tabSelectionChanged() }
         browser.changed = { [weak self] in self?.cloud?.localChange() }
         browser.settings.changed = { [weak self] in self?.cloud?.localChange() }
         browser.library.changed = { [weak self] in self?.cloud?.localChange() }
@@ -127,6 +128,7 @@ final class Syncing {
         timer?.invalidate()
         timer = nil
         bag.removeAll()
+        browser.selectionChanged = nil
         browser.changed = nil
         browser.settings.changed = nil
         browser.library.changed = nil
