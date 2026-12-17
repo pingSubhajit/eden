@@ -91,12 +91,12 @@ extension Browser {
         }
         let group = tab.group?.id
         let others = tabs.filter {
-            $0.owner == tab.owner && $0 !== tab && $0.pin == nil && (group == nil || $0.group?.id == group)
+            $0.owner == tab.owner && $0 !== tab && $0.pin == nil && $0.group?.id == group
         }
         if !others.isEmpty {
             list.append(TabAction(group == nil ? "Close Other Tabs" : "Close Others in Group", "rectangle.stack.badge.minus", destructive: true) {
-                guard tab.browser === self else { return }
-                self.closeWithUndo(others.filter { $0.pin == nil && (group == nil || $0.group?.id == group) })
+                guard tab.browser === self, tab.pin == nil, tab.group?.id == group else { return }
+                self.closeWithUndo(others.filter { $0.pin == nil && $0.group?.id == group })
             })
         }
         list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))

@@ -469,6 +469,26 @@ struct BrowserTests {
         #expect(browser.closedHere[Space.firstID]?.map(\.url) == [a.absoluteString, "https://example.org/#section-11"])
     }
 
+    @Test func closeOthersRespectsGroupBoundariesEvenAfterTheMenuOpens() throws {
+        let browser = browser()
+        let kept = browser.newTab(url: a)
+        let loose = browser.newTab(url: b)
+        let moved = browser.newTab(url: c)
+        let member = browser.newTab(url: a)
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
+        browser.assign(group, to: [member])
+        let actions = browser.tabActions(kept, rename: {}, closeTab: {})
+        let close = try #require(actions.first { $0.title == "Close Other Tabs" })
+        browser.assign(group, to: [moved])
+        close.perform()
+        #expect(browser.members(of: group.id).map(\.id) == [moved.id, member.id])
+        #expect(!browser.tabs.contains { $0 === loose })
+        let inside = browser.tabActions(member, rename: {}, closeTab: {})
+        try #require(inside.first { $0.title == "Close Others in Group" }).perform()
+        #expect(browser.members(of: group.id).map(\.id) == [member.id])
+        #expect(browser.tabs.contains { $0 === kept })
+    }
+
     @Test func closeOtherPrivateTabsReopensTheWholeGroup() throws {
         let browser = browser()
         let kept = browser.newTab(url: a, private: true)
