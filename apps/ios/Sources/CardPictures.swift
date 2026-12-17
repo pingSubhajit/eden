@@ -65,8 +65,8 @@ final class CardPictures {
         // The rest, one page at a time.
         while !waiting.isEmpty {
             let tab = waiting.removeFirst()
-            // A closed pin stays asleep until picked, even in the deck.
-            guard tab.snapshot == nil, tab.url != nil, !tab.restsAtHome else { continue }
+            // Closed pins and group members stay asleep until picked.
+            guard tab.snapshot == nil, tab.url != nil, !tab.restsAtHome, !tab.putAway else { continue }
             await photograph(tab)
         }
     }

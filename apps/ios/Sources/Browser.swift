@@ -16,6 +16,7 @@ final class Browser {
     /// ends picking on the one that was (Hiding.swift).
     private(set) var activeID: Tab.ID? {
         didSet {
+            if active?.putAway == true { active?.putAway = false }
             if let session = picking, session.tab != activeID { stopHiding() }
             if let active, case .space(let id) = active.owner { selections[id] = active.id }
         }
@@ -102,7 +103,7 @@ final class Browser {
         restore()
         // Always a tab to type into: a first launch, or a space of none,
         // starts with an empty one.
-        if spaceTabs.isEmpty { newTab() }
+        if activeID == nil { newTab() }
         stores.sweep()
     }
 
@@ -210,10 +211,37 @@ final class Browser {
         save()
     }
 
+    /// When the current page goes away, never wake a closed group member.
+    func selectLastOpenTab() {
+        if let next = looseTabs.last(where: { !$0.putAway }) { select(next) }
+        else { newTab() }
+    }
+
+    /// Single-page closes keep a group member in its slot. Replace the
+    /// live page so WebKit, its delegates and any preview can let go.
+    func putAwayIfGrouped(_ tab: Tab) -> Tab? {
+        guard let group = tab.group, !tab.putAway, !tab.isPrivate, tab.pin == nil,
+              let url = Continuity.page(tab.url), let index = tabs.firstIndex(where: { $0 === tab }) else { return nil }
+        if peek?.opener === tab { dropPeek() }
+        if picking?.tab == tab.id { stopHiding() }
+        let resting = makeTab(tab.owner)
+        resting.restore(url: url, title: tab.title)
+        resting.nickname = tab.nickname
+        resting.group = group
+        resting.putAway = true
+        if let image = tab.snapshot { resting.adopt(snapshot: image) }
+        tabs[index] = resting
+        tab.close()
+        if activeID == tab.id { selectLastOpenTab() }
+        else { save() }
+        return resting
+    }
+
     /// Reopen under the same sign-in, even if another space is in front
     /// by the time the offer is taken. A private address lives only in the
     /// action, never in the session or the text of the notice.
     func closeWithUndo(_ tab: Tab) {
+        if putAwayIfGrouped(tab) != nil { return }
         closeWithUndo([tab])
     }
 
@@ -343,11 +371,12 @@ final class Browser {
         tabs.remove(at: index)
         tab.close()
         if wasActive {
-            let kin = { (other: Tab) in other.owner == tab.owner }
+            let kin = { (other: Tab) in other.owner == tab.owner && !other.putAway }
             if let next = tabs[index...].first(where: kin) ?? tabs.last(where: kin) {
                 activeID = next.id
-            } else if tab.isPrivate, let back = selections[spaceID].flatMap({ id in spaceTabs.first { $0.id == id } }) ?? spaceTabs.last {
-                activeID = back.id
+            } else if tab.isPrivate {
+                let available = spaceTabs.filter { !$0.putAway }
+                activeID = selections[spaceID].flatMap { id in available.first { $0.id == id } }?.id ?? available.last?.id
             } else {
                 activeID = nil
             }
@@ -451,7 +480,7 @@ final class Browser {
         let row = spaceTabs
         if let kept = selections[id], row.contains(where: { $0.id == kept }) {
             activeID = kept
-        } else if let last = row.last(where: { $0.pin == nil }) {
+        } else if let last = row.last(where: { $0.pin == nil && !$0.putAway }) {
             activeID = last.id
         } else {
             // Nothing in front there yet: an empty tab beside its pins.
@@ -552,10 +581,8 @@ final class Browser {
         }
         tabs[index] = resting
         tab.close()
-        if wasActive {
-            if let next = looseTabs.last { activeID = next.id } else { newTab() }
-        }
-        save()
+        if wasActive { selectLastOpenTab() }
+        else { save() }
     }
 
     /// Back to the page it was pinned at.
@@ -696,6 +723,7 @@ final class Browser {
             /// The pin it is (Pins.swift); nil for an ordinary tab, and in
             /// every file from before pins.
             var pinID: UUID?
+            var putAway: Bool?
             var nickname: String?
             var group: DeviceTabs.Group?
         }
@@ -725,7 +753,8 @@ final class Browser {
     private func session(of space: UUID, from row: [Tab]) -> Session {
         let kept = row.filter { Continuity.page($0.url) != nil }
         let entries = kept.compactMap { tab in
-            tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin, nickname: tab.nickname, group: tab.group) }
+            tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin,
+                                        putAway: tab.putAway ? true : nil, nickname: tab.nickname, group: tab.group) }
         }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
         return Session(tabs: entries, active: front, closed: closedHere[space], closedTabs: closedTabs[space])
@@ -775,7 +804,7 @@ final class Browser {
             reconcilePins(in: space.id)
         }
         let row = spaceTabs
-        activeID = selections[spaceID].flatMap { id in row.first { $0.id == id } }?.id ?? row.last?.id
+        activeID = selections[spaceID].flatMap { id in row.first { $0.id == id } }?.id ?? row.last(where: { !$0.putAway })?.id
     }
 
     private func restore(_ space: UUID) {
@@ -808,15 +837,16 @@ final class Browser {
             }
             tab.nickname = entry.nickname
             if tab.pin == nil { tab.group = entry.group }
+            tab.putAway = tab.group != nil && entry.putAway == true
             tab.restore(url: url, title: entry.title)
             insert(tab, after: nil)
             // The one in front by its place among what was written, before
             // anything that no longer reads was dropped.
-            if index == read.active { selections[space] = tab.id }
+            if index == read.active, !tab.putAway { selections[space] = tab.id }
         }
         // A private or empty tab was in front, and no session keeps those:
         // the last that came back is, never none.
-        if selections[space] == nil { selections[space] = tabs.last { $0.owner == owner }?.id }
+        if selections[space] == nil { selections[space] = tabs.last { $0.owner == owner && !$0.putAway }?.id }
         written[space] = session(of: space)
     }
 

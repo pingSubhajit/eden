@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Closing a grouped page keeps its place on iPhone and iPad. Tap to reopen or close again to remove it (#164).
 - Close Other Tabs leaves other groups intact on iPhone and iPad (#161).
 - Close only the tab shown on the other device. Copies in other spaces and windows stay open (#145).
 - On iPhone, swipe up to close a tab on another device or in a pinned folder. Closing a pinned page keeps its pin. Swipe again to delete it after confirmation.

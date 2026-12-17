@@ -280,7 +280,7 @@ extension Browser {
         enter(Space.firstID)
         // A shared pin in front waits with the others, out of sight.
         if let tab = active, tab.pin != nil, !shownPins.contains(where: { $0.tab === tab }) {
-            if let loose = looseTabs.last { select(loose) } else { newTab() }
+            selectLastOpenTab()
         }
     }
 }
