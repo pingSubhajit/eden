@@ -41,6 +41,11 @@ public struct PinDef: Codable, Equatable, Sendable {
 }
 
 extension PinDef {
+    /// The letter a page's pin starts with: its site's first, without www.
+    public static func letter(for url: URL) -> String {
+        String((url.host().map(Address.withoutWWW) ?? "•").prefix(1)).uppercased()
+    }
+
     /// The same page, give or take a trailing slash on its path: a pin's tab
     /// at its home, two pins of one page (SyncItems.applyPins), a tab open
     /// already. Its query and fragment are its own: `?q=/` is not `?q=`.

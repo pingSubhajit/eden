@@ -237,11 +237,6 @@ final class PinStore {
 }
 
 extension PinDef {
-    /// The letter a page's pin starts with: its site's first.
-    static func letter(for url: URL) -> String {
-        String((url.host().map(Address.withoutWWW) ?? "•").prefix(1)).uppercased()
-    }
-
     /// What it is called: the name given it, else its page's title, else
     /// its site.
     var label: String {
