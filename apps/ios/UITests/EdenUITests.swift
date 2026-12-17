@@ -660,6 +660,75 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 5))
     }
 
+    /// A page that doesn't arrive says why, plainly, with the address it was
+    /// going to; Try Again goes there again, not to the page before.
+    func testPrivatePreviewDoesNotSaveAFile() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "Uses the phone menu")
+        newPrivateTab()
+        try open("download.html", showing: "DOWNLOAD-PAGE")
+        app.webViews.links["Get the notes"].press(forDuration: 1)
+        XCTAssertTrue(app.staticTexts["Open the link to download this file."].waitForExistence(timeout: 8))
+        XCTAssertFalse(all("preview-private").firstMatch.exists)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.85)).tap()
+        expectGoneElement(all("preview-open").firstMatch)
+        openMenu("Downloads")
+        XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
+        XCTAssertEqual(all("download-row").count, 0)
+    }
+
+    func testAPageThatDoesntArriveSaysWhyAndTriesAgain() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        go("http://eden-test.invalid/")
+        XCTAssertTrue(app.staticTexts["This site can't be found."].waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Check the address."].exists)
+        XCTAssertTrue(app.staticTexts["eden-test.invalid"].exists, "the address it was going to")
+        shot("not-found")
+        app.buttons["try-again"].tap()
+        XCTAssertTrue(app.staticTexts["This site can't be found."].waitForExistence(timeout: 20), "tried there again")
+        XCTAssertFalse(app.webViews.staticTexts["PAGE-ONE"].exists, "not the page before")
+        // Nothing listening there: a site that isn't answering.
+        go("http://127.0.0.1:65439/")
+        XCTAssertTrue(app.staticTexts["This site isn't answering."].waitForExistence(timeout: 20))
+        // Back where it can: the page again.
+        try open("page-one.html", showing: "PAGE-ONE")
+        XCTAssertFalse(all("failure").firstMatch.exists)
+    }
+
+    /// A link held shows its page in a preview: kept as a tab behind, or
+    /// tapped to go there.
+    func testALinkHeldIsPreviewed() throws {
+        try open("links.html", showing: "LINKS-PAGE")
+        app.webViews.links["To page two"].press(forDuration: 1)
+        let preview = all("link-preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "the preview is up")
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "Page Two"), evaluatedWith: preview)
+        waitForExpectations(timeout: 10)
+        shot("link-preview")
+        // Kept as a tab behind this one.
+        all("preview-new-tab").firstMatch.tap()
+        expectGoneElement(preview)
+        expectPage("LINKS-PAGE")
+        // Held again, and tapped: the page goes there.
+        app.webViews.links["To page two"].press(forDuration: 1)
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "Page Two"), evaluatedWith: preview)
+        waitForExpectations(timeout: 10)
+        preview.tap()
+        expectGoneElement(preview)
+        expectPage("PAGE-TWO")
+        XCTAssertFalse(app.webViews.staticTexts["LINKS-PAGE"].exists)
+        if overview {
+            app.buttons["tabs"].tap()
+            expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
+            waitForExpectations(timeout: 5)
+        }
+    }
+
+    private func expectGoneElement(_ element: XCUIElement, timeout: TimeInterval = 5) {
+        expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: element)
+        waitForExpectations(timeout: timeout)
+    }
+
     /// The page menu: a tap outside puts it away, the address card types
     /// over the address, and Find on Page brings up the find bar, the bar
     /// stepping aside for it and coming back once it has gone.

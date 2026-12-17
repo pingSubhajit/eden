@@ -43,6 +43,9 @@ final class Browser {
     var picking: PickingSession?
     /// What a tap on that page offered, to hide, widen or let go.
     var offered: VeilMessage.Choice?
+    /// A link held, its page shown in a preview over the one it is on
+    /// (LinkPreview.swift).
+    var peek: Peek?
     /// Carries what every page's picker says back (Hiding.swift).
     @ObservationIgnored let veilRelay = VeilRelay()
     /// The script putting on what is kept, made once per change to it; empty
@@ -254,6 +257,7 @@ final class Browser {
     /// among the recently closed: it never showed a page.
     func close(_ tab: Tab, remembered: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
         if tab.pin != nil { return rest(tab, at: index) }
         // A private tab's files go with it (Downloads).
@@ -296,6 +300,69 @@ final class Browser {
         if wasActive, opener.browser === self { select(opener) }
     }
 
+    // MARK: - a link held (LinkPreview.swift)
+
+    /// What is previewed: the page, in a tab of its own not yet among the
+    /// tabs, and the tab whose link it was.
+    struct Peek: Identifiable {
+        let id = UUID()
+        let tab: Tab
+        let url: URL
+        let opener: Tab
+    }
+
+    /// A link held on `opener`'s page: its page, live, in a preview over it,
+    /// drawn with the opener's store so it is signed in as the page is, and
+    /// felt as a hold that opens something.
+    func peek(_ url: URL, from opener: Tab) {
+        guard peek == nil, picking == nil, tabs.contains(where: { $0 === opener }) else { return }
+        let tab = Tab(owner: opener.owner, configuration: Tab.configuration(store: opener.store),
+                      sharing: opener.privateHiding)
+        tab.browser = self
+        tab.peeking = true
+        tab.load(url)
+        opener.unselect()
+        Feel.nudge.play()
+        peek = Peek(tab: tab, url: url, opener: opener)
+    }
+
+    /// The preview tapped, or Open: the link in the tab it was held on, as a
+    /// tap on it would have gone.
+    func openPeek() {
+        guard let peek else { return }
+        dropPeek()
+        guard tabs.contains(where: { $0 === peek.opener }) else { return }
+        peek.opener.load(peek.url)
+        select(peek.opener)
+    }
+
+    /// Open in New Tab: the preview kept as it is, scrolled where it was
+    /// left, a tab behind the one it was held on, as a link's own Open in
+    /// New Tab does.
+    func keepPeek() {
+        guard let peek else { return }
+        self.peek = nil
+        peek.opener.unselect()
+        let tab = peek.tab
+        guard tabs.contains(where: { $0 === peek.opener }) else { return tab.close() }
+        insert(tab, after: peek.opener)
+        tab.keepPreview()
+        if tab.previewIsFile { tab.load(peek.url) }
+        save()
+    }
+
+    /// The preview put away, its page let go once it has faded.
+    func dropPeek() {
+        guard let peek else { return }
+        self.peek = nil
+        peek.opener.unselect()
+        if peek.tab.isPrivate { downloads.forget(privateTab: peek.tab.id) }
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(Tokens.Motion.quick * 3))
+            peek.tab.close()
+        }
+    }
+
     /// The space in front's tabs gone — its pins stay — or all the private
     /// ones.
     func closeAll(private isPrivate: Bool) {
@@ -332,6 +399,10 @@ final class Browser {
         guard id != Space.firstID, library.space(id) != nil else { return }
         // Written down before anything goes, so a launch after a crash
         // finishes the job (init).
+        if let peek, peek.tab.owner == .space(id) {
+            self.peek = nil
+            peek.tab.close()
+        }
         settings.deletingSpaces.insert(id)
         if spaceID == id { enter(Space.firstID) }
         if let session = picking, tabs.first(where: { $0.id == session.tab })?.owner == .space(id) { stopHiding() }

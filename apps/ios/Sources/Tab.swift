@@ -46,8 +46,13 @@ final class Tab: NSObject, Identifiable {
     private(set) var isLoading = false
     private(set) var canGoBack = false
     private(set) var canGoForward = false
-    /// Set when the page never arrived, shown in place of the page.
-    private(set) var failure: String?
+    /// Why the page never arrived, shown in place of the page.
+    private(set) var failure: PageFailure?
+    /// Where the page in front is on its way to, from WebKit's start until
+    /// it commits or fails: what a failure names when its error doesn't.
+    @ObservationIgnored private var heading: URL?
+    @ObservationIgnored private var committedFailure = false
+    @ObservationIgnored private var submitting = false
     /// The page stripped back to its article (EdenCore's ReadingMode), until
     /// the next page or a reload.
     private(set) var isReading = false
@@ -102,6 +107,30 @@ final class Tab: NSObject, Identifiable {
     /// a file alone has nothing to show, and goes (`handOver`).
     @ObservationIgnored private weak var opener: Tab?
     @ObservationIgnored private var keepsBlankPage = false
+    /// Shown as a link's preview, not yet a tab (LinkPreview): its own links
+    /// go nowhere, a tap opens it, and it leaves no history until kept.
+    @ObservationIgnored var peeking = false
+    private(set) var previewIsFile = false
+    @ObservationIgnored private var finishedPreview: URL?
+
+    /// A visit needs both a finished page and a tab. Either can come first.
+    func finishedPage(_ url: URL, title: String) {
+        guard !isPrivate, ["http", "https"].contains(url.scheme?.lowercased()) else { return }
+        if peeking {
+            finishedPreview = url
+            return
+        }
+        browser?.history.record(url, title: title)
+        if built != nil { MainActor.assumeIsolated { SiteIcons.shared.learn(from: self, at: url) } }
+    }
+
+    func keepPreview() {
+        peeking = false
+        if let finishedPreview, failure == nil, !previewIsFile {
+            finishedPage(finishedPreview, title: title)
+        }
+        finishedPreview = nil
+    }
 
     /// A new tab. `configuration`: made with its space's store (Browser),
     /// or WebKit's own when a page opens a window (Browser.adopt), so the
@@ -119,6 +148,9 @@ final class Tab: NSObject, Identifiable {
     /// for WebKit's default. Its card's picture is kept apart by it
     /// (PagePictures), a space signed in as someone else being another.
     var storeID: UUID? { configuration.websiteDataStore.identifier }
+    /// The store itself: a link's preview is drawn with its page's, so it is
+    /// signed in as the page is.
+    var store: WKWebsiteDataStore { configuration.websiteDataStore }
 
     /// Where ordinary tabs keep cookies, sign-ins and caches: WebKit's own
     /// store, or for a test run (EDEN_PROBE) one of its own, under the test
@@ -164,6 +196,8 @@ final class Tab: NSObject, Identifiable {
         view.navigationDelegate = self
         view.uiDelegate = self
         view.accessibilityIdentifier = "page"
+        // A link held: its page, in a preview (LinkPreview).
+        view.addGestureRecognizer(LinkHold { [weak self] point in self?.held(at: point) })
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
         view.scrollView.refreshControl = refresh
@@ -271,8 +305,35 @@ final class Tab: NSObject, Identifiable {
         if canGoForward != webView.canGoForward { canGoForward = webView.canGoForward }
     }
 
-    func reload() {
+    /// Once a response commits, only WebKit has the complete request and
+    /// can ask before resending a form. Before commit, a failed submission
+    /// goes back to the form so its owner can decide whether to send again.
+    func retry() {
+        if let address = failure?.address, !committedFailure {
+            if submitting, let previous = built?.url {
+                failure = nil
+                url = previous
+                submitting = false
+                browser?.tabChanged(self)
+            } else if !submitting {
+                load(address)
+            } else {
+                failure = nil
+                url = nil
+                submitting = false
+            }
+            return
+        }
         failure = nil
+        reload()
+    }
+
+    var retryLabel: String {
+        submitting && !committedFailure ? (built?.url == nil ? "Back" : "Back to Form") : "Try Again"
+    }
+
+    func reload() {
+        if failure != nil { return retry() }
         // Whatever was being looked for is for the page as it was.
         generation += 1
         isReading = false
@@ -370,7 +431,7 @@ final class Tab: NSObject, Identifiable {
             image.draw(in: CGRect(origin: .zero, size: size))
         }
         snapshot = picture
-        if !isPrivate, let url {
+        if !peeking, !isPrivate, let url {
             CardPictures.shared.keep(picture, for: url, store: storeID, ticket: ticket)
         }
     }
@@ -389,6 +450,31 @@ final class Tab: NSObject, Identifiable {
 
     /// Whether this tab's page is `page`.
     func shows(_ page: WKWebView?) -> Bool { page != nil && built === page }
+
+    // MARK: - a link held (LinkPreview)
+
+    /// A finger held at `point`, in the page's scroll view: the link under
+    /// it, if it leads to a web page, shown in a preview over this one.
+    /// Asked of the page by where the finger is in the document, which
+    /// holds however the page is scrolled, zoomed or inset under the bars.
+    private func held(at point: CGPoint) {
+        guard !peeking, let built, let browser, browser.picking == nil else { return }
+        let document = generation
+        let zoom = max(0.01, built.scrollView.zoomScale)
+        let at = ["x": Double(point.x / zoom), "y": Double(point.y / zoom)]
+        Task { @MainActor [weak self] in
+            guard let self, let found = await self.call(LinkHold.probe, arguments: at) as? String,
+                  generation == document, self.browser?.active === self,
+                  let link = URL(string: found), Continuity.page(link) != nil else { return }
+            self.browser?.peek(link, from: self)
+        }
+    }
+
+    /// Whatever the hold picked on the page, let go: it picks the word
+    /// under the finger as the preview opens, and again as it closes.
+    func unselect() {
+        run("window.getSelection && window.getSelection().removeAllRanges()")
+    }
 
     // MARK: - reading
 
@@ -654,7 +740,7 @@ final class Tab: NSObject, Identifiable {
 
     private func titleChanged(_ title: String) {
         self.title = title
-        if !isPrivate, let url, !title.isEmpty { browser?.history.retitle(url, title) }
+        if !peeking, !isPrivate, let url, !title.isEmpty { browser?.history.retitle(url, title) }
     }
 }
 
@@ -664,6 +750,9 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  preferences: WKWebpagePreferences) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         guard let url = navigationAction.request.url else { return (.cancel, preferences) }
+        // In a link's preview a tap opens the preview; a link in it goes
+        // nowhere.
+        if peeking, navigationAction.navigationType == .linkActivated { return (.cancel, preferences) }
         let scheme = url.scheme?.lowercased() ?? ""
         // A link to another app — a phone number, a mail, the App Store — goes
         // to that app, as in Safari: only a link tapped in the page itself,
@@ -682,11 +771,13 @@ extension Tab: WKNavigationDelegate {
         // A link that says to download what it leads to (a[download]): a
         // file, whatever it is.
         if navigationAction.shouldPerformDownload {
+            if peeking { return (.cancel, preferences) }
             await checkPopup(in: webView)
             return (.download, preferences)
         }
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
+            submitting = (navigationAction.request.httpMethod ?? "GET").uppercased() != "GET"
             Shield.shared.tune(configuration.userContentController, for: url.host())
         }
         return (.allow, preferences)
@@ -702,6 +793,12 @@ extension Tab: WKNavigationDelegate {
         let attachment = disposition?.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") ?? false
         guard attachment || (navigationResponse.isForMainFrame && !navigationResponse.canShowMIMEType) else {
             return .allow
+        }
+        // Holding a link previews it without saving a file. Only opening
+        // the link in a real tab can start a download.
+        if peeking {
+            if navigationResponse.isForMainFrame { previewIsFile = true }
+            return .cancel
         }
         await checkPopup(in: webView)
         return .download
@@ -765,6 +862,8 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         failure = nil
+        finishedPreview = nil
+        heading = webView.url
         // Leaving: an article being looked for belongs to the page going.
         generation += 1
     }
@@ -772,6 +871,7 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         settled(webView)
         keepsBlankPage = false
+        heading = nil
         // Another page: whatever was being read, or picked from, was the
         // last one's.
         generation += 1
@@ -792,10 +892,8 @@ extension Tab: WKNavigationDelegate {
         readEdge(force: true)
         guard let url = webView.url else { return }
         self.url = url
-        if !isPrivate, ["http", "https"].contains(url.scheme?.lowercased()) {
-            browser?.history.record(url, title: webView.title ?? "")
-            MainActor.assumeIsolated { SiteIcons.shared.learn(from: self, at: url) }
-        }
+        finishedPage(url, title: webView.title ?? "")
+        guard !peeking else { return }
         browser?.tabChanged(self)
         // Its card in the tab overview, as it shows now, once it has drawn:
         // not only the tab the overview is opened from has a fresh one.
@@ -818,19 +916,24 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         settled(webView)
-        failed(error)
+        failed(error, committed: false)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         settled(webView)
-        failed(error)
+        failed(error, committed: true)
     }
 
-    private func failed(_ error: Error) {
-        let code = (error as NSError).code
-        // A load replaced by another, or stopped by hand, isn't a failure.
-        guard code != NSURLErrorCancelled, code != 102 else { return }
-        failure = error.localizedDescription
+    /// A load replaced by another, stopped by hand or turned into a
+    /// download isn't a failure (PageFailure).
+    private func failed(_ error: Error, committed: Bool) {
+        guard let failure = PageFailure(error, asked: heading ?? url) else { return }
+        heading = nil
+        committedFailure = committed
+        self.failure = failure
+        // The address it was going to, in the bar and to type over, as the
+        // page says.
+        if let address = failure.address, address != url { url = address }
     }
 
     /// The page's process went: the page comes back rather than staying blank.
@@ -868,8 +971,9 @@ extension Tab: WKUIDelegate {
         await Dialogs.prompt(prompt, defaultText: defaultText, from: frame, in: webView)
     }
 
-    /// A link held down: open it in a new tab, or a new private one, beside
-    /// what WebKit offers itself.
+    /// A link held down that the preview leaves to the system (one in a
+    /// frame, or to another app): open it in a new tab, or a new private
+    /// one, beside what WebKit offers itself.
     func webView(_ webView: WKWebView, contextMenuConfigurationFor elementInfo: WKContextMenuElementInfo)
         async -> UIContextMenuConfiguration? {
         guard let link = elementInfo.linkURL, Continuity.page(link) != nil else { return nil }

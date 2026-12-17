@@ -203,6 +203,7 @@ struct RootView: View {
                 PhoneBrowser(browser: browser)
             }
         }
+        .overlay { LinkPreview(browser: browser) }
         .onContinueUserActivity(Activity.web, perform: take)
         .onContinueUserActivity(Activity.browsing, perform: take)
         .background { HandoffOffer(browser: browser) }

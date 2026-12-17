@@ -195,8 +195,9 @@ extension Tokens {
         /// The colour at the page's top read again as it scrolls, at most
         /// this often, in seconds.
         public static let edgeRead: Double = 0.15
-        /// How long a finger stays on the bar for its hold to count, in
-        /// seconds: the page menu opens then.
+        /// How long a finger stays on the bar, or on a link, for its hold to
+        /// count, in seconds: the page menu, or the link's preview, opens
+        /// then.
         public static let hold: Double = 0.35
         /// One turn of the ring a loading page shows, in seconds.
         public static let ringTurn: Double = 0.85
@@ -307,6 +308,16 @@ extension Tokens {
         public static let pinTile: CGFloat = 50
         public static let startTile: CGFloat = 56
         public static let pinRing: CGFloat = 9
+        /// A capsule of glass with one thing to do in it (an empty room's
+        /// New Tab, an error page's Try Again): its height at the usual text
+        /// size, and the room either side of its words.
+        public static let capsule: CGFloat = 46
+        public static let capsuleInset: CGFloat = 20
+        /// A link's preview: the card at its widest, the menu under it at
+        /// its widest, and its rows.
+        public static let previewWidth: CGFloat = 520
+        public static let previewMenuWidth: CGFloat = 300
+        public static let previewRow: CGFloat = 44
         /// The ring round Tabs while files download, filling as they come:
         /// its line, and its room inside the button's edge.
         public static let downloadRingLine: CGFloat = 2
@@ -346,6 +357,8 @@ extension Tokens {
         public static let floating: CGFloat = 24
         /// A highlighted row inside a floating card.
         public static let row: CGFloat = 18
+        /// The menu under a link's preview.
+        public static let previewMenu: CGFloat = 20
         /// A tab's card in the deck.
         public static let card: CGFloat = 22
         /// A screen with no home button, which a card zooms from and to.

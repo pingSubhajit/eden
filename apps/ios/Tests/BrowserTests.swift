@@ -250,6 +250,55 @@ struct BrowserTests {
         #expect(browser.pins.def(pin)?.homeURL == a)
     }
 
+    @Test func retryLoadsTheFailedAddressInWebKit() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        let view = tab.webView
+        let target = try #require(URL(string: "data:text/html,%3Ctitle%3ERetried%3C/title%3E"))
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                            userInfo: [NSURLErrorFailingURLErrorKey: target])
+        tab.webView(view, didFailProvisionalNavigation: nil, withError: error)
+        #expect(tab.failure?.address == target)
+        tab.retry()
+        for _ in 0..<300 where view.title != "Retried" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.title == "Retried")
+        #expect(tab.failure == nil)
+    }
+
+    @Test func keepingAPreviewCountsOnlyOneFinishedVisit() throws {
+        let browser = browser()
+        let opener = try #require(browser.active)
+        browser.peek(a, from: opener)
+        let early = try #require(browser.peek?.tab)
+        browser.keepPeek()
+        #expect(browser.history.everything().isEmpty)
+        early.finishedPage(a, title: "A")
+        #expect(browser.history.visits(to: ["a.example"])["a.example"] == 1)
+
+        browser.peek(b, from: opener)
+        let late = try #require(browser.peek?.tab)
+        late.finishedPage(b, title: "B")
+        #expect(browser.history.everything().count == 1)
+        browser.keepPeek()
+        #expect(browser.history.visits(to: ["b.example"])["b.example"] == 1)
+    }
+
+    @Test func aPrivatePreviewGoesWithItsOpener() throws {
+        let browser = browser()
+        let opener = browser.newTab(url: a, private: true)
+        browser.peek(b, from: opener)
+        let preview = try #require(browser.peek?.tab)
+        #expect(preview.isPrivate)
+        #expect(preview.store === opener.store)
+        #expect(!browser.tabs.contains { $0 === preview })
+        browser.close(opener)
+        #expect(browser.peek == nil)
+        #expect(browser.privateTabs.isEmpty)
+        #expect(browser.session.tabs.isEmpty)
+    }
+
     @Test func theSessionComesBackAtTheNextLaunch() {
         let file = folder.appendingPathComponent("tabs.json")
         let first = browser(session: file)
