@@ -92,6 +92,8 @@ final class DeckDirector {
     @ObservationIgnored private(set) var band: UIColor? {
         didSet { told.band = band }
     }
+    /// Only the local group on top receives tabs made with the deck's +.
+    @ObservationIgnored var groupID: UUID?
     /// The deck drawing the zoom, told where it is as soon as it comes.
     @ObservationIgnored weak var stage: DeckStage? {
         didSet { if stage !== oldValue { stage?.zoomMoved(told) } }

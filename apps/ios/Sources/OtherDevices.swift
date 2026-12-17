@@ -2,8 +2,8 @@ import EdenCore
 import SwiftUI
 
 // Your other devices' open tabs, as sync last heard of them (Syncing): on
-// the iPad, sections at the foot of the sidebar; on the iPhone, under the
-// tab cards. A tap opens the page in a new tab here.
+// the iPad, sections at the foot of the sidebar; on the iPhone, as stacks
+// in the deck. A tap opens the page in a new tab here.
 
 extension DeviceTabs.Kind {
     var symbol: String {

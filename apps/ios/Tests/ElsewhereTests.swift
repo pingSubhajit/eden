@@ -1,6 +1,7 @@
 import EdenCore
 import Foundation
 import Testing
+import UIKit
 import WebKit
 @testable import Eden
 
@@ -20,6 +21,90 @@ struct ElsewhereTests {
         let name = "eden-elsewhere-\(UUID().uuidString)"
         defaults = try #require(UserDefaults(suiteName: name))
         defaults.removePersistentDomain(forName: name)
+    }
+
+    @Test func automaticPicturesSkipLocalAndCredentialledAddresses() throws {
+        #expect(RemotePicture.publicPage(a))
+        for ip in ["127.0.0.1", "10.0.0.1", "172.20.2.1", "192.168.0.1", "169.254.1.1",
+                   "100.64.0.1", "::1", "fc00::1", "fe80::2", "::ffff:127.0.0.1"] {
+            #expect(!RemotePicture.routable(ip))
+        }
+        #expect(RemotePicture.routable("1.1.1.1"))
+        #expect(RemotePicture.routable("2606:4700:4700::1111"))
+        for address in ["http://a.example/", "https://user@a.example/", "https://localhost/",
+                        "https://192.168.1.1/", "https://[::1]/", "https://printer.local/",
+                        "https://printer.local./", "https://home.arpa/"] {
+            let url = try #require(URL(string: address))
+            #expect(!RemotePicture.publicPage(url))
+        }
+    }
+
+    private func pageImage(blank: Bool = false) -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 100, height: 180)).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 100, height: 180))
+            if !blank {
+                UIColor.black.setFill()
+                context.fill(CGRect(x: 25, y: 30, width: 50, height: 100))
+            }
+        }
+    }
+
+    @Test func emptyPicturesKeepTheirCover() async throws {
+        let (browser, _) = launch()
+        let url = a.appendingPathComponent(UUID().uuidString)
+        let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
+        let request = try #require(RemotePicture(page, browser: browser))
+        let blank = pageImage(blank: true)
+        #expect(!RemotePictures.hasContent(blank))
+        let bytes = try #require(blank.pngData())
+        let local = PagePictures.shared
+        local.keep(bytes, for: url, store: request.store, ticket: local.ticket())
+        let saved = RemotePictures.saved
+        saved.keep(bytes, for: url, store: request.space, ticket: saved.ticket())
+        let deck = RemotePictures()
+        await deck.fill([request])
+        #expect(deck.image(for: request) == nil)
+    }
+
+    @Test func savedPreviewReturnsInANewDeck() async throws {
+        let (browser, _) = launch()
+        let url = a.appendingPathComponent(UUID().uuidString)
+        let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
+        let request = try #require(RemotePicture(page, browser: browser))
+        let image = pageImage()
+        let saved = RemotePictures.saved
+        saved.keep(try #require(image.pngData()), for: url, store: request.space, ticket: saved.ticket())
+        let deck = RemotePictures()
+        await deck.fill([request, request])
+        #expect(deck.image(for: request) != nil)
+        let reopened = RemotePictures()
+        await reopened.fill([request])
+        #expect(reopened.image(for: request) != nil)
+    }
+
+    @Test func remotePictureUsesOnlyItsOwnSpace() async throws {
+        let (browser, _) = launch()
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        let address = a.appendingPathComponent(UUID().uuidString)
+        func picture(_ space: UUID?) throws -> RemotePicture {
+            let page = DeviceTabs.Page(url: address.absoluteString, title: "A", space: space)
+            return try #require(RemotePicture(page, browser: browser))
+        }
+        let personal = try picture(Space.firstID)
+        let separate = try picture(work.id)
+        #expect(personal.canRecall && separate.canRecall)
+        #expect(personal.store != separate.store)
+        let image = pageImage()
+        let cache = PagePictures.shared
+        cache.keep(try #require(image.pngData()), for: address, store: separate.store, ticket: cache.ticket())
+        let pictures = RemotePictures()
+        #expect(await pictures.recalled(separate) != nil)
+        #expect(await pictures.recalled(personal) == nil)
+        #expect(try picture(nil).canRecall == false)
+        #expect(try picture(UUID()).canRecall == false)
+        let invalid = DeviceTabs.Page(url: "file:///test", title: "Test")
+        #expect(RemotePicture(invalid, browser: browser) == nil)
     }
 
     private func launch() -> (Browser, Syncing) {
@@ -101,6 +186,26 @@ struct ElsewhereTests {
         #expect(browser.ordinaryTabs.count == 1)
         #expect(empty.url == b)
         withExtendedLifetime(syncing) {}
+    }
+
+    @Test func groupingStaysInOneSpaceAndTravelsWithTheSnapshot() throws {
+        let (browser, syncing) = launch()
+        let page = browser.newTab(url: a)
+        let hidden = browser.newTab(url: b, private: true)
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
+        browser.assign(group, to: [hidden])
+        #expect(hidden.group == nil)
+        browser.assign(group, to: [page])
+        browser.addSpace(named: "Work", sharesSignIns: true)
+        browser.assign(nil, to: [page])
+        #expect(page.group == group)
+        let scope = AppScope(syncing: syncing, browser: browser)
+        let raw = try #require(scope.snapshot(agreed: [:])[SyncItems.tabsKey(syncing.device)])
+        let snapshot = try #require(SyncMerge.value(DeviceTabs.self, raw))
+        #expect(snapshot.groups == [group])
+        #expect(snapshot.tabs.map(\.group) == [group.id])
+        syncing.showOtherTabs([snapshot])
+        #expect(browser.remoteMatches("reading a.example").first?.page.url == a.absoluteString)
     }
 
     @Test func whatThisDeviceTellsTheOthers() throws {

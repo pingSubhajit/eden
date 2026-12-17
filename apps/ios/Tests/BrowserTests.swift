@@ -16,6 +16,39 @@ struct BrowserTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
+    @Test func foldedStackKeepsTheSelectedPageAtFullSize() {
+        let a = UUID(), b = UUID(), c = UUID(), d = UUID()
+        #expect(StackSlots([], front: nil).front == nil)
+        #expect(StackSlots([a], front: nil).backs.isEmpty)
+        #expect(StackSlots([a, b, c], front: nil).backs == [c, b])
+        #expect(StackSlots([a, b, c], front: c).backs == [a, b])
+        let slots = StackSlots([a, b, c, d], front: b)
+        #expect(slots.backs == [a, c])
+        let page = CGRect(x: 210, y: 60, width: 260, height: 520)
+        #expect(slots.frame(for: b, behind: page) == page)
+        let near = slots.frame(for: c, behind: page)
+        let far = slots.frame(for: a, behind: page)
+        #expect(far.maxY > near.maxY && near.maxY > page.maxY)
+        #expect(far.width < near.width && near.width < page.width)
+        // A nested group occupies one slot until the device opens.
+        #expect(slots.frame(for: a, behind: page, spread: 0) == page)
+        #expect(slots.frame(for: c, behind: page, spread: 0) == page)
+        let half = slots.frame(for: c, behind: page, spread: 0.5)
+        #expect(half.maxY > page.maxY && half.maxY < near.maxY)
+    }
+
+    @Test func aPageClearsTheFrontBeforePassingOverIt() {
+        let width: CGFloat = 260
+        func separation(_ progress: CGFloat) -> CGFloat {
+            StackSlots.separation(folded: progress, width: width, tucked: 6, spread: 228)
+        }
+        #expect(separation(1) == 6)
+        #expect(separation(0) == 228)
+        for offset: CGFloat in [-0.01, 0, 0.01] {
+            #expect(separation(StackSlots.crossing + offset) > width)
+        }
+    }
+
     private func browser(session: URL? = nil, settings: Settings? = nil) -> Browser {
         let defaults = freshDefaults()
         return Browser(history: History(file: "history-\(UUID().uuidString).json", read: { _ in nil }),
@@ -93,6 +126,53 @@ struct BrowserTests {
         #expect(browser.privateTabs.count == 2)
         browser.openLocation(.search, privateRoom: false)
         #expect(browser.active?.isPrivate == false)
+    }
+
+    @Test func recentGroupSurvivesTwelveDuplicateClosuresAndRelaunch() {
+        let file = folder.appendingPathComponent("recent-group.json")
+        let first = browser(session: file)
+        let tab = first.newTab(url: a)
+        let group = DeviceTabs.Group(id: UUID(), name: "Garden")
+        first.assign(group, to: [tab])
+        first.close(tab)
+        for _ in 0..<12 { first.close(first.newTab(url: b)) }
+        first.flush()
+        let second = browser(session: file)
+        #expect(second.reopenRecent(a).group == group)
+    }
+
+    @Test func groupFollowsOpenerAndRecentlyClosedButNotInsertionPosition() {
+        let browser = browser()
+        let first = browser.newTab(url: a)
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        browser.assign(group, to: [first])
+        let child = browser.newTab(url: b, after: first)
+        #expect(child.group == group)
+        browser.close(child)
+        let sent = browser.backgroundTab(url: a, title: "Sent", in: browser.spaceID)
+        #expect(sent.group == nil)
+        #expect(browser.reopenRecent(b).group == group)
+    }
+
+    @Test func groupsSurviveRelaunchAndUndoButNotPinning() throws {
+        let file = folder.appendingPathComponent("groups.json")
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
+        let first = browser(session: file)
+        let one = first.newTab(url: a)
+        let two = first.newTab(url: b)
+        first.assign(group, to: [one, two])
+        first.flush()
+        let second = browser(session: file)
+        let members = second.members(of: group.id)
+        try #require(members.count == 2)
+        #expect(members.allSatisfy { $0.group == group })
+        second.closeWithUndo(members)
+        second.reopenLast()
+        #expect(second.members(of: group.id).count == 2)
+        let tab = try #require(second.members(of: group.id).first)
+        second.pin(tab)
+        #expect(tab.group == nil)
+        #expect(second.members(of: group.id).count == 1)
     }
 
     @Test func numberedAndNextTabShortcutsFollowTheSidebar() {

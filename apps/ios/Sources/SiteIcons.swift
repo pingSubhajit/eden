@@ -23,6 +23,7 @@ final class SiteIcons {
     /// its icon the moment it arrives.
     private var found: [String: UIImage] = [:]
     /// Sites whose kept icon has been looked for since launch.
+    @ObservationIgnored private var checkedDisk: Set<String> = []
     @ObservationIgnored private var looked: Set<String> = []
     /// Sites a page has declared an icon for since launch: not asked again.
     @ObservationIgnored private var learned: Set<String> = []
@@ -49,6 +50,24 @@ final class SiteIcons {
     private static func file(_ site: String) -> URL {
         let name = SHA256.hash(data: Data(site.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
         return folder.appendingPathComponent(name + ".png")
+    }
+
+    /// Building a deck must not start a fetch for every tab on every device.
+    func knownIcon(for url: URL?) -> UIImage? {
+        guard let url, let site = IconPick.site(url) else { return nil }
+        if let image = found[site] { return image }
+        if checkedDisk.insert(site).inserted {
+            Task { await readIcon(site) }
+        }
+        return nil
+    }
+
+    private func readIcon(_ site: String) async {
+        let file = Self.file(site)
+        let data = await Task.detached(priority: .utility) { try? Data(contentsOf: file) }.value
+        if let data, found[site] == nil, checkedDisk.contains(site) || looked.contains(site) {
+            found[site] = UIImage(data: data)
+        }
     }
 
     /// The icon of `url`'s site, if one has been found; looked for, kept or
@@ -109,6 +128,7 @@ final class SiteIcons {
     func forgetAll() {
         try? FileManager.default.removeItem(at: Self.folder)
         found = [:]
+        checkedDisk = []
         looked = []
         learned = []
     }
@@ -116,13 +136,8 @@ final class SiteIcons {
     /// The icon kept for `site`, or, with none, the ones sites keep by
     /// custom at their root.
     private func recall(_ site: String, at url: URL) async {
-        let file = Self.file(site)
-        let data = await Task.detached(priority: .utility) { try? Data(contentsOf: file) }.value
-        if let data, let image = UIImage(data: data) {
-            found[site] = image
-            return
-        }
-        guard !busy.contains(site) else { return }
+        await readIcon(site)
+        guard found[site] == nil, !busy.contains(site) else { return }
         busy.insert(site)
         defer { busy.remove(site) }
         _ = await fetch(IconPick.guesses(for: url), for: site)

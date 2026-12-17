@@ -39,7 +39,8 @@ extension Browser {
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return tabs }
         return tabs.filter {
-            $0.displayTitle.localizedCaseInsensitiveContains(words) ||
+            $0.group?.name.localizedCaseInsensitiveContains(words) == true ||
+                $0.displayTitle.localizedCaseInsensitiveContains(words) ||
                 $0.url?.absoluteString.localizedCaseInsensitiveContains(words) == true
         }
     }
@@ -88,11 +89,14 @@ extension Browser {
                 }
             }
         }
-        let others = tabs.filter { $0.owner == tab.owner && $0 !== tab && $0.pin == nil }
+        let group = tab.group?.id
+        let others = tabs.filter {
+            $0.owner == tab.owner && $0 !== tab && $0.pin == nil && (group == nil || $0.group?.id == group)
+        }
         if !others.isEmpty {
-            list.append(TabAction("Close Other Tabs", "rectangle.stack.badge.minus", destructive: true) {
+            list.append(TabAction(group == nil ? "Close Other Tabs" : "Close Others in Group", "rectangle.stack.badge.minus", destructive: true) {
                 guard tab.browser === self else { return }
-                self.closeWithUndo(others.filter { $0.pin == nil })
+                self.closeWithUndo(others.filter { $0.pin == nil && (group == nil || $0.group?.id == group) })
             })
         }
         list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))

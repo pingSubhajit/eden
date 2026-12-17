@@ -8,7 +8,7 @@ import SwiftUI
 // back. Swipe a card up to close it; tap it, or pull it down, and it grows
 // back into its page (DeckDirector's zoom). Each space is a room of its
 // own, wearing its colour only on its icon, and private a dark one; the
-// room's pins sit above the deck, and beside the rooms a More menu holds
+// room's pins follow the device stacks. Beside the rooms a More menu holds
 // what the deck does less often. iPad has its sidebar instead.
 
 /// The overview, drawn over the browser.
@@ -31,13 +31,33 @@ struct TabOverview: View {
     @State private var focus: Tab.ID?
     @State private var renaming: Tab?
     @State private var managingSpaces = false
-    @State private var showingDevices = false
+    private struct GroupEdit {
+        let group: DeviceTabs.Group?
+        let tabs: [Tab]
+    }
+    @State private var rootID = UUID()
+    @State private var remoteIDs = RemoteCardIDs()
+    @State private var path: [UUID] = []
+    @State private var pull: CGFloat = 0
+    @State private var stacks = StackPositions()
+    @State private var opening: UUID?
+    @State private var closingStack: UUID?
+    @State private var pullStart: CGFloat = 0
+    @State private var positions: [UUID: UUID] = [:]
+    @State private var editing: GroupEdit?
+    @State private var groupName = ""
+    @State private var closing: Elsewhere.Offer?
+    @State private var closingGroup: DeviceTabs.Group?
     @State private var showingSettings = false
     @State private var confirmingCloseAll = false
     /// The selected room's capsule, which slides from chip to chip.
     @Namespace private var roomSpace
-    @State private var screen = CGSize(width: 402, height: 874)
+    @State private var squaresID = UUID()
+    @State private var jump = 0
+    @State private var asking: PinAsk?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.scenePhase) private var phase
+    @State private var remotePictures = RemotePictures()
 
     init(browser: Browser, showingPrivate: Binding<Bool>, director: DeckDirector, query: String,
          newTab: @escaping () -> Void, leave: @escaping (Tab?, CGFloat) -> Void) {
@@ -48,6 +68,7 @@ struct TabOverview: View {
         self.newTab = newTab
         self.leave = leave
         _focus = State(initialValue: browser.activeID)
+        if let id = browser.active?.group?.id { _path = State(initialValue: [id]) }
     }
 
     /// A tab thrown away here, as much of it as the toast's Reopen brings
@@ -58,6 +79,7 @@ struct TabOverview: View {
         let url: URL
         let owner: TabOwner
         let after: Tab.ID?
+        let group: DeviceTabs.Group?
     }
 
     /// What the search asks for, nothing when it is empty or only spaces.
@@ -73,41 +95,84 @@ struct TabOverview: View {
     private var hasPins: Bool { !showingPrivate && browser.hasPinPlaces }
 
     var body: some View {
-        let cards = deck
+        let pins = DeckPins(showingPrivate ? [] : browser.pinPlaces)
+        let cards = rootCards(deck, pins: pins)
+        let levels = layers(cards)
+        let shown = levels.dropFirst().map(\.id)
+        let requests = devicePages(levels)
+        let pages = room + pins.pages.map(\.tab)
+        let wanted: [UUID] = director.resting ? pages.map(\.id) : []
+        content(levels, pins: pins, shown: shown)
+        .alert(editing?.group == nil ? "New Group" : "Rename Group",
+               isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
+               presenting: editing) { change in
+            TextField("Group name", text: $groupName)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") {
+                let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
+                let group = DeviceTabs.Group(id: change.group?.id ?? UUID(), name: name, colour: change.group?.colour)
+                let members = change.group == nil ? change.tabs : browser.members(of: group.id)
+                browser.assign(group, to: members)
+                focus = group.id
+            }.disabled(groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .alert("Close “\(closingGroup?.name ?? "")”?",
+               isPresented: Binding(get: { closingGroup != nil }, set: { if !$0 { closingGroup = nil } }),
+               presenting: closingGroup) { group in
+            Button("Close Group", role: .destructive) { browser.closeWithUndo(browser.members(of: group.id)) }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in Text("All tabs in this group will close.") }
+        .alert("Close tab on \(closing?.deviceName ?? "")?",
+               isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
+               presenting: closing) { target in
+            Button("Close Tab", role: .destructive) {
+                if let device = browser.elsewhere.first(where: { $0.device == target.device }) {
+                    browser.sync?.close(target.page, on: device)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { target in
+            Text("“\(target.page.shownTitle)”\n\nThis can also close copies of this page in other spaces on that device.")
+        }
+        // Once the deck is at rest: not under a finger lifting the page, which
+        // may yet go back to it.
+        .task(id: wanted) {
+            guard director.resting else { return }
+            let cards = pages
+            let front = cards.firstIndex { $0.id == browser.activeID } ?? cards.count - 1
+            CardPictures.shared.want(cards.indices.sorted { abs($0 - front) < abs($1 - front) }.map { cards[$0] })
+        }
+        .task(id: PreviewQueue(pages: requests, device: levels.dropFirst().first?.device?.device)) {
+            await remotePictures.fill(requests, visit: levels.dropFirst().first?.device != nil)
+        }
+        .onDisappear { CardPictures.shared.stop() }
+        // The space changed from elsewhere, as by turning spaces off in
+        // Settings: the deck opens at the tab in front there.
+        .onChange(of: browser.spaceID) { path = []; focus = browser.activeID }
+    }
+
+    private func content(_ levels: [DeckItem], pins: DeckPins, shown: [UUID]) -> some View {
         VStack(spacing: 0) {
             // The controls come in as the page shrinks, after it has begun,
             // so the eye stays on it, and go as early as it grows back.
-            ComesWithDeck(director: director) { header }
-                .chromeText()
-            if cards.isEmpty {
+            ComesWithDeck(director: director) {
+                if let current = levels.last, levels.count > 1 { breadcrumb(levels, current: current) }
+                else { header(pins) }
+            }
+            .chromeText()
+            if levels.first?.children.isEmpty ?? true {
                 // Not while the deck is on its way: a new tab then would
                 // be left behind it.
                 emptyRoom.frame(maxHeight: .infinity)
                     .allowsHitTesting(director.resting)
             } else {
-                DeckView(items: items(cards), front: focus, director: director,
-                         open: { id, velocity in
-                             if let tab = cards.first(where: { $0.id == id }) { leave(tab, velocity) }
-                         },
-                         menu: { id in
-                             guard let tab = cards.first(where: { $0.id == id }) else { return [] }
-                             return browser.tabActions(tab, rename: { renaming = tab }, closeTab: { close(tab) })
-                         },
-                         close: { id in if let tab = cards.first(where: { $0.id == id }) { close(tab) } })
-                    // A room of its own: another room's deck starts at its front.
-                    .id(showingPrivate ? "private" : browser.spaceID.uuidString)
-            }
-            // The pins at the foot, by the thumb, over the bar; scrolling
-            // once they would take more than a third of the screen.
-            if hasPins {
-                ComesWithDeck(director: director) {
-                    PinTiles(browser: browser, container: "tabs", size: .foot, most: screen.height * 0.3) {
-                        leave(browser.active, 0)
+                ZStack {
+                    ForEach(Array(levels.enumerated()), id: \.element.id) { depth, level in
+                        layer(level, depth: depth, top: levels.count - 1)
                     }
-                    .padding(.horizontal, Metrics.gutter)
-                    .padding(.vertical, 10)
                 }
-                .chromeText()
+                .id(showingPrivate ? "private" : browser.spaceID.uuidString)
+                .accessibilityAction(.escape) { pop() }
             }
         }
         // The deck's own grey, the same in every room; the private room is
@@ -116,42 +181,417 @@ struct TabOverview: View {
         .background {
             Palette.deck
                 .ignoresSafeArea()
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { screen = $0 }
                 .animation(Motion.glide, value: showingPrivate)
         }
         .environment(\.colorScheme, showingPrivate ? .dark : colorScheme)
+        .pinQuestions($asking, browser: browser)
         .modifier(TabRename(tab: $renaming))
         .sheet(isPresented: $managingSpaces) { SpacesSheet(browser: browser) }
         .sheet(isPresented: $showingSettings) { SettingsSheet(settings: browser.settings, browser: browser) }
-        .sheet(isPresented: $showingDevices) {
-            DevicesSheet(browser: browser) {
-                showingDevices = false
-                leave(nil, 0)
+        .onChange(of: shown, initial: true) { _, ids in
+            if searchWords.isEmpty && ids != path { path = ids }
+            if let opening, opening == ids.last {
+                self.opening = nil
+                withAnimation(Motion.land) { pull = 0 }
+            } else {
+                opening = nil
+                closingStack = nil
+                pull = 0
+            }
+            director.groupID = levels.last?.device == nil ? levels.last?.group?.id : nil
+        }
+        .onDisappear { director.groupID = nil }
+        .onChange(of: showingPrivate) { path = []; positions = [:]; focus = room.last?.id }
+        .onChange(of: focus) { positions[rootID] = nil }
+    }
+
+    /// Entering a device starts all its pages, including groups. Opening a
+    /// group or moving a card does not change the queue.
+    private func devicePages(_ levels: [DeckItem]) -> [RemotePicture] {
+        guard director.resting, phase == .active, !showingPrivate, searchWords.isEmpty else { return [] }
+        guard let stack = levels.dropFirst().first, let device = stack.device else {
+            // The closed deck can use pictures already on this phone.
+            // Visiting a site still requires entering its device stack.
+            return levels.first?.children.filter { $0.device != nil }.flatMap { item in
+                ([item] + item.backPages).compactMap { $0.frontPage.preview }
+            } ?? []
+        }
+        let pages = stack.pages
+        let front = pages.firstIndex { $0.remote?.page == device.frontPage } ?? 0
+        return pages.indices.sorted { abs($0 - front) < abs($1 - front) }.compactMap { pages[$0].preview }
+    }
+
+    private func remoteItem(_ offer: Elsewhere.Offer) -> DeckItem {
+        let page = offer.page
+        let id = remoteIDs.id(offer.device, "page", page.url, page.space?.uuidString ?? "")
+        let icon = SiteIcons.shared.knownIcon(for: page.address)
+        let request = RemotePicture(page, browser: browser)
+        let name = searchWords.isEmpty ? page.shownTitle : "\(offer.deviceName) · \(page.shownTitle)"
+        return DeckItem(id: id, title: name, icon: icon, picture: request.flatMap(remotePictures.image(for:)),
+                        accent: icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init),
+                        letter: page.address?.host().map { String(Address.withoutWWW($0).prefix(1)).uppercased() },
+                        isPrivate: false, isLoading: false, band: nil, remote: offer,
+                        preview: request,
+                        space: page.space.flatMap { browser.library.space($0)?.name })
+    }
+
+    private struct PreviewQueue: Equatable {
+        let pages: [RemotePicture]
+        let device: String?
+    }
+
+    private func stack(_ id: UUID, name: String, children: [DeckItem], group: DeviceTabs.Group? = nil,
+                       device: DeviceTabs? = nil) -> DeckItem {
+        var item = DeckItem.stack(id, name: name, children: children, group: group, device: device)
+        item.slots = StackSlots(children.map(\.id), front: initialCard(in: item))
+        return item
+    }
+
+    private func remoteStacks() -> [DeckItem] {
+        browser.elsewhere.filter(\.hasTabs).map { device in
+            let sections = Elsewhere.byGroup(device.tabs, groups: device.groups)
+            let children = sections.flatMap { section -> [DeckItem] in
+                let pages = section.pages.map { remoteItem(Elsewhere.Offer(device: device, page: $0)) }
+                guard let group = section.group else { return pages }
+                return [stack(remoteIDs.id(device.device, "group", group.id.uuidString), name: group.name,
+                               children: pages, group: group, device: device)]
+            }
+            return stack(remoteIDs.id(device.device), name: device.name, children: children, device: device)
+        }
+    }
+
+    private func pinnedCard(_ pin: ShownPin) -> DeckItem {
+        var item = card(pin.tab, title: pin.def.label)
+        item.pin = pin
+        return item
+    }
+
+    private func rootCards(_ tabs: [Tab], pins: DeckPins) -> [DeckItem] {
+        let local = items(tabs)
+        if showingPrivate { return local }
+        if !searchWords.isEmpty {
+            let matches = pins.matching(searchWords)
+            return local + browser.remoteMatches(searchWords).map(remoteItem) + matches.map(pinnedCard)
+        }
+        let grouped = Dictionary(grouping: local, by: { $0.group?.id })
+        var used = Set<UUID>()
+        let roots = local.compactMap { item -> DeckItem? in
+            guard let group = item.group else { return item }
+            guard used.insert(group.id).inserted else { return nil }
+            return stack(group.id, name: group.name, children: grouped[group.id] ?? [], group: group)
+        }
+        var result = roots + remoteStacks()
+        for place in pins.rows {
+            switch place {
+            case .pin(let pin): result.append(pinnedCard(pin))
+            case .folder(let folder, let members):
+                var stack = self.stack(folder.id, name: folder.name, children: members.map(pinnedCard))
+                stack.folder = folder
+                stack.icon = UIImage(systemName: "folder.fill")
+                result.append(stack)
             }
         }
-        // Once the deck is at rest: not under a finger lifting the page, which
-        // may yet go back to it.
-        .task(id: "\(showingPrivate ? "private" : browser.spaceID.uuidString) \(director.resting)") {
-            guard director.resting else { return }
-            let cards = room
-            let front = cards.firstIndex { $0.id == browser.activeID } ?? cards.count - 1
-            CardPictures.shared.want(cards.indices.sorted { abs($0 - front) < abs($1 - front) }.map { cards[$0] })
+        if !pins.squares.isEmpty {
+            let shortcuts = DeckShortcuts(browser: browser, pins: pins.squares, asking: $asking) { leave($0, 0) }
+            result.append(DeckItem(id: squaresID, title: "Shortcuts", icon: nil, picture: nil, accent: nil,
+                                   letter: nil, isPrivate: false, isLoading: false, band: nil, shortcuts: shortcuts))
         }
-        .onDisappear { CardPictures.shared.stop() }
-        // The space changed from elsewhere, as by turning spaces off in
-        // Settings: the deck opens at the tab in front there.
-        .onChange(of: browser.spaceID) { focus = browser.activeID }
+        return result
+    }
+
+    /// Keep the parent scroll views alive at their own positions. Only the
+    /// top one owns the browser's page zoom or receives touches.
+    private func layers(_ roots: [DeckItem]) -> [DeckItem] {
+        var levels = [DeckItem.stack(rootID, name: browser.settings.usesSpaces ? browser.library.space(browser.spaceID)?.name ?? "Tabs" : "Tabs", children: roots)]
+        for id in path {
+            guard let stack = levels.last?.children.first(where: { $0.id == id && $0.isStack }) else { break }
+            levels.append(stack)
+        }
+        return levels
+    }
+
+    private func expand(_ id: UUID) {
+        guard director.resting, path.count < 2, opening == nil, closingStack == nil else { return }
+        positions[path.last ?? rootID] = id
+        // Mount at the cover first, then animate the same fold a finger
+        // controls on the way back. Keep the parent at its scroll offset.
+        opening = id
+        pull = 1
+        path.append(id)
+    }
+
+    private func rememberFront() {
+        if let id = path.last, let front = stacks.front[id] { positions[id] = front }
+    }
+
+    private func pop() {
+        guard let id = path.last, closingStack == nil else { return }
+        rememberFront()
+        let ticket = UUID()
+        closingStack = ticket
+        withAnimation(Motion.land, completionCriteria: .logicallyComplete) {
+            pull = 1
+        } completion: {
+            guard closingStack == ticket, path.last == id else { return }
+            closingStack = nil
+            pull = 0
+            path.removeLast()
+        }
+    }
+
+    private func returning(_ gesture: CardView.Pull) {
+        switch gesture {
+        case .began:
+            // A finger can catch either spring before it settles. Continue
+            // from the frame on screen, rather than the spring's destination.
+            closingStack = nil
+            rememberFront()
+            pullStart = stacks.visibleFold
+        case .moved(let dy): pull = min(1, max(0, pullStart + dy / 230))
+        case .ended(let speed):
+            if speed > 680 || (speed > -480 && pull > 0.42) { pop() }
+            else { withAnimation(Motion.land) { pull = 0 } }
+        }
+    }
+
+    private func layer(_ level: DeckItem, depth: Int, top: Int) -> some View {
+        let active = depth == top
+        let under = max(0, CGFloat(top - depth) - pull)
+        let travel = active ? pull : 0
+        let cards = level.children
+        let wanted = active ? initialCard(in: level) : (path.indices.contains(depth) ? path[depth] : nil)
+        let back: ((CardView.Pull) -> Void)? = depth > 0 ? { gesture in returning(gesture) } : nil
+        let pick: (UUID, CGFloat) -> Void = { id, speed in
+            guard let item = cards.first(where: { $0.id == id }) else { return }
+            if item.isStack { expand(id) }
+            else if let pin = item.pin, pin.tab.browser === browser { leave(pin.tab, speed) }
+            else if let offer = item.remote { browser.open(offer); leave(nil, 0) }
+            else if let tab = room.first(where: { $0.id == id }) { leave(tab, speed) }
+        }
+        let menu: (UUID) -> [TabAction] = { id in
+            guard let item = cards.first(where: { $0.id == id }) else { return [] }
+            return actions(item)
+        }
+        let remove: (UUID) -> Void = { id in
+            if let tab = room.first(where: { $0.id == id }) { close(tab) }
+        }
+        let view = DeckView(items: cards, front: wanted, jump: depth == 0 ? jump : 0, director: director, active: active,
+                            level: level.id, slots: level.slots, stacks: stacks, back: back, combine: { combine($0, $1) }, open: pick, menu: menu, close: remove)
+        return view
+            .overlay {
+                if level.folder != nil && cards.isEmpty {
+                    ContentUnavailableView("Empty Folder", systemImage: "folder",
+                                           description: Text("Hold a pinned tab and choose Move to Folder."))
+                }
+            }
+            .modifier(StackFold(amount: active ? travel : min(1, under)))
+            .allowsHitTesting(active)
+            .accessibilityHidden(!active)
+            .zIndex(Double(depth))
+            .transition(.identity)
+    }
+
+    private func initialCard(in level: DeckItem) -> UUID? {
+        let cards = level.children
+        if let last = positions[level.id], cards.contains(where: { $0.id == last }) { return last }
+        if let page = level.device?.frontPage,
+           let found = cards.first(where: { $0.remote?.page == page || $0.children.contains { $0.remote?.page == page } }) {
+            return found.id
+        }
+        if let focus, let found = cards.first(where: { $0.id == focus || $0.children.contains { $0.id == focus } }) {
+            return found.id
+        }
+        if let focus, cards.last?.shortcuts?.pins.contains(where: { $0.tab.id == focus }) == true { return squaresID }
+        if level.id == rootID, let last = cards.last(where: { $0.isOrdinary }) { return last.id }
+        return cards.first?.id
+    }
+
+    private func breadcrumb(_ levels: [DeckItem], current: DeckItem) -> some View {
+        HStack(spacing: 10) {
+            Button(action: pop) {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("Back to \(levels.dropLast().last?.title ?? "Tabs")")
+            .accessibilityIdentifier("stack-back")
+            Text(current.title).font(.headline).lineLimit(1)
+            Spacer()
+            Menu {
+                ForEach(actions(current).filter { $0.title != "Open Stack" }) { action in
+                    if action.choices.isEmpty { action.button }
+                    else { Menu(action.title) { ForEach(action.choices) { $0.button } } }
+                }
+            } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44)
+            }
+            .glassEffect(.regular.interactive(), in: .circle)
+            .accessibilityLabel("Stack actions")
+        }
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.top, 6)
+        .tint(Palette.ink)
+    }
+
+    private func combine(_ source: UUID, _ target: UUID) {
+        guard !showingPrivate, let tab = browser.looseTabs.first(where: { $0.id == source }) else { return }
+        if let group = browser.members(of: target).first?.group {
+            browser.assign(group, to: [tab])
+            focus = group.id
+        } else if let other = browser.looseTabs.first(where: { $0.id == target }), other !== tab {
+            if let group = other.group {
+                browser.assign(group, to: [tab])
+            } else {
+                edit(nil, tabs: [other, tab])
+            }
+        }
+    }
+
+    private func edit(_ group: DeviceTabs.Group?, tabs: [Tab]) {
+        groupName = group?.name ?? ""
+        editing = GroupEdit(group: group, tabs: tabs)
+    }
+
+    private func pinActions(_ pin: ShownPin) -> [TabAction] {
+        let tab = pin.tab
+        let def = pin.def
+        var list: [TabAction] = []
+        if let home = def.homeURL {
+            list.append(TabAction("Open in New Tab", "plus.square.on.square") {
+                leave(browser.newTab(url: home), 0)
+            })
+        }
+        if pin.wandered {
+            list.append(TabAction("Back to Pinned Page", "house") { browser.goHome(tab) })
+            if Continuity.page(tab.url) != nil {
+                list.append(TabAction("Replace Pinned Page with Current URL", "house.and.flag") { browser.setHome(tab) })
+            }
+            list.append(TabAction("Open as New Tab", "arrow.up.forward") {
+                browser.select(tab)
+                browser.openAsNewTab(tab)
+                leave(browser.active, 0)
+            })
+        }
+        list.append(TabAction("Rename…", "pencil") { asking = .rename(tab) })
+        list.append(TabAction(def.listed == true ? "Show as Square" : "Show as Row", "square.grid.2x2") {
+            browser.editPin(tab) {
+                $0.listed = def.listed == true ? nil : true
+                $0.group = nil
+            }
+        })
+        if browser.canFile(tab) {
+            list.append(TabAction("New Folder…", "folder.badge.plus") { asking = .newFolder(holding: tab) })
+            let folders = browser.pins.folders(in: browser.spaceID).filter { $0.id != def.group }
+            if !folders.isEmpty {
+                list.append(TabAction("Move to Folder", "folder", choices: folders.map { folder in
+                    TabAction(folder.name, "folder") { browser.file(tab, into: folder.id) }
+                }))
+            }
+            if def.group != nil {
+                list.append(TabAction("Remove from Folder", "folder.badge.minus") { browser.file(tab, into: nil) })
+            }
+        }
+        if browser.settings.usesSpaces {
+            list.append(TabAction(pin.shared ? "Only in This Space" : "Keep in Every Space", "square.on.square") {
+                if pin.shared { browser.keepHere(tab) } else { browser.showEverywhere(tab) }
+            })
+        }
+        list.append(TabAction("Close Tab", "xmark") { browser.closeWithUndo(tab) })
+        list.append(TabAction("Unpin", "pin.slash") { browser.unpin(tab) })
+        return list
+    }
+
+    private func actions(_ item: DeckItem) -> [TabAction] {
+        if let folder = item.folder {
+            var list: [TabAction] = []
+            list.append(TabAction("Open Stack", "rectangle.stack") { expand(item.id) })
+            list.append(TabAction("Rename…", "pencil") { asking = .renameFolder(folder) })
+            list.append(TabAction("Delete Folder", "folder.badge.minus", destructive: true) { browser.deleteFolder(folder.id) })
+            return list
+        }
+        if let pin = item.pin { return pinActions(pin) }
+        if let offer = item.remote {
+            var list = [TabAction("Open Here", "arrow.up.forward") { browser.open(offer); leave(nil, 0) }]
+            if let url = offer.page.address {
+                list.append(TabAction("Copy Link", "doc.on.doc") { UIPasteboard.general.url = url })
+                list.append(TabAction("Share", "square.and.arrow.up") { ShareSheet.present(url) })
+            }
+            list.append(TabAction("Close Tab on \(offer.deviceName)", "xmark", destructive: true) { closing = offer })
+            return list
+        }
+        if !item.children.isEmpty {
+            var list = [TabAction("Open Stack", "rectangle.stack") { expand(item.id) }]
+            if item.device != nil {
+                list.append(TabAction("Refresh Tabs", "arrow.clockwise") { browser.sync?.refresh() })
+            } else if var group = item.group {
+                list.append(TabAction("Rename Group…", "pencil") { edit(group, tabs: []) })
+                list.append(TabAction("Colour", "paintpalette", choices: StackTint.allCases.map { tint in
+                    TabAction(tint.rawValue.capitalized, group.colour == tint.rawValue ? "checkmark" : "circle") {
+                        group.colour = tint.rawValue
+                        browser.assign(group, to: browser.members(of: group.id))
+                    }
+                }))
+                list.append(TabAction("Ungroup", "rectangle.split.3x1") {
+                    browser.assign(nil, to: browser.members(of: group.id))
+                })
+                list.append(TabAction("Close Group…", "xmark", destructive: true) { closingGroup = group })
+            }
+            return list
+        }
+        guard let tab = room.first(where: { $0.id == item.id }) else { return [] }
+        var list = browser.tabActions(tab, rename: { renaming = tab }, closeTab: { close(tab) })
+        guard !tab.isPrivate else { return list }
+        var seen = Set<UUID>()
+        var choices = [TabAction("New Group…", "plus") { edit(nil, tabs: [tab]) }]
+        for group in browser.looseTabs.compactMap(\.group) where group.id != tab.group?.id && seen.insert(group.id).inserted {
+            choices.append(TabAction(group.name, "rectangle.stack") {
+                guard let current = browser.members(of: group.id).first?.group else { return }
+                browser.assign(current, to: [tab])
+            })
+        }
+        if tab.group != nil { choices.append(TabAction("Remove from Group", "minus") { browser.assign(nil, to: [tab]) }) }
+        list.insert(TabAction("Move to Group", "rectangle.stack", choices: choices), at: 0)
+        return list
     }
 
     // MARK: - the room's head
 
     /// The rooms, to switch between, and the More menu: the room says
     /// itself, so there is no title over it, and no count.
-    private var header: some View {
+    private func jumpTo(_ id: UUID) {
+        positions[rootID] = nil
+        focus = id
+        jump += 1
+    }
+
+    private func header(_ pins: DeckPins) -> some View {
         HStack(spacing: Metrics.barGap) {
-            rooms
+            ViewThatFits(in: .horizontal) {
+                rooms.fixedSize(horizontal: true, vertical: false)
+                ScrollView(.horizontal) { rooms }.scrollIndicators(.hidden)
+            }
             Spacer(minLength: 0)
-            more
+            if !pins.squares.isEmpty && searchWords.isEmpty {
+                Button { jumpTo(squaresID) } label: {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.body.weight(.medium))
+                        .frame(width: 44, height: 44)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Pinned shortcuts")
+                .accessibilityIdentifier("deck-shortcuts")
+            } else if !showingPrivate && searchWords.isEmpty, let first = browser.elsewhere.first(where: \.hasTabs) {
+                Button {
+                    jumpTo(remoteIDs.id(first.device))
+                } label: {
+                    Image(systemName: "laptopcomputer.and.iphone")
+                        .font(.body.weight(.medium))
+                        .frame(width: Self.moreSize, height: Self.moreSize)
+                }
+                .glassEffect(.regular.interactive(), in: .circle)
+                .accessibilityLabel("Other Devices")
+                .accessibilityIdentifier("other-devices")
+            }
+            more.fixedSize()
         }
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 6)
@@ -159,11 +599,14 @@ struct TabOverview: View {
     }
 
     /// What the deck does less often than walking and closing: what was
-    /// closed a moment ago, your other devices' tabs, closing the room's
+    /// closed a moment ago, closing the room's
     /// every tab, and Settings.
     private var more: some View {
         Menu {
             if !showingPrivate {
+                if searchWords.isEmpty, let first = browser.elsewhere.first(where: \.hasTabs) {
+                    Button("Other Devices", systemImage: "laptopcomputer.and.iphone") { jumpTo(remoteIDs.id(first.device)) }
+                }
                 let closed = recentlyClosed
                 // An empty submenu would be left out of the menu; shown off,
                 // it keeps its place.
@@ -177,9 +620,6 @@ struct TabOverview: View {
                         }
                     }
                 }
-                Button("Tabs on Other Devices", systemImage: "laptopcomputer.and.iphone") { showingDevices = true }
-                    .disabled(!browser.elsewhere.contains(where: \.hasTabs))
-                    .accessibilityIdentifier("other-devices")
             }
             // Not while a search narrows the deck: it would close more than
             // the cards in sight.
@@ -218,7 +658,7 @@ struct TabOverview: View {
     private static let moreSize: CGFloat = 40
 
     /// The last twelve pages closed here, excluding pages already open.
-    private var recentlyClosed: [DeviceTabs.Closed] {
+    private var recentlyClosed: [Browser.Session.Closed] {
         var seen = Set(room.compactMap { $0.url.map(History.identity(for:)) })
         return (browser.closedHere[browser.spaceID] ?? []).reversed().filter { page in
             guard page.space == browser.spaceID, let url = URL(string: page.url) else { return false }
@@ -249,7 +689,7 @@ struct TabOverview: View {
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
             let thrown = Thrown(title: Self.name(tab.displayTitle, url) ?? url.absoluteString,
                                 nickname: tab.nickname, url: url,
-                                owner: tab.owner, after: at > 0 ? ids[at - 1] : nil)
+                                owner: tab.owner, after: at > 0 ? ids[at - 1] : nil, group: tab.group)
             browser.announce(tab.isPrivate ? "Private tab closed" : "Closed “\(thrown.title)”", symbol: "xmark",
                              action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
                              key: Browser.reopenKey(url, owner: tab.owner))
@@ -268,7 +708,7 @@ struct TabOverview: View {
     }
 
     /// A page from Recently Closed, back in the deck at the front.
-    private func bringBack(_ page: DeviceTabs.Closed) {
+    private func bringBack(_ page: Browser.Session.Closed) {
         guard let url = URL(string: page.url) else { return }
         Feel.tick.play()
         // The toast's Reopen for this same page would bring it back a second
@@ -277,11 +717,7 @@ struct TabOverview: View {
             browser.toasts.dismiss()
         }
         withAnimation(Motion.closeUp) {
-            let nickname = browser.consumeClosedTab(url, in: browser.spaceID)
-            let back = browser.newTab(url: url, select: false)
-            back.nickname = nickname
-            browser.tabChanged(back)
-            focus = back.id
+            focus = browser.reopenRecent(url).id
         }
     }
 
@@ -290,6 +726,7 @@ struct TabOverview: View {
     private func reopen(_ thrown: Thrown) {
         withAnimation(Motion.closeUp) {
             guard let back = browser.reopenCard(thrown.url, owner: thrown.owner, after: thrown.after) else { return }
+            browser.restoreGroup(thrown.group, to: back)
             back.nickname = thrown.nickname
             browser.tabChanged(back)
             showingPrivate = back.isPrivate
@@ -331,15 +768,17 @@ struct TabOverview: View {
     /// What each card shows (DeckItem): the page as it last showed, or what
     /// stands in for it.
     private func items(_ cards: [Tab]) -> [DeckItem] {
-        cards.map { tab in
-            let icon = SiteIcons.shared.icon(for: tab.url)
-            let title = Self.name(tab.displayTitle, tab.url) ?? "New Tab"
-            let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
-            return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
-                            letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
-                            isPrivate: tab.isPrivate, isLoading: tab.isLoading,
-                            band: tab.url == nil ? nil : tab.behindClock)
-        }
+        cards.map { card($0) }
+    }
+
+    private func card(_ tab: Tab, title: String? = nil) -> DeckItem {
+        let icon = SiteIcons.shared.icon(for: tab.url)
+        let title = title ?? Self.name(tab.displayTitle, tab.url) ?? "New Tab"
+        let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
+        return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
+                        letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
+                        isPrivate: tab.isPrivate, isLoading: tab.isLoading,
+                        band: tab.url == nil ? nil : tab.behindClock, group: tab.group, address: tab.url)
     }
 
     /// Tap to enter a space, hold any chip to manage spaces.
@@ -420,10 +859,10 @@ struct TabOverview: View {
 /// or a page's picture arriving reaches the deck: its name and icon, the
 /// page as it last showed, and, until there is a picture, what stands in
 /// for it — the icon's colour and the site's letter.
-private struct DeckItem: Equatable {
+private struct DeckItem: Identifiable {
     let id: Tab.ID
     let title: String
-    let icon: UIImage?
+    var icon: UIImage?
     let picture: UIImage?
     let accent: UIColor?
     /// The site's first letter; nil for a tab with no page.
@@ -434,6 +873,64 @@ private struct DeckItem: Equatable {
     /// The colour behind the clock over its page, which its picture doesn't
     /// have: its page pulled out of it grows with it.
     let band: UIColor?
+    var group: DeviceTabs.Group?
+    var address: URL?
+    var remote: Elsewhere.Offer?
+    var preview: RemotePicture?
+    var space: String?
+    var device: DeviceTabs?
+    var children: [DeckItem] = []
+    var slots = StackSlots([], front: nil)
+    var backPages: [DeckItem] {
+        slots.backs.compactMap { id in children.first { $0.id == id } }
+    }
+    var pin: ShownPin?
+    var folder: PinFolder?
+    var shortcuts: DeckShortcuts?
+
+    var isOrdinary: Bool { device == nil && remote == nil && pin == nil && folder == nil && shortcuts == nil }
+    var isStack: Bool { folder != nil || !children.isEmpty }
+
+    static func stack(_ id: UUID, name: String, children: [DeckItem], group: DeviceTabs.Group? = nil,
+                      device: DeviceTabs? = nil) -> DeckItem {
+        let symbol = group == nil ? device?.kind.symbol : nil
+        return DeckItem(id: id, title: name, icon: UIImage(systemName: symbol ?? "rectangle.stack.fill"),
+                        picture: nil, accent: nil, letter: nil, isPrivate: false, isLoading: false, band: nil,
+                        group: group, device: device, children: children)
+    }
+
+    var pages: [DeckItem] { children.flatMap { $0.children.isEmpty ? [$0] : $0.children } }
+    var frontPage: DeckItem {
+        guard let id = slots.front, let child = children.first(where: { $0.id == id }) else { return self }
+        return child.frontPage
+    }
+}
+
+/// Decks share the same layout space. Keep the unscaled frame, including
+/// for a stack tapped at the edge. Recording it must not redraw SwiftUI.
+private final class StackPositions {
+    var visibleFold: CGFloat = 0
+    var frames: [UUID: CGRect] = [:]
+    var front: [UUID: UUID] = [:]
+}
+
+private extension EnvironmentValues {
+    @Entry var stackFold: CGFloat = 0
+}
+
+/// Both decks move on one clock. Only Reduce Motion uses a dissolve.
+private struct StackFold: ViewModifier, Animatable {
+    var amount: CGFloat
+    var animatableData: CGFloat {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.stackFold, Motion.reduced ? 0 : amount)
+            .opacity(Motion.reduced ? 1 - amount : 1)
+    }
 }
 
 /// The deck, as UIKit draws it (CardDeck): SwiftUI hands it the cards and
@@ -441,7 +938,16 @@ private struct DeckItem: Equatable {
 private struct DeckView: UIViewRepresentable {
     let items: [DeckItem]
     let front: Tab.ID?
+    let jump: Int
     let director: DeckDirector
+    let active: Bool
+    let level: UUID
+    let slots: StackSlots
+    let stacks: StackPositions
+    @Environment(\.stackFold) private var fold
+    private let revision = UUID()
+    let back: ((CardView.Pull) -> Void)?
+    let combine: (UUID, UUID) -> Void
     /// A card picked: tapped, or pulled down at a speed (DeckDirector's).
     let open: (Tab.ID, CGFloat) -> Void
     let menu: (Tab.ID) -> [TabAction]
@@ -455,14 +961,26 @@ private struct DeckView: UIViewRepresentable {
     }
 
     func updateUIView(_ deck: CardDeck, context: Context) {
+        if deck.revision == revision {
+            deck.moveFold(to: fold)
+            return
+        }
+        deck.revision = revision
+        deck.level = level
+        deck.slots = slots
+        deck.stacks = stacks
         deck.open = open
         deck.menu = menu
         deck.close = close
-        deck.director = director
+        deck.replaced = active ? nil : front
+        deck.fold = fold
+        deck.back = back
+        deck.combine = combine
+        deck.director = active ? director : nil
         // Its cards first, so the zoom it is handed at once finds the
         // page's card there to lend the page to.
-        deck.show(items, front: front)
-        director.stage = deck
+        deck.show(items, front: front, jump: jump, active: active)
+        if active { director.stage = deck }
     }
 
     /// Taken away under a finger pulling a card (the room emptied, another
@@ -499,6 +1017,20 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     var open: (Tab.ID, CGFloat) -> Void = { _, _ in }
     var menu: (Tab.ID) -> [TabAction] = { _ in [] }
     var close: (Tab.ID) -> Void = { _ in }
+    var replaced: UUID?
+    var fold: CGFloat = 0
+    var level: UUID?
+    var slots = StackSlots([], front: nil)
+    var stacks: StackPositions?
+    var revision: UUID?
+
+    func moveFold(to amount: CGFloat) {
+        guard fold != amount else { return }
+        fold = amount
+        place()
+    }
+    var back: ((CardView.Pull) -> Void)?
+    var combine: (UUID, UUID) -> Void = { _, _ in }
     weak var director: DeckDirector?
     /// Where the page's zoom is, as the director last said: at rest on the
     /// deck until it says otherwise.
@@ -509,21 +1041,16 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     private var cards: [Tab.ID: CardView] = [:]
     /// The card last asked to be at the front.
     private var asked: Tab.ID?
+    private var lastJump = 0
     /// One to put at the front once the deck has a size to do it in.
     private var pending: Tab.ID?
     /// The card lent the page's picture for the zoom.
     private var lentTo: Tab.ID?
     /// Where the deck stood, in cards, as the finger took it.
     private var dragStart: CGFloat = 0
-    /// The finger is walking the deck, or it is still moving on from one
-    /// let go: each card coming to the front is felt. Not as the deck is
-    /// moved for it, closing up or bringing a card forward.
-    private var walking = false
-    /// Let go standing still between two cards: the deck glides on to one
-    /// after the finger has gone, and is still being walked until it lands.
+    /// A slow drag can end between cards. Cancel the pending glide if
+    /// another gesture or a programmatic move takes over.
     private var gliding = false
-    /// The card felt last at the front while walking.
-    private var felt = 0
 
     private var width: CGFloat = 0
     private var height: CGFloat = 0
@@ -593,13 +1120,17 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     }
 
     /// The cards as they are now, and the one to bring to the front.
-    func show(_ new: [DeckItem], front wanted: Tab.ID?) {
+    func show(_ new: [DeckItem], front wanted: Tab.ID?, jump: Int, active: Bool) {
+        if !active { asked = wanted }
+        if lastJump != jump { asked = nil; lastJump = jump }
         let before = items.map(\.id)
         let standing = before.indices.contains(frontIndex) ? before[frontIndex] : nil
         items = new
         for item in new {
             let card = cards[item.id] ?? made(item.id)
             card.show(item)
+            let target = item.id
+            card.accept = { [weak self] source in self?.combine(source, target) }
         }
         for (id, card) in cards where !card.leaving && !new.contains(where: { $0.id == id }) {
             card.removeFromSuperview()
@@ -622,7 +1153,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
             // The card that was at the front stays there; the rest close up
             // round it, or make room: at once while the page is on its way,
             // whose own motion places every card each frame.
-            movedForThem()
+            gliding = false
             let at = standing.flatMap(index(of:)) ?? min(frontIndex, new.count - 1)
             let closeUp = {
                 self.resize()
@@ -639,17 +1170,10 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
             place()
         }
         if let wanted, wanted != asked, let at = index(of: wanted), at != frontIndex {
-            movedForThem()
+            gliding = false
             scroll.setContentOffset(CGPoint(x: CGFloat(at) * step, y: 0), animated: true)
         }
         asked = wanted
-    }
-
-    /// The deck about to be moved for the person, not by them: the cards
-    /// passing are felt as nothing, and a glide this cuts short is over.
-    private func movedForThem() {
-        walking = false
-        gliding = false
     }
 
     private func made(_ id: Tab.ID) -> CardView {
@@ -663,9 +1187,10 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         // with it at rest, a touch stopping it as it slides.
         card.canTap = { [weak self] in
             guard let self else { return false }
-            return !scroll.isDragging && !scroll.isDecelerating && zoom.resting
+            return fold == 0 && !scroll.isDragging && !scroll.isDecelerating && zoom.resting
         }
         card.canMove = { [weak self] in self?.zoom.resting ?? false }
+        card.catchingFold = { [weak self] in (self?.fold ?? 0) > 0 }
         cards[id] = card
         scroll.addSubview(card)
         return card
@@ -683,15 +1208,29 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         let anchor = hero ?? frontIndex
         let screen = screenPage()
         func rest(_ index: Int) -> CGRect {
-            CGRect(x: offset + margin + base * (pow(Self.ratio, CGFloat(index) - stands) - 1), y: top,
-                   width: width, height: height)
+            let delta = CGFloat(index) - stands
+            // The buttons have no backing to hide the preceding page.
+            // Leave a gap as they enter and move the page fully offscreen.
+            if items[index].shortcuts != nil {
+                return CGRect(x: offset + margin + (width + 16) * delta, y: top, width: width, height: height)
+            }
+            let reveal = items.last?.shortcuts == nil ? 0 : min(1, max(0, stands - CGFloat(items.count - 2)))
+            let shift = reveal * (width + margin)
+            return CGRect(x: offset + margin + base * (pow(Self.ratio, delta) - 1) - shift, y: top,
+                          width: width, height: height)
         }
+        if let level, items.indices.contains(frontIndex) { stacks?.front[level] = items[frontIndex].id }
+        let origin = replaced == nil ? level.flatMap { stacks?.frames[$0] } : nil
+        let parentIndex = replaced.flatMap(index(of:))
+        let selected = slots.front.flatMap(index(of:)) ?? frontIndex
+        let folded = min(1, max(0, fold))
+        if replaced == nil { stacks?.visibleFold = folded }
         let anchorRest = rest(anchor)
         var frames = [CGRect?](repeating: nil, count: items.count)
         for index in items.indices {
             let away = CGFloat(index) - stands
             // Off the right edge, or wholly under the cards in front.
-            guard (away >= -3.2 && away <= 1.75) || index == hero else { continue }
+            guard (away >= -3.2 && away <= 1.75) || index == hero || (folded > 0 && slots.backs.contains(items[index].id)) else { continue }
             var page = rest(index)
             // The camera follows the page's card; with none to grow, the
             // deck only fades (DeckFade).
@@ -710,6 +1249,30 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
                     page.origin.x += max(0, screen.maxX + CardView.shadowReach - start.minX) * (1 - along)
                 }
             }
+            if items[index].isStack {
+                stacks?.frames[items[index].id] = page.offsetBy(dx: -offset, dy: 0)
+            }
+            if let parentIndex, !Motion.reduced {
+                // The child deck now draws the selected stack. Slide only its
+                // neighbours away, leaving its original frame as the anchor.
+                if index == parentIndex { continue }
+                page.origin.x += (index < parentIndex ? -1 : 1) * bounds.width * folded
+            } else if folded > 0, let origin {
+                let closed = slots.frame(for: items[index].id, behind: origin).offsetBy(dx: offset, dy: 0)
+                page.origin.x += (closed.minX - page.minX) * folded
+                page.origin.y += (closed.minY - page.minY) * folded
+                page.size.width += (closed.width - page.width) * folded
+                page.size.height += (closed.height - page.height) * folded
+                // A newer page ends above the selected page. Pass its edge
+                // before changing the drawing order, then settle into overlap.
+                if index > selected {
+                    let open = rest(selected)
+                    let frontX = open.minX + (origin.minX + offset - open.minX) * folded
+                    page.origin.x = frontX + StackSlots.separation(
+                        folded: folded, width: page.width, tucked: closed.minX - offset - origin.minX,
+                        spread: rest(index).minX - open.minX)
+                }
+            }
             frames[index] = CGRect(x: page.minX, y: page.minY - Self.label, width: page.width,
                                    height: page.height + Self.label)
         }
@@ -718,18 +1281,27 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         for (index, item) in items.enumerated() {
             guard let card = cards[item.id], !card.leaving else { continue }
             guard let frame = frames[index] else {
-                if !card.isHidden { card.isHidden = true }
+                if !card.isHidden {
+                    card.isHidden = true
+                }
                 continue
             }
             if card.isHidden { card.isHidden = false }
+            // A group inside a device is a single page at handoff. Its
+            // own neighbours emerge only as the device spreads out.
+            if item.isStack { card.spread = origin == nil ? 1 : 1 - folded }
+            card.displayCover()
             if card.bounds.size != frame.size { card.bounds.size = frame.size }
-            card.center = CGPoint(x: frame.midX, y: frame.midY)
             let away = CGFloat(index) - stands
+            card.center = CGPoint(x: frame.midX, y: frame.midY)
+            let behind = origin != nil && folded > StackSlots.crossing
+            let depth = slots.backs.firstIndex(of: item.id).map { $0 + 1 } ?? 0
+            card.layer.zPosition = behind ? CGFloat(index == selected ? 3 : depth) : 0
             // Only the card in the middle is named, as in iOS: its name
             // all there within a quarter of a card of the middle, gone by
             // three quarters, whichever way it goes.
             card.naming = min(1, max(0, 1 - (abs(away) - 0.25) / 0.5))
-            card.labels = labels
+            card.labels = item.shortcuts != nil ? 0 : labels * (origin == nil ? 1 : 1 - folded)
             let zooming = index == hero
             let shrunk = min(1, max(0, progress))
             card.corner = zooming ? screenCorner + (CardView.corner - screenCorner) * shrunk : CardView.corner
@@ -786,7 +1358,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
             scroll.frozen = !zoom.resting
             if !zoom.resting {
                 scroll.setContentOffset(scroll.contentOffset, animated: false)
-                movedForThem()
+                gliding = false
             } else if step > 0 {
                 // Back at rest after a pull that caught it sliding: on a
                 // card, not left between two.
@@ -828,7 +1400,8 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     /// A card pulled down: its page grows out of it under the finger, and
     /// let go, comes the rest of the way or goes back into it.
     private func pulled(_ id: Tab.ID, _ pull: CardView.Pull) {
-        guard let director else { return }
+        if let back { back(pull); return }
+        guard let director, let item = items.first(where: { $0.id == id }), !item.isStack, item.remote == nil, item.shortcuts == nil else { return }
         switch pull {
         case .began:
             director.grab(id, band: items.first { $0.id == id }?.band)
@@ -846,28 +1419,14 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         place()
-        // A tick for each card passing the middle, as a dial's notches.
-        guard walking, frontIndex != felt else { return }
-        felt = frontIndex
-        Feel.tick.play()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         dragStart = step > 0 ? scrollView.contentOffset.x / step : 0
-        walking = true
         gliding = false
-        felt = frontIndex
-        Feel.tick.prepare()
     }
-
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate, !gliding { walking = false }
-    }
-
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { walking = false }
 
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        walking = false
         gliding = false
     }
 
@@ -924,8 +1483,57 @@ private final class DeckScroll: UIScrollView {
 /// tap opens it, and so does pulling it down, its page growing out of it
 /// under the finger (the deck's zoom); a swipe up throws it, from the speed
 /// it is let go at, and one let go too soon settles back.
-private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
+private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate, UIDragInteractionDelegate, UIDropInteractionDelegate {
     var actions: () -> [TabAction] = { [] }
+    var accept: (UUID) -> Void = { _ in }
+    private var local = false
+    private var stack = false
+    private var synthetic = false
+    private var face: UIView?
+    private var buttons: UIView?
+    private var backs: [CardView] = []
+    var spread: CGFloat = 1 {
+        didSet { if spread != oldValue { setNeedsLayout() } }
+    }
+    private var slots = StackSlots([], front: nil)
+    private let previewOnly: Bool
+
+    func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
+        guard local, !stack, canTap(), !leaving else { return [] }
+        let item = UIDragItem(itemProvider: NSItemProvider())
+        item.localObject = id
+        return [item]
+    }
+
+    func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: UIDragSession) -> Bool { true }
+
+    func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
+        guard local, let source = session.items.first?.localObject as? UUID else { return false }
+        return source != id && !leaving
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
+        UIDropProposal(operation: .move)
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
+        holder.layer.borderColor = UIColor.label.cgColor
+        holder.layer.borderWidth = 3
+        holder.layer.cornerRadius = corner
+        Feel.cross.play()
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidExit session: UIDropSession) {
+        holder.layer.borderWidth = 0
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnd session: UIDropSession) {
+        holder.layer.borderWidth = 0
+    }
+
+    func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
+        if let source = session.items.first?.localObject as? UUID { accept(source) }
+    }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                 configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
@@ -965,6 +1573,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     /// Whether it may be pulled or thrown now: the deck at rest, not the
     /// page on its way into a card or out of one.
     var canMove: () -> Bool = { true }
+    var catchingFold: () -> Bool = { false }
     /// On its way out: kept until it is out of sight, placed no more.
     private(set) var leaving = false
     /// How much of its name shows, by how near the middle it is.
@@ -1015,6 +1624,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     private let icon = UIImageView()
     private let ring = LoadingRing.RingView()
     private let title = UILabel()
+    private let count = UILabel()
     private let holder = UIView()
     private let picture = UIImageView()
     /// What stands in for a page not yet photographed: its icon's colour,
@@ -1051,10 +1661,17 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         CGRect(x: 0, y: CardDeck.label, width: bounds.width, height: max(0, bounds.height - CardDeck.label))
     }
 
-    init(id: Tab.ID) {
+    init(id: Tab.ID, previewOnly: Bool = false) {
         self.id = id
+        self.previewOnly = previewOnly
         super.init(frame: .zero)
-        holder.addInteraction(UIContextMenuInteraction(delegate: self))
+        if !previewOnly {
+            let drag = UIDragInteraction(delegate: self)
+            drag.isEnabled = true
+            holder.addInteraction(drag)
+            holder.addInteraction(UIDropInteraction(delegate: self))
+            holder.addInteraction(UIContextMenuInteraction(delegate: self))
+        }
         icon.contentMode = .scaleAspectFit
         icon.layer.cornerRadius = Radius.smallIcon
         icon.layer.cornerCurve = .continuous
@@ -1102,15 +1719,20 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         addSubview(icon)
         addSubview(ring)
         addSubview(title)
+        count.font = title.font
+        count.adjustsFontForContentSizeCategory = true
+        count.textColor = .secondaryLabel
+        addSubview(count)
         addSubview(holder)
         holder.addSubview(picture)
         tap.delegate = self
         pan.delegate = self
         addGestureRecognizer(tap)
         addGestureRecognizer(pan)
-        isAccessibilityElement = true
+        isUserInteractionEnabled = !previewOnly
+        accessibilityElementsHidden = previewOnly
+        isAccessibilityElement = !previewOnly
         accessibilityTraits = .button
-        accessibilityIdentifier = "tab-card"
     }
 
     /// The card is the accessibility element. Read the current actions
@@ -1141,7 +1763,12 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         icon.frame = mark
         ring.frame = CGRect(x: mark.midX - Metrics.ring / 2, y: mark.midY - Metrics.ring / 2,
                             width: Metrics.ring, height: Metrics.ring)
-        let room = max(0, min(bounds.width - Self.titleStart, titleRoom))
+        let available = max(0, min(bounds.width - Self.titleStart, titleRoom))
+        let countWidth = count.text == nil ? 0 : ceil(count.intrinsicContentSize.width)
+        let room = max(0, available - countWidth)
+        count.isHidden = countWidth == 0 || room < 30
+        count.frame = CGRect(x: Self.titleStart + min(room, ceil(title.intrinsicContentSize.width)),
+                             y: 0, width: countWidth, height: CardDeck.label)
         title.frame = CGRect(x: Self.titleStart, y: 0, width: room, height: CardDeck.label)
         let long = title.intrinsicContentSize.width > room + 0.5
         CATransaction.begin()
@@ -1164,6 +1791,14 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
             bigIcon.frame = CGRect(x: (page.width - 64) / 2, y: (page.height - 64) / 2, width: 64, height: 64)
             letter.frame = standIn.bounds
         }
+        for back in backs {
+            let target = slots.frame(for: back.id, behind: page, spread: spread)
+            back.shade = 0.4 * spread
+            back.frame = CGRect(x: target.minX, y: target.minY - CardDeck.label,
+                                width: target.width, height: target.height + CardDeck.label)
+        }
+        face?.frame = picture.bounds
+        buttons?.frame = page
         let bandFrame = CGRect(x: 0, y: 0, width: picture.bounds.width, height: picture.bounds.height * bandShare)
         if band.frame != bandFrame { band.frame = bandFrame }
         let shadow = CGRect(origin: CGPoint(x: corner, y: 0), size: page.size)
@@ -1211,22 +1846,53 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         if icon.alpha != icons { icon.alpha = icons }
         if ring.alpha != icons { ring.alpha = icons }
         let named = naming * labels
-        if title.alpha != named { title.alpha = named }
+        if title.alpha != named { title.alpha = named; count.alpha = named }
     }
 
     func show(_ item: DeckItem) {
-        own = item.picture
+        if let shortcuts = item.shortcuts {
+            isAccessibilityElement = false
+            holder.isHidden = true
+            tap.isEnabled = false
+            pan.isEnabled = false
+            labels = 0
+            let config = UIHostingConfiguration { shortcuts }.margins(.all, 0)
+            if let view = buttons as? UIContentView {
+                view.configuration = config
+            } else {
+                let view = config.makeContentView()
+                addSubview(view)
+                buttons = view
+                setNeedsLayout()
+            }
+            return
+        }
+        local = !item.isPrivate && item.isOrdinary
+        stack = item.isStack
+        synthetic = stack || item.remote != nil || item.pin != nil
+        let page = item.frontPage
+        if stack && !previewOnly {
+            slots = item.slots
+            pendingBacks = item.backPages
+        } else if !backs.isEmpty {
+            pendingBacks = []
+        }
+        own = page.picture
+        cover = page.remote != nil && own == nil ? page : nil
+
         let image = lent ?? own
         if picture.image !== image { picture.image = image }
         standIn.isHidden = image != nil
-        if item.picture == nil {
-            let colour = item.accent ?? .systemGray
+        if page.picture == nil {
+            let colour = page.accent ?? .systemGray
             wash.colors = [colour.withAlphaComponent(0.5).cgColor, colour.withAlphaComponent(0.12).cgColor]
-            bigIcon.image = item.icon
-            bigIcon.isHidden = item.icon == nil
-            letter.text = item.icon == nil ? (item.letter ?? "") : nil
+            bigIcon.image = page.icon
+            bigIcon.isHidden = page.icon == nil
+            letter.text = page.icon == nil ? (page.letter ?? "") : nil
         }
         let mark = item.icon ?? UIImage(systemName: item.isPrivate ? "eye.slash" : "globe")
+        let tint = StackTint(rawValue: item.folder?.colour ?? item.group?.colour ?? "") ?? .stone
+        icon.tintColor = stack ? UIColor(tint.color) : UIColor(Tokens.Palette.muted)
         if icon.image !== mark {
             icon.image = mark
             icon.contentMode = item.icon == nil ? .center : .scaleAspectFit
@@ -1234,9 +1900,73 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         // Loading, the ring turns where its icon was.
         icon.isHidden = item.isLoading
         ring.isHidden = !item.isLoading
-        if title.text != item.title { title.text = item.title }
+        let suffix = stack ? " · \(item.pages.count)" : nil
+        if title.text != item.title || count.text != suffix {
+            title.text = item.title
+            count.text = suffix
+            setNeedsLayout()
+        }
+        guard !previewOnly else { return }
+        accessibilityIdentifier = stack ? "deck-stack" : "tab-card"
+        if item.remote != nil { accessibilityIdentifier = own == nil ? "remote-card" : "remote-preview" }
+        if let pin = item.pin { accessibilityIdentifier = "tabs-pin-\(pin.id.uuidString)" }
+        if let folder = item.folder { accessibilityIdentifier = "tabs-folder-\(folder.id.uuidString)" }
         accessibilityLabel = item.title
-        accessibilityValue = item.isLoading ? "Loading" : nil
+        if let pin = item.pin {
+            accessibilityValue = pin.shared ? "Pinned in every space" : "Pinned"
+        } else if let remote = item.remote {
+            let progress = remote.page.scroll.map { "\(Int(min(1, max(0, $0)) * 100)) percent read" }
+            accessibilityValue = [remote.deviceName, item.space, remote.page.address?.host(), progress]
+                .compactMap { $0 }.joined(separator: ", ")
+        } else {
+            accessibilityValue = stack ? "\(item.pages.count) tabs" : item.isLoading ? "Loading" : nil
+        }
+    }
+
+    // Offscreen device pages may number in the hundreds. Build their
+    // SwiftUI faces only when they enter the visible part of the deck.
+    private var cover: DeckItem?
+    private var pendingBacks: [DeckItem]?
+
+    /// Reuse the card renderer, including its actual page snapshot or its
+    /// loading cover. A preview never makes another stack of views.
+    private func showBacks(_ pages: [DeckItem]) {
+        let old = backs
+        backs = pages.map { page in
+            let back = old.first { $0.id == page.id } ?? CardView(id: page.id, previewOnly: true)
+            back.show(page)
+            back.displayCover()
+            back.labels = 0
+            insertSubview(back, belowSubview: holder)
+            return back
+        }
+        for back in old where !backs.contains(back) { back.removeFromSuperview() }
+        setNeedsLayout()
+    }
+
+    func displayCover() {
+        if let pendingBacks {
+            self.pendingBacks = nil
+            showBacks(pendingBacks)
+        }
+        if let item = cover, let remote = item.remote {
+            cover = nil
+            let config = UIHostingConfiguration {
+                RemoteCover(offer: remote, space: item.space, tint: item.accent)
+            }.margins(.all, 0)
+            if let view = face as? UIContentView {
+                view.configuration = config
+            } else {
+                let view = config.makeContentView()
+                view.isUserInteractionEnabled = false
+                standIn.addSubview(view)
+                face = view
+            }
+            setNeedsLayout()
+        } else if own != nil || !synthetic {
+            face?.removeFromSuperview()
+            face = nil
+        }
     }
 
     @objc private func tapped() {
@@ -1259,8 +1989,8 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         let travel = pan.translation(in: superview).y, speed = pan.velocity(in: superview).y
         if pan.state == .began {
             // Down opens it, up throws it: whichever way the finger set off.
-            let down = travel == 0 ? speed > 0 : travel > 0
-            way = !canMove() || leaving ? .ignored : down ? .pulling : .throwing
+            let down = catchingFold() || (travel == 0 ? speed > 0 : travel > 0)
+            way = !canMove() || leaving ? .ignored : down ? .pulling : synthetic ? .ignored : .throwing
             pullFrom = travel
         }
         switch way {
@@ -1350,147 +2080,5 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     /// little beyond its own height.
     private func fading(_ lift: CGFloat) -> CGFloat {
         max(0, 1 + min(0, lift) / (max(1, page.height) * 1.4))
-    }
-}
-
-// MARK: - your other devices
-
-/// Your other devices' pages: what you were just reading on one, and each
-/// device's tabs as cards.
-private struct DevicesSheet: View {
-    let browser: Browser
-    let opened: () -> Void
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 22) {
-                    if let offer = Elsewhere.continuing(from: browser.elsewhere, now: Date().timeIntervalSince1970,
-                                                        frontHere: nil) {
-                        ContinueCard(offer: offer) {
-                            browser.open(offer)
-                            opened()
-                        }
-                    }
-                    ForEach(browser.elsewhere.filter(\.hasTabs), id: \.device) { device in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label(device.name, systemImage: device.kind.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                            ForEach(Array(grouped(device, in: browser).enumerated()), id: \.offset) { _, group in
-                                if let title = group.title {
-                                    Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                }
-                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2),
-                                          spacing: 10) {
-                                    ForEach(Array(group.pages.enumerated()), id: \.offset) { _, page in
-                                        ElsewhereCard(page: page, openHere: browser.isOpenHere(page)) {
-                                            browser.open(Elsewhere.Offer(device: device, page: page))
-                                            opened()
-                                        }
-                                        .contextMenu { CloseElsewhere(browser: browser, device: device, page: page) }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-                .padding(16)
-            }
-            .navigationTitle("Tabs on Other Devices")
-            .navigationBarTitleDisplayMode(.inline)
-        }
-        .presentationDetents([.medium, .large])
-    }
-}
-
-/// The page you were just on, on another device: from there, as far as you
-/// had read it.
-private struct ContinueCard: View {
-    let offer: Elsewhere.Offer
-    let open: () -> Void
-
-    var body: some View {
-        let icon = SiteIcons.shared.icon(for: offer.page.address)
-        Button(action: open) {
-            HStack(spacing: 14) {
-                Group {
-                    if let icon {
-                        Image(uiImage: icon).resizable().interpolation(.high).scaledToFit()
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    } else {
-                        Image(systemName: offer.kind.symbol).font(.title2).foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 44, height: 44)
-                VStack(alignment: .leading, spacing: 4) {
-                    Label("Continue from \(offer.deviceName)", systemImage: offer.kind.symbol)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(offer.page.shownTitle).font(.subheadline.weight(.semibold)).lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    if let read = offer.page.scroll, read > 0.02 {
-                        ProgressView(value: min(1, read))
-                            .tint(icon.flatMap(SiteIcons.shared.accent(of:)) ?? Palette.ink)
-                            .accessibilityLabel("Read \(Int(read * 100)) percent")
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "arrow.up.forward").font(.footnote.weight(.bold)).foregroundStyle(.secondary)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 22))
-        .accessibilityIdentifier("continue-card")
-    }
-}
-
-/// One of another device's pages: its site's icon on a wash of its colour,
-/// and its name.
-private struct ElsewhereCard: View {
-    let page: DeviceTabs.Page
-    let openHere: Bool
-    let open: () -> Void
-
-    var body: some View {
-        let icon = SiteIcons.shared.icon(for: page.address)
-        let accent = icon.flatMap(SiteIcons.shared.accent(of:))
-        Button(action: open) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Group {
-                        if let icon {
-                            Image(uiImage: icon).resizable().interpolation(.high).scaledToFit()
-                                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        } else {
-                            Image(systemName: "globe").foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    Spacer(minLength: 0)
-                    if openHere {
-                        Text("Open").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                }
-                Text(page.shownTitle).font(.footnote.weight(.semibold)).lineLimit(2).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-                Text(page.address?.host().map(Address.withoutWWW) ?? page.url)
-                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 104, alignment: .topLeading)
-            .background {
-                LinearGradient(colors: [(accent ?? .gray).opacity(0.35), (accent ?? .gray).opacity(0.08)],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(openHere ? "Switches to it here" : "Opens it here")
-        .accessibilityIdentifier("other-tab")
     }
 }

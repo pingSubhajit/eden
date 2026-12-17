@@ -424,6 +424,15 @@ struct PhoneBrowser: View {
             leaveTabs(to: match)
             return
         }
+        if !showingPrivate, let offer = browser.remoteMatches(typed).first {
+            browser.open(offer)
+            leaveTabs(to: nil)
+            return
+        }
+        if !showingPrivate, let pin = DeckPins(browser.pinPlaces).matching(typed).first {
+            leaveTabs(to: pin.tab)
+            return
+        }
         let tab = browser.newTab(private: showingPrivate)
         _ = browser.go(typed, in: tab)
         leaveTabs(to: nil)
@@ -433,7 +442,9 @@ struct PhoneBrowser: View {
     /// shown, to be typed in, the field and the keyboard up at once.
     private func newTabFromDeck() {
         Feel.tick.play()
+        let group = director.groupID.flatMap { browser.members(of: $0).first?.group }
         let tab = browser.newTab(private: showingPrivate)
+        if let group, !showingPrivate { browser.assign(group, to: [tab]) }
         leaveTabs(to: nil)
         typing.start(over: tab)
     }
@@ -528,7 +539,7 @@ struct PhoneBrowser: View {
     /// The overview over the page at the very start of its zoom, the page's
     /// card lent the page as it shows this moment (Tab.now), for a finger
     /// or a tap to bring it on. With no page to show, or none with a card
-    /// in the room (a pin's own page), the overview fades in instead. False
+    /// in the room (a square or a folder member), the overview fades in. False
     /// while a walk lands, the page in front about to change.
     private func showTabs(_ tab: Tab?) -> Bool {
         guard !director.shown, !walk.walking else { return false }
@@ -536,8 +547,12 @@ struct PhoneBrowser: View {
         tuck.untuck()
         showingPrivate = tab?.isPrivate ?? false
         tabQuery = ""
-        let room = showingPrivate ? browser.privateTabs : browser.looseTabs
-        let carded = tab.map { tab in room.contains { $0.id == tab.id } } ?? false
+        let room = showingPrivate ? browser.privateTabs : browser.spaceTabs
+        let carded = tab.map { tab in
+            guard room.contains(where: { $0.id == tab.id }) else { return false }
+            guard let pin = browser.pinDef(of: tab) else { return true }
+            return pin.listed == true && pin.group == nil
+        } ?? false
         director.begin(hero: tab?.id, picture: carded ? tab?.now() : nil, band: tab?.behindClock)
         return true
     }
@@ -552,7 +567,7 @@ struct PhoneBrowser: View {
         if let picked { browser.select(picked) }
         searchingTabs = false
         tabQuery = ""
-        let room = showingPrivate ? browser.privateTabs : browser.looseTabs
+        let room = showingPrivate ? browser.privateTabs : browser.spaceTabs
         let target = browser.active
         let grows = target.map { target in target.snapshot != nil && room.contains { $0.id == target.id } } ?? false
         director.leave(to: target, grows: grows, velocity: velocity)

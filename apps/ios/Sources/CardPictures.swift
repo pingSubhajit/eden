@@ -23,7 +23,7 @@ final class CardPictures {
     private var stage: UIView?
 
     /// The longest a page has to load before it is photographed as it is.
-    private static let patience: TimeInterval = 10
+    static let patience: TimeInterval = 10
 
     /// An ordinary tab's picture of `url`, drawn with the website store
     /// `store`, kept for the next launch; `ticket` taken before it was drawn.
@@ -51,6 +51,7 @@ final class CardPictures {
 
     /// Clear History: every picture kept goes.
     func forgetAll() {
+        RemotePictures.saved.forgetAll()
         PagePictures.shared.forgetAll()
     }
 
@@ -64,7 +65,8 @@ final class CardPictures {
         // The rest, one page at a time.
         while !waiting.isEmpty {
             let tab = waiting.removeFirst()
-            guard tab.snapshot == nil, tab.url != nil else { continue }
+            // A closed pin stays asleep until picked, even in the deck.
+            guard tab.snapshot == nil, tab.url != nil, !tab.restsAtHome else { continue }
             await photograph(tab)
         }
     }
@@ -91,7 +93,7 @@ final class CardPictures {
         _ = await tab.capture()
     }
 
-    private func stageInWindow() -> UIView? {
+    func stageInWindow() -> UIView? {
         let window = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap(\.windows).first(where: \.isKeyWindow)
         guard let window else { return nil }

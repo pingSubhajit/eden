@@ -2,10 +2,9 @@ import EdenCore
 import SwiftUI
 
 // Pins on iPhone and iPad are where pages are kept, as on the Mac: squares,
-// rows, and folders of rows. They are drawn as tiles, the same tile
-// everywhere: at the foot of the tabs, by the thumb, over the bar; on the
-// start page with their names under them; among the iPad's sidebar. A
-// folder is a tile of its own, which opens to its rows.
+// rows, and folders of rows. The start page and iPad sidebar show them
+// as tiles. In the phone deck only squares are tiles. Rows are cards and
+// folders open into decks of their own.
 
 /// One place among a space's pins: a pin, or a folder of pinned rows.
 enum PinPlace: Identifiable {
@@ -89,9 +88,10 @@ struct PinTile: View {
     let pin: ShownPin
     let live: Bool
     let size: TileSize
+    var markSize: CGFloat = 22
 
     var body: some View {
-        PinMark(pin: pin, size: 22)
+        PinMark(pin: pin, size: markSize)
             .foregroundStyle(live ? Palette.ink : Palette.muted)
             .modifier(TileFace(size: size, live: live))
             .overlay(alignment: .bottom) {
@@ -436,5 +436,83 @@ private struct PinQuestions: ViewModifier {
     /// Shown while `ask` is one `which` takes; put away, no question.
     private func shown(_ which: @escaping (PinAsk) -> Bool) -> Binding<Bool> {
         Binding(get: { ask.map(which) ?? false }, set: { if !$0 { ask = nil } })
+    }
+}
+
+/// Preserve the sidebar's order and use the live tab for each place.
+/// A shared pin has a separate tab in each space.
+struct DeckPins {
+    var rows: [PinPlace] = []
+    var squares: [ShownPin] = []
+
+    init(_ places: [PinPlace]) {
+        for place in places {
+            if case .pin(let pin) = place, pin.def.listed != true {
+                squares.append(pin)
+            } else {
+                rows.append(place)
+            }
+        }
+    }
+
+    func matching(_ query: String) -> [ShownPin] {
+        (pages + squares).filter { pin in
+            let text = [pin.def.label, pin.def.home, pin.tab.displayTitle, pin.tab.url?.absoluteString ?? ""]
+            return text.contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+    }
+
+    var pages: [ShownPin] {
+        rows.flatMap { place -> [ShownPin] in
+            switch place {
+            case .pin(let pin): [pin]
+            case .folder(_, let pins): pins
+            }
+        }
+    }
+}
+
+/// The last stop in the deck has no backing page. Only the individual
+/// buttons take taps, and the deck still owns a sideways swipe.
+struct DeckShortcuts: View {
+    let browser: Browser
+    let pins: [ShownPin]
+    @Binding var asking: PinAsk?
+    let pick: (Tab) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let columns = proxy.size.width > 420 ? 5 : 3
+            let side = min(88, max(44, (proxy.size.width - CGFloat(columns - 1) * 12) / CGFloat(columns)))
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: columns), spacing: 20) {
+                    ForEach(pins) { pin in
+                        let live = pin.tab.id == browser.activeID
+                        Button {
+                            guard pin.tab.browser === browser, pin.tab.pin == pin.id else { return }
+                            pick(pin.tab)
+                        } label: {
+                            VStack(spacing: 7) {
+                                PinTile(pin: pin, live: live, size: TileSize(height: side, corner: 19, wash: 0),
+                                        markSize: 32)
+                                    .background(Palette.ground, in: RoundedRectangle(cornerRadius: 19, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 19, style: .continuous)
+                                        .strokeBorder(Palette.raised, lineWidth: 0.5))
+                                    .shadow(color: .black.opacity(0.06), radius: 6, y: 3)
+                                Text(pin.def.label).font(.caption.weight(.medium)).lineLimit(1)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
+                        .accessibilityLabel(PinTile.label(pin))
+                        .accessibilityAddTraits(live ? .isSelected : [])
+                        .accessibilityIdentifier("tabs-square-\(pin.id.uuidString)")
+                    }
+                }
+                .padding(.vertical, 12)
+                .frame(minHeight: proxy.size.height)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
     }
 }

@@ -480,6 +480,20 @@ struct SpacesTests {
         return (browser, [first, second, third])
     }
 
+    @Test func deckKeepsFolderAndRowOrderApartFromShortcuts() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[0], named: "Projects")
+        browser.editPin(tabs[2]) { $0.listed = nil }
+        let folder = try #require(browser.pins.folders(in: Space.firstID).first)
+        let deck = DeckPins(browser.pinPlaces)
+        let row = try #require(tabs[1].pin)
+        #expect(deck.rows.map(\.id) == [folder.id, row])
+        #expect(deck.pages.map(\.tab) == [tabs[0], tabs[1]])
+        #expect(deck.squares.map(\.tab) == [tabs[2]])
+        browser.deleteFolder(folder.id)
+        #expect(DeckPins(browser.pinPlaces).pages.map(\.tab) == [tabs[0], tabs[1]])
+    }
+
     @Test func aNewFolderHoldsItsRowWhereTheRowStood() throws {
         let (browser, tabs) = try rows()
         browser.newFolder(holding: tabs[1], named: "  Reading  ")

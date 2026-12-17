@@ -10,6 +10,10 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, the selected tab sits on top of its stack. The other tabs slide out and fold back behind it (#146).
+- On iPhone, swipe quietly through tabs, devices, pinned folders and pages in sidebar order. The grid button jumps to the final page of shortcuts (#146).
+- On iPhone, opening a device stack loads and keeps page previews for its tabs. Each cover stays until its preview is ready. Groups use the same overlapping cards as the main deck (#146).
+- On iPhone, group tabs by dragging one onto another or holding a card. Open groups and other devices directly in the deck, pull down to return and search across them (#144, #146).
 - On iPhone and iPad, hold a tab to duplicate, share, pin, rename, move or send it to another device, or close its neighbours. Other devices’ tabs are grouped by space and can be closed from here. Hold a saved page, history row or suggestion to open it in a new tab. Hold a space to manage spaces. Return opens the first matching tab (#40).
 - On iPhone and iPad, a short welcome introduces Eden and opens Default Apps. You can see it again in Settings under About. A keyboard can open, switch, pin and reopen tabs, and holding Eden on the Home Screen offers New Tab, New Private Tab and Search (#134).
 - Text Size and Request Desktop Site in the page menu remember each site’s choice on this device. A private tab keeps its choices to itself and forgets them when closed (#134).
