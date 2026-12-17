@@ -11,6 +11,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On iPhone and iPad, hold a tab to duplicate, share, pin, rename, move or send it to another device, or close its neighbours. Other devices’ tabs are grouped by space and can be closed from here. Hold a saved page, history row or suggestion to open it in a new tab. Hold a space to manage spaces. Return opens the first matching tab (#40).
+- On iPhone and iPad, a short welcome introduces Eden and opens Default Apps. You can see it again in Settings under About. A keyboard can open, switch, pin and reopen tabs, and holding Eden on the Home Screen offers New Tab, New Private Tab and Search (#134).
+- Text Size and Request Desktop Site in the page menu remember each site’s choice on this device. A private tab keeps its choices to itself and forgets them when closed (#134).
 
 - On iPhone, Reopen after a swipe keeps the original space’s sign-in even if you switch spaces first (#137).
 - On iPhone and iPad, closing a tab or pin offers Reopen, including when another device asked to close it. Recently Closed keeps the last twelve pages in each space across launches. Private pages stay out of that list (#40).

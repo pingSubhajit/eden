@@ -12,6 +12,7 @@ final class Tab: NSObject, Identifiable {
     let id = UUID()
     /// Whose it is, for as long as it lives (Spaces.swift).
     let owner: TabOwner
+    var privateSites: [String: SiteOptions] = [:]
     var isPrivate: Bool { owner == .private }
     /// The pin it is, if it is one (Pins.swift).
     var pin: UUID?
@@ -41,6 +42,12 @@ final class Tab: NSObject, Identifiable {
     /// Where the tab is, or is going: the page's address once it has one, and
     /// the address a restored tab will load when it is first shown.
     private(set) var url: URL?
+    /// The address bar can point ahead of the page WebKit would reload.
+    private(set) var committedHost: String?
+    var canChangeMode: Bool {
+        guard let host = url?.host()?.lowercased(), failure == nil else { return false }
+        return !isBuilt || (committedHost == host && !isLoading && built?.isLoading == false && pending == nil)
+    }
     private(set) var title = ""
     var nickname: String?
     var mediaMuted: Bool?
@@ -780,6 +787,10 @@ extension Tab: WKNavigationDelegate {
         }
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
+            if navigationAction.targetFrame?.isMainFrame == true, let host = url.host()?.lowercased(),
+               let desktop = options(for: host).desktop {
+                preferences.preferredContentMode = desktop ? .desktop : .mobile
+            }
             submitting = (navigationAction.request.httpMethod ?? "GET").uppercased() != "GET"
             Shield.shared.tune(configuration.userContentController, for: url.host())
         }
@@ -875,6 +886,7 @@ extension Tab: WKNavigationDelegate {
         settled(webView)
         keepsBlankPage = false
         heading = nil
+        committedHost = webView.url?.host()?.lowercased()
         mediaMuted = nil
         // Another page: whatever was being read, or picked from, was the
         // last one's.
@@ -896,6 +908,7 @@ extension Tab: WKNavigationDelegate {
         readEdge(force: true)
         guard let url = webView.url else { return }
         self.url = url
+        applyTextSize()
         finishedPage(url, title: webView.title ?? "")
         guard !peeking else { return }
         browser?.tabChanged(self)

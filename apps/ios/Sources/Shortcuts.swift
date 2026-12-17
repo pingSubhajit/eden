@@ -1,0 +1,164 @@
+import EdenCore
+import SwiftUI
+import UIKit
+
+/// Home Screen actions arrive either with the new scene or in the one
+/// already running. Keep the request until the browser can take it.
+enum HomeAction: String, CaseIterable {
+    case newTab, newPrivateTab, search
+
+    var item: UIApplicationShortcutItem {
+        let title: String
+        let icon: String
+        switch self {
+        case .newTab: (title, icon) = ("New Tab", "plus")
+        case .newPrivateTab: (title, icon) = ("New Private Tab", "eye.slash")
+        case .search: (title, icon) = ("Search", "magnifyingglass")
+        }
+        return UIApplicationShortcutItem(type: rawValue, localizedTitle: title, localizedSubtitle: nil,
+                                         icon: UIApplicationShortcutIcon(systemImageName: icon), userInfo: nil)
+    }
+}
+
+final class BrowserScene: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        guard let action = HomeAction(rawValue: shortcutItem.type), let browser = AppDelegate.browser else {
+            completionHandler(false)
+            return
+        }
+        browser.homeAction = action
+        completionHandler(true)
+    }
+}
+
+extension Browser {
+    /// Explicit Home Screen choices have fixed meanings. The keyboard
+    /// resolves New Tab against the room before asking for either one.
+    func openLocation(_ action: HomeAction, privateRoom: Bool) {
+        switch action {
+        case .newTab: newTab()
+        case .newPrivateTab: newTab(private: true)
+        case .search:
+            if active?.isPrivate != privateRoom { newTab(private: privateRoom) }
+        }
+    }
+
+    func reopenLast(privateRoom: Bool = false) {
+        if let action = toasts.current?.action, action.identifier == "reopen-tab" {
+            // A deck swipe restores the card without selecting it. Select
+            // that new card before the keyboard takes us out of the deck.
+            let existing = Set(tabs.map(\.id))
+            toasts.dismiss()
+            action.perform()
+            if let restored = tabs.last(where: { !existing.contains($0.id) }) { select(restored) }
+            return
+        }
+        guard !privateRoom, active?.isPrivate != true else { return }
+        reopenClosedTab()
+    }
+
+    /// Follow the sidebar, counting a folder's tabs where its tile appears.
+    private func shortcutTabs(privateRoom: Bool?) -> [Tab] {
+        if privateRoom ?? (active?.isPrivate == true) { return privateTabs }
+        let pinned = pinPlaces.flatMap { place -> [Tab] in
+            switch place {
+            case .pin(let pin): return [pin.tab]
+            case .folder(_, let pins): return pins.map(\.tab)
+            }
+        }
+        return pinned + looseTabs
+    }
+
+    func selectNumber(_ number: Int, privateRoom: Bool? = nil) {
+        let row = shortcutTabs(privateRoom: privateRoom)
+        let index = number == 9 ? row.count - 1 : number - 1
+        if row.indices.contains(index) { select(row[index]) }
+    }
+
+    func nextTab(privateRoom: Bool? = nil) {
+        let row = shortcutTabs(privateRoom: privateRoom)
+        guard !row.isEmpty else { return }
+        let index = row.firstIndex(where: { $0.id == activeID }) ?? -1
+        select(row[(index + 1) % row.count])
+    }
+}
+
+/// Named buttons give the system both a shortcut and its discoverability
+/// title. They occupy no space in the touch interface.
+struct BrowserKeys: ViewModifier {
+    let browser: Browser
+    let typing: Typing
+    var deckPrivate: Bool? = nil
+    let prepare: () -> Void
+
+    private var privateRoom: Bool { deckPrivate ?? (browser.active?.isPrivate == true) }
+
+    private func take(_ action: HomeAction) {
+        let room = privateRoom
+        prepare()
+        typing.cancel()
+        browser.openLocation(action, privateRoom: room)
+        typing.start(over: browser.active)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: browser.homeAction, initial: true) { _, action in
+                guard let action else { return }
+                browser.homeAction = nil
+                take(action)
+            }
+            .background {
+                if browser.peek == nil && browser.picking == nil {
+                    VStack {
+                        Button("New Tab") { take(privateRoom ? .newPrivateTab : .newTab) }.keyboardShortcut("t")
+                        Button("New Private Tab") { take(.newPrivateTab) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                        Button("Close Tab") {
+                            guard browser.active?.isPrivate == privateRoom else { return }
+                            prepare()
+                            typing.cancel()
+                            if let tab = browser.active { browser.closeWithUndo(tab) }
+                        }.keyboardShortcut("w")
+                        Button("Reopen Closed Tab") {
+                            typing.cancel()
+                            browser.reopenLast(privateRoom: privateRoom)
+                            prepare()
+                        }.keyboardShortcut("t", modifiers: [.command, .shift])
+                        Button("Open Location") { take(.search) }.keyboardShortcut("l")
+                        if let tab = browser.active, tab.isPrivate == privateRoom {
+                            Button("Reload") { tab.reload() }.keyboardShortcut("r")
+                            Button("Back") { tab.goBack() }.keyboardShortcut("[")
+                            Button("Forward") { tab.goForward() }.keyboardShortcut("]")
+                            Button("Find on Page") {
+                                prepare()
+                                typing.cancel()
+                                tab.find()
+                            }.keyboardShortcut("f")
+                            Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") {
+                                if tab.pin == nil { browser.pin(tab) } else { browser.unpin(tab) }
+                            }
+                            .keyboardShortcut("d")
+                            .disabled(tab.pin == nil && !browser.canPin(tab))
+                        }
+                        Button("Next Tab") {
+                            typing.cancel()
+                            browser.nextTab(privateRoom: privateRoom)
+                            prepare()
+                        }.keyboardShortcut(.tab, modifiers: .control)
+                        ForEach(1...9, id: \.self) { number in
+                            Button(number == 9 ? "Last Tab" : "Tab \(number)") {
+                                typing.cancel()
+                                browser.selectNumber(number, privateRoom: privateRoom)
+                                prepare()
+                            }.keyboardShortcut(KeyEquivalent(Character(String(number))))
+                        }
+                    }
+                    .frame(width: 0, height: 0)
+                    .clipped()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+}

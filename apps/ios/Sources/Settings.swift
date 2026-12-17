@@ -9,6 +9,10 @@ import Observation
 /// Mac's (Syncing), as the Mac's own settings items.
 @Observable
 final class Settings {
+    var sites: [String: SiteOptions] {
+        didSet { store.set(try? JSONEncoder().encode(sites), forKey: "siteOptions") }
+    }
+
     /// Where words typed in the address field are searched.
     var engine: Engine {
         didSet {
@@ -89,6 +93,9 @@ final class Settings {
 
     init(store: UserDefaults = Store.settings) {
         self.store = store
+        sites = store.data(forKey: "siteOptions").flatMap {
+            try? JSONDecoder().decode([String: SiteOptions].self, from: $0)
+        } ?? [:]
         broughtBookmarks = Set((store.stringArray(forKey: Keys.broughtBookmarks) ?? []).compactMap(UUID.init(uuidString:)))
         engine = store.string(forKey: Keys.engine).flatMap(Engine.init(rawValue:)) ?? .standard
         customEngine = store.string(forKey: Keys.customEngine) ?? ""

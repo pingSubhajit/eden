@@ -20,6 +20,7 @@ struct EdenApp: App {
         Shield.shared.compile()
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
+        AppDelegate.browser = made
         AppDelegate.syncing = made.sync
         // With sync, wait for the pins and deletions from other devices.
         if !(settings.syncs && Syncing.possible) { made.bringBookmarks() }
@@ -191,6 +192,7 @@ private struct HandoffOffer: View {
 /// The browser, laid out for the width it has: the iPhone's bar at the
 /// bottom, or the iPad's sidebar. Handoff is handled here for both.
 struct RootView: View {
+    @AppStorage("welcome.seen", store: Store.settings) private var welcomed = false
     let browser: Browser
     @Environment(\.horizontalSizeClass) private var width
 
@@ -204,6 +206,11 @@ struct RootView: View {
             }
         }
         .overlay { LinkPreview(browser: browser) }
+        .fullScreenCover(isPresented: Binding(get: {
+            !welcomed && (!Store.testing || ProcessInfo.processInfo.environment["EDEN_WELCOME"] == "1")
+        }, set: { if !$0 { welcomed = true } })) {
+            Welcome(browser: browser) { welcomed = true }
+        }
         .onContinueUserActivity(Activity.web, perform: take)
         .onContinueUserActivity(Activity.browsing, perform: take)
         .background { HandoffOffer(browser: browser) }

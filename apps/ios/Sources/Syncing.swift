@@ -684,7 +684,18 @@ final class PersonalScope: SyncScope {
 /// answered with a fetch, the system told once it is done (Syncing).
 final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Set by the app as it makes its browser, before launching finishes.
+    static weak var browser: Browser?
     static var syncing: Syncing?
+
+    func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        if let shortcut = options.shortcutItem {
+            Self.browser?.homeAction = HomeAction(rawValue: shortcut.type)
+        }
+        let configuration = UISceneConfiguration(name: nil, sessionRole: session.role)
+        configuration.delegateClass = BrowserScene.self
+        return configuration
+    }
 
     func application(_ application: UIApplication,
                      willFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
@@ -694,6 +705,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        application.shortcutItems = HomeAction.allCases.map(\.item)
         AppDelegate.syncing?.start()
         return true
     }
