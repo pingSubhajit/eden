@@ -598,6 +598,8 @@ final class Sync: ObservableObject {
         }, uniquingKeysWith: { first, _ in first })
         out.merge(SyncItems.pinFolders(folders)) { a, _ in a }
         out.merge(SyncItems.bookmarks(Profiles.bookmarks(profile).roots)) { a, _ in a }
+        let brought = Store.settings.stringArray(forKey: PinShelf.broughtIDsKey(profile)) ?? []
+        BookmarkPins.record(Set(brought.compactMap(UUID.init(uuidString:))), in: &out)
         return out
     }
 
@@ -662,6 +664,14 @@ final class Sync: ObservableObject {
         Pins.adopt(bySpace, in: spaces.map(\.id), shared: pins.shared, profile: id,
                    groups: folders.mapValues { $0.map(TabGroup.init) })
 
+        // The bookmark notification can start migration on the next turn.
+        // Remember pages already handled elsewhere before posting it.
+        let key = PinShelf.broughtIDsKey(id)
+        let brought = Set(Store.settings.stringArray(forKey: key) ?? [])
+        let recorded = BookmarkPins.recorded(in: live).map(\.uuidString)
+        if !brought.isSuperset(of: recorded) {
+            Store.settings.set(brought.union(recorded).sorted(), forKey: key)
+        }
         Profiles.bookmarks(id).adopt(SyncItems.applyBookmarks(live))
     }
 

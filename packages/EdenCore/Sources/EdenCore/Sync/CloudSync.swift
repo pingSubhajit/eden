@@ -62,10 +62,14 @@ public protocol SyncScope: AnyObject {
     /// What the scope holds by every device's account, after each sync,
     /// whether or not anything changed: for what the app shows of it.
     func settled(_ live: [String: String])
+    /// A full pass, including deletion records. A recovered write alone
+    /// cannot tell a migration whether another device removed an item.
+    func settled(_ live: [String: String], entries: [String: SyncEntry])
 }
 
 extension SyncScope {
     public func settled(_ live: [String: String]) {}
+    public func settled(_ live: [String: String], entries: [String: SyncEntry]) { settled(live) }
 }
 
 @MainActor
@@ -168,7 +172,7 @@ public final class CloudSync: SyncTransportDelegate {
             // sync turns off instead.
             if !replica.zoneMade { transport.makeZone() }
             // Nothing goes to the server that isn't on disk here first.
-            guard reconcile() else { return }
+            guard reconcile(afterFetch: true) else { return }
             queueWaiting()
             if !replica.outgoing.isEmpty { try await transport.send() }
             settle()
@@ -232,7 +236,7 @@ public final class CloudSync: SyncTransportDelegate {
     /// the edits waiting. False, with nothing handed to the engine, when the
     /// replica couldn't be written.
     @discardableResult
-    private func reconcile() -> Bool {
+    private func reconcile(afterFetch: Bool = false) -> Bool {
         guard connected, replica.fetched, !stopped else { return false }
         let now = self.now
         replica.prune(now: now)
@@ -252,7 +256,10 @@ public final class CloudSync: SyncTransportDelegate {
             } else {
                 replica.applied(target, to: scope.name)
             }
-            scope.settled(live)
+            // A cached pass, or one batch of a fetch, can still be missing
+            // a deletion. Only the completed fetch may start a migration.
+            if afterFetch { scope.settled(live, entries: target) }
+            else { scope.settled(live) }
         }
         names = nil
         guard keep() else { return false }

@@ -22,6 +22,23 @@ public enum BookmarkPins {
     public static let folderID = UUID(uuidString: "00000000-0000-0000-0000-0000000000B0") ?? UUID()
     public static let folderName = "Bookmarks"
 
+    /// A row with the bookmark's id is its own record. If another row
+    /// already kept the page, or the row was removed, remember that this
+    /// bookmark was handled too. Each record only ever gets added. Older
+    /// builds carry these unknown keys, and no device owns their deletion.
+    public static func record(_ brought: Set<UUID>, in items: inout [String: String]) {
+        for id in brought where items[SyncItems.bookmarkKey(id)] != nil && items[SyncItems.pinTitle(id)] == nil {
+            items["brought:" + id.uuidString] = "true"
+        }
+    }
+
+    public static func recorded(in items: [String: String]) -> Set<UUID> {
+        Set(items.compactMap { key, value in
+            guard key.hasPrefix("brought:"), value == "true" else { return nil }
+            return UUID(uuidString: String(key.dropFirst("brought:".count)))
+        })
+    }
+
     /// What a bring leaves: the space's own pins and folders, and every
     /// bookmark brought so far.
     public struct Brought: Equatable, Sendable {

@@ -10,6 +10,23 @@ final class BookmarkPinsTests: XCTestCase {
         Bookmark(title: title, url: address, children: nil)
     }
 
+    func testADuplicateDoesNotComeBackOnAnotherDeviceAfterUnpinning() throws {
+        let first = site("Original", "https://docs.example/")
+        let duplicate = site("Copy", "https://docs.example/")
+        let roots = [first, duplicate]
+        let made = BookmarkPins.bring(roots, brought: [], own: [], folders: [], besides: [])
+        XCTAssertEqual(made.own.map(\.id), [first.id])
+        var items = SyncItems.bookmarks(roots)
+        items.merge(SyncItems.pins(bySpace: [Space.firstID: made.own], shared: [], base: [:])) { a, _ in a }
+        BookmarkPins.record(made.brought, in: &items)
+        XCTAssertEqual(BookmarkPins.recorded(in: items), [duplicate.id])
+        var after = SyncItems.bookmarks(roots)
+        BookmarkPins.record(made.brought, in: &after)
+        let other = BookmarkPins.bring(roots, brought: BookmarkPins.recorded(in: after), own: [], folders: [], besides: [])
+        XCTAssertTrue(other.own.isEmpty)
+        XCTAssertEqual(other.brought, [first.id, duplicate.id])
+    }
+
     /// The top's into Bookmarks, each folder of the list a folder of its
     /// own name, holding the pages of its own folders, in order.
     func testBookmarksComeAsRowsInTheirFoldersInTheirOrder() {
