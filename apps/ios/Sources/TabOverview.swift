@@ -310,14 +310,9 @@ struct TabOverview: View {
             }
             .padding(.horizontal, 32)
             // As the bar's +: a new tab with the field up to type in.
-            Button(action: newTab) {
+            CapsuleButton(action: newTab) {
                 Label(showingPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
-                    .font(.body.weight(.semibold))
-                    .padding(.horizontal, 20)
-                    .frame(height: 46)
             }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier("empty-new-tab")
         }
         .frame(maxWidth: .infinity)

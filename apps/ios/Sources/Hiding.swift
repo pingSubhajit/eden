@@ -128,7 +128,7 @@ extension Browser {
     /// picker says heard through the one relay — a pop-up shares its opener's
     /// controller, so the relay is the browser's, never a tab's — and the
     /// scripts each page starts with. Hiding owns the controller's user
-    /// scripts.
+    /// scripts, the link preview's style among them.
     func prepare(_ controller: WKUserContentController, for tab: Tab) {
         controller.removeScriptMessageHandler(forName: VeilRelay.name, contentWorld: Tab.world)
         controller.add(veilRelay, contentWorld: Tab.world, name: VeilRelay.name)
@@ -141,6 +141,9 @@ extension Browser {
     private func install(_ style: String?, in controller: WKUserContentController) {
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: Veiling.picker, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: Tab.world))
+        // A web link held is Eden's to preview, not the system's (LinkHold).
+        controller.addUserScript(WKUserScript(source: LinkHold.callout, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: Tab.world))
         guard let style else { return }
         controller.addUserScript(WKUserScript(source: style, injectionTime: .atDocumentStart,

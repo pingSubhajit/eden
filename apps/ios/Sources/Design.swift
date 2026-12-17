@@ -229,3 +229,24 @@ extension AnyTransition {
         insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.07)),
         removal: .opacity.animation(.easeIn(duration: 0.08)))
 }
+
+/// A capsule of glass with one thing to do in it, under an empty state or
+/// an error: the empty room's New Tab, the error page's Try Again. Taller
+/// with the text, never cut.
+struct CapsuleButton<Label: View>: View {
+    let action: () -> Void
+    @ViewBuilder let label: () -> Label
+
+    var body: some View {
+        Button(action: action) {
+            label()
+                .font(.body.weight(.semibold))
+                .padding(.horizontal, Metrics.capsuleInset)
+                .padding(.vertical, 8)
+                .frame(minHeight: Metrics.capsule)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+    }
+}

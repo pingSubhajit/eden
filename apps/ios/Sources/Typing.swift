@@ -105,17 +105,14 @@ struct TabContent: View {
                 // Behind the clock, the colour at the page's top, so its own
                 // bar or header reads as running up to the screen's edge.
                 .overlay(alignment: .top) { ClockBand(tab: tab) }
+                .accessibilityHidden(tab.failure != nil)
+                .allowsHitTesting(tab.failure == nil)
                 .overlay {
                     if let failure = tab.failure {
-                        ContentUnavailableView {
-                            Label("Can't Open the Page", systemImage: "wifi.exclamationmark")
-                        } description: {
-                            Text(failure)
-                        } actions: {
-                            Button("Try Again") { tab.reload() }
+                        FailurePage(failure: failure) {
+                            Feel.tick.play()
+                            tab.retry()
                         }
-                        .background(Color(.systemBackground))
-                        .accessibilityIdentifier("failure")
                     }
                 }
         } else {
