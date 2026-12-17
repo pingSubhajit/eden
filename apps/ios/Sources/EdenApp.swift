@@ -21,10 +21,8 @@ struct EdenApp: App {
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
         AppDelegate.syncing = made.sync
-        // Bookmarks brought in as pins now, where no sync will say whether a
-        // Mac brings them, unless one ever did; with sync, once it has
-        // (Syncing).
-        if !(settings.syncs && Syncing.possible) { made.bringBookmarks(macBrings: settings.macSeen) }
+        // With sync, wait for the pins and deletions from other devices.
+        if !(settings.syncs && Syncing.possible) { made.bringBookmarks() }
         _browser = State(initialValue: made)
         // Pictures of pages not seen for a month (PagePictures).
         PagePictures.shared.prune()

@@ -314,6 +314,7 @@ final class Browser {
     /// the page kept in front as an ordinary tab.
     func unpin(_ tab: Tab) {
         guard let id = tab.pin else { return }
+        if let home = pins.def(id)?.homeURL { removePendingPage(home) }
         tab.pin = nil
         pins.remove(id)
         pinsChanged()

@@ -471,7 +471,7 @@ struct SpacesTests {
     /// it leaves; into a folder that's gone, nowhere.
     @Test func aRowGoesAfterItsFoldersRowsAndOutAfterThem() throws {
         let (browser, tabs) = try rows()
-        let fourth = browser.newTab(url: try #require(URL(string: "https://d.example/")))
+        let fourth = browser.newTab(url: URL(string: "https://d.example/"))
         browser.pin(fourth)
         browser.newFolder(holding: tabs[0], named: "Work")
         let work = try #require(browser.pins.folders(in: Space.firstID).first)
@@ -544,7 +544,7 @@ struct SpacesTests {
         let first = try #require(browser.active)
         first.restore(url: a, title: "A")
         browser.pin(first)
-        browser.bringBookmarks(macBrings: false)
+        browser.bringBookmarks()
         let workFolder = try #require(browser.pinFolder(work.id))
         #expect(workFolder.folder.name == "Work")
         #expect(workFolder.rows.map(\.def.id) == [docs.id])
@@ -553,20 +553,33 @@ struct SpacesTests {
         #expect(loose.rows.map(\.def.id) == [news.id], "the page pinned already isn't pinned twice")
         // Unpinned, it doesn't come back.
         browser.unpin(try #require(workFolder.rows.first?.tab))
-        browser.bringBookmarks(macBrings: false)
+        browser.bringBookmarks()
         #expect(!browser.shownPins.contains { $0.def.id == docs.id })
     }
 
-    /// A Mac brings them: this device only notes them, so one the Mac brought
-    /// and you unpinned isn't brought back from here.
-    @Test func whereAMacBringsThemTheyAreOnlyNoted() throws {
+    @Test func unpinningAPendingPagePreventsItsImport() throws {
+        let browser = launch()
+        browser.bookmarks.adopt([Bookmark.site("Pending", a)])
+        let tab = try #require(browser.active)
+        tab.restore(url: a, title: "Pending")
+        browser.pin(tab)
+        browser.unpin(tab)
+        #expect(browser.pendingBookmarks.isEmpty)
+        browser.bringBookmarks()
+        #expect(browser.shownPins.isEmpty)
+    }
+
+    @Test func pendingPagesRemainReachableAndDeletedPinsStayGone() throws {
         let browser = launch()
         let docs = Bookmark.site("Docs", try #require(URL(string: "https://docs.example/")))
         browser.bookmarks.adopt([docs])
-        browser.bringBookmarks(macBrings: true)
+        #expect(browser.pendingBookmarks == [docs])
+        let key = SyncItems.pinKey(Space.firstID.uuidString, docs.id)
+        browser.bringBookmarks(entries: [key: SyncEntry(v: nil, t: 1, d: "mac")])
+        #expect(browser.pendingBookmarks.isEmpty)
         #expect(browser.pins.folders(in: Space.firstID).isEmpty)
         #expect(browser.settings.broughtBookmarks == [docs.id])
-        browser.bringBookmarks(macBrings: false)
+        browser.bringBookmarks()
         #expect(browser.shownPins.isEmpty)
     }
 }

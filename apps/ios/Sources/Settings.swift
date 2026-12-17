@@ -85,11 +85,11 @@ final class Settings {
         static let deletingSpaces = "spaces.deleting"
         static let foldersFingerprint = "sync.folders"
         static let broughtBookmarks = "bookmarks.brought"
-        static let macSeen = "sync.macSeen"
     }
 
     init(store: UserDefaults = Store.settings) {
         self.store = store
+        broughtBookmarks = Set((store.stringArray(forKey: Keys.broughtBookmarks) ?? []).compactMap(UUID.init(uuidString:)))
         engine = store.string(forKey: Keys.engine).flatMap(Engine.init(rawValue:)) ?? .standard
         customEngine = store.string(forKey: Keys.customEngine) ?? ""
         blocks = store.object(forKey: Keys.blocks) as? Bool ?? true
@@ -159,18 +159,12 @@ final class Settings {
         store.set(all, forKey: Keys.foldersFingerprint)
     }
 
-    /// The bookmarks this device has brought in as pins, or left to a Mac
-    /// to (Browser.bringBookmarks), by id: each only once.
+    /// Mark each bookmark only after its pin has reached disk.
     var broughtBookmarks: Set<UUID> {
-        get { Set((store.stringArray(forKey: Keys.broughtBookmarks) ?? []).compactMap(UUID.init(uuidString:))) }
-        set { store.set(newValue.map(\.uuidString).sorted(), forKey: Keys.broughtBookmarks) }
-    }
-
-    /// A Mac has synced with this device (Syncing.macSyncs): this device's
-    /// alone, kept once seen.
-    var macSeen: Bool {
-        get { store.bool(forKey: Keys.macSeen) }
-        set { store.set(newValue, forKey: Keys.macSeen) }
+        didSet {
+            store.set(broughtBookmarks.map(\.uuidString).sorted(), forKey: Keys.broughtBookmarks)
+            if broughtBookmarks != oldValue { changed?() }
+        }
     }
 
     func setOwnership(_ version: Int, of scope: String) {

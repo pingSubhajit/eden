@@ -77,6 +77,29 @@ struct StartPage: View {
                 .accessibilityIdentifier("private-note")
         } else {
             elsewhere
+            let pending = browser.pendingBookmarks
+            if !pending.isEmpty {
+                section("Saved Pages") {
+                    ForEach(pending) { site in
+                        if let url = site.address, Continuity.page(url) != nil {
+                            Button {
+                                if let tab { tab.load(url); browser.select(tab) } else { browser.newTab(url: url) }
+                            } label: {
+                                named(site.title.isEmpty ? Address.pretty(url) : site.title) {
+                                    Image(systemName: "bookmark").modifier(TileFace(size: .start))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Remove from Saved Pages", systemImage: "minus.circle", role: .destructive) {
+                                    browser.removePendingPage(url)
+                                }
+                            }
+                            .accessibilityLabel(site.title.isEmpty ? Address.pretty(url) : site.title)
+                        }
+                    }
+                }
+            }
             let places = browser.pinPlaces
             if !places.isEmpty {
                 section("Pins") {

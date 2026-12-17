@@ -30,15 +30,19 @@ enum Suggestions {
         // pin is one of them, asleep or not, by the name it was given too:
         // the pages you keep come up as the pins they are. A few at most, so
         // a space of many pins leaves room for where you have been.
-        let lowered = text.lowercased()
+        let words = text.lowercased().split(whereSeparator: { $0.isWhitespace })
+        func matches(_ fields: [String?]) -> Bool {
+            let haystack = fields.compactMap { $0 }.joined(separator: " ").lowercased()
+            return words.allSatisfy { haystack.contains($0) }
+        }
         let pinned = Dictionary(browser.pins.row(in: browser.spaceID, showingShared: browser.settings.usesSpaces)
             .map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var open = 0
         for tab in browser.spaceTabs where tab.id != browser.activeID && open < Self.mostOpen {
             guard let url = tab.url, Continuity.page(url) != nil else { continue }
             let pin = tab.pin.flatMap { pinned[$0] }
-            let haystack = (tab.title + " " + (pin?.name ?? "") + " " + url.absoluteString).lowercased()
-            if haystack.contains(lowered) {
+            let fields = [tab.title, url.absoluteString, pin?.name, pin?.title, pin?.home]
+            if matches(fields) {
                 let before = rows.count
                 // A pin by the name it was given, so it is plain why it came up.
                 add(Suggestion(key: Address.editable(url), title: pin?.name ?? tab.title, url: url, kind: .open, tab: tab.id))
@@ -48,6 +52,12 @@ enum Suggestions {
 
         // A page open on another of your devices, and not here.
         for offer in Elsewhere.matching(text, in: browser.elsewhere, openHere: browser.openHere) { add(Suggestion(offer)) }
+
+        for site in browser.pendingBookmarks {
+            guard rows.count < limit else { break }
+            guard let url = site.address, Continuity.page(url) != nil, matches([site.title, site.url]) else { continue }
+            add(Suggestion(key: Address.editable(url), title: site.title, url: url, kind: .bookmark))
+        }
 
         for row in browser.history.suggestions(for: text, limit: limit) { add(row) }
         return rows

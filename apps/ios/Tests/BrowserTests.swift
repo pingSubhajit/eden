@@ -21,7 +21,8 @@ struct BrowserTests {
         return Browser(history: History(file: "history-\(UUID().uuidString).json", read: { _ in nil }),
                        bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks-\(UUID().uuidString).json")),
                        settings: settings ?? Settings(store: defaults),
-                       library: SpaceLibrary(file: nil, store: defaults), stores: WebsiteStores(settings: defaults),
+                       library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
+                       stores: WebsiteStores(settings: defaults),
                        sessionFile: session)
     }
 
@@ -208,6 +209,7 @@ struct HidingTests {
                               bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
                               settings: Settings(store: UserDefaults(suiteName: name)!), curtain: curtain,
                               library: SpaceLibrary(file: nil, store: UserDefaults(suiteName: name)!),
+                       pins: PinStore(file: nil),
                               stores: WebsiteStores(settings: UserDefaults(suiteName: name)!), sessionFile: nil)
         return (browser, curtain)
     }
@@ -289,6 +291,7 @@ struct SuggestionsTests {
                         .appendingPathComponent("bookmarks-\(UUID().uuidString).json")),
                        settings: Settings(store: UserDefaults(suiteName: name)!),
                        library: SpaceLibrary(file: nil, store: UserDefaults(suiteName: name)!),
+                       pins: PinStore(file: nil),
                        stores: WebsiteStores(settings: UserDefaults(suiteName: name)!), sessionFile: nil)
     }
 
@@ -304,26 +307,30 @@ struct SuggestionsTests {
         #expect(rows.first?.url.host() == "www.google.com")
     }
 
-    @Test func anOpenTabAndAPinAreOfferedNoBookmark() throws {
+    @Test func anOpenTabAPinAndAPendingPageAreOffered() throws {
         let browser = browser()
         let page = URL(string: "https://news.example/today")!
         browser.newTab(url: page, select: false)
         let kept = browser.newTab(url: URL(string: "https://docs.example/guide")!, select: false)
         browser.pin(kept)
-        browser.editPin(kept) { $0.name = "Morning Papers" }
+        browser.editPin(kept) { $0.name = "Morning Daily Papers" }
         browser.bookmarks.adopt([Bookmark.site("News Bookmark", try #require(URL(string: "https://bookmark.example/news")))])
         let rows = Suggestions.offers(for: "news", in: browser)
         #expect(rows.contains { $0.kind == .open && $0.url == page && $0.tab != nil })
-        #expect(!rows.contains { $0.kind == .bookmark }, "pins are how pages are kept")
-        #expect(Suggestions.offers(for: "papers", in: browser).contains { $0.kind == .open && $0.tab == kept.id },
+        #expect(rows.contains { $0.kind == .bookmark })
+        browser.removePendingPage(try #require(URL(string: "https://bookmark.example/news")))
+        #expect(!Suggestions.offers(for: "news", in: browser).contains { $0.kind == .bookmark })
+        #expect(Suggestions.offers(for: "morning papers", in: browser).contains { $0.kind == .open && $0.tab == kept.id },
                 "a pin by the name it was given")
+        kept.load(try #require(URL(string: "https://other.example/")))
+        #expect(Suggestions.offers(for: "guide", in: browser).contains { $0.tab == kept.id })
     }
 
     /// A few open tabs and pins at most, so a space of many pins leaves
     /// room for where you have been.
-    @Test func afewOpenTabsAreOfferedAtMost() throws {
+    @Test func aFewOpenTabsAreOfferedAtMost() {
         let browser = browser()
-        for n in 0..<6 { browser.newTab(url: try #require(URL(string: "https://news\(n).example/")), select: false) }
+        for n in 0..<6 { browser.newTab(url: URL(string: "https://news\(n).example/"), select: false) }
         let open = Suggestions.offers(for: "news", in: browser).filter { $0.kind == .open }
         #expect(open.count == Suggestions.mostOpen)
     }

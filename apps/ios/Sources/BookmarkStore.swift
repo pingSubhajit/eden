@@ -48,28 +48,42 @@ final class BookmarkStore {
 /// a folder named Bookmarks and each folder's in a folder of its name
 /// (EdenCore's BookmarkPins), each once: one brought before and unpinned
 /// since doesn't come back.
-///
-/// Where a Mac syncs with this device it brings them itself, every device's
-/// (PinShelf.bringBookmarks there), and its pins come here by sync. This
-/// device then only notes the list as brought, so that a page the Mac
-/// brought and you unpinned isn't brought back from here. Without a Mac,
-/// this device brings them; two that do bring the same rows, by the same
-/// ids, into the same folders, which sync keeps once. Two such devices still
-/// each remember on their own what they brought, so a page unpinned on one
-/// can come back from the other if it brings them later (the Mac's own
-/// rule has the same limit).
 extension Browser {
-    /// `macBrings`: a Mac syncs with this device and brings them there.
-    /// Noted as brought only once the pins are on disk, so a write that
-    /// failed is tried again at the next launch, which brings nothing twice.
-    func bringBookmarks(macBrings: Bool) {
+    /// Local pages stay reachable even before the first cloud fetch.
+    var pendingBookmarks: [Bookmark] {
         let brought = settings.broughtBookmarks
-        let sites = BookmarkPins.sites(bookmarks.roots)
-        guard sites.contains(where: { !brought.contains($0.id) }) else { return }
-        guard !macBrings else {
-            settings.broughtBookmarks = brought.union(sites.map(\.id))
-            return
+        return BookmarkPins.sites(bookmarks.roots).filter { !brought.contains($0.id) }
+    }
+
+    /// The backup stays intact, just as it does after unpinning a row.
+    func removePendingPage(_ url: URL) {
+        let matching = pendingBookmarks.filter { $0.address.map(PinDef.page) == PinDef.page(url) }
+        guard !matching.isEmpty else { return }
+        settings.broughtBookmarks.formUnion(matching.map(\.id))
+    }
+
+    /// A row has its bookmark's id even if it moved to another space.
+    /// A deletion for that id also counts so an unpinned page stays gone.
+    func bringBookmarks(entries: [String: SyncEntry] = [:]) {
+        let pending = pendingBookmarks
+        guard !pending.isEmpty else { return }
+        var known = Set(pins.shared.map(\.id))
+        for rows in pins.catalog.bySpace.values { known.formUnion(rows.map(\.id)) }
+        for (key, entry) in entries where entry.v == nil && key.hasPrefix("pin:") {
+            if let last = key.split(separator: ":").last, let id = UUID(uuidString: String(last)) {
+                known.insert(id)
+            }
         }
+        // Older devices only sent the deletion of the one row that kept
+        // a page. The backup can have more than one bookmark for that URL.
+        known.formUnion(settings.broughtBookmarks)
+        let sites = BookmarkPins.sites(bookmarks.roots)
+        let handled = Set(sites.filter { known.contains($0.id) }.compactMap { $0.address.map(PinDef.page) })
+        let duplicates = pending.filter { site in
+            guard let url = site.address else { return false }
+            return handled.contains(PinDef.page(url))
+        }
+        let brought = settings.broughtBookmarks.union(duplicates.map(\.id))
         let space = Space.firstID
         let made = BookmarkPins.bring(bookmarks.roots, brought: brought, own: pins.catalog.pins(of: space),
                                       folders: pins.folders(in: space), besides: pins.shared)

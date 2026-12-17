@@ -88,7 +88,6 @@ final class Syncing {
             case .synced: Syncing.log.info("synced")
             case .problem(let problem):
                 Syncing.log.error("sync failed: \(problem.sentence, privacy: .public)")
-                self?.cantRun(problem)
             default: break
             }
         }
@@ -121,6 +120,7 @@ final class Syncing {
         cloud = nil
         status = forgotten ? .idle : .problem(.unwritable)
         otherTabs = []
+        browser.bringBookmarks()
     }
 
     private func detach() {
@@ -175,31 +175,6 @@ final class Syncing {
 
     func showOtherTabs(_ tabs: [DeviceTabs]) {
         if tabs != otherTabs { otherTabs = tabs }
-    }
-
-    /// A Mac syncs with this device, as its tabs say, however long ago it
-    /// last wrote them, and seen once, it is kept in mind: it brings the
-    /// bookmarks in as pins (bringBookmarks).
-    var macSyncs: Bool { browser.settings.macSeen }
-
-    fileprivate func noteDevices(in live: [String: String]) {
-        guard !macSyncs else { return }
-        let seen = live.contains { key, text in
-            key.hasPrefix("tabs:") && key != SyncItems.tabsKey(device) && SyncMerge.value(DeviceTabs.self, text)?.kind == .mac
-        }
-        if seen { browser.settings.macSeen = true }
-    }
-
-    /// Sync can't run here at all, and so never says whether a Mac brings the
-    /// bookmarks: with none ever seen, this device brings them itself rather
-    /// than leave them out of reach.
-    private func cantRun(_ problem: CloudProblem) {
-        switch problem {
-        case .noAccount, .restricted, .notEntitled:
-            if !macSyncs { browser.bringBookmarks(macBrings: false) }
-        case .erased, .unwritable, .unavailable:
-            break
-        }
     }
 
     /// Asks of this device done, by key: its snapshot leaves them out, and
@@ -375,7 +350,6 @@ final class AppScope: SyncScope {
     }
 
     func settled(_ live: [String: String]) {
-        syncing.noteDevices(in: live)
         syncing.answerAsks(in: live)
         syncing.showOtherTabs(SyncItems.otherTabs(live, except: syncing.device, now: Date().timeIntervalSince1970))
     }
@@ -482,6 +456,7 @@ final class PersonalScope: SyncScope {
         items.merge(SyncItems.pins(bySpace: bySpace, shared: browser.pins.shared, base: agreed)) { mine, _ in mine }
         let folders = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, browser.pins.folders(in: $0.id)) })
         items.merge(SyncItems.pinFolders(folders)) { mine, _ in mine }
+        BookmarkPins.record(browser.settings.broughtBookmarks, in: &items)
         return folderStep.snapshot(items, agreed: agreed)
     }
 
@@ -561,7 +536,16 @@ final class PersonalScope: SyncScope {
         if browser.settings.foldersFingerprint(of: name) != fingerprint {
             browser.settings.setFoldersFingerprint(fingerprint, of: name)
         }
-        browser.bringBookmarks(macBrings: browser.settings.macSeen)
+    }
+
+    func settled(_ live: [String: String], entries: [String: SyncEntry]) {
+        settled(live)
+        guard owned, browser.settings.foldersFingerprint(of: name) == PinFolderSync.digest(live) else { return }
+        let recorded = BookmarkPins.recorded(in: live)
+        if !recorded.isSubset(of: browser.settings.broughtBookmarks) {
+            browser.settings.broughtBookmarks.formUnion(recorded)
+        }
+        browser.bringBookmarks(entries: entries)
     }
 
     /// Personal's spaces and pins, as this build reads them: a space, their

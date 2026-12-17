@@ -66,12 +66,11 @@ struct SyncOwnershipTests {
         var items = SyncItems.spaces([work, home])
         items.merge(SyncItems.pins(bySpace: [home.id: [news, mail], work.id: [docs]], shared: [notes], base: [:])) { a, _ in a }
         items.merge(SyncItems.pinFolders([home.id: [reading, later]])) { a, _ in a }
-        items.merge(SyncItems.bookmarks([Bookmark.site("Example", URL(string: "https://example.com/")!)])) { a, _ in a }
+        items.merge(SyncItems.bookmarks([Bookmark(id: news.id, title: news.title, url: news.home, children: nil)])) { a, _ in a }
         return items
     }
 
-    /// The Mac's settings, and its tabs: a Mac, which brings the bookmarks
-    /// in as pins itself (Browser.bringBookmarks).
+    /// A Mac that last sent its tabs long ago.
     private let macApp: [String: String] = {
         var items = ["set:spaces": "true", "set:pins.list": "true", "set:pins.home": "false",
                      "set:search.engine": "\"kagi\"", "set:look": "\"dark\""]
@@ -82,8 +81,15 @@ struct SyncOwnershipTests {
     /// The Mac's items on the server, and an iPhone from before spaces that
     /// synced them: its own settings and bookmarks kept, as that build kept
     /// them, the rest carried; its replica left on disk.
-    private func upgradeFrom() async {
-        let mac = await sync([Held("app", macApp), Held(Syncing.personal, macPersonal)], as: "mac", replica: "mac.sqlite")
+    private func upgradeFrom(extra: Bookmark? = nil, duplicate: Bool = false) async {
+        var personal = macPersonal
+        if let extra {
+            let roots = SyncItems.applyBookmarks(personal)
+            var extras = [extra]
+            if duplicate { extras.append(Bookmark(title: "Copy", url: extra.url, children: nil)) }
+            personal.merge(SyncItems.bookmarks(roots + extras)) { _, new in new }
+        }
+        let mac = await sync([Held("app", macApp), Held(Syncing.personal, personal)], as: "mac", replica: "mac.sqlite")
         _ = mac.stop(forgetting: false)
         let oldSettings: Set<String> = ["set:search.engine", "set:search.custom", "set:shield"]
         let mine = Settings(store: defaults).syncItems.filter { oldSettings.contains($0.key) }
@@ -125,6 +131,36 @@ struct SyncOwnershipTests {
     /// itself) left out.
     private var held: [String: SyncEntry] {
         server.records.filter { !$0.key.contains("/tabs:") }.mapValues(\.entry)
+    }
+
+    @Test func aDeletionAfterTheLastFetchWinsOverCachedBookmarks() async throws {
+        let site = Bookmark.site("Example", try #require(URL(string: "https://example.com/")))
+        await upgradeFrom(extra: site, duplicate: true)
+        // The Mac pinned and then unpinned the page while this phone was off.
+        let key = Syncing.personal + "/" + SyncItems.pinKey(Space.firstID.uuidString, site.id)
+        let deletion = SyncEntry(v: nil, t: Date().timeIntervalSince1970 - 60, d: "mac")
+        _ = try server.save(key, deletion, over: nil).get()
+        let browser = browser()
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        await cloud.refresh()
+        #expect(browser.pins.def(site.id) == nil)
+        #expect(browser.pendingBookmarks.isEmpty)
+        #expect(server.records[key]?.entry == deletion)
+        #expect(browser.pins.catalog.pins(of: Space.firstID).map(\.id) == [news.id, mail.id])
+    }
+
+    @Test func aRetiredMacDoesNotHideAnUnmigratedBookmark() async throws {
+        let site = Bookmark.site("Example", try #require(URL(string: "https://example.com/")))
+        await upgradeFrom(extra: site)
+        let browser = browser()
+        #expect(browser.pendingBookmarks.contains(site))
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        await cloud.refresh()
+        #expect(browser.pins.def(site.id)?.home == site.url)
+        #expect(browser.pendingBookmarks.isEmpty)
+        #expect(browser.pins.def(news.id)?.group == nil)
     }
 
     @Test func anUpgradeEditsAndDeletesNothingAndHoldsWhatTheMacHas() async throws {

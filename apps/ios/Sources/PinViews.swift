@@ -271,6 +271,7 @@ struct PinFolderSheet: View {
                     .buttonStyle(.plain)
                     .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
                     .accessibilityLabel(PinTile.label(pin))
+                    .accessibilityAddTraits(pin.tab.id == browser.activeID ? .isSelected : [])
                     .accessibilityIdentifier("folder-pin-\(pin.id.uuidString)")
                 }
             }

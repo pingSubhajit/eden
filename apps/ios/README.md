@@ -27,8 +27,8 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   folders of rows, in tiles at the foot of the tabs and on a new tab's start
   page, beside the sites you visit most. Bookmarks from before are brought
   in once as pinned rows, those at the top in a folder named Bookmarks and
-  each folder's in a folder of its name, unless a Mac you sync with brings
-  them.
+  each folder's in a folder of its name. Saved Pages keeps them available
+  until the first sync shows which ones are already pins.
 - **History**, kept on the device, searchable, and can be cleared.
 - **Settings:** the search engine, the blocker, and Handoff (off unless
   turned on, as on the Mac).

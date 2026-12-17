@@ -227,10 +227,15 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
     }
 
+    /// A sheet can still cover Done, and the address bar takes no taps
+    /// until the page has grown back out of its card.
     private func hideTabs() {
         let done = app.buttons["tabs-done"]
         guard done.exists else { return }
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
         done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["address"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     /// The space in front's pins, wherever they are shown.
@@ -790,7 +795,9 @@ final class EdenUITests: XCTestCase {
         confirm.tap()
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: rows)
         waitForExpectations(timeout: 5)
-        app.buttons["Done"].firstMatch.tap()
+        // The deck behind the sheet also has a Done button.
+        app.navigationBars["Spaces"].buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Spaces"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.buttons["space-switcher"].label, "Space: Personal")
         hideTabs()
         expectPage("PAGE-ONE")
@@ -820,7 +827,7 @@ final class EdenUITests: XCTestCase {
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: pinTiles)
         waitForExpectations(timeout: 5)
         pinTiles.firstMatch.tap()
-        hideTabs()
+        if overview { XCTAssertTrue(app.buttons["tabs-done"].waitForNonExistence(timeout: 5)) }
         expectPage("PAGE-ONE")
         openPinMenu()
         let unpin = labelled("Unpin")

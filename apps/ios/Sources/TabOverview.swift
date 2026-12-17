@@ -101,7 +101,7 @@ struct TabOverview: View {
             // once they would take more than a third of the screen.
             if hasPins {
                 ComesWithDeck(director: director) {
-                    PinTiles(browser: browser, container: "tabs", size: .foot, most: max(150, screen.height * 0.3)) {
+                    PinTiles(browser: browser, container: "tabs", size: .foot, most: screen.height * 0.3) {
                         leave(browser.active, 0)
                     }
                     .padding(.horizontal, Metrics.gutter)
