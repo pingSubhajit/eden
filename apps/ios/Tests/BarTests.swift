@@ -9,6 +9,27 @@ import UIKit
 /// something holds it.
 @MainActor
 struct BarTests {
+    @Test func buttonsFoldIntoThePillWithoutDriftingOutward() {
+        for name: CGFloat in [60, 150, 400] {
+            var last: CGFloat = 0
+            for step in 0...44 {
+                let bar = BarFold(width: 370, nameWidth: name, fold: CGFloat(step) / 44)
+                let center = bar.offset + bar.height / 2
+                if step >= 22 { #expect(bar.ink == 0) }
+                #expect(center >= last)
+                if step == 0 {
+                    #expect(bar.inset - center - bar.height / 2 == Metrics.barGap)
+                    #expect(bar.ink == 1)
+                }
+                if step == 44 {
+                    #expect(center - bar.height / 2 >= bar.inset)
+                    #expect(bar.ink == 0)
+                }
+                last = center
+            }
+        }
+    }
+
     @Test func foldFollowsThePageAndSettlesToTheNearerEnd() {
         let tuck = BarTuck()
         tuck.follow(Metrics.foldTravel / 4)
