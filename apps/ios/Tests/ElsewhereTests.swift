@@ -75,12 +75,20 @@ struct ElsewhereTests {
         let image = pageImage()
         let saved = RemotePictures.saved
         saved.keep(try #require(image.pngData()), for: url, store: request.space, ticket: saved.ticket())
-        let deck = RemotePictures()
+        let fronts = RemotePictures.Fronts()
+        await fronts.prepare([request])
+        let deck = RemotePictures(fronts: fronts)
+        #expect(deck.image(for: request) != nil)
         await deck.fill([request, request])
         #expect(deck.image(for: request) != nil)
-        let reopened = RemotePictures()
-        await reopened.fill([request])
+        let reopened = RemotePictures(fronts: fronts)
+        #expect(reopened.image(for: request) === deck.image(for: request))
+        fronts.clear()
+        #expect(reopened.image(for: request) == nil)
+        await fronts.prepare([request])
         #expect(reopened.image(for: request) != nil)
+        await fronts.prepare([])
+        #expect(reopened.image(for: request) == nil)
     }
 
     @Test func remotePictureUsesOnlyItsOwnSpace() async throws {

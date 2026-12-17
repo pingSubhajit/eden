@@ -1436,6 +1436,9 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         back.tap()
         XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        hideTabs()
+        showTabs()
+        shot("Reopened device preview")
         let field = app.textFields["tabs-search"]
         field.tap()
         field.typeText("design")

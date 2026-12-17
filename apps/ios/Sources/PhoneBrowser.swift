@@ -52,6 +52,9 @@ struct PhoneBrowser: View {
 
     var body: some View {
         let tab = browser.active
+        let fronts = browser.elsewhere.compactMap { device in
+            (device.frontPage ?? device.tabs.first).flatMap { RemotePicture($0, browser: browser) }
+        }
         ZStack {
             TabContent(browser: browser, tab: tab)
                 // Under the veil while typing: VoiceOver stays with the field.
@@ -150,6 +153,9 @@ struct PhoneBrowser: View {
                 followFoot()
             default: break
             }
+        }
+        .task(id: fronts) {
+            await CardPictures.shared.fronts.prepare(fronts)
         }
         // And while it is up, every so often: a hardware keyboard sends no
         // word as the find bar goes, and the bar mustn't stay away.

@@ -111,7 +111,38 @@ final class RemotePictures {
     static let saved = PagePictures(folder: Store.folder.appendingPathComponent("device-pictures"), most: 200)
     private var pictures: [RemotePicture: UIImage] = [:]
 
-    func image(for request: RemotePicture) -> UIImage? { pictures[request] }
+    /// Only the page facing out of each device stack survives the deck.
+    /// Warm it from disk when sync supplies the tabs, without visiting a site.
+    @MainActor @Observable
+    final class Fronts {
+        private var wanted = Set<RemotePicture>()
+        private(set) var images: [RemotePicture: UIImage] = [:]
+
+        func prepare(_ requests: [RemotePicture]) async {
+            wanted = Set(requests)
+            images = images.filter { wanted.contains($0.key) }
+            await RemotePictures(fronts: self).fill(requests.filter { images[$0] == nil }, visit: false)
+        }
+
+        func remember(_ image: UIImage, for request: RemotePicture) {
+            if wanted.contains(request) { images[request] = image }
+        }
+
+        func clear() { images.removeAll() }
+    }
+
+    private let fronts: Fronts
+
+    init(fronts: Fronts = CardPictures.shared.fronts) {
+        self.fronts = fronts
+    }
+
+    func image(for request: RemotePicture) -> UIImage? { pictures[request] ?? fronts.images[request] }
+
+    private func remember(_ image: UIImage, for request: RemotePicture) {
+        pictures[request] = image
+        fronts.remember(image, for: request)
+    }
 
     func fill(_ requests: [RemotePicture], visit: Bool = true) async {
         guard !requests.isEmpty else { return }
@@ -122,7 +153,7 @@ final class RemotePictures {
             guard !Task.isCancelled, ticket == Self.saved.ticket() else { return }
             if let image = await recalled(request) {
                 guard !Task.isCancelled, ticket == Self.saved.ticket() else { return }
-                pictures[request] = image
+                remember(image, for: request)
             } else if visit && RemotePicture.canLoad(request.url) {
                 missing.append(request)
             }
@@ -132,7 +163,7 @@ final class RemotePictures {
             guard let image = await preview(request.url), !Task.isCancelled, ticket == Self.saved.ticket(),
                   let data = image.jpegData(compressionQuality: 0.78) else { continue }
             Self.saved.keep(data, for: request.url, store: request.space, ticket: ticket)
-            pictures[request] = UIImage(data: data)
+            if let picture = UIImage(data: data) { remember(picture, for: request) }
         }
     }
 
