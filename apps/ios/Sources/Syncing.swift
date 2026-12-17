@@ -225,19 +225,23 @@ final class Syncing {
         // A menu can stay up through a refresh. Send to the current device,
         // but never close a page that has since disappeared from its list.
         guard opening || otherTabs.first(where: { $0.device == target.device })?.tabs.contains(where: {
-            $0.address.map(History.identity(for:)) == identity
+            $0.tabID == page.tabID && $0.space == page.space && $0.url == page.url
         }) == true else {
             browser.announce("Tab no longer listed", symbol: "xmark")
+            return
+        }
+        if !opening && page.tabID == nil {
+            browser.announce("Update Eden on the other device to close this tab")
             return
         }
         let known = heardAsks.merging(outgoing) { _, mine in mine }
         let at = SyncItems.askTime(for: identity, of: target.device, among: known, now: Date().timeIntervalSince1970)
         let item = opening ? SyncItems.ask(open: page, on: target.device, now: at, seen: target.at)
-                           : SyncItems.ask(close: page.url, on: target.device, now: at, seen: target.at)
+                           : SyncItems.ask(close: page, on: target.device, now: at, seen: target.at)
         guard let key = item.keys.first else { return }
         outgoing.merge(item) { _, new in new }
         waiting.append(Elsewhere.Asked(device: target.device, page: identity, at: at, key: key,
-                                       opening: opening ? page : nil))
+                                       opening: opening ? page : nil, closing: opening ? nil : page))
         showOtherTabs(heardTabs)
         cloud?.localChange()
     }
@@ -274,15 +278,16 @@ final class Syncing {
         Syncing.log.notice("asks due: \(due.closing.count, privacy: .public) to close, \(due.opening.count, privacy: .public) to open, \(due.overtaken.count, privacy: .public) overtaken, \(due.outdated.count, privacy: .public) out of date")
         let keys = due.keys
         answering.formUnion(keys)
-        let pages = due.pagesToClose
         let sent = due.pagesToOpen
         let doneAbout = due.pagesDone(keys)
         DispatchQueue.main.async { [weak self, browser] in
-            let asked = browser.ordinaryTabs.filter { tab in
-                guard let url = Continuity.page(tab.url), pages.contains(History.identity(for: url)) else { return false }
-                // A pin at its home isn't in the list the other device had.
-                return !PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url)
+            let candidates = due.closing.isEmpty ? [] : browser.ordinaryTabs.compactMap { tab -> DeviceTabs.Page? in
+                guard case .space(let space) = tab.owner, let url = Continuity.page(tab.url),
+                      !PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url) else { return nil }
+                return DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space, tabID: tab.id)
             }
+            let ids = due.tabsToClose(in: candidates)
+            let asked = browser.ordinaryTabs.filter { ids.contains($0.id) }
             let landed = SyncItems.answer({
                 browser.closeWithUndo(asked, remotely: true)
                 for page in sent { browser.openSent(page) }
@@ -439,7 +444,7 @@ final class AppScope: SyncScope {
             if PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url) { continue }
             let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
                                        scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil,
-                                       group: tab.group?.id)
+                                       group: tab.group?.id, tabID: tab.id)
             let inFront = tab.id == browser.activeID
             // Each page once: the tab in front, when it is one of two.
             if let at = listed[page.url] {

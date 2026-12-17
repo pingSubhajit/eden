@@ -29,6 +29,7 @@ struct EdenApp: App {
             let work = made.library.add(named: "Work", icon: "briefcase", colour: 0, sharesSignIns: true)
             for i in devices.indices {
                 for j in devices[i].tabs.indices {
+                    devices[i].tabs[j].tabID = UUID()
                     devices[i].tabs[j].space = j < 3 ? personal : work.id
                 }
             }

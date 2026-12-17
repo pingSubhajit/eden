@@ -15,6 +15,18 @@ final class TabActionsTests: XCTestCase {
         super.setUp()
     }
 
+    func testRemoteCloseLeavesAnotherCopyOpen() throws {
+        let browser = makeBrowser()
+        let first = browser.tabs[0], second = browser.tabs[1]
+        let url = try XCTUnwrap(first.restAddress)
+        second.restore(url: url, title: "Copy")
+        var due = DueAsks()
+        due.closing["one"] = CloseAsk(url: url.absoluteString, at: 1, tabID: first.id, space: browser.spaceID)
+        browser.closeAsked(due.tabsToClose(in: browser.closeCandidates))
+        XCTAssertFalse(browser.tabs.contains { $0 === first })
+        XCTAssertTrue(browser.tabs.contains { $0 === second })
+    }
+
     // MARK: - not going to the tab
 
     /// A pin put down from its menu while you read another page leaves you

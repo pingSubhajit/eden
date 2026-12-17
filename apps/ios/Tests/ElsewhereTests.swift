@@ -179,7 +179,7 @@ struct ElsewhereTests {
         let (browser, syncing) = launch()
         browser.settings.syncs = true
         let scope = AppScope(syncing: syncing, browser: browser)
-        let page = DeviceTabs.Page(url: a.absoluteString, title: "A")
+        let page = DeviceTabs.Page(url: a.absoluteString, title: "A", tabID: UUID())
         let target = mac([page])
         syncing.showOtherTabs([target])
         syncing.send(browser.newTab(url: b, private: true), to: target)
@@ -317,6 +317,19 @@ struct ElsewhereTests {
     private func answer(_ live: [String: String], with syncing: Syncing) async {
         syncing.answerAsks(in: live)
         await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+    }
+
+    @Test func remoteCloseLeavesTheOtherSpacesCopyAlone() async throws {
+        let (browser, syncing) = launch()
+        let personal = try #require(browser.active)
+        personal.restore(url: a, title: "Personal")
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        let selected = browser.newTab(url: a)
+        let page = DeviceTabs.Page(url: a.absoluteString, title: "Work", space: work.id, tabID: selected.id)
+        let now = Date().timeIntervalSince1970
+        await answer(SyncItems.ask(close: page, on: syncing.device, now: now, seen: now), with: syncing)
+        #expect(browser.tabs.contains { $0 === personal })
+        #expect(!browser.tabs.contains { $0 === selected })
     }
 
     @Test func theNewestAskForAPageDecidesAndTheOlderGoWithIt() async throws {

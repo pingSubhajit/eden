@@ -334,8 +334,12 @@ final class Sync: ObservableObject {
         guard on, let url = URL(string: page.url) else { return }
         let identity = History.identity(for: url)
         let at = askTime(for: identity, on: device)
-        ask(SyncItems.ask(close: page.url, on: device, now: at, seen: seen(device)), at: at,
-            device: device, page: identity, opening: nil)
+        guard page.tabID != nil else {
+            Browsers.front?.announce("Update Eden on the other device to close this tab")
+            return
+        }
+        ask(SyncItems.ask(close: page, on: device, now: at, seen: seen(device)), at: at,
+            device: device, page: identity, opening: nil, closing: page)
     }
 
     /// Asks about `pages` done now, written down: kept here only once on
@@ -370,11 +374,12 @@ final class Sync: ObservableObject {
     }
 
     /// An ask written down to send, and its page shown as asked meanwhile.
-    private func ask(_ item: [String: String], at: Double, device: String, page: String, opening: DeviceTabs.Page?) {
+    private func ask(_ item: [String: String], at: Double, device: String, page: String, opening: DeviceTabs.Page?,
+                     closing: DeviceTabs.Page? = nil) {
         guard let key = item.keys.first else { return }
         Sync.log.notice("ask written: \(SyncItems.askLabel(key), privacy: .public)")
         asks.merge(item) { _, new in new }
-        asked.append(Elsewhere.Asked(device: device, page: page, at: at, key: key, opening: opening))
+        asked.append(Elsewhere.Asked(device: device, page: page, at: at, key: key, opening: opening, closing: closing))
         showOtherTabs(heardTabs)
         cloud?.localChange()
     }
@@ -428,7 +433,7 @@ final class Sync: ObservableObject {
             guard let self else { return }
             let windows = Browsers.all.filter { $0.profileID == Profile.personalID && !$0.isPopup }
             let target = windows.first(where: { $0 === Browsers.front }) ?? windows.first
-            let pages = due.pagesToClose
+            let pages = due.tabsToClose(in: due.closing.isEmpty ? [] : windows.flatMap(\.closeCandidates))
             let done = due.done(opened: target != nil)
             let doneAbout = due.pagesDone(done)
             let landed = SyncItems.answer({
@@ -574,7 +579,7 @@ final class Sync: ObservableObject {
         let named = tab.pin == nil ? tab.name : nil
         let title = named.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title
         return DeviceTabs.Page(url: url.absoluteString, title: title, space: space,
-                               scroll: DeviceTabs.Page.scroll(tab.reading), reading: tab.reader ? true : nil)
+                               scroll: DeviceTabs.Page.scroll(tab.reading), reading: tab.reader ? true : nil, tabID: tab.id)
     }
 
     nonisolated static var macName: String {
