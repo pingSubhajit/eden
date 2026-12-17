@@ -18,6 +18,7 @@ extension Tab {
     func setOptions(_ options: SiteOptions, for host: String) {
         guard url?.host()?.lowercased() == host, let browser else { return }
         let previous = self.options(for: host)
+        guard previous.desktop == options.desktop || canChangeMode else { return }
         let kept = options == SiteOptions() ? nil : options
         if isPrivate {
             privateSites[host] = kept
@@ -25,7 +26,7 @@ extension Tab {
             browser.settings.sites[host] = kept
         }
         if previous.desktop != options.desktop {
-            reload()
+            if isBuilt { reload() }
         } else {
             for tab in browser.tabs where tab === self || (!isPrivate && !tab.isPrivate) {
                 if tab.url?.host()?.lowercased() == host { tab.applyTextSize() }
@@ -48,7 +49,7 @@ extension Tab {
           if (old) document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== old);
           if (\(size) === 100) return;
           const sheet = new CSSStyleSheet();
-          sheet.replaceSync('html { -webkit-text-size-adjust: \(size)% !important; }');
+          sheet.replaceSync(':root, :root body, :root body * { -webkit-text-size-adjust: \(size)% !important; }');
           document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
           globalThis.edenSizeSheet = sheet;
         })();
@@ -74,6 +75,7 @@ struct SiteControls: View {
                 }
             }
             Button(title, systemImage: symbol) { request(!desktop) }
+                .disabled(!tab.canChangeMode)
         } else {
             let step = SiteOptions.sizes.firstIndex(of: choice.percent) ?? 3
             HStack(spacing: 0) {
@@ -106,6 +108,7 @@ struct SiteControls: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(Pressed())
+            .disabled(!tab.canChangeMode)
             .accessibilityIdentifier("site-mode")
             Palette.hairline.frame(height: 1).padding(.leading, Metrics.menuLineInset)
         }

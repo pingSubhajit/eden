@@ -42,6 +42,12 @@ final class Tab: NSObject, Identifiable {
     /// Where the tab is, or is going: the page's address once it has one, and
     /// the address a restored tab will load when it is first shown.
     private(set) var url: URL?
+    /// The address bar can point ahead of the page WebKit would reload.
+    private(set) var committedHost: String?
+    var canChangeMode: Bool {
+        guard let host = url?.host()?.lowercased(), failure == nil else { return false }
+        return !isBuilt || (committedHost == host && !isLoading && built?.isLoading == false && pending == nil)
+    }
     private(set) var title = ""
     var nickname: String?
     var mediaMuted: Bool?
@@ -880,6 +886,7 @@ extension Tab: WKNavigationDelegate {
         settled(webView)
         keepsBlankPage = false
         heading = nil
+        committedHost = webView.url?.host()?.lowercased()
         mediaMuted = nil
         // Another page: whatever was being read, or picked from, was the
         // last one's.

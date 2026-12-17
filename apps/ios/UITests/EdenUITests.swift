@@ -1123,6 +1123,16 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["APP-LINKS"].exists, "and Cancel stays on the page")
     }
 
+    func testKeyboardOpensAndClosesATab() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        app.typeKey("t", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        expectPage("PAGE-ONE", timeout: 5)
+        app.typeKey("l", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+    }
+
     func testWelcomeCanBeReadAndDismissed() {
         app.terminate()
         app.launchEnvironment["EDEN_WELCOME"] = "1"

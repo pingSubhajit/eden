@@ -60,6 +60,7 @@ struct BrowserTests {
         let tab = browser.newTab(private: true)
         let view = tab.webView
         view.loadHTMLString("""
+            <style>body { -webkit-text-size-adjust: 100%; }</style>
             <meta http-equiv="Content-Security-Policy" content="style-src 'none'">
             <title>Restricted</title><p>Reading</p>
             """, baseURL: a)
@@ -67,12 +68,16 @@ struct BrowserTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(view.title == "Restricted")
-        let script = "getComputedStyle(document.documentElement).webkitTextSizeAdjust"
+        let script = "getComputedStyle(document.body).webkitTextSizeAdjust"
         tab.setOptions(SiteOptions(percent: 150), for: "a.example")
         let adjusted = await tab.ask(script) as? String
         #expect(adjusted == "150%")
         // The bar has the next address but WebKit still shows the old page.
         tab.restore(url: b, title: "B")
+        #expect(!tab.canChangeMode)
+        tab.setOptions(SiteOptions(desktop: true), for: "b.example")
+        #expect(tab.options(for: "b.example").desktop == nil)
+        #expect(view.url == a)
         tab.setOptions(SiteOptions(percent: 85), for: "b.example")
         let unchanged = await tab.ask(script) as? String
         #expect(unchanged == "150%")
