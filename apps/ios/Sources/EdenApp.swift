@@ -20,6 +20,32 @@ struct EdenApp: App {
         Shield.shared.compile()
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
+        #if DEBUG
+        // UI tests use snapshots in their own store, without contacting iCloud.
+        if Store.testing, let json = ProcessInfo.processInfo.environment["EDEN_REMOTE_TABS"],
+           var devices = try? JSONDecoder().decode([DeviceTabs].self, from: Data(json.utf8)) {
+            settings.usesSpaces = true
+            let personal = made.spaceID
+            let work = made.library.add(named: "Work", icon: "briefcase", colour: 0, sharesSignIns: true)
+            for i in devices.indices {
+                for j in devices[i].tabs.indices {
+                    devices[i].tabs[j].space = j < 3 ? personal : work.id
+                }
+            }
+            made.sync?.showOtherTabs(devices)
+            if let base = ProcessInfo.processInfo.environment["EDEN_DECK_PINS"], let root = URL(string: base) {
+                let names = ["Field Notes", "Drive", "Mail", "Calendar", "Videos", "Code", "Notes", "Shop"]
+                for (i, name) in names.enumerated() {
+                    let page = i == 0 ? "garden.html" : i == 1 ? "coast.html" : "page-one.html"
+                    let url = root.appendingPathComponent(page).appending(queryItems: [URLQueryItem(name: "pin", value: String(i))])
+                    let tab = made.backgroundTab(url: url, title: name, in: personal)
+                    made.pin(tab, listed: i < 2)
+                    made.editPin(tab) { $0.name = name; $0.letter = String(name.prefix(1)) }
+                    if i == 0 { made.newFolder(holding: tab, named: "Personal Projects") }
+                }
+            }
+        }
+        #endif
         AppDelegate.browser = made
         AppDelegate.syncing = made.sync
         // With sync, wait for the pins and deletions from other devices.
@@ -27,6 +53,8 @@ struct EdenApp: App {
         _browser = State(initialValue: made)
         // Pictures of pages not seen for a month (PagePictures).
         PagePictures.shared.prune()
+        RemotePictures.saved.prune()
+        RemotePictures.saved.trim()
         // What a write cut short by the last run left (Disk.sweep).
         Disk.sweep()
     }

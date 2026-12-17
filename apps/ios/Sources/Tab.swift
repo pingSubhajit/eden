@@ -50,6 +50,8 @@ final class Tab: NSObject, Identifiable {
     }
     private(set) var title = ""
     var nickname: String?
+    /// A tab belongs to at most one group, within its own space.
+    var group: DeviceTabs.Group?
     var mediaMuted: Bool?
     var displayTitle: String { nickname ?? title }
     private(set) var progress = 0.0

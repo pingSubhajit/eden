@@ -108,7 +108,7 @@ final class EdenUITests: XCTestCase {
 
     private func openMenu(_ item: String) {
         showMenu()
-        let entry = labelled(item)
+        let entry = item == "Pin Tab" && overview ? all("pin-tab").firstMatch : labelled(item)
         XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) in the menu")
         entry.tap()
     }
@@ -1000,13 +1000,20 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(pinTiles.count, 0, "the pin in its folder, not beside it")
         shot("folder")
         folders.firstMatch.tap()
-        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 5), "the folder opened, by its name")
-        // Its one row: a list's row keeps its identifier on the button
-        // inside its cell.
-        let row = app.cells.firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 5), "the folder opened to its row")
-        shot("folder-opened")
-        row.tap()
+        if onPhone {
+            XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+            XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
+            shot("folder-opened")
+            pinTiles.firstMatch.tap()
+        } else {
+            XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 5), "the folder opened, by its name")
+            // Its one row: a list's row keeps its identifier on the button
+            // inside its cell.
+            let row = app.cells.firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 5), "the folder opened to its row")
+            shot("folder-opened")
+            row.tap()
+        }
         expectPage("PAGE-ONE")
         newTab()
         if app.buttons["cancel"].exists { app.buttons["cancel"].tap() }
@@ -1121,6 +1128,166 @@ final class EdenUITests: XCTestCase {
         shot("open-app")
         ask.buttons["Cancel"].tap()
         XCTAssertTrue(app.webViews.staticTexts["APP-LINKS"].exists, "and Cancel stays on the page")
+    }
+
+    func testDeckEndsWithShortcuts() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now),"front":0,"tabs":[
+          {"title":"The winter garden","url":"\(try fixture("garden.html"))"}]}]
+        """
+        app.launch()
+        try open("coast.html", showing: "A day on the coast")
+        showTabs()
+        let jump = app.buttons["deck-shortcuts"]
+        XCTAssertTrue(jump.waitForExistence(timeout: 5))
+        shot("Main deck")
+        jump.tap()
+        let mail = labelled("Mail, pinned")
+        XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 6))
+        shot("Shortcut grid")
+        app.swipeRight(velocity: .slow)
+        let drive = labelled("Drive")
+        XCTAssertTrue(drive.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Pinned page")
+        drive.swipeRight(velocity: .slow)
+        let folder = labelled("Personal Projects")
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Pinned stack")
+        folder.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(labelled("Field Notes").waitForExistence(timeout: 5))
+        shot("Project pages")
+        app.buttons["stack-back"].tap()
+        jump.tap()
+        XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        mail.tap()
+        expectPage("PAGE-ONE")
+        showTabs()
+        XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Current shortcut")
+        app.buttons["room-private"].tap()
+        XCTAssertTrue(app.buttons["empty-new-tab"].waitForExistence(timeout: 5))
+        XCTAssertFalse(jump.exists)
+        XCTAssertFalse(mail.exists)
+        XCTAssertFalse(folder.exists)
+        XCTAssertFalse(drive.exists)
+        XCTAssertFalse(labelled("MacBook").exists)
+    }
+
+    func testDeviceStacks() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        let now = Date().timeIntervalSince1970 - 120
+        let coast = try fixture("coast.html")
+        let garden = try fixture("garden.html")
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook Pro","kind":"mac","at":\(now),"seen":\(now),"front":1,"groups":[{"id":"BD267805-57B1-4523-9304-BA5B9B034DF5","name":"Architecture","colour":"sage"}],"tabs":[
+          {"group":"BD267805-57B1-4523-9304-BA5B9B034DF5","title":"The winter garden","url":"\(garden)"},
+          {"group":"BD267805-57B1-4523-9304-BA5B9B034DF5","title":"A day on the coast","url":"\(coast)","scroll":0.65},
+          {"title":"Sunday morning playlist","url":"https://music.apple.com/"},
+          {"group":"BD267805-57B1-4523-9304-BA5B9B034DF5","title":"Design systems for teams","url":"https://www.figma.com/"},
+          {"title":"Release notes","url":"https://developer.apple.com/documentation/"},
+          {"title":"Project roadmap","url":"https://www.notion.so/"}]},
+         {"device":"pad","name":"iPad Pro","kind":"ipad","at":\(now),"tabs":[
+          {"title":"Designing for reading","url":"https://www.typewolf.com/"},
+          {"title":"The making of a garden","url":"https://www.gardenista.com/"}]}]
+        """
+        app.launch()
+        showTabs()
+        let devices = app.buttons["other-devices"]
+        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+        shot("Device entry")
+        devices.tap()
+        let mac = labelled("MacBook Pro")
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        shot("Device stack")
+        mac.tap()
+        let back = app.buttons["stack-back"]
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        let group = labelled("Architecture")
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        shot("Nested group")
+        group.tap()
+        let page = labelled("A day on the coast")
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        XCTAssertTrue(all("remote-preview").firstMatch.waitForExistence(timeout: 14))
+        // No swipe or tap on the second page. Its picture must arrive too.
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("remote-preview"))
+        waitForExpectations(timeout: 14)
+        shot("Remote page")
+        page.swipeLeft()
+        let fallback = labelled("Design systems for teams")
+        XCTAssertTrue(fallback.waitForExistence(timeout: 5))
+        shot("Fallback")
+        fallback.swipeDown()
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        back.tap()
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        let field = app.textFields["tabs-search"]
+        field.tap()
+        field.typeText("design")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("remote-card"))
+        waitForExpectations(timeout: 5)
+        shot("Search stacks")
+        let result = labelled("MacBook Pro · Design systems for teams")
+        result.press(forDuration: 1)
+        labelled("Close Tab on MacBook Pro").tap()
+        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
+        app.alerts.buttons["Cancel"].tap()
+        XCTAssertTrue(result.exists)
+    }
+
+    func testGroupingCards() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        try open("coast.html", showing: "A day on the coast")
+        newTab()
+        try open("garden.html", showing: "The winter garden")
+        showTabs()
+        let card = frontCard(behind: 0)
+        let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.48))
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: to, withVelocity: .slow, thenHoldForDuration: 0.5)
+        let name = app.alerts.textFields.firstMatch
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Reading")
+        let save = app.alerts.buttons["Save"]
+        expectation(for: NSPredicate(format: "enabled == true AND hittable == true"), evaluatedWith: save)
+        waitForExpectations(timeout: 5)
+        save.tap()
+        let group = all("deck-stack").firstMatch
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertEqual(all("tab-card").count, 0)
+        shot("Reading stack")
+        group.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertEqual(all("tab-card").count, 2)
+        shot("Reading tabs")
+        // Fold from the other page. Opening again must resume at that page.
+        let pages = all("tab-card")
+        let first = pages.element(boundBy: 0)
+        let second = pages.element(boundBy: 1)
+        let center = app.frame.midX
+        let atStart = abs(first.frame.midX - center) < abs(second.frame.midX - center)
+        if atStart { first.swipeLeft() } else { second.swipeRight() }
+        let selected = atStart ? second : first
+        XCTAssertEqual(selected.frame.midX, center, accuracy: 8)
+        selected.swipeDown()
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        XCTAssertEqual(pages.count, 0)
+        group.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertEqual(selected.frame.midX, center, accuracy: 8)
+        app.buttons["stack-back"].tap()
+        XCTAssertTrue(group.waitForExistence(timeout: 5))
+        group.press(forDuration: 1)
+        labelled("Ungroup").tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
+        waitForExpectations(timeout: 5)
     }
 
     func testKeyboardReopensASecondCopyAfterTheNoticeExpires() throws {

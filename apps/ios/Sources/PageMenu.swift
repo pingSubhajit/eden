@@ -500,6 +500,7 @@ extension WKBackForwardListItem {
 struct SiteMark: View {
     let url: URL
     let size: CGFloat
+    var cachedOnly = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -507,7 +508,7 @@ struct SiteMark: View {
         // so a small icon isn't rounded to a pebble.
         let shape = RoundedRectangle(cornerRadius: size * Radius.icon / Metrics.siteIcon, style: .continuous)
         Group {
-            if let icon = SiteIcons.shared.icon(for: url) {
+            if let icon = cachedOnly ? SiteIcons.shared.knownIcon(for: url) : SiteIcons.shared.icon(for: url) {
                 Image(uiImage: icon)
                     .resizable()
                     .interpolation(.high)

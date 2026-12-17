@@ -438,7 +438,8 @@ final class AppScope: SyncScope {
             // gone on to another page, it is that page.
             if PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url) { continue }
             let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
-                                       scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil)
+                                       scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil,
+                                       group: tab.group?.id)
             let inFront = tab.id == browser.activeID
             // Each page once: the tab in front, when it is one of two.
             if let at = listed[page.url] {
@@ -457,8 +458,10 @@ final class AppScope: SyncScope {
         let now = Date().timeIntervalSince1970
         if UIApplication.shared.applicationState == .active { syncing.seen = Syncing.minute(now) }
         let closed = DeviceTabs.recent(browser.recentlyClosed, now: now)
+        let grouped = DeviceTabs.grouping(pages, in: browser.ordinaryTabs.compactMap(\.group))
         var mine = DeviceTabs(device: syncing.device, name: UIDevice.current.name, kind: pad ? .ipad : .iphone,
-                              tabs: pages, at: now, front: front, seen: syncing.seen, closed: closed.isEmpty ? nil : closed)
+                              tabs: grouped.tabs, at: now, front: front, seen: syncing.seen,
+                              closed: closed.isEmpty ? nil : closed, groups: grouped.groups)
         let published = agreed.flatMap { SyncMerge.value(DeviceTabs.self, $0) }
         let kept = [published, offered].compactMap { $0 }
             .first { $0.says(mine) && now - $0.at < 24 * 60 * 60 }?.at
