@@ -16,6 +16,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - Close Other Tabs leaves other groups intact on iPhone and iPad (#161).
 - Close only the tab shown on the other device. Copies in other spaces and windows stay open (#145).
 - On iPhone, swipe up to close a tab on another device or in a pinned folder. Closing a pinned page keeps its pin. Swipe again to delete it after confirmation.
+- Send tabs quietly. The Mac checks for missed sends after you switch apps. Tabs appear at the end of their space once the receiving device confirms them (#159).
 - On iPhone, drag a tab onto a device to send a copy, or onto a pinned folder to keep it there.
 - On iPhone, Back and Tabs fold into the address bar as you scroll and slide back out as you scroll up.
 - On iPhone, opening the tab overview from a pinned page in a folder takes you straight to that page inside the folder (#149).

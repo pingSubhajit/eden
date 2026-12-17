@@ -114,6 +114,11 @@ public final class SimulatedTransport: SyncTransport {
         delegate?.transport(.fetching(false))
     }
 
+    public func fetchTabRequests(for device: String, account: String, known: Set<String>) async throws {
+        guard running else { return }
+        delegate?.transport(.tabRequests(server.changes(since: token).filter { !known.contains($0.key) }))
+    }
+
     public func send() async throws {
         guard running else { return }
         if let refusal = server.refusal { throw refusal }

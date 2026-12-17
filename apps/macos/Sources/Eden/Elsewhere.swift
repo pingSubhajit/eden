@@ -119,39 +119,24 @@ extension Sync {
 }
 
 extension Browser {
-    /// Send to ‹device›, from a tab's menu or Tabs in the menu bar, and
-    /// tabs let go on its group in the column (`dropped`): each tab opened
-    /// on that device too, and kept here (Sync.askToOpen). A device needn't
-    /// have tabs in this space, or any, to be sent one. What it won't take
-    /// is said, either way. What it will is said from a menu, as the device
-    /// may be out of sight in the column; let go on its group, nothing is
-    /// said, the rows coming into that group under the hand.
-    func send(_ tabs: [Tab], to device: DeviceTabs, dropped: Bool = false) {
+    /// The menu and the sidebar drop both keep the original tab. Only
+    /// report pages the device cannot take. A repeat send is silent too.
+    func send(_ tabs: [Tab], to device: DeviceTabs) {
         let sync = Sync.shared
         guard sync.on, !tabs.isEmpty else { return }
-        var refusals: [String] = []
-        var sent = 0
-        for tab in tabs {
-            // As the device is shown now, with what was just sent to it, so
-            // two tabs of one page go once.
-            let now = sync.elsewhere.first { $0.device == device.device } ?? device
-            if let why = sync.refusal(sending: tab, from: spaceID, to: now) {
-                refusals.append(why)
-            } else if sync.askToOpen(tab, in: spaceID, on: device.device) {
-                sent += 1
-            }
-        }
-        guard let why = refusals.first else {
-            if !dropped { announce("Sent to \(device.name)", look: .done) }
+        guard let target = sync.elsewhere.first(where: { $0.device == device.device }) else {
+            announce("Device unavailable")
             return
         }
-        if sent > 0, !dropped {
-            announce("Sent \(sent) of \(tabs.count) to \(device.name)", look: .done)
-        } else {
-            // Let go on its group, what went is in sight there: only why
-            // the rest didn't is said.
-            announce(sent > 0 ? why : Sync.saying(refusals, on: device) ?? why)
+        var refusals: [String] = []
+        for tab in tabs {
+            if let why = sync.refusal(sending: tab, from: spaceID, to: target) {
+                refusals.append(why)
+            } else {
+                sync.askToOpen(tab, in: spaceID, on: target.device)
+            }
         }
+        if let why = Sync.saying(refusals, on: target) { announce(why) }
     }
 
     /// Open in New Tab, from another device's row: always a tab of its own

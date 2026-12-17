@@ -102,6 +102,69 @@ public final class CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
         do { try await engine.fetchChanges() } catch { throw CloudKitTransport.problem(error) }
     }
 
+    /// Without a push the engine can skip even a zone-scoped fetch. Keep
+    /// an independent cursor for this device's inbox. Read only keys on
+    /// the first pass and fetch payloads only for new requests to us.
+    public func fetchTabRequests(for device: String, account: String, known: Set<String>) async throws {
+        guard let engine else { return }
+        let cursor = "cloud.inbox." + Replica.recordName(account + "/" + device)
+        var token = settings.data(forKey: cursor).flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClass: CKServerChangeToken.self, from: $0)
+        }
+        let database = cloud.privateCloudDatabase
+        var ids = Set<CKRecord.ID>()
+        do {
+            repeat {
+                try Task.checkCancellation()
+                // The first pass may span thousands of keys. Request larger
+                // pages to avoid a round trip for each small default batch.
+                let page = try await database.recordZoneChanges(inZoneWith: Self.zoneID, since: token,
+                                                                desiredKeys: ["key"], resultsLimit: 400)
+                guard self.engine === engine else { return }
+                for (id, result) in page.modificationResultsByID {
+                    guard let key = ItemRecord.key(of: try result.get().record), !known.contains(key),
+                          let part = Replica.split(key), part.scope == "app",
+                          SyncItems.asks(part.key, of: device) else { continue }
+                    ids.insert(id)
+                }
+                token = page.changeToken
+                if !page.moreComing { break }
+            } while true
+
+            // Resolve all pages together so a later close can supersede an open.
+            var requests: [String: ServerItem] = [:]
+            while !ids.isEmpty {
+                try Task.checkCancellation()
+                let batch = Array(ids.prefix(100))
+                let records = try await database.records(for: batch)
+                guard self.engine === engine else { return }
+                for (_, result) in records {
+                    do {
+                        if let (key, item) = ItemRecord.item(from: try result.get()), item.entry.v != nil {
+                            requests[key] = item
+                        }
+                    } catch let error as CKError where error.code == .unknownItem { continue }
+                }
+                ids.subtract(batch)
+            }
+            try Task.checkCancellation()
+            guard self.engine === engine else { return }
+            if !requests.isEmpty {
+                guard try await cloud.userRecordID().recordName == account, self.engine === engine else { return }
+                delegate?.transport(.tabRequests(requests))
+            }
+            guard self.engine === engine, let token else { return }
+            let data = try NSKeyedArchiver.archivedData(withRootObject: token, requiringSecureCoding: true)
+            settings.set(data, forKey: cursor)
+            Self.log.info("checked for missed tab requests: \(requests.count, privacy: .public) found")
+        } catch let error as CKError where error.code == .changeTokenExpired {
+            settings.removeObject(forKey: cursor)
+        } catch {
+            guard self.engine === engine, !Task.isCancelled else { return }
+            throw Self.problem(error)
+        }
+    }
+
     public func send() async throws {
         guard let engine else { return }
         do { try await engine.sendChanges() } catch { throw CloudKitTransport.problem(error) }

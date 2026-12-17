@@ -741,8 +741,24 @@ extension SyncItems {
 }
 
 extension Elsewhere {
-    /// A page asked closed on another device, or opened there, shown so in
-    /// its list here for as long as the ask stands.
+    /// Requests still in flight, including ones restored from disk. Use the
+    /// same ordering and expiry as the receiver, so a later close wins.
+    public static func pendingOpens(_ items: [String: String], on devices: [DeviceTabs],
+                                    now: Double) -> [String: Set<String>] {
+        guard !items.isEmpty else { return [:] }
+        var pending: [String: Set<String>] = [:]
+        for device in devices {
+            let due = SyncItems.dueAsks(items, on: device.device, now: now,
+                                        answered: [], answering: [], ready: { _ in true })
+            guard !due.opening.isEmpty else { continue }
+            let open = Set(device.tabs.compactMap { URL(string: $0.url).map(History.identity(for:)) })
+            let missing = Set(due.pagesToOpen.compactMap { URL(string: $0.url).map(History.identity(for:)) }).subtracting(open)
+            if !missing.isEmpty { pending[device.device] = missing }
+        }
+        return pending
+    }
+
+    /// A local request awaiting the other device's answer.
     public struct Asked: Equatable, Sendable {
         public let device: String
         /// The page, by History.identity.
@@ -766,16 +782,8 @@ extension Elsewhere {
         }
     }
 
-    /// `devices` as asked of them — without the pages asked closed there,
-    /// with those asked opened at the end of the list — while each ask
-    /// stands (`standing`: the asks among the items, and those written here
-    /// and not yet sent); and the asks still waiting. For each page only
-    /// its newest ask counts (SyncItems.newestPerPage), as on the device
-    /// itself: a page sent there and then closed is gone, one closed and
-    /// sent again is there. Its device deletes an ask in the same pass as
-    /// it says the tabs that answer it, so the list never shows the page as
-    /// it was in between. Not by when the device last said its tabs: that
-    /// may be before the ask reached it, or by a clock that runs ahead.
+    /// Hide pages we asked to close. An open can undo that choice, but only
+    /// the receiving device can put a new page in its list and say where.
     public static func asAsked(_ devices: [DeviceTabs], asked: [Asked], standing: Set<String>,
                                now: Double) -> (devices: [DeviceTabs], waiting: [Asked]) {
         let waiting = asked.filter { ask in now - ask.at <= CloseAsk.life && standing.contains(ask.key) }
@@ -793,11 +801,6 @@ extension Elsewhere {
                     guard let target = ask.closing else { return true }
                     return target.tabID == page.tabID && target.space == page.space && target.url == page.url
                 }
-            }
-            var there = Set(kept.tabs.compactMap { URL(string: $0.url).map(History.identity(for:)) })
-            for ask in mine {
-                guard let page = ask.opening, there.insert(ask.page).inserted else { continue }
-                kept.tabs.append(page)
             }
             kept.front = front.flatMap { kept.tabs.firstIndex(of: $0) }
             return kept

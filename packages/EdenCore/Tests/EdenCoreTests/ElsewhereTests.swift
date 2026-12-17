@@ -309,13 +309,24 @@ final class ElsewhereTests: XCTestCase {
         XCTAssertFalse(SyncItems.asks(SyncItems.openKey("mac", id: "2"), of: "phone"))
     }
 
-    func testAPageAskedOpenedShowsInItsDevicesListWhileTheAskStands() {
+    func testPendingSendSurvivesRefreshUntilConfirmedClosedOrExpired() {
+        let phone = device("phone", tabs: [page("a")])
+        var items = SyncItems.ask(open: page("b"), on: "phone", now: now)
+        XCTAssertEqual(Elsewhere.pendingOpens(items, on: [phone], now: now), ["phone": [identity("b")]])
+        let arrived = device("phone", tabs: [page("a"), page("b")])
+        XCTAssertTrue(Elsewhere.pendingOpens(items, on: [arrived], now: now).isEmpty)
+        XCTAssertTrue(Elsewhere.pendingOpens(items, on: [phone], now: now + CloseAsk.life + 1).isEmpty)
+        items.merge(SyncItems.ask(close: page("b").url, on: "phone", now: now + 1)) { _, last in last }
+        XCTAssertTrue(Elsewhere.pendingOpens(items, on: [phone], now: now + 2).isEmpty)
+    }
+
+    func testOnlyTheReceivingDeviceCanAddAPageToItsList() {
         let phone = device("phone", tabs: [page("a")])
         let asked = [Elsewhere.Asked(device: "phone", page: identity("b"), at: now - 30, key: "open:phone:1", opening: page("b")),
                      Elsewhere.Asked(device: "phone", page: identity("a"), at: now - 30, key: "open:phone:2", opening: page("a"))]
         let standing: Set<String> = ["open:phone:1", "open:phone:2"]
         let (shown, waiting) = Elsewhere.asAsked([phone], asked: asked, standing: standing, now: now)
-        XCTAssertEqual(shown.first?.tabs.map(\.url), [page("a").url, page("b").url], "once each, at the end")
+        XCTAssertEqual(shown, [phone])
         XCTAssertEqual(waiting, asked)
         XCTAssertEqual(Elsewhere.asAsked([phone], asked: asked, standing: [], now: now).devices, [phone])
     }

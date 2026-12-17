@@ -190,10 +190,20 @@ struct ElsewhereTests {
         browser.sendFromDeck(tab.id, to: "gone")
         browser.sendFromDeck(browser.newTab(url: a, select: false).id, to: target.device)
         #expect(scope.snapshot(agreed: [:]).keys.filter(SyncItems.isAsk).isEmpty)
+        #expect(browser.toasts.current?.text == "Already open on Mac")
+        browser.toasts.dismiss()
         browser.sendFromDeck(tab.id, to: target.device)
+        #expect(browser.toasts.current == nil)
         browser.sendFromDeck(tab.id, to: target.device)
         #expect(scope.snapshot(agreed: [:]).keys.filter(SyncItems.isAsk).count == 1)
-        #expect(syncing.otherTabs.first?.tabs.map(\.url) == [a.absoluteString, b.absoluteString])
+        #expect(syncing.otherTabs == [target])
+        #expect(browser.toasts.current == nil)
+        #expect(syncing.pendingOpens[target.device]?.count == 1)
+        var arrived = target
+        arrived.tabs.append(DeviceTabs.Page(url: b.absoluteString, title: "B"))
+        syncing.showOtherTabs([arrived])
+        #expect(syncing.otherTabs == [arrived])
+        #expect(syncing.pendingOpens.isEmpty)
         #expect(browser.active === tab)
         #expect(browser.looseTabs.contains { $0 === tab })
     }
@@ -227,7 +237,7 @@ struct ElsewhereTests {
         #expect(work.pin == nil)
     }
 
-    @Test func requestsAppearAtOnceAndPrivatePagesStayHere() throws {
+    @Test func aSendCanUndoAPendingCloseAndPrivatePagesStayHere() throws {
         let (browser, syncing) = launch()
         browser.settings.syncs = true
         let scope = AppScope(syncing: syncing, browser: browser)

@@ -300,6 +300,65 @@ final class TabActionsTests: XCTestCase {
 
     // MARK: - Send to
 
+    func testMissedPushChecksStopAfterTwoMinutesOrOnReturn() async {
+        var waits: [Duration] = []
+        var checks = 0
+        await Sync.checkForMissedPushes(wait: { waits.append($0) }) {
+            checks += 1
+            return true
+        }
+        XCTAssertEqual(checks, 5)
+        XCTAssertEqual(waits.reduce(.zero, +), .seconds(120))
+        checks = 0
+        await Sync.checkForMissedPushes(wait: { _ in }) {
+            checks += 1
+            return false
+        }
+        XCTAssertEqual(checks, 1)
+        await Sync.checkForMissedPushes(wait: { _ in throw CancellationError() }) {
+            XCTFail("A cancelled check must not fetch")
+            return true
+        }
+    }
+
+    func testReceivedTabsAppendWithoutMovingTheActiveTab() throws {
+        let browser = makeBrowser()
+        browser.prefs.newTabPlace = .top
+        let before = browser.tabs.map(\.id)
+        let active = browser.activeID
+        let page = DeviceTabs.Page(url: "https://five.example/", title: "Five")
+        browser.openSent(page)
+        browser.openSent(page)
+        XCTAssertEqual(browser.tabs.dropLast().map(\.id), before)
+        let received = try XCTUnwrap(browser.tabs.last)
+        XCTAssertTrue(received.asleep)
+        XCTAssertEqual(Sync.page(of: received, in: browser.spaceID)?.url, page.url)
+        XCTAssertEqual(browser.activeID, active)
+    }
+
+    func testSentTabStartsInItsOwnSpaceWithItsOwnSignIns() throws {
+        let browser = makeBrowser()
+        let prefs = browser.prefs
+        let before = (prefs.usesSpaces, browser.spaces)
+        addTeardownBlock { @MainActor in
+            prefs.usesSpaces = before.0
+            browser.spaces = before.1
+            Spaces.write(before.1, profile: browser.profileID)
+        }
+        prefs.usesSpaces = true
+        browser.afterSpaceCreated = { _ in }
+        browser.addSpace(named: "Work", sharesSignIns: false)
+        let work = try XCTUnwrap(browser.spaces.last?.id)
+        let home = browser.tabs.map(\.id)
+        let page = DeviceTabs.Page(url: "https://work.example/", title: "Work", space: work)
+        browser.openSent(page)
+        let tab = try XCTUnwrap(browser.parked[work]?.tabs.last)
+        XCTAssertEqual(browser.tabs.map(\.id), home)
+        XCTAssertTrue(tab.store === Spaces.store(for: work))
+        XCTAssertTrue(tab.asleep)
+        XCTAssertEqual(Sync.page(of: tab, in: work)?.url, page.url)
+    }
+
     /// Send to asks the device to open each tab, as a drop on its group
     /// does, and keeps them here; whether or not the device has tabs.
     func testSendToAsksTheDeviceForEachTab() throws {
@@ -309,8 +368,9 @@ final class TabActionsTests: XCTestCase {
         let pad = try XCTUnwrap(Sync.shared.elsewhere.first { $0.device == "pad" })
         browser.send([tabs[1], tabs[2]], to: pad)
         let now = try XCTUnwrap(Sync.shared.elsewhere.first { $0.device == "pad" })
-        XCTAssertEqual(Set(now.tabs.map(\.url)), ["https://two.example/", "https://three.example/"])
-        XCTAssertEqual(browser.announcement, "Sent to iPad")
+        XCTAssertTrue(now.tabs.isEmpty)
+        XCTAssertEqual(Sync.shared.pendingOpens["pad"]?.count, 2)
+        XCTAssertNil(browser.announcement)
         XCTAssertEqual(browser.tabs.count, 4, "kept here")
     }
 
@@ -337,26 +397,24 @@ final class TabActionsTests: XCTestCase {
         XCTAssertEqual(Sync.shared.refusal(sending: shy, from: browser.spaceID, to: phone), "Private tabs stay on this Mac")
 
         browser.send([tabs[1], tabs[2]], to: phone)
-        XCTAssertEqual(browser.announcement, "Sent 1 of 2 to iPhone")
+        XCTAssertEqual(browser.announcement, "Already open on iPhone")
         let now = try XCTUnwrap(Sync.shared.elsewhere.first { $0.device == "phone" })
         XCTAssertEqual(now.tabs.filter { $0.url == "https://two.example/" }.count, 1, "never twice")
-        XCTAssertTrue(now.tabs.contains { $0.url == "https://three.example/" })
+        XCTAssertEqual(now.tabs.count, 1)
     }
 
-    /// Dropped on a device's group, what goes is said by the rows coming
-    /// into that group, so nothing else says it; what is turned down still
-    /// is, as from a menu.
-    func testSendLetGoOnAGroupSaysOnlyWhatWasTurnedDown() throws {
+    func testDropAndRepeatStayQuietUntilTheDeviceConfirms() throws {
         let browser = makeBrowser()
         let tabs = browser.tabs
         pretend([DeviceTabs(device: "phone", name: "iPhone", kind: .iphone,
                             tabs: [DeviceTabs.Page(url: "https://two.example/", title: "two", space: nil)], at: 0)])
         let phone = try XCTUnwrap(Sync.shared.elsewhere.first { $0.device == "phone" })
-        browser.send([tabs[2]], to: phone, dropped: true)
-        XCTAssertNil(browser.announcement, "sent, unsaid")
-        XCTAssertTrue(try XCTUnwrap(Sync.shared.elsewhere.first { $0.device == "phone" }).tabs
-            .contains { $0.url == "https://three.example/" })
-        browser.send([tabs[1], tabs[3]], to: phone, dropped: true)
+        browser.send([tabs[2]], to: phone)
+        XCTAssertNil(browser.announcement)
+        XCTAssertEqual(Sync.shared.elsewhere.first?.tabs, phone.tabs)
+        browser.send([tabs[2]], to: phone)
+        XCTAssertNil(browser.announcement)
+        browser.send([tabs[1], tabs[3]], to: phone)
         XCTAssertEqual(browser.announcement, "Already open on iPhone", "why one didn't go")
     }
 

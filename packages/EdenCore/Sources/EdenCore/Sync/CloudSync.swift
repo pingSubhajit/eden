@@ -116,6 +116,8 @@ public final class CloudSync: SyncTransportDelegate {
     private var sending = false
     private var lastFetch: Date?
     private var captureSoon: DispatchWorkItem?
+    private var urgentCapture = false
+    private var checkingTabs = false
 
     /// `device`: this device's id, the same for every scope. `store`: where
     /// the replica is kept.
@@ -181,21 +183,51 @@ public final class CloudSync: SyncTransportDelegate {
         }
     }
 
-    /// Something a scope holds changed here: captured a moment from now, so
-    /// what changed is readable by then and changes close together go as one.
+    /// A zone check delivers changes through the usual transport events.
+    /// It cannot stand in for the full fetch needed to join an account.
+    public func checkForTabRequests() async {
+        guard connected, replica.fetched, replica.zoneMade, let account = replica.account,
+              !checkingTabs, !fetching, !stopped, !halted else { return }
+        checkingTabs = true
+        defer { checkingTabs = false }
+        let known = Set(replica.server.keys.filter { $0.hasPrefix("app/open:") || $0.hasPrefix("app/close:") })
+        do {
+            try await transport.fetchTabRequests(for: device, account: account, known: known)
+        } catch is CancellationError {
+            return
+        } catch {
+            if connected, replica.account == account, !Task.isCancelled { report(error) }
+        }
+    }
+
+    /// A send or its answer should leave on the next main turn. Coalesce
+    /// a batch of tabs, but never let a later scroll postpone the request.
+    public func sendTabChanges() {
+        guard !stopped, !halted, !urgentCapture else { return }
+        urgentCapture = true
+        captureSoon?.cancel()
+        DispatchQueue.main.async { [weak self] in
+            self?.urgentCapture = false
+            self?.captureAndSend()
+        }
+    }
+
+    private func captureAndSend() {
+        guard connected, replica.fetched, reconcile(), !replica.outgoing.isEmpty else { return }
+        Task { [weak self] in try? await self?.transport.send() }
+    }
+
+    /// Wait for routine edits to settle before capturing them together.
     public func localChange() {
         guard !stopped, !halted else { return }
         if applying {
             echoed = true
             return
         }
+        guard !urgentCapture else { return }
         captureSoon?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.connected, self.replica.fetched, self.reconcile(),
-                      !self.replica.outgoing.isEmpty else { return }
-                Task { [weak self] in try? await self?.transport.send() }
-            }
+            MainActor.assumeIsolated { self?.captureAndSend() }
         }
         captureSoon = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
@@ -365,6 +397,20 @@ public final class CloudSync: SyncTransportDelegate {
             stoppedItself?(problem)
         case .zoneLost(.encryptionReset):
             restart(rejoining: true)
+        case .tabRequests(let items):
+            // A request has a unique key. Never let a late read replace an
+            // answer, another account's state, or a newer engine result.
+            guard connected, replica.fetched else { return }
+            let unseen = items.filter { key, item in
+                guard let part = Replica.split(key), part.scope == "app",
+                      SyncItems.asks(part.key, of: device), item.entry.v != nil else { return false }
+                return replica.server[key] == nil && replica.outgoing[key] == nil && !replica.blocked.contains(key)
+            }
+            if !unseen.isEmpty {
+                replica.received(unseen)
+                names = nil
+                reconcile()
+            }
         case .fetched(let items, let removed):
             replica.received(items)
             let index = recordNames()

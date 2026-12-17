@@ -43,6 +43,10 @@ final class Device: SyncScope {
     var isReady = true
     /// What it was last given, items it carries included.
     private(set) var given: [String: String] = [:]
+    /// Unlike apply, settled also sees the edits this device made itself.
+    private(set) var agreed: [String: String] = [:]
+    func settled(_ live: [String: String]) { agreed = live }
+
     /// Run inside `apply`, as an app's own observers would.
     var whileApplying: (() -> Void)?
     /// Where `persist` writes what it holds, through Disk, as the apps' stores do.

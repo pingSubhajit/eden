@@ -1244,10 +1244,10 @@ final class EdenUITests: XCTestCase {
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.55, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)),
                    withVelocity: .slow, thenHoldForDuration: 0.4)
-        expectation(for: NSPredicate(format: "value == '2 tabs'"), evaluatedWith: mac)
-        waitForExpectations(timeout: 5)
+        XCTAssertEqual(mac.value as? String, "1 tabs")
+        XCTAssertFalse(all("toast").firstMatch.exists)
         XCTAssertTrue(card.exists)
-        shot("Sent to device")
+        shot("Device before confirmation")
     }
 
     func testDragTabToPinnedFolder() throws {
