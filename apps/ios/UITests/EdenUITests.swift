@@ -999,6 +999,7 @@ final class EdenUITests: XCTestCase {
             // the folder in its place among the other pins.
             let back = app.buttons["stack-back"]
             XCTAssertTrue(back.waitForExistence(timeout: 5))
+            XCTAssertEqual(back.frame.width, 44, accuracy: 1)
             XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
             back.tap()
         }

@@ -964,16 +964,6 @@ private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
                         .accessibilityHidden(current != nil)
                 }
                 .clipped()
-                .overlay(alignment: .leading) {
-                    Button(action: back) {
-                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Circle())
-                    }
-                    .opacity(max(0, min(1, depth * 2 - 0.5)))
-                    .allowsHitTesting(current != nil)
-                    .accessibilityHidden(current == nil)
-                    .accessibilityLabel("Back to \(previous?.title ?? "Tabs")")
-                    .accessibilityIdentifier("stack-back")
-                }
                 .glassEffect(.regular, in: .capsule)
                 .glassEffectID("rooms", in: glass)
                 Spacer(minLength: 0)
@@ -989,6 +979,19 @@ private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
             }
         }
         .frame(height: 44)
+        // Keep Back outside the glass container. Otherwise accessibility
+        // can give it the whole header as its tap target.
+        .overlay(alignment: .leading) {
+            Button(action: back) {
+                Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Circle())
+            }
+            .frame(width: 44, height: 44)
+            .opacity(max(0, min(1, depth * 2 - 0.5)))
+            .allowsHitTesting(current != nil)
+            .accessibilityHidden(current == nil)
+            .accessibilityLabel("Back to \(previous?.title ?? "Tabs")")
+            .accessibilityIdentifier("stack-back")
+        }
         .padding(.horizontal, Metrics.gutter)
         .padding(.top, 6)
         .overlay(alignment: .topLeading) {
