@@ -17,7 +17,7 @@ shift
 ADDRESS="$(ipconfig getifaddr en0 || ipconfig getifaddr en1)"
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1]); s.close()')"
 LOG="$(mktemp -t eden-fixtures)"
-python3 -m http.server "$PORT" --bind "$ADDRESS" --directory UITests/Fixtures > "$LOG" 2>&1 &
+python3 scripts/fixtures.py "$ADDRESS" "$PORT" > "$LOG" 2>&1 &
 SERVER=$!
 trap 'kill "$SERVER" 2>/dev/null || true' EXIT
 # Serving before the tests start, or saying why not.

@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, keep sign-ins made without a page reload when you leave Eden and reopen it (#79).
 - On iPhone, device stacks show their saved preview as the tab overview opens (#171).
 - On iPhone and iPad, open a separate copy of a remote page, bring over a group or open all missing tabs from a device (#165).
 - Closing a grouped page keeps its place on iPhone and iPad. Tap to reopen or close again to remove it (#164).

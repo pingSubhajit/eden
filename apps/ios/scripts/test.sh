@@ -15,7 +15,7 @@ DEVICE="${1:-Eden iPhone 17 Pro}"
 shift || true
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')"
 LOG="$(mktemp -t eden-fixtures)"
-python3 -m http.server "$PORT" --bind 127.0.0.1 --directory UITests/Fixtures > "$LOG" 2>&1 &
+python3 scripts/fixtures.py 127.0.0.1 "$PORT" > "$LOG" 2>&1 &
 SERVER=$!
 trap 'kill "$SERVER" 2>/dev/null || true' EXIT
 # Serving before the tests start, or saying why not.
