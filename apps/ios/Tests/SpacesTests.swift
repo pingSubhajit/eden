@@ -143,7 +143,12 @@ struct SpacesTests {
         let file = folder.appendingPathComponent(SpaceSessionFile.name(for: work.id, stem: "tabs"))
         #expect(FileManager.default.fileExists(atPath: file.path))
 
+        let opener = try #require(browser.active)
+        browser.peek(a, from: opener)
+        let preview = try #require(browser.peek?.tab)
         browser.deleteSpace(work.id)
+        #expect(browser.peek == nil)
+        #expect(preview.browser == nil)
         Disk.drain()
         #expect(browser.spaceID == Space.firstID)
         #expect(!browser.tabs.contains { $0.owner == .space(work.id) })

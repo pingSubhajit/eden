@@ -687,7 +687,7 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["This site can't be found."].waitForExistence(timeout: 20), "tried there again")
         XCTAssertFalse(app.webViews.staticTexts["PAGE-ONE"].exists, "not the page before")
         // Nothing listening there: a site that isn't answering.
-        go("http://localhost:9/")
+        go("http://127.0.0.1:65439/")
         XCTAssertTrue(app.staticTexts["This site isn't answering."].waitForExistence(timeout: 20))
         // Back where it can: the page again.
         try open("page-one.html", showing: "PAGE-ONE")
@@ -701,7 +701,8 @@ final class EdenUITests: XCTestCase {
         app.webViews.links["To page two"].press(forDuration: 1)
         let preview = all("link-preview").firstMatch
         XCTAssertTrue(preview.waitForExistence(timeout: 5), "the preview is up")
-        expectPage("PAGE-TWO")
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "Page Two"), evaluatedWith: preview)
+        waitForExpectations(timeout: 10)
         shot("link-preview")
         // Kept as a tab behind this one.
         all("preview-new-tab").firstMatch.tap()
@@ -710,7 +711,8 @@ final class EdenUITests: XCTestCase {
         // Held again, and tapped: the page goes there.
         app.webViews.links["To page two"].press(forDuration: 1)
         XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        expectPage("PAGE-TWO")
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "Page Two"), evaluatedWith: preview)
+        waitForExpectations(timeout: 10)
         preview.tap()
         expectGoneElement(preview)
         expectPage("PAGE-TWO")

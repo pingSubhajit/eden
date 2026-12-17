@@ -76,8 +76,8 @@ private struct PreviewCard: View {
                                            description: Text("Open the link to download this file."))
                 } else {
                     PreviewStage(tab: tab, tapped: browser.openPeek)
-                        .accessibilityElement(children: .contain)
-                        .accessibilityLabel("Preview of \(Address.pretty(peek.url))")
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Preview of \(tab.title.isEmpty ? Address.pretty(peek.url) : tab.title)")
                         .accessibilityAddTraits(.isButton)
                         .accessibilityHint("Opens the page")
                         .accessibilityAction { browser.openPeek() }
@@ -182,8 +182,8 @@ private struct PreviewMenu: View {
 }
 
 /// The previewed page's own web view, scrolled by the finger; a tap on it
-/// opens it. The tap is caught on the page itself, as WebKit's own taps
-/// would win over one further out; its links go nowhere (Tab.peeking).
+/// opens it. A separate scroll view takes the touches so no button or
+/// script on the page receives the tap that opens the preview.
 private struct PreviewStage: UIViewRepresentable {
     let tab: Tab
     let tapped: () -> Void
@@ -201,9 +201,11 @@ private struct PreviewStage: UIViewRepresentable {
         holder.letGo()
     }
 
-    final class Holder: UIView {
+    final class Holder: UIView, UIScrollViewDelegate {
         private weak var page: WKWebView?
-        private var tap: PreviewTap?
+        private let surface = UIScrollView()
+        private var size: NSKeyValueObservation?
+        private var tapped: (() -> Void)?
 
         func hold(_ next: WKWebView, tapped: @escaping () -> Void) {
             if next.superview !== self {
@@ -217,42 +219,33 @@ private struct PreviewStage: UIViewRepresentable {
                 next.scrollView.contentInsetAdjustmentBehavior = .never
                 addSubview(next)
             }
-            if let tap {
-                tap.tapped = tapped
-            } else {
-                let made = PreviewTap(tapped: tapped)
-                next.addGestureRecognizer(made)
-                tap = made
-            }
+            self.tapped = tapped
+            guard page !== next else { return }
             page = next
+            surface.frame = bounds
+            surface.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            surface.contentInsetAdjustmentBehavior = .never
+            surface.delegate = self
+            surface.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(open)))
+            addSubview(surface)
+            size = next.scrollView.observe(\.contentSize, options: [.initial, .new]) { [weak self] scroll, _ in
+                MainActor.assumeIsolated { self?.surface.contentSize = scroll.contentSize }
+            }
         }
 
-        /// The tap taken off the page, which may live on as a tab.
+        @objc private func open() { tapped?() }
+
+        func scrollViewDidScroll(_ scroll: UIScrollView) {
+            guard let page, page.superview === self else { return }
+            page.scrollView.contentOffset = scroll.contentOffset
+        }
+
         func letGo() {
-            if let tap { page?.removeGestureRecognizer(tap) }
-            tap = nil
+            size = nil
+            surface.delegate = nil
+            tapped = nil
         }
     }
-}
-
-/// A tap on a previewed page, beside WebKit's own.
-private final class PreviewTap: UITapGestureRecognizer, UIGestureRecognizerDelegate {
-    var tapped: () -> Void
-
-    init(tapped: @escaping () -> Void) {
-        self.tapped = tapped
-        super.init(target: nil, action: nil)
-        cancelsTouchesInView = false
-        delegate = self
-        addTarget(self, action: #selector(fire))
-    }
-
-    @objc private func fire() {
-        if state == .ended { tapped() }
-    }
-
-    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 }
 
 /// A finger held still on a page: where, for the page to say whether a link

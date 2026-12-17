@@ -250,6 +250,23 @@ struct BrowserTests {
         #expect(browser.pins.def(pin)?.homeURL == a)
     }
 
+    @Test func retryLoadsTheFailedAddressInWebKit() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        let view = tab.webView
+        let target = try #require(URL(string: "data:text/html,%3Ctitle%3ERetried%3C/title%3E"))
+        let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+                            userInfo: [NSURLErrorFailingURLErrorKey: target])
+        tab.webView(view, didFailProvisionalNavigation: nil, withError: error)
+        #expect(tab.failure?.address == target)
+        tab.retry()
+        for _ in 0..<300 where view.title != "Retried" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.title == "Retried")
+        #expect(tab.failure == nil)
+    }
+
     @Test func keepingAPreviewCountsOnlyOneFinishedVisit() throws {
         let browser = browser()
         let opener = try #require(browser.active)

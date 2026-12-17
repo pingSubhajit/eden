@@ -399,6 +399,10 @@ final class Browser {
         guard id != Space.firstID, library.space(id) != nil else { return }
         // Written down before anything goes, so a launch after a crash
         // finishes the job (init).
+        if let peek, peek.tab.owner == .space(id) {
+            self.peek = nil
+            peek.tab.close()
+        }
         settings.deletingSpaces.insert(id)
         if spaceID == id { enter(Space.firstID) }
         if let session = picking, tabs.first(where: { $0.id == session.tab })?.owner == .space(id) { stopHiding() }

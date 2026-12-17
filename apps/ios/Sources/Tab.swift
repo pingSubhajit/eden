@@ -440,10 +440,12 @@ final class Tab: NSObject, Identifiable {
     /// holds however the page is scrolled, zoomed or inset under the bars.
     private func held(at point: CGPoint) {
         guard !peeking, let built, let browser, browser.picking == nil else { return }
+        let document = generation
         let zoom = max(0.01, built.scrollView.zoomScale)
         let at = ["x": Double(point.x / zoom), "y": Double(point.y / zoom)]
         Task { @MainActor [weak self] in
             guard let self, let found = await self.call(LinkHold.probe, arguments: at) as? String,
+                  generation == document, self.browser?.active === self,
                   let link = URL(string: found), Continuity.page(link) != nil else { return }
             self.browser?.peek(link, from: self)
         }

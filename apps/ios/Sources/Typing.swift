@@ -97,6 +97,11 @@ struct TabContent: View {
             // A test's fresh start still clearing its website store: the page
             // is made, and loads, once it has (EdenApp.startFreshIfAsked).
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let tab, let failure = tab.failure {
+            FailurePage(failure: failure) {
+                Feel.tick.play()
+                tab.retry()
+            }
         } else if let tab, tab.url != nil {
             PageView(tab: tab)
                 // Up under the status bar, the page told how much of it lies
@@ -105,16 +110,6 @@ struct TabContent: View {
                 // Behind the clock, the colour at the page's top, so its own
                 // bar or header reads as running up to the screen's edge.
                 .overlay(alignment: .top) { ClockBand(tab: tab) }
-                .accessibilityHidden(tab.failure != nil)
-                .allowsHitTesting(tab.failure == nil)
-                .overlay {
-                    if let failure = tab.failure {
-                        FailurePage(failure: failure) {
-                            Feel.tick.play()
-                            tab.retry()
-                        }
-                    }
-                }
         } else {
             StartPage(browser: browser, tab: tab)
                 .environment(\.colorScheme, tab?.isPrivate == true ? .dark : colorScheme)
