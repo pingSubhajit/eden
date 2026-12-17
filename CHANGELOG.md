@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, swiping between tabs moves the live page immediately. Switching tabs skips unrelated sync work (#177).
+- On iPhone, swiping between tabs keeps the site icon and address together, eases between light and dark pages and no longer taps your hand (#176).
 - On iPhone and iPad, keep sign-ins made without a page reload when you leave Eden and reopen it (#79).
 - On iPhone, device stacks show their saved preview as the tab overview opens (#171).
 - On iPhone and iPad, open a separate copy of a remote page, bring over a group or open all missing tabs from a device (#165).

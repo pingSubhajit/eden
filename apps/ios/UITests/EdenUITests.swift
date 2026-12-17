@@ -127,9 +127,18 @@ final class EdenUITests: XCTestCase {
         let button = app.buttons[overview ? "tabs" : "new-tab"].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5))
         button.press(forDuration: 1)
-        let entry = labelled("New Private Tab")
-        XCTAssertTrue(entry.waitForExistence(timeout: 5))
-        entry.tap()
+        // An offscreen match can appear before the menu finishes opening.
+        // Check the whole query again until the action can take a tap.
+        let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "New Private Tab"))
+        let deadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < deadline {
+            if let entry = entries.allElementsBoundByIndex.first(where: { $0.isHittable }) {
+                entry.tap()
+                return
+            }
+            Thread.sleep(forTimeInterval: 0.1)
+        }
+        XCTFail("New Private Tab never became tappable")
     }
 
     /// Whether the tabs are in the overview, as on iPhone, rather than the

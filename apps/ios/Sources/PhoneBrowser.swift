@@ -63,11 +63,16 @@ struct PhoneBrowser: View {
                 .environment(\.footNow, footInset)
                 .environment(\.pageTop, top)
                 .environment(\.barTuck, tuck)
-                .ignoresSafeArea(edges: .bottom)
-                // Hidden, not moved, while its picture is walked: the live
-                // page stays where it is, at its size.
-                .opacity(walk.walking ? 0 : 1)
-            if walk.walking { WalkStage(walk: walk, browser: browser, top: top) }
+                .safeAreaPadding(.top, tab?.url == nil || tab?.failure != nil ? top : 0)
+                .modifier(WalkStage(walk: walk, browser: browser, top: top, covered: covered,
+                                    width: barWidth + Metrics.gutter * 2))
+                // Apply the insets outside the transform. A translated
+                // web view no longer touches the screen edges.
+                .ignoresSafeArea(edges: [.top, .bottom])
+            if let arrival = walk.arrival, arrival.tab === tab, tab?.url == arrival.url, tab?.failure == nil {
+                WalkArrival(arrival: arrival, walk: walk, top: top, covered: covered)
+                    .id(arrival.id)
+            }
             // Typing: the page stays, under a veil, a tap on which puts the
             // typing away. Not a new tab's start page before anything is
             // typed: it is where to go from there, and stays to be read and
@@ -300,7 +305,8 @@ struct PhoneBrowser: View {
                 // Its own view, the only one to draw again as the page moves
                 // the fold, or a finger the walk.
                 PageRow(tab: tab, tuck: tuck, walk: walk, browser: browser, director: director,
-                        deckPrivate: showingPrivate, deckQuery: tabQuery, width: barWidth, glass: glass) {
+                        deckPrivate: showingPrivate, deckQuery: tabQuery, width: barWidth, glass: glass,
+                        scheme: barScheme) {
                     // Not while a walk lands, which would type over the tab
                     // it is leaving, nor as a lift let go on the pill ends,
                     // which is the finger lifting, not a tap.
@@ -733,13 +739,39 @@ struct BarFold {
     }
 }
 
-/// The settling spring, like the finger, moves one value. Interpolating
-/// the symbols separately would leave them visible over the site name.
+/// Horizontal motion only changes the transforms on the existing row.
+/// Folding changes layout, so it has its own animation.
 private struct FoldingRow<Content: View>: View, Animatable {
     var animatableData: CGFloat
     let content: (CGFloat) -> Content
 
     var body: some View { content(min(1, max(0, animatableData))) }
+}
+
+@MainActor
+struct AddressSlide {
+    let walk: Walk?
+    let target: Tab?
+    let direction: CGFloat
+    let reach: CGFloat
+
+    init(walk: Walk? = nil, width: CGFloat = 0) {
+        self.walk = walk
+        direction = walk?.direction ?? 0
+        target = direction < 0 ? walk?.next : walk?.previous
+        reach = width + Metrics.walkGap
+    }
+
+    nonisolated static func progress(_ fraction: CGFloat) -> CGFloat {
+        let t = min(1, abs(fraction))
+        return t * t * (3 - 2 * t)
+    }
+
+    func changes(_ tab: Tab?) -> Bool {
+        guard direction != 0 else { return false }
+        return tab?.url?.host() != target?.url?.host() || tab?.url?.scheme != target?.url?.scheme
+            || tab?.isLoading != target?.isLoading || Address.label(for: tab) != Address.label(for: target)
+    }
 }
 
 /// Back · the pill · Tabs, folding with the page (`BarTuck.fold`): the pill
@@ -763,6 +795,8 @@ private struct PageRow<Tabs: View>: View {
     /// The bar's width, between the gutters.
     let width: CGFloat
     let glass: Namespace.ID
+    let scheme: (Tab?) -> ColorScheme
+    @Namespace private var incomingGlass
     let edit: () -> Void
     /// A new tab, from walking on past the last, to type in.
     let typeIn: (Tab) -> Void
@@ -805,17 +839,51 @@ private struct PageRow<Tabs: View>: View {
     }
 
     var body: some View {
-        FoldingRow(animatableData: tuck.fold) { row(at: $0) }
+        FoldingRow(animatableData: tuck.fold) { fold in
+            let slide = AddressSlide(walk: walk, width: screen)
+            let destination = slide.target == nil && tab?.isPrivate == true ? ColorScheme.dark : scheme(slide.target)
+            let blend = slide.direction != 0 && destination != scheme(tab)
+            return row(at: fold, slide: slide, glass: glass, back: tab)
+                .modifier(SlideMotion(slide: blend ? slide : nil))
+                .overlay {
+                    // A colour scheme is discrete. Blend the two glass
+                    // treatments instead of switching at a threshold.
+                    if blend {
+                        GlassEffectContainer(spacing: Metrics.barGap) {
+                            row(at: fold, slide: slide, glass: incomingGlass, back: slide.target)
+                        }
+                        .environment(\.colorScheme, destination)
+                        .modifier(SlideMotion(slide: slide, incoming: true))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
+        }
+        // Over the tabs, on their way or a card pulled down, not to be
+        // touched: what shows and what a touch would do differ until the
+        // deck's own bar takes over. Still to the finger lifting it, whose
+        // drag that would end.
+        .allowsHitTesting(director.phase == .page || way == .lift)
+        // Beside the pill's own tap and hold, beginning only past their own
+        // slop: one gesture for the whole bar, its way decided by the
+        // finger's first points.
+        .simultaneousGesture(drag)
+        .onChange(of: dragging) { _, now in
+            // Ended without `onEnded`: the touch taken away mid-drag.
+            if !now, way != nil { abandonDrag() }
+        }
+        // Taken away itself mid-drag (typing): neither of those comes then.
+        .onDisappear { if way != nil { abandonDrag() } }
     }
 
-    private func row(at f: CGFloat) -> some View {
+    private func row(at f: CGFloat, slide: AddressSlide, glass: Namespace.ID, back: Tab?) -> some View {
         // How far the page has gone into the deck: the deck's pieces in
         // place of its own from half way.
         let m = min(1, max(0, director.progress))
-        let bar = BarFold(width: width, nameWidth: AddressPill.foldedNameWidth(tab, at: typeSize), fold: f)
+        let nameWidth = f > 0 ? AddressPill.foldedNameWidth(tab, at: typeSize) : 0
+        let bar = BarFold(width: width, nameWidth: nameWidth, fold: f)
         // Tabs widens into Done, the pill making way.
         let widened = (DeckFoot.doneWidth - Metrics.bar) * m
-        let heading = walk.heading
         return ZStack(alignment: .bottom) {
             // Folded, the bar is small: a tap anywhere about it opens it
             // again, and a hold opens it with the page menu.
@@ -827,7 +895,7 @@ private struct PageRow<Tabs: View>: View {
                     .accessibilityHidden(true)
             }
             AddressPill(tab: tab, height: bar.height, fold: f,
-                        heading: heading, steps: steps) {
+                        slide: slide, steps: steps) {
                 if f > 0.5 { tuck.show() } else { edit() }
             } hold: {
                 menu()
@@ -836,11 +904,10 @@ private struct PageRow<Tabs: View>: View {
             .overlay(alignment: .leading) {
                 if m > 0 { search.modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink)) }
             }
-            .glassEffect(.regular.interactive(), in: .capsule)
+            .glassEffect(.regular, in: .capsule)
             .glassEffectID("address", in: glass)
             .padding(.leading, bar.inset)
             .padding(.trailing, bar.inset + widened)
-            .animation(Motion.quick, value: heading)
             // Keep the glass moving, but remove each menu when its
             // symbol disappears so it cannot take a tap or VoiceOver focus.
             HStack(spacing: 0) {
@@ -848,7 +915,7 @@ private struct PageRow<Tabs: View>: View {
                     if f < 0.5 {
                         // Its tap goes back only on the page, not under a second
                         // finger while the page goes into the deck.
-                        BackButton(tab: tab, acts: director.phase == .page)
+                        BackButton(tab: back, acts: director.phase == .page)
                             .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
                             .overlay {
                                 if m > 0 {
@@ -862,7 +929,7 @@ private struct PageRow<Tabs: View>: View {
                     }
                 }
                 .frame(width: bar.height, height: bar.height)
-                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffect(.regular, in: .circle)
                 .glassEffectID("navigation", in: glass)
                 .offset(x: bar.offset)
                 Spacer(minLength: 0)
@@ -883,7 +950,7 @@ private struct PageRow<Tabs: View>: View {
                     }
                 }
                 .frame(width: bar.height + widened, height: bar.height)
-                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffect(.regular, in: .capsule)
                 .glassEffectID("tabs", in: glass)
                 .offset(x: -bar.offset)
             }
@@ -892,21 +959,6 @@ private struct PageRow<Tabs: View>: View {
         }
         .frame(height: Metrics.bar, alignment: .bottom)
         .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * f)
-        // Over the tabs, on their way or a card pulled down, not to be
-        // touched: what shows and what a touch would do differ until the
-        // deck's own bar takes over. Still to the finger lifting it, whose
-        // drag that would end.
-        .allowsHitTesting(director.phase == .page || way == .lift)
-        // Beside the pill's own tap and hold, beginning only past their own
-        // slop: one gesture for the whole bar, its way decided by the
-        // finger's first points.
-        .simultaneousGesture(drag)
-        .onChange(of: dragging) { _, now in
-            // Ended without `onEnded`: the touch taken away mid-drag.
-            if !now, way != nil { abandonDrag() }
-        }
-        // Taken away itself mid-drag (typing): neither of those comes then.
-        .onDisappear { if way != nil { abandonDrag() } }
     }
 
     /// The deck's search, as the pill turns into it: what it shows empty,

@@ -118,15 +118,36 @@ struct WalkTests {
         #expect(walk.phase == .idle)
     }
 
-    @Test func aWalkNamesWhereItWouldLandAndLandsPastHalfWay() async throws {
+    @Test func addressStaysStillForTheSameSiteAndReversesWithTheFinger() throws {
+        let (browser, tabs) = try browser()
+        tabs[2].load(try #require(URL(string: "https://b.example/another")))
+        let walk = Walk()
+        #expect(walk.begin(in: browser))
+        let reach = width + Metrics.walkGap
+        walk.move(-reach / 2, width: width)
+        let next = AddressSlide(walk: walk, width: width)
+        #expect(!next.changes(tabs[1]))
+        walk.move(reach / 2, width: width)
+        let previous = AddressSlide(walk: walk, width: width)
+        #expect(previous.changes(tabs[1]))
+        #expect(AddressSlide.progress(walk.offset / reach) == 0.5)
+        #expect(previous.direction == -next.direction)
+        #expect(AddressSlide.progress(-1) == 1)
+        #expect(AddressSlide.progress(0) == 0)
+    }
+
+    @Test func aWalkBlendsContinuouslyAndLandsPastHalfWay() async throws {
         let (browser, tabs) = try browser()
         let walk = Walk()
         #expect(walk.begin(in: browser))
         #expect(walk.next === tabs[2] && walk.previous === tabs[0])
         walk.move(-width / 4, width: width)
-        #expect(walk.heading == nil)
+        let slide = AddressSlide(walk: walk, width: width)
+        let early = AddressSlide.progress(walk.offset / slide.reach)
+        #expect(slide.target === tabs[2] && early > 0)
         walk.move(-width / 2.5, width: width)
-        #expect(walk.heading == "c.example")
+        let later = AddressSlide.progress(walk.offset / slide.reach)
+        #expect(later > early && later < 0.5)
         // Let go at rest under half way: back where it was.
         walk.end(speed: 0, width: width) { _ in }
         try await settled(walk)
@@ -185,7 +206,7 @@ struct WalkTests {
         #expect(walkOn.next == nil && walkOn.previous === tabs[2])
         walkOn.move(-width / 2, width: width)
         #expect(walkOn.offset == -width / 2 * Metrics.walkGive)
-        #expect(walkOn.heading == nil)
+        #expect(walkOn.direction == 0)
         // Something else putting a tab in front ends it at once.
         browser.select(tabs[1])
         walkOn.abandon()

@@ -92,6 +92,7 @@ final class Tab: NSObject, Identifiable {
     /// Kept on disk too for the next launch, never a private tab's
     /// (CardPictures).
     private(set) var snapshot: UIImage?
+    @ObservationIgnored private var pictureRevision = 0
 
     /// Who the tab tells about pages it loads and windows it opens.
     @ObservationIgnored weak var browser: Browser?
@@ -387,13 +388,16 @@ final class Tab: NSObject, Identifiable {
     /// handed back as drawn, for the page to shrink into that card. Nil with
     /// no page on screen.
     @MainActor func capture() async -> UIImage? {
-        guard let built, built.window != nil, url != nil else { return nil }
+        guard let built, built.window != nil, let url, failure == nil, !peeking else { return nil }
+        let document = generation
+        pictureRevision += 1
+        let revision = pictureRevision
         // Taken before drawing: a picture drawn across Clear History isn't kept.
         let ticket = PagePictures.shared.ticket()
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = false
         guard let image = try? await built.takeSnapshot(configuration: configuration) else { return nil }
-        keep(image, ticket: ticket)
+        await keep(image, for: url, document: document, revision: revision, ticket: ticket)
         return image
     }
 
@@ -405,7 +409,7 @@ final class Tab: NSObject, Identifiable {
     @MainActor func now() -> UIImage? {
         // A page that never arrived is drawn over the page by SwiftUI, which
         // the web view's picture wouldn't show.
-        guard let built, built.window != nil, url != nil, failure == nil, built.bounds.width > 0 else { return nil }
+        guard let built, built.window != nil, let url, failure == nil, built.bounds.width > 0 else { return nil }
         // Taken before drawing: a picture drawn across Clear History isn't kept.
         let ticket = PagePictures.shared.ticket()
         let format = UIGraphicsImageRendererFormat()
@@ -425,7 +429,12 @@ final class Tab: NSObject, Identifiable {
         guard drawn else { return nil }
         // Kept as the card a moment later, so the motion's first frame isn't
         // held up by the card's drawing and writing.
-        Task { @MainActor [weak self] in self?.keep(image, ticket: ticket) }
+        pictureRevision += 1
+        let revision = pictureRevision
+        let document = generation
+        Task { @MainActor [weak self] in
+            await self?.keep(image, for: url, document: document, revision: revision, ticket: ticket)
+        }
         return image
     }
 
@@ -441,19 +450,14 @@ final class Tab: NSObject, Identifiable {
 
     /// `image` kept small as the page's card, and on disk for the next
     /// launch, never a private tab's (CardPictures).
-    @MainActor private func keep(_ image: UIImage, ticket: PagePictures.Ticket) {
-        // Sharp at a card's size in the tab overview, about two thirds of
-        // the screen across.
-        let width: CGFloat = 290
-        let size = CGSize(width: width, height: (image.size.height * width / max(1, image.size.width)).rounded())
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        format.opaque = true
-        let picture = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
-        }
+    @MainActor private func keep(_ image: UIImage, for url: URL, document: Int, revision: Int,
+                                 ticket: PagePictures.Ticket) async {
+        guard pictureRevision == revision, generation == document, self.url == url else { return }
+        let picture = await Task.detached(priority: .utility) { CardPictures.thumbnail(image) }.value
+        guard pictureRevision == revision, generation == document, self.url == url, built != nil,
+              !peeking, failure == nil, PagePictures.shared.ticket() == ticket else { return }
         snapshot = picture
-        if !peeking, !isPrivate, let url {
+        if !isPrivate {
             CardPictures.shared.keep(picture, for: url, store: storeID, ticket: ticket)
         }
     }

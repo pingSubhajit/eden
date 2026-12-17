@@ -1,13 +1,10 @@
 import EdenCore
 import SwiftUI
 import UIKit
+import WebKit
 
-/// Walking from one tab to the next with a sideways swipe on the bar: the
-/// page follows the finger, as a picture taken the moment the finger sets
-/// off (Tab.now), with the next tab's page or the one before's beside it. Let go far
-/// enough, or fast enough, and that tab lands in front; otherwise the page
-/// springs back. Past the last tab is a new one; before the first, the page
-/// only gives a little.
+/// The live page follows the finger with a saved neighbour beside it.
+/// Only a committed switch needs a fresh card for the departing page.
 @MainActor @Observable
 final class Walk {
     /// Where a walk is: none, under the finger, springing back, or landing
@@ -19,12 +16,19 @@ final class Walk {
     private(set) var phase = Phase.idle
     /// How far the pages are walked sideways, in points.
     private(set) var offset: CGFloat = 0
-    /// What the pill names while the walk is far enough to land somewhere
-    /// else: set only as it changes, so the bar isn't laid out again for
-    /// every point the finger moves.
-    private(set) var heading: String?
-    /// The page in front, as it was the moment the walk began.
-    @ObservationIgnored private(set) var picture: UIImage?
+    /// Hold the neighbour through the return spring, whose model offset
+    /// is already zero while the last frames are still on screen.
+    private(set) var direction: CGFloat = 0
+    /// Keep the last frame over WebKit until the new page has painted.
+    private(set) var arrival: Arrival?
+
+    struct Arrival: Identifiable {
+        let id = UUID()
+        let tab: Tab
+        let url: URL
+        let image: UIImage
+    }
+
     /// The tab the walk began from, and those either side of it then: the
     /// next, and the one before.
     @ObservationIgnored private(set) var from: Tab?
@@ -35,7 +39,6 @@ final class Walk {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private weak var browser: Browser?
 
-    /// The pages step aside for their pictures: the live page is hidden.
     var walking: Bool { phase != .idle }
 
     /// The tabs walked through from `tab`: its room, as the deck shows it,
@@ -52,17 +55,12 @@ final class Walk {
             return false
         }
         generation += 1
-        // Caught springing back: the live page is still hidden behind the
-        // picture, so the same picture serves.
-        if phase != .settling || from !== tab {
-            picture = tab.now()
-        }
+        arrival = nil
         self.browser = browser
         from = tab
         next = row.indices.contains(index + 1) ? row[index + 1] : nil
         previous = index > 0 ? row[index - 1] : nil
         phase = .following
-        Feel.cross.prepare()
         return true
     }
 
@@ -76,13 +74,9 @@ final class Walk {
         // Past either end where there is nothing, the page gives, and comes
         // back.
         let open = moved < 0 ? next != nil || opensNew : previous != nil
-        let now = open ? moved : moved * Metrics.walkGive
-        if (abs(now) > width * Metrics.walkCommit) != (abs(offset) > width * Metrics.walkCommit) {
-            Feel.cross.play()
-        }
-        offset = now
-        let named = name(width: width)
-        if named != heading { heading = named }
+        let side: CGFloat = open && moved != 0 ? (moved < 0 ? -1 : 1) : 0
+        if direction != side { direction = side }
+        offset = open ? moved : moved * Metrics.walkGive
     }
 
     /// The finger let go at `speed` points a second: the next tab lands in
@@ -102,10 +96,11 @@ final class Walk {
         let end = (forward ? -1 : 1) * (width + Metrics.walkGap)
         let walk = generation
         phase = .landing
-        // Named through the landing, a flick that lands from under a third
-        // too, so the pill doesn't show the old site for a moment between.
-        heading = there.map { Address.label(for: $0, empty: "New Tab") } ?? "New Tab"
-        Feel.land.prepare()
+        // Ask WebKit while the view is still attached. Never wait for the
+        // picture to start moving, or draw one for a cancelled gesture.
+        if let from {
+            Task { @MainActor [weak from] in _ = await from?.capture() }
+        }
         // Should the motion's end never be told, the walk still ends: the
         // live page can't stay hidden behind a picture.
         Task { @MainActor [weak self] in
@@ -128,11 +123,15 @@ final class Walk {
                 // page opening a window) may have had its say meanwhile.
                 if let browser = self.browser, browser.activeID == self.from?.id {
                     if let there {
-                        if browser.tabs.contains(where: { $0 === there }) { browser.select(there) }
+                        if browser.tabs.contains(where: { $0 === there }) {
+                            if let url = there.url, there.failure == nil, let image = there.snapshot {
+                                self.arrival = Arrival(tab: there, url: url, image: image)
+                            }
+                            browser.select(there)
+                        }
                     } else {
                         made = browser.newTab(private: self.from?.isPrivate ?? false)
                     }
-                    Feel.land.play()
                 }
                 self.finish()
             }
@@ -151,6 +150,7 @@ final class Walk {
     /// Something else changed the tab in front mid-walk: the live page
     /// again at once, whatever the pictures were doing.
     func abandon() {
+        if arrival?.tab !== browser?.active { arrival = nil }
         guard phase != .idle, phase != .landing else { return }
         generation += 1
         finish()
@@ -159,7 +159,6 @@ final class Walk {
     private func settle(speed: CGFloat) {
         let walk = generation
         phase = .settling
-        heading = nil
         withAnimation(Motion.thrown(velocity: speed, distance: -offset)) {
             offset = 0
         } completion: { [weak self] in
@@ -171,22 +170,16 @@ final class Walk {
     /// The live page again.
     private func finish() {
         phase = .idle
+        direction = 0
         offset = 0
-        heading = nil
-        picture = nil
         from = nil
         next = nil
         previous = nil
     }
 
-    /// The tab a walk this far would land on, or a new one.
-    private func name(width: CGFloat) -> String? {
-        guard abs(offset) > width * Metrics.walkCommit else { return nil }
-        if offset < 0 {
-            if let next { return Address.label(for: next, empty: "New Tab") }
-            return opensNew ? "New Tab" : nil
-        }
-        return previous.map { Address.label(for: $0, empty: "New Tab") }
+    func reveal(_ id: UUID) {
+        guard arrival?.id == id else { return }
+        arrival = nil
     }
 
     /// For VoiceOver and the like, which can't swipe the bar: straight to
@@ -206,85 +199,77 @@ final class Walk {
     }
 }
 
-/// The pages while they are walked: the one in front following the finger,
-/// the one it is walking to beside it, the backdrop between, all in one
-/// frame that steps back from the screen a little and rounds its corners as
-/// the page leaves it, and comes home square, so the edge between two pages
-/// reads as an edge. Laid over the page's own rect, so the picture is where
-/// the page was.
-struct WalkStage: View {
+/// Keep the live page mounted in the same place in the view tree. Only
+/// the transforms change while the finger moves. The neighbouring card
+/// cannot receive a touch or a second VoiceOver focus.
+struct WalkStage: ViewModifier {
     let walk: Walk
     let browser: Browser
-    /// What the status bar covers, which a start page keeps clear of as it
-    /// does in place (TabContent), so it doesn't move as the walk lands.
     let top: CGFloat
+    let covered: CGFloat
+    let width: CGFloat
 
-    var body: some View {
-        GeometryReader { geo in
-            WalkPages(offset: walk.offset, size: geo.size, walk: walk, browser: browser, top: top)
-        }
-        // The page's own rect: under the status bar and the bar, within the
-        // sides as the page is.
-        .ignoresSafeArea(edges: [.top, .bottom])
-        .background(Palette.backdrop.ignoresSafeArea())
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(!walk.walking)
+            .offset(x: walk.offset)
+            .background {
+                if walk.walking {
+                    GeometryReader { geo in
+                        WalkNeighbour(walk: walk, browser: browser, size: geo.size, top: top, covered: covered)
+                    }
+                    .ignoresSafeArea(edges: [.top, .bottom])
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .modifier(WalkFrame(offset: walk.offset, reach: width + Metrics.walkGap))
+            .background {
+                if walk.walking { Palette.backdrop.ignoresSafeArea() }
+            }
     }
 }
 
-/// The pages at `offset`, worked out on every frame of a motion: left to
-/// SwiftUI, a page let go jumped to where it was going and only faded
-/// there, and the step back eased over the whole throw rather than its end.
-private struct WalkPages: View, Animatable {
+private struct WalkFrame: ViewModifier, Animatable {
     var offset: CGFloat
-    let size: CGSize
-    let walk: Walk
-    let browser: Browser
-    let top: CGFloat
-    @Environment(\.colorScheme) private var scheme
+    let reach: CGFloat
 
     var animatableData: CGFloat {
         get { offset }
         set { offset = newValue }
     }
 
+    func body(content: Content) -> some View {
+        let away = min(1, min(abs(offset), max(0, reach - abs(offset))) / Metrics.walkEase)
+        content
+            .clipShape(RoundedRectangle(cornerRadius: Radius.walking * away, style: .continuous))
+            .scaleEffect(1 - Metrics.walkShrink * away)
+    }
+}
+
+private struct WalkNeighbour: View {
+    let walk: Walk
+    let browser: Browser
+    let size: CGSize
+    let top: CGFloat
+    let covered: CGFloat
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
         let reach = size.width + Metrics.walkGap
-        // Nothing at rest, and nothing again once the next page has come
-        // home, so the landed picture is already the whole page.
-        let away = min(1, min(abs(offset), max(0, reach - abs(offset))) / Metrics.walkEase)
-        let isPrivate = walk.from?.isPrivate ?? false
-        ZStack {
-            if offset < 0, walk.next != nil || walk.opensNew {
-                still(walk.next, private: isPrivate)
-                    .offset(x: reach + offset)
-            } else if offset > 0, let previous = walk.previous {
-                still(previous, private: isPrivate)
-                    .offset(x: -reach + offset)
-            }
-            Group {
-                if let picture = walk.picture {
-                    Image(uiImage: picture)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: size.width, height: size.height, alignment: .top)
-                        .clipped()
-                        // The page's own colour behind the clock, which the
-                        // picture of the page alone doesn't have.
-                        .overlay(alignment: .top) {
-                            if let colour = walk.from?.behindClock {
-                                Color(uiColor: colour).frame(height: top)
-                            }
-                        }
-                } else {
-                    still(walk.from, private: isPrivate)
-                }
-            }
-            .offset(x: offset)
+        if walk.direction != 0 {
+            let tab = walk.direction < 0 ? walk.next : walk.previous
+            still(tab, private: walk.from?.isPrivate ?? false)
+                .overlay(alignment: .bottom) { blur(tab) }
+                .offset(x: -walk.direction * reach)
+                .offset(x: walk.offset)
         }
-        .frame(width: size.width, height: size.height)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.walking * away, style: .continuous))
-        .scaleEffect(1 - Metrics.walkShrink * away)
+    }
+
+    @ViewBuilder private func blur(_ tab: Tab?) -> some View {
+        if let tab, tab.url != nil, tab.failure == nil {
+            WalkBlur(light: tab.isLight).frame(height: covered)
+        }
     }
 
     /// A tab as it last showed: its card's picture, or its start page for a
@@ -319,6 +304,78 @@ private struct WalkPages: View, Animatable {
                 .environment(\.colorScheme, isPrivate ? .dark : scheme)
                 .background(Palette.ground)
                 .frame(width: size.width, height: size.height)
+        }
+    }
+}
+
+/// Match PageHost's blur, including when a light page is open in dark mode.
+private struct WalkBlur: UIViewRepresentable {
+    let light: Bool?
+
+    func makeUIView(context: Context) -> LayeredBlur { LayeredBlur() }
+
+    func updateUIView(_ view: LayeredBlur, context: Context) {
+        let style: UIUserInterfaceStyle = light.map { $0 ? .light : .dark } ?? .unspecified
+        if view.overrideUserInterfaceStyle != style { view.overrideUserInterfaceStyle = style }
+    }
+}
+
+/// A newly attached web view can still be blank for a few frames. Ask
+/// WebKit for one pixel after its next paint. Bound the wait in case the
+/// web process stalls, and never hold up touches or a second swipe.
+struct WalkArrival: View {
+    let arrival: Walk.Arrival
+    let walk: Walk
+    let top: CGFloat
+    let covered: CGFloat
+    @State private var revealing = false
+
+    var body: some View {
+        GeometryReader { geo in
+            Image(uiImage: arrival.image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+                .clipped()
+                .overlay(alignment: .top) {
+                    if let colour = arrival.tab.behindClock { Color(uiColor: colour).frame(height: top) }
+                }
+        }
+        .overlay(alignment: .bottom) { WalkBlur(light: arrival.tab.isLight).frame(height: covered) }
+        .ignoresSafeArea(edges: [.top, .bottom])
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .opacity(revealing ? 0 : 1)
+        .onDisappear { walk.reveal(arrival.id) }
+        .task {
+            for _ in 0..<30 {
+                guard !Task.isCancelled else { return }
+                if arrival.tab.isBuilt {
+                    let page = arrival.tab.webView
+                    if page.window != nil, !page.bounds.isEmpty, !page.isLoading {
+                        let config = WKSnapshotConfiguration()
+                        config.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+                        config.afterScreenUpdates = true
+                        _ = try? await page.takeSnapshot(configuration: config)
+                        if !Task.isCancelled { reveal() }
+                        return
+                    }
+                }
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+        }
+        .task {
+            try? await Task.sleep(for: .milliseconds(500))
+            if !Task.isCancelled { reveal() }
+        }
+    }
+
+    private func reveal() {
+        guard !revealing else { return }
+        withAnimation(.easeOut(duration: 0.12)) {
+            revealing = true
+        } completion: {
+            walk.reveal(arrival.id)
         }
     }
 }
