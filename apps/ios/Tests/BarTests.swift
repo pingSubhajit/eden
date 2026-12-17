@@ -78,7 +78,8 @@ struct WalkTests {
         let browser = Browser(history: History(file: "\(name).json", read: { _ in nil }),
                               bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
                               settings: Settings(store: defaults),
-                              library: SpaceLibrary(file: nil, store: defaults), stores: WebsiteStores(settings: defaults),
+                              library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
+                              stores: WebsiteStores(settings: defaults),
                               sessionFile: nil)
         let first = try #require(browser.active)
         first.load(try #require(URL(string: "https://a.example/")))
