@@ -177,6 +177,46 @@ struct BrowserTests {
         #expect(browser.reopenRecent(b).group == group)
     }
 
+    @Test func leavingPrivateDoesNotWakeAClosedGroupMember() throws {
+        let browser = browser()
+        let member = try #require(browser.active)
+        member.restore(url: a, title: "Reading")
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: nil)
+        browser.assign(group, to: [member])
+        let secret = browser.newTab(url: b, private: true)
+        browser.closeWithUndo(member)
+        browser.close(secret)
+        #expect(browser.active != nil)
+        #expect(browser.active?.group == nil)
+        #expect(browser.members(of: group.id).first?.putAway == true)
+    }
+
+    @Test func aGroupedPageRestsUntilOpenedOrClosedAgain() throws {
+        let file = folder.appendingPathComponent("rest.json")
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
+        let first = browser(session: file)
+        let tab = first.newTab(url: a)
+        tab.nickname = "Notes"
+        first.assign(group, to: [tab])
+        first.closeWithUndo(tab)
+        let rest = try #require(first.members(of: group.id).first)
+        #expect(rest.putAway && !rest.isBuilt)
+        #expect(first.active !== rest)
+        #expect(first.recentlyClosed.isEmpty)
+        first.flush()
+        let second = browser(session: file)
+        let restored = try #require(second.members(of: group.id).first)
+        #expect(restored.putAway && restored.url == a && restored.nickname == "Notes")
+        second.select(restored)
+        #expect(!restored.putAway)
+        second.closeWithUndo(restored)
+        let closed = try #require(second.members(of: group.id).first)
+        second.closeWithUndo(closed)
+        #expect(second.members(of: group.id).isEmpty)
+        second.reopenLast()
+        #expect(second.members(of: group.id).first?.nickname == "Notes")
+    }
+
     @Test func groupsSurviveRelaunchAndUndoButNotPinning() throws {
         let file = folder.appendingPathComponent("groups.json")
         let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")

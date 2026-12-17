@@ -51,7 +51,10 @@ final class Tab: NSObject, Identifiable {
     private(set) var title = ""
     var nickname: String?
     /// A tab belongs to at most one group, within its own space.
-    var group: DeviceTabs.Group?
+    var group: DeviceTabs.Group? {
+        didSet { if group == nil { putAway = false } }
+    }
+    var putAway = false
     var mediaMuted: Bool?
     var displayTitle: String { nickname ?? title }
     private(set) var progress = 0.0
@@ -239,6 +242,7 @@ final class Tab: NSObject, Identifiable {
 
     /// The tab goes to `url`, now if its page is made, else when it is.
     func load(_ url: URL) {
+        putAway = false
         failure = nil
         self.url = url
         if let built {

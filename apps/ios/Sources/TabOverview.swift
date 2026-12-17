@@ -714,6 +714,15 @@ struct TabOverview: View {
 
     /// Closed, it offers itself back for a moment: Reopen on the toast.
     private func close(_ tab: Tab) {
+        if let resting = browser.putAwayIfGrouped(tab) {
+            // The replacement has a fresh ID. Keep the same slot under the
+            // finger instead of jumping to the first page of the group.
+            if let group = resting.group, path.last == group.id {
+                positions[group.id] = resting.id
+            }
+            focus = resting.id
+            return
+        }
         let ids = deck.map(\.id)
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
             let thrown = Thrown(title: Self.name(tab.displayTitle, url) ?? url.absoluteString,
@@ -807,7 +816,7 @@ struct TabOverview: View {
         return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
                         letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
                         isPrivate: tab.isPrivate, isLoading: tab.isLoading,
-                        band: tab.url == nil ? nil : tab.behindClock, group: tab.group, address: tab.url)
+                        band: tab.url == nil ? nil : tab.behindClock, group: tab.group, address: tab.url, putAway: tab.putAway)
     }
 
     /// Tap to enter a space, hold any chip to manage spaces.
@@ -913,6 +922,7 @@ private struct DeckItem: Identifiable {
     var backPages: [DeckItem] {
         slots.backs.compactMap { id in children.first { $0.id == id } }
     }
+    var putAway = false
     var pin: ShownPin?
     var folder: PinFolder?
     var shortcuts: DeckShortcuts?
@@ -2227,7 +2237,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         // Loading, the ring turns where its icon was.
         icon.isHidden = item.isLoading
         ring.isHidden = !item.isLoading
-        let closed = item.pin?.tab.restsAtHome == true
+        let closed = item.putAway || item.pin?.tab.restsAtHome == true
         let suffix = stack ? " · \(item.pageCount)" : closed ? " · Closed" : nil
         if title.text != item.title || count.text != suffix {
             title.text = item.title
@@ -2248,7 +2258,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
             accessibilityValue = [remote.deviceName, item.space, remote.page.address?.host(), progress]
                 .compactMap { $0 }.joined(separator: ", ")
         } else {
-            accessibilityValue = stack ? "\(item.pageCount) tabs" : item.isLoading ? "Loading" : nil
+            accessibilityValue = item.putAway ? "Closed" : stack ? "\(item.pageCount) tabs" : item.isLoading ? "Loading" : nil
         }
     }
 

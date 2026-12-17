@@ -332,6 +332,21 @@ struct SpacesTests {
         #expect(tab.url == b)
     }
 
+    @Test func hidingSharedPinsDoesNotWakeAClosedGroupMember() throws {
+        let (browser, pin) = try opened(a)
+        browser.pin(pin)
+        browser.showEverywhere(pin)
+        let member = browser.newTab(url: b, select: false)
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        browser.assign(group, to: [member])
+        browser.closeWithUndo(member)
+        browser.settings.usesSpaces = false
+        browser.leaveSpaces()
+        #expect(browser.active?.url == nil)
+        #expect(browser.active != nil)
+        #expect(browser.members(of: group.id).first?.putAway == true)
+    }
+
     @Test func sharedPinsWaitWhileSpacesAreOff() throws {
         let (browser, tab) = try opened(a)
         browser.pin(tab)

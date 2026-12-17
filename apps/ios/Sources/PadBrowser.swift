@@ -74,6 +74,7 @@ struct PadBrowser: View {
                 Text(tab.displayTitle.isEmpty ? (tab.url.map(Address.pretty) ?? "New Tab") : tab.displayTitle)
                     .lineLimit(1)
                 Spacer(minLength: 0)
+                if tab.putAway { Text("Closed").font(.caption).foregroundStyle(.secondary) }
             }
             .contentShape(Rectangle())
         }
