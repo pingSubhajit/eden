@@ -11,6 +11,9 @@ struct Welcome: View {
     @Environment(\.openURL) private var openURL
     @AccessibilityFocusState private var heading: Bool
 
+    private static let painting = Bundle.main.url(forResource: "welcome", withExtension: "jpg")
+        .flatMap { UIImage(contentsOfFile: $0.path) }
+
     private struct Slide {
         let symbol: String
         let title: String
@@ -84,10 +87,21 @@ struct Welcome: View {
             .scrollBounceBehavior(.basedOnSize)
         }
         .background {
-            Image("welcome.jpg").resizable().scaledToFill()
-                .overlay(.black.opacity(0.52))
+            if let painting = Self.painting {
+                GeometryReader { bounds in
+                    Image(uiImage: painting)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: bounds.size.width, height: bounds.size.height)
+                        .clipped()
+                        .overlay {
+                            LinearGradient(colors: [.black.opacity(0.48), .black.opacity(0.65), .black.opacity(0.52)],
+                                           startPoint: .top, endPoint: .bottom)
+                        }
+                }
                 .ignoresSafeArea()
                 .accessibilityHidden(true)
+            }
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled()

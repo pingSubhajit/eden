@@ -55,6 +55,41 @@ struct BrowserTests {
         #expect(Settings(store: defaults).sites.isEmpty)
     }
 
+    @Test func textSizeWorksOnARestrictedPageAndOnlyOnTheMatchingDocument() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        let view = tab.webView
+        view.loadHTMLString("""
+            <meta http-equiv="Content-Security-Policy" content="style-src 'none'">
+            <title>Restricted</title><p>Reading</p>
+            """, baseURL: a)
+        for _ in 0..<300 where view.isLoading || view.title != "Restricted" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.title == "Restricted")
+        let script = "getComputedStyle(document.documentElement).webkitTextSizeAdjust"
+        tab.setOptions(SiteOptions(percent: 150), for: "a.example")
+        let adjusted = await tab.ask(script) as? String
+        #expect(adjusted == "150%")
+        // The bar has the next address but WebKit still shows the old page.
+        tab.restore(url: b, title: "B")
+        tab.setOptions(SiteOptions(percent: 85), for: "b.example")
+        let unchanged = await tab.ask(script) as? String
+        #expect(unchanged == "150%")
+    }
+
+    @Test func explicitTabShortcutsOverrideTheDeckButSearchStaysInItsRoom() {
+        let browser = browser()
+        browser.openLocation(.newTab, privateRoom: true)
+        #expect(browser.active?.isPrivate == false)
+        browser.openLocation(.search, privateRoom: true)
+        #expect(browser.active?.isPrivate == true)
+        browser.openLocation(.newPrivateTab, privateRoom: false)
+        #expect(browser.privateTabs.count == 2)
+        browser.openLocation(.search, privateRoom: false)
+        #expect(browser.active?.isPrivate == false)
+    }
+
     @Test func keyboardNavigationStaysInTheRoomAndReopensTheLastTab() {
         let browser = browser()
         let first = browser.active

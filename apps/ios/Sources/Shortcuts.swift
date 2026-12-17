@@ -33,6 +33,17 @@ final class BrowserScene: NSObject, UIWindowSceneDelegate {
 }
 
 extension Browser {
+    /// Explicit Home Screen choices have fixed meanings. The keyboard
+    /// resolves New Tab against the room before asking for either one.
+    func openLocation(_ action: HomeAction, privateRoom: Bool) {
+        switch action {
+        case .newTab: newTab()
+        case .newPrivateTab: newTab(private: true)
+        case .search:
+            if active?.isPrivate != privateRoom { newTab(private: privateRoom) }
+        }
+    }
+
     func reopenLast(privateRoom: Bool = false) {
         if let action = toasts.current?.action, action.identifier == "reopen-tab" {
             // A deck swipe restores the card without selecting it. Select
@@ -52,15 +63,16 @@ extension Browser {
         }
     }
 
-    func selectNumber(_ number: Int) {
-        let row = active?.isPrivate == true ? privateTabs : spaceTabs
+    func selectNumber(_ number: Int, privateRoom: Bool? = nil) {
+        let row = (privateRoom ?? (active?.isPrivate == true)) ? privateTabs : spaceTabs
         let index = number == 9 ? row.count - 1 : number - 1
         if row.indices.contains(index) { select(row[index]) }
     }
 
-    func nextTab() {
-        let row = active?.isPrivate == true ? privateTabs : spaceTabs
-        guard let index = row.firstIndex(where: { $0.id == activeID }) else { return }
+    func nextTab(privateRoom: Bool? = nil) {
+        let row = (privateRoom ?? (active?.isPrivate == true)) ? privateTabs : spaceTabs
+        guard !row.isEmpty else { return }
+        let index = row.firstIndex(where: { $0.id == activeID }) ?? -1
         select(row[(index + 1) % row.count])
     }
 }
@@ -76,12 +88,10 @@ struct BrowserKeys: ViewModifier {
     private var privateRoom: Bool { deckPrivate ?? (browser.active?.isPrivate == true) }
 
     private func take(_ action: HomeAction) {
-        let needsPrivateTab = privateRoom && browser.active?.isPrivate != true
+        let room = privateRoom
         prepare()
         typing.cancel()
-        if action != .search || needsPrivateTab {
-            browser.newTab(private: action == .newPrivateTab || needsPrivateTab)
-        }
+        browser.openLocation(action, privateRoom: room)
         typing.start(over: browser.active)
     }
 
@@ -98,6 +108,7 @@ struct BrowserKeys: ViewModifier {
                         Button("New Tab") { take(privateRoom ? .newPrivateTab : .newTab) }.keyboardShortcut("t")
                         Button("New Private Tab") { take(.newPrivateTab) }.keyboardShortcut("n", modifiers: [.command, .shift])
                         Button("Close Tab") {
+                            guard browser.active?.isPrivate == privateRoom else { return }
                             prepare()
                             typing.cancel()
                             if let tab = browser.active { browser.closeWithUndo(tab) }
@@ -108,18 +119,29 @@ struct BrowserKeys: ViewModifier {
                             prepare()
                         }.keyboardShortcut("t", modifiers: [.command, .shift])
                         Button("Open Location") { take(.search) }.keyboardShortcut("l")
-                        Button("Reload") { browser.active?.reload() }.keyboardShortcut("r")
-                        Button("Back") { browser.active?.goBack() }.keyboardShortcut("[")
-                        Button("Forward") { browser.active?.goForward() }.keyboardShortcut("]")
-                        Button("Find on Page") { prepare(); typing.cancel(); browser.active?.find() }.keyboardShortcut("f")
-                        Button("Pin Tab") { if let tab = browser.active { browser.pin(tab) } }.keyboardShortcut("d")
-                        Button("Next Tab") { prepare(); typing.cancel(); browser.nextTab() }
-                            .keyboardShortcut(.tab, modifiers: .control)
-                        ForEach(1...9, id: \.self) { number in
-                            Button(number == 9 ? "Last Tab" : "Tab \(number)") {
+                        if let tab = browser.active, tab.isPrivate == privateRoom {
+                            Button("Reload") { tab.reload() }.keyboardShortcut("r")
+                            Button("Back") { tab.goBack() }.keyboardShortcut("[")
+                            Button("Forward") { tab.goForward() }.keyboardShortcut("]")
+                            Button("Find on Page") {
                                 prepare()
                                 typing.cancel()
-                                browser.selectNumber(number)
+                                tab.find()
+                            }.keyboardShortcut("f")
+                            Button("Pin Tab") { browser.pin(tab) }
+                                .keyboardShortcut("d")
+                                .disabled(!browser.canPin(tab))
+                        }
+                        Button("Next Tab") {
+                            typing.cancel()
+                            browser.nextTab(privateRoom: privateRoom)
+                            prepare()
+                        }.keyboardShortcut(.tab, modifiers: .control)
+                        ForEach(1...9, id: \.self) { number in
+                            Button(number == 9 ? "Last Tab" : "Tab \(number)") {
+                                typing.cancel()
+                                browser.selectNumber(number, privateRoom: privateRoom)
+                                prepare()
                             }.keyboardShortcut(KeyEquivalent(Character(String(number))))
                         }
                     }
