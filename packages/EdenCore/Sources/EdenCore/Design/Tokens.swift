@@ -251,10 +251,6 @@ extension Tokens {
         /// further the finger goes (over this many points of it).
         public static let liftGive: CGFloat = 8
         public static let liftGiveScale: CGFloat = 40
-        /// The bar rising with a finger swiping up, at most this far, giving
-        /// less the further it goes (over this many points of the finger's).
-        public static let liftRise: CGFloat = 8
-        public static let liftRiseScale: CGFloat = 40
         /// How far a finger moves on the bar before it is a swipe rather
         /// than a tap or a hold, as far as the system's own taps allow, and
         /// its way decided from there: sideways walks, up lifts. A drag on
