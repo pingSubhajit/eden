@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, open a separate copy of a remote page, bring over a group or open all missing tabs from a device (#165).
 - Closing a grouped page keeps its place on iPhone and iPad. Tap to reopen or close again to remove it (#164).
 - Close Other Tabs leaves other groups intact on iPhone and iPad (#161).
 - Close only the tab shown on the other device. Copies in other spaces and windows stay open (#145).

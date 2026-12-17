@@ -126,6 +126,50 @@ struct ElsewhereTests {
                    front: front, seen: seen, closed: closed)
     }
 
+    @Test func openAllReusesAClosedGroupMemberWithoutSwitchingTabs() throws {
+        let (browser, _) = launch()
+        let active = try #require(browser.active)
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        let tab = browser.newTab(url: a, select: false)
+        browser.assign(group, to: [tab])
+        browser.closeWithUndo(tab)
+        let resting = try #require(browser.members(of: group.id).first)
+        #expect(resting.putAway)
+        browser.openAllHere(mac([DeviceTabs.Page(url: a.absoluteString, title: "A")]))
+        #expect(!resting.putAway)
+        #expect(browser.active === active)
+        #expect(browser.looseTabs.filter { $0.url == a }.count == 1)
+    }
+
+    @Test func importingRemotePagesKeepsDeviceOrderAndMakesIndependentGroups() throws {
+        let (browser, _) = launch()
+        let local = try #require(browser.active)
+        local.restore(url: a, title: "Already here")
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
+        let first = DeviceTabs.Page(url: a.absoluteString, title: "A", scroll: 0.5, reading: true, group: group.id)
+        let next = DeviceTabs.Page(url: b.absoluteString, title: "B", group: group.id)
+        var device = mac([first, next, DeviceTabs.Page(url: "file:///private", title: "Skip")])
+        device.groups = [group]
+        browser.openAllHere(device)
+        browser.openAllHere(device)
+        #expect(browser.active === local)
+        #expect(browser.looseTabs.map(\.url) == [a, b])
+        #expect(browser.looseTabs.last?.isBuilt == false)
+        browser.openCopy(first, from: device.name)
+        #expect(browser.active !== local)
+        #expect(browser.active?.url == a)
+        #expect(browser.active?.group == nil)
+        browser.importGroup(group, from: device)
+        let copy = try #require(browser.active?.group)
+        #expect(copy.id != group.id && copy.name == group.name && copy.colour == group.colour)
+        let members = browser.members(of: copy.id)
+        #expect(members.map(\.url) == [a, b])
+        #expect(members.first === browser.active)
+        #expect(members.first?.arrival?.scroll == 0.5)
+        #expect(members.first?.arrival?.reading == true)
+        #expect(members.allSatisfy { $0.owner == .space(browser.spaceID) })
+    }
+
     @Test func deviceDropSendsOneCopyAndLeavesTheTabHere() throws {
         let (browser, syncing) = launch()
         browser.settings.syncs = true

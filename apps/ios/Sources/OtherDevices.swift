@@ -57,7 +57,11 @@ private struct ElsewhereRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(browser.isOpenHere(page) ? "Switches to it here" : "Opens it here")
-        .contextMenu { CloseElsewhere(browser: browser, device: device, page: page) }
+        .swipeActions { CloseElsewhere(browser: browser, device: device, page: page) }
+        .contextMenu {
+            Button("Open in New Tab", systemImage: "plus.square.on.square") { browser.openCopy(page, from: device.name) }
+            CloseElsewhere(browser: browser, device: device, page: page)
+        }
         .accessibilityIdentifier("other-tab")
     }
 }
@@ -79,7 +83,19 @@ struct OtherDeviceSections: View {
                     }
                 }
             } header: {
-                Label(device.name, systemImage: device.kind.symbol)
+                Menu {
+                    Button("Open All Here", systemImage: "square.stack") { browser.openAllHere(device) }
+                    ForEach(Array(Elsewhere.byGroup(device.tabs, groups: device.groups).enumerated()), id: \.offset) { _, section in
+                        if let group = section.group {
+                            Button("Open “\(group.name)” in Tab Group", systemImage: "rectangle.stack.badge.plus") {
+                                browser.importGroup(group, from: device)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(device.name, systemImage: device.kind.symbol)
+                    Image(systemName: "chevron.down")
+                }
             }
         }
     }
@@ -92,7 +108,7 @@ extension Browser {
     var elsewhere: [DeviceTabs] { sync?.otherTabs ?? [] }
 
     /// Every page open here, by History.identity.
-    var openHere: Set<String> { Set(ordinaryTabs.compactMap { $0.url.map(History.identity(for:)) }) }
+    var openHere: Set<String> { Set(ordinaryTabs.compactMap { $0.putAway ? nil : $0.url.map(History.identity(for:)) }) }
 
     /// Whether a page from another device is open here already.
     func isOpenHere(_ page: DeviceTabs.Page) -> Bool {
@@ -126,6 +142,25 @@ extension Browser {
         }
         if space != spaceID { enter(space) }
         newTab(url: url).arrival = arrival
+    }
+
+    func openCopy(_ page: DeviceTabs.Page, from device: String) {
+        addRemotePages([page], from: device, group: nil, selectFirst: true)
+    }
+
+    func openAllHere(_ device: DeviceTabs) {
+        var existing = openHere
+        let missing = device.tabs.filter { page in
+            guard let url = Continuity.page(page.address) else { return false }
+            return existing.insert(History.identity(for: url)).inserted
+        }
+        addRemotePages(missing, from: device.name, group: nil, selectFirst: false)
+    }
+
+    func importGroup(_ group: DeviceTabs.Group, from device: DeviceTabs) {
+        let name = group.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let local = DeviceTabs.Group(id: UUID(), name: name.isEmpty ? "Group" : String(name.prefix(200)), colour: group.colour)
+        addRemotePages(device.tabs.filter { $0.group == group.id }, from: device.name, group: local, selectFirst: true)
     }
 
     /// The space a page from another device goes in here: the one it was

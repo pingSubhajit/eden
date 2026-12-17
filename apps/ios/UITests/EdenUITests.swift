@@ -1329,6 +1329,64 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Empty Folder"].waitForExistence(timeout: 5))
     }
 
+    func testOpenRemoteCopies() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(Date().timeIntervalSince1970),"front":0,"tabs":[
+          {"title":"Garden on Mac","url":"\(try fixture("garden.html"))"},
+          {"title":"Coast on Mac","url":"\(try fixture("coast.html"))"}]}]
+        """
+        app.launch()
+        try open("garden.html", showing: "The winter garden")
+        showTabs()
+        let mac = labelled("MacBook")
+        mac.tap()
+        let menu = app.buttons["stack-menu"]
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        menu.tap()
+        labelled("Open All Here").tap()
+        let local = all("tab-card")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: local)
+        waitForExpectations(timeout: 5)
+        mac.tap()
+        let garden = labelled("Garden on Mac")
+        XCTAssertTrue(garden.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        garden.press(forDuration: 1)
+        labelled("Open in New Tab").tap()
+        expectPage("The winter garden")
+        showTabs()
+        XCTAssertEqual(local.count, 3)
+    }
+
+    func testImportRemoteGroup() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        let group = UUID().uuidString
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(Date().timeIntervalSince1970),"front":0,
+          "groups":[{"id":"\(group)","name":"Reading","colour":"sage"}],"tabs":[
+          {"group":"\(group)","title":"The winter garden","url":"\(try fixture("garden.html"))"},
+          {"group":"\(group)","title":"A day on the coast","url":"\(try fixture("coast.html"))"}]}]
+        """
+        app.launch()
+        showTabs()
+        app.buttons["other-devices"].tap()
+        labelled("MacBook").tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        labelled("Reading").tap()
+        XCTAssertTrue(labelled("The winter garden").waitForExistence(timeout: 5))
+        let menu = app.buttons["stack-menu"]
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        menu.tap()
+        labelled("Open All in Tab Group").tap()
+        expectPage("The winter garden")
+        showTabs()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertEqual(all("tab-card").count, 2)
+        shot("Imported group")
+    }
+
     func testDeviceStacks() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
         app.terminate()
