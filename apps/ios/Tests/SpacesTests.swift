@@ -252,6 +252,28 @@ struct SpacesTests {
         #expect(browser.active === other, "the tab beside it in front")
     }
 
+    @Test func deletingAClosedPinRequiresTheSameRestingPage() throws {
+        let (browser, tab) = try opened(a)
+        browser.pin(tab)
+        browser.newFolder(holding: tab, named: "Reading")
+        let other = browser.newTab(url: c)
+        browser.closeWithUndo(tab)
+        let before = try #require(browser.shownPins.first)
+        browser.editPin(before.tab) { $0.name = "Changed elsewhere" }
+        browser.deleteClosedPin(before)
+        let changed = try #require(browser.shownPins.first)
+        browser.select(changed.tab)
+        browser.deleteClosedPin(changed)
+        #expect(browser.active === changed.tab)
+        #expect(browser.shownPins.count == 1)
+        browser.close(changed.tab)
+        browser.deleteClosedPin(changed)
+        let current = try #require(browser.shownPins.first)
+        browser.deleteClosedPin(current)
+        #expect(browser.shownPins.isEmpty)
+        #expect(browser.tabs.map(\.id) == [other.id])
+    }
+
     @Test func aPinComesBackAtHome() throws {
         let (browser, tab) = try opened(a)
         browser.pin(tab)
@@ -290,6 +312,24 @@ struct SpacesTests {
         browser.enter(work.id)
         #expect(browser.shownPins.isEmpty)
         #expect(!browser.tabs.contains { $0.owner == .space(work.id) && $0.pin != nil })
+    }
+
+    @Test func deletingAClosedSharedPinKeepsTheLivePageInItsOwnSpace() throws {
+        let (browser, tab) = try opened(a)
+        browser.pin(tab)
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        browser.enter(Space.firstID)
+        browser.showEverywhere(tab)
+        tab.restore(url: b, title: "Reading")
+        browser.enter(work.id)
+        let closed = try #require(browser.shownPins.first)
+        browser.deleteClosedPin(closed)
+        #expect(browser.shownPins.isEmpty)
+        #expect(!browser.tabs.contains { $0 === closed.tab })
+        browser.enter(Space.firstID)
+        #expect(browser.shownPins.isEmpty)
+        #expect(browser.looseTabs.contains { $0 === tab })
+        #expect(tab.url == b)
     }
 
     @Test func sharedPinsWaitWhileSpacesAreOff() throws {

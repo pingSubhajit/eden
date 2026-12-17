@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, swipe up to close a tab on another device or in a pinned folder. Closing a pinned page keeps its pin. Swipe again to delete it after confirmation.
 - On iPhone, drag a tab onto a device to send a copy, or onto a pinned folder to keep it there.
 - On iPhone, Back and Tabs fold into the address bar as you scroll and slide back out as you scroll up.
 - On iPhone, opening the tab overview from a pinned page in a folder takes you straight to that page inside the folder (#149).

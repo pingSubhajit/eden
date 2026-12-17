@@ -1282,6 +1282,53 @@ final class EdenUITests: XCTestCase {
         shot("Dropped into folder")
     }
 
+    func testSwipeRemotePage() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(Date().timeIntervalSince1970),"front":0,"tabs":[
+          {"title":"The winter garden","url":"\(try fixture("garden.html"))"},
+          {"title":"A day on the coast","url":"\(try fixture("coast.html"))"}]}]
+        """
+        app.launch()
+        showTabs()
+        app.buttons["other-devices"].tap()
+        labelled("MacBook").tap()
+        let page = labelled("The winter garden")
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        page.swipeUp()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(labelled("A day on the coast").isHittable)
+    }
+
+    func testSwipeFolderPin() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = "[]"
+        app.launch()
+        showTabs()
+        let folder = labelled("Personal Projects")
+        XCTAssertTrue(folder.waitForExistence(timeout: 5))
+        folder.tap()
+        let page = labelled("Field Notes")
+        XCTAssertTrue(page.waitForExistence(timeout: 5))
+        page.swipeUp()
+        expectation(for: NSPredicate(format: "value == 'Pinned, closed'"), evaluatedWith: page)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(app.buttons["reopen-tab"].exists)
+        page.swipeUp()
+        let alert = app.alerts["Delete Pin?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        page.swipeUp()
+        alert.buttons["Delete Pin"].tap()
+        XCTAssertTrue(page.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Empty Folder"].waitForExistence(timeout: 5))
+    }
+
     func testDeviceStacks() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
         app.terminate()
