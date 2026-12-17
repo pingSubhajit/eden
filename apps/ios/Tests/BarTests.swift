@@ -106,14 +106,14 @@ struct WalkTests {
         walk.move(-width / 2.5, width: width)
         #expect(walk.heading == "c.example")
         // Let go at rest under half way: back where it was.
-        walk.end(speed: 0, width: width)
+        walk.end(speed: 0, width: width) { _ in }
         try await settled(walk)
         #expect(walk.phase == .idle)
         #expect(browser.activeID == tabs[1].id)
         // Taken past half way: it lands on the next.
         #expect(walk.begin(in: browser))
         walk.move(-width * 0.6, width: width)
-        walk.end(speed: 0, width: width)
+        walk.end(speed: 0, width: width) { _ in }
         try await settled(walk)
         #expect(walk.phase == .idle)
         #expect(browser.activeID == tabs[2].id)
@@ -124,9 +124,25 @@ struct WalkTests {
         let walk = Walk()
         #expect(walk.begin(in: browser))
         walk.move(width / 5, width: width)
-        walk.end(speed: 2000, width: width)
+        walk.end(speed: 2000, width: width) { _ in }
         try await settled(walk)
         #expect(browser.activeID == tabs[0].id)
+    }
+
+    /// Walked on past the last tab with a page, a new one, handed back to
+    /// be typed in.
+    @Test func pastTheLastANewTabIsOpenedToTypeIn() async throws {
+        let (browser, tabs) = try browser()
+        browser.select(tabs[2])
+        let walk = Walk()
+        #expect(walk.begin(in: browser))
+        walk.move(-width * 0.6, width: width)
+        var opened: Tab?
+        walk.end(speed: 0, width: width) { opened = $0 }
+        try await settled(walk)
+        #expect(browser.tabs.count == 4)
+        #expect(opened != nil && opened?.id == browser.activeID)
+        #expect(opened?.url == nil)
     }
 
     @Test func beforeTheFirstAndPastAnEmptyTabThePageOnlyGives() async throws {
@@ -136,7 +152,7 @@ struct WalkTests {
         #expect(walk.begin(in: browser))
         walk.move(width / 2, width: width)
         #expect(walk.offset == width / 2 * Metrics.walkGive)
-        walk.end(speed: 2000, width: width)
+        walk.end(speed: 2000, width: width) { _ in }
         try await settled(walk)
         #expect(browser.activeID == tabs[0].id)
 
@@ -153,6 +169,232 @@ struct WalkTests {
         walkOn.abandon()
         #expect(walkOn.phase == .idle && !walkOn.walking)
         #expect(browser.tabs.contains { $0 === empty })
+    }
+}
+
+/// The page's zoom into the deck (DeckDirector): how far a finger brings
+/// it, where letting go lands it, and what comes in with it.
+@MainActor
+struct DeckZoomTests {
+    private let travel = Metrics.liftTravel
+
+    @Test func aLiftFollowsPointForPointThenGives() {
+        #expect(DeckDirector.lifted(0) == 0)
+        #expect(DeckDirector.lifted(-20) == 0)
+        #expect(abs(DeckDirector.lifted(travel / 2) - 0.5) < 0.0001)
+        #expect(DeckDirector.lifted(travel) == 1)
+        // Past the end, a few points at most.
+        let far = DeckDirector.lifted(travel * 3)
+        #expect(far > 1 && far <= 1 + Metrics.liftGive / travel)
+        #expect(DeckDirector.lifted(travel + 20) < far)
+    }
+
+    @Test func aPullComesBackPointForPoint() {
+        #expect(DeckDirector.pulled(0) == 1)
+        #expect(abs(DeckDirector.pulled(travel / 4) - 0.75) < 0.0001)
+        #expect(DeckDirector.pulled(travel * 2) == 0)
+        let up = DeckDirector.pulled(-100)
+        #expect(up > 1 && up < 1 + Metrics.liftGive / travel)
+    }
+
+    /// The finger's speed decides; at rest, a third of the way opens and
+    /// a third back closes.
+    @Test func lettingGoLandsWhereTheFingerMeant() {
+        let flick = Metrics.liftFlick / travel
+        // From the page.
+        #expect(!DeckDirector.endsOnDeck(0.25, velocity: 0, fromDeck: false))
+        #expect(DeckDirector.endsOnDeck(0.35, velocity: 0, fromDeck: false))
+        #expect(DeckDirector.endsOnDeck(0.15, velocity: flick * 1.5, fromDeck: false))
+        #expect(!DeckDirector.endsOnDeck(0.9, velocity: -flick * 1.5, fromDeck: false))
+        // A flick from barely off the page is a wobble, not a lift.
+        #expect(!DeckDirector.endsOnDeck(0.02, velocity: flick * 1.5, fromDeck: false))
+        // From the deck.
+        #expect(DeckDirector.endsOnDeck(0.75, velocity: 0, fromDeck: true))
+        #expect(!DeckDirector.endsOnDeck(0.65, velocity: 0, fromDeck: true))
+        #expect(!DeckDirector.endsOnDeck(0.85, velocity: -flick * 1.5, fromDeck: true))
+        // Nor a flick from barely off the deck.
+        #expect(DeckDirector.endsOnDeck(0.98, velocity: -flick * 1.5, fromDeck: true))
+        #expect(DeckDirector.endsOnDeck(0.3, velocity: flick * 1.5, fromDeck: true))
+    }
+
+    @Test func theHeadComesInOverTheMiddleOfTheWay() {
+        #expect(DeckDirector.chrome(0.1) == 0)
+        #expect(abs(DeckDirector.chrome(0.45) - 0.5) < 0.0001)
+        #expect(DeckDirector.chrome(0.8) == 1)
+        #expect(DeckDirector.chrome(1.04) == 1)
+    }
+
+    /// A lift sets off on the page, follows the finger, and let go short of
+    /// a third, goes back; past it, lands on the deck.
+    @Test func aLiftLetGoLandsAtAnEnd() async throws {
+        let director = DeckDirector()
+        let id = UUID()
+        director.begin(hero: id, picture: UIImage(), band: .red)
+        #expect(director.phase == .following && director.shown && director.hero == id)
+        director.follow(0.2)
+        #expect(director.progress == 0.2 && !director.deckSide)
+        director.release(velocity: 0)
+        try await settled(director)
+        #expect(director.phase == .page && director.progress == 0 && director.hero == nil)
+
+        director.begin(hero: id, picture: nil, band: nil)
+        // No picture, nothing to grow: the deck fades in.
+        #expect(director.hero == nil)
+        director.follow(0.6)
+        #expect(director.deckSide)
+        director.release(velocity: 0)
+        try await settled(director)
+        #expect(director.phase == .deck && director.resting && director.progress == 1)
+    }
+
+    /// At rest on the deck, no card is the page's any more: walked away from
+    /// it, Done mustn't grow a card off the screen.
+    @Test func atRestNoCardIsThePages() async throws {
+        let director = DeckDirector()
+        director.begin(hero: UUID(), picture: UIImage(), band: .red)
+        director.arrive()
+        try await settled(director)
+        #expect(director.resting && director.hero == nil)
+    }
+
+    /// A card pulled down a little and let go goes back into the deck, and
+    /// one whose tab has gone meanwhile can't open: the deck stays, never
+    /// stuck under a finger that has lifted.
+    @Test func aPullLetGoGoesBackOrStays() async throws {
+        let director = DeckDirector()
+        director.begin(hero: nil, picture: nil, band: nil)
+        director.arrive()
+        try await settled(director)
+        let stage = Stage()
+        director.stage = stage
+        let card = UUID()
+        director.grab(card, band: nil)
+        #expect(director.phase == .following && director.hero == card)
+        director.follow(DeckDirector.pulled(30))
+        director.release(velocity: 0)
+        #expect(stage.chosen.isEmpty)
+        try await settled(director)
+        #expect(director.resting && director.hero == nil)
+
+        // Pulled far, its tab gone: told, refused, back to the deck.
+        stage.refuses = true
+        director.grab(card, band: nil)
+        director.follow(DeckDirector.pulled(Metrics.liftTravel * 0.8))
+        director.release(velocity: 0)
+        #expect(stage.chosen == [card])
+        try await settled(director)
+        #expect(director.resting)
+    }
+
+    /// Leaving grows the card the stage shows, and fades with none.
+    @Test func leavingGrowsTheCardInSightOrFades() async throws {
+        let director = DeckDirector()
+        director.begin(hero: nil, picture: nil, band: nil)
+        director.arrive()
+        try await settled(director)
+        let stage = Stage()
+        director.stage = stage
+        let tab = Tab(owner: .space(UUID()))
+        stage.inSight = [tab.id]
+        director.leave(to: tab, grows: true, velocity: 0)
+        #expect(director.phase == .settling && director.hero == tab.id)
+        try await settled(director)
+        #expect(director.phase == .page && !director.shown && director.hero == nil)
+
+        director.begin(hero: nil, picture: nil, band: nil)
+        director.arrive()
+        try await settled(director)
+        stage.inSight = []
+        director.leave(to: tab, grows: true, velocity: 0)
+        #expect(director.hero == nil)
+        try await settled(director)
+        #expect(director.phase == .page)
+    }
+
+    /// A deck that comes after the zoom has begun, as SwiftUI builds it a
+    /// moment later, is told at once where it is and what to lend.
+    @Test func aDeckComingLateIsToldTheZoom() {
+        let director = DeckDirector()
+        let id = UUID()
+        let picture = UIImage()
+        director.begin(hero: id, picture: picture, band: .red)
+        director.follow(0.4)
+        let stage = Stage()
+        director.stage = stage
+        #expect(stage.last.hero == id && stage.last.picture === picture)
+        #expect(stage.last.progress == 0.4 && !stage.last.resting)
+    }
+
+    /// A deck taken away under a finger pulling a card lets the zoom go back
+    /// to the deck, rather than wait for the pull to end.
+    @Test func aDeckGoneMidPullLetsGo() async throws {
+        let director = DeckDirector()
+        director.begin(hero: nil, picture: nil, band: nil)
+        director.arrive()
+        try await settled(director)
+        director.grab(UUID(), band: nil)
+        director.follow(0.5)
+        director.dropped()
+        try await settled(director)
+        #expect(director.resting)
+    }
+
+    /// A card pulled down far and let go is picked, and its page grows out
+    /// of it all the way, as the browser does on being told (leave).
+    @Test func aPullFarOpensItsPage() async throws {
+        let director = DeckDirector()
+        director.begin(hero: nil, picture: nil, band: nil)
+        director.arrive()
+        try await settled(director)
+        let tab = Tab(owner: .space(UUID()))
+        let stage = Stage()
+        stage.inSight = [tab.id]
+        stage.tabs = [tab.id: tab]
+        stage.director = director
+        director.stage = stage
+        director.grab(tab.id, band: nil)
+        director.follow(DeckDirector.pulled(Metrics.liftTravel * 0.6))
+        director.release(velocity: 0)
+        #expect(stage.chosen == [tab.id])
+        #expect(director.phase == .settling && director.hero == tab.id)
+        try await settled(director)
+        #expect(director.phase == .page && !director.shown)
+    }
+
+    /// Exactly on a line, letting go at rest doesn't cross it.
+    @Test func theLinesThemselvesDontCommit() {
+        let flick = Metrics.liftFlick / travel
+        let floor = Metrics.liftFloor / travel
+        #expect(!DeckDirector.endsOnDeck(Metrics.liftCommit, velocity: 0, fromDeck: false))
+        #expect(!DeckDirector.endsOnDeck(Metrics.liftStay, velocity: 0, fromDeck: true))
+        #expect(!DeckDirector.endsOnDeck(floor, velocity: flick * 1.5, fromDeck: false))
+        #expect(DeckDirector.endsOnDeck(1 - floor, velocity: -flick * 1.5, fromDeck: true))
+    }
+
+    /// A deck that records what it is told and asked, and, given the
+    /// director and the tabs, picks a card as the browser does.
+    private final class Stage: DeckStage {
+        var inSight: Set<Tab.ID> = []
+        var refuses = false
+        var chosen: [Tab.ID] = []
+        var last = DeckZoom()
+        var tabs: [Tab.ID: Tab] = [:]
+        weak var director: DeckDirector?
+
+        func zoomMoved(_ zoom: DeckZoom) { last = zoom }
+        func shows(_ tab: Tab.ID) -> Bool { inSight.contains(tab) }
+        func chose(_ tab: Tab.ID, velocity: CGFloat) -> Bool {
+            chosen.append(tab)
+            guard !refuses else { return false }
+            director?.leave(to: tabs[tab], grows: true, velocity: velocity)
+            return true
+        }
+    }
+
+    private func settled(_ director: DeckDirector) async throws {
+        for _ in 0..<60 where director.phase == .settling {
+            try await Task.sleep(for: .milliseconds(50))
+        }
     }
 }
 

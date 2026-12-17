@@ -13,7 +13,6 @@ struct PhoneBrowser: View {
     let browser: Browser
     @State private var typing = Typing()
     @FocusState private var focused: Bool
-    @State private var showingTabs = false
     @State private var showingPrivate = false
     @State private var sheet: BrowserSheet?
     @State private var covered: CGFloat = 0
@@ -28,14 +27,9 @@ struct PhoneBrowser: View {
     /// bar.
     @State private var walk = Walk()
     @Namespace private var glass
-    /// The page's zoom into its card in the tab overview, and out again.
+    /// The page's zoom into its card in the tab overview, and out again:
+    /// whether the overview shows, and how far it has come.
     @State private var director = DeckDirector()
-    /// The page being photographed for the overview to open from it.
-    @State private var opening = false
-    /// The bar is the tab overview's: +, the search, Done. It turns as the
-    /// page zooms, both ways, not once the zoom is over, so the two move
-    /// together, as Safari's do.
-    @State private var barShowsTabs = false
     /// How wide the bar has to be laid out in.
     @State private var barWidth: CGFloat = 362
     /// What is typed in the overview's search, and whether it has the keyboard.
@@ -98,11 +92,13 @@ struct PhoneBrowser: View {
         // The overview over the page, under the bar, which is the overview's
         // own while it shows.
         .overlay {
-            if showingTabs {
-                TabOverview(browser: browser, showingPrivate: $showingPrivate, director: director, query: tabQuery) {
-                    leaveTabs(to: $0)
+            if director.shown {
+                DeckFade(director: director) {
+                    TabOverview(browser: browser, showingPrivate: $showingPrivate, director: director, query: tabQuery,
+                                newTab: newTabFromDeck) {
+                        leaveTabs(to: $0, velocity: $1)
+                    }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 1.06)))
             }
         }
         // Picking things to hide takes the bar's place, the page scrolling
@@ -179,7 +175,7 @@ struct PhoneBrowser: View {
             // for going somewhere, and it has gone.
             if last == nil, now != nil, typing.editing { typing.cancel() }
         }
-        .onChange(of: typing.editing || browser.picking != nil || menuShown, initial: true) { _, busy in
+        .onChange(of: holdsBar, initial: true) { _, busy in
             tuck.held = busy
         }
         // The menu put away, perhaps for the find bar: asked a moment later,
@@ -189,10 +185,17 @@ struct PhoneBrowser: View {
             try? await Task.sleep(for: .milliseconds(300))
             followFinding()
         }
-        .onChange(of: showingTabs) { _, now in
+        .onChange(of: director.shown) { _, now in
             if now { menuShown = false }
             followFoot()
         }
+    }
+
+    /// The bar stays open, whatever the page does: typing, picking things
+    /// to hide, the page menu up, or the page on its way into the tabs or
+    /// out, the bar turning into theirs piece for piece.
+    private var holdsBar: Bool {
+        typing.editing || browser.picking != nil || menuShown || director.shown
     }
 
     /// The page is under the veil: typing over a page, or over a start page
@@ -218,7 +221,7 @@ struct PhoneBrowser: View {
     /// away. Asked again as each of those ends, so the page is never left
     /// with a keyboard's height that has gone.
     private func followFoot() {
-        guard !typing.editing, !showingTabs, !finding, !fieldKeyboardUp, covered != footInset else { return }
+        guard !typing.editing, !director.shown, !finding, !fieldKeyboardUp, covered != footInset else { return }
         covered = footInset
     }
 
@@ -226,8 +229,9 @@ struct PhoneBrowser: View {
     /// light page, light on a dark one, as Safari's. As the phone has it
     /// over anything else: typing, a sheet, the tabs.
     private func statusBar(_ tab: Tab?) -> UIStatusBarStyle {
-        // The tab overview: light over the private room's dark.
-        if showingTabs { return showingPrivate ? .lightContent : .default }
+        // The tab overview, once it is more than half way: light over the
+        // private room's dark.
+        if director.clockOnDeck { return showingPrivate ? .lightContent : .default }
         guard let tab, !typing.editing, sheet == nil else { return .default }
         // A private tab's start page is dark, whatever the phone's appearance.
         guard tab.url != nil else { return tab.isPrivate ? .lightContent : .default }
@@ -238,9 +242,13 @@ struct PhoneBrowser: View {
     }
 
     private func bar(_ tab: Tab?) -> some View {
-        let overview = barShowsTabs
-        return GlassEffectContainer(spacing: Metrics.barGap) {
-            if overview {
+        GlassEffectContainer(spacing: Metrics.barGap) {
+            // The deck at rest has its own; on the way there and back, the
+            // page's turns into it piece by piece, looking the same at
+            // either end, so the one gives way to the other unseen.
+            // A card pulled down while searching keeps the search and its
+            // keyboard until the pull lets go.
+            if director.resting || (searchingTabs && director.phase == .following) {
                 overviewRow.padding(.bottom, Metrics.barLift)
             } else if typing.editing {
                 let offers = typing.offers(in: browser)
@@ -269,14 +277,18 @@ struct PhoneBrowser: View {
             } else {
                 // Its own view, the only one to draw again as the page moves
                 // the fold, or a finger the walk.
-                PageRow(tab: tab, tuck: tuck, walk: walk, browser: browser, width: barWidth, glass: glass) {
+                PageRow(tab: tab, tuck: tuck, walk: walk, browser: browser, director: director,
+                        deckPrivate: showingPrivate, deckQuery: tabQuery, width: barWidth, glass: glass) {
                     // Not while a walk lands, which would type over the tab
-                    // it is leaving.
-                    if !walk.walking { typing.start(over: tab) }
+                    // it is leaving, nor as a lift let go on the pill ends,
+                    // which is the finger lifting, not a tap.
+                    if !walk.walking, !director.shown { typing.start(over: tab) }
+                } typeIn: {
+                    typing.start(over: $0)
                 } menu: {
                     openMenu()
                 } lift: {
-                    openTabs(tab)
+                    showTabs(tab)
                 } tabs: {
                     tabsButton(tab)
                 }
@@ -291,9 +303,6 @@ struct PhoneBrowser: View {
         // told then.
         .frame(height: typing.editing ? nil : Metrics.foot(safe: 0), alignment: .bottom)
         .tint(.primary)
-        // Back, the pill and Tabs flow into +, the search and Done, and
-        // back again, each piece of glass into the one in its place.
-        .animation(Motion.glide, value: overview)
         // The pill becomes the field, and the field the pill, on the
         // keyboard's curve and in its time, so the two travel as one.
         .animation(Motion.keyboard(duration: keyboardTime), value: typing.editing)
@@ -314,7 +323,7 @@ struct PhoneBrowser: View {
     /// page in dark mode doesn't put white words on glass gone white over
     /// it. Typing and over the tabs, the phone's own.
     private func barScheme(_ tab: Tab?) -> ColorScheme {
-        if barShowsTabs { return showingPrivate ? .dark : colorScheme }
+        if director.deckSide { return showingPrivate ? .dark : colorScheme }
         guard !typing.editing, let tab else { return colorScheme }
         if tab.isPrivate { return .dark }
         // A page that never arrived is drawn on the system's own ground,
@@ -328,16 +337,8 @@ struct PhoneBrowser: View {
     /// Cancel while searching.
     private var overviewRow: some View {
         HStack(spacing: Metrics.barGap) {
-            Button {
-                Feel.tick.play()
-                // A new tab is to be typed in: the field and the keyboard up
-                // at once.
-                let tab = browser.newTab(private: showingPrivate)
-                leaveTabs(to: nil)
-                typing.start(over: tab)
-            } label: {
-                Image(systemName: "plus")
-                    .font(.title3.weight(.medium))
+            Button(action: newTabFromDeck) {
+                DeckFoot.plus
                     .frame(width: Metrics.bar, height: Metrics.bar)
                     .contentShape(Circle())
             }
@@ -353,9 +354,11 @@ struct PhoneBrowser: View {
             .glassEffect(.regular.interactive(), in: .circle)
             .glassEffectID("navigation", in: glass)
 
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                TextField(showingPrivate ? "Search private tabs" : "Search tabs", text: $tabQuery)
+            HStack(spacing: DeckFoot.searchGap) {
+                DeckFoot.magnifier
+                TextField(text: $tabQuery, prompt: DeckFoot.prompt(private: showingPrivate)) {
+                    Text(DeckFoot.searchName(private: showingPrivate))
+                }
                     .focused($searchingTabs)
                     .submitLabel(.search)
                     .textInputAutocapitalization(.never)
@@ -368,7 +371,7 @@ struct PhoneBrowser: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .padding(.horizontal, 16)
+            .padding(.horizontal, DeckFoot.searchEdge)
             .frame(maxWidth: .infinity)
             .frame(height: Metrics.bar)
             .glassEffect(.regular.interactive(), in: .capsule)
@@ -382,16 +385,14 @@ struct PhoneBrowser: View {
                     leaveTabs(to: nil)
                 }
             } label: {
-                Text(searchingTabs ? "Cancel" : "Done")
-                    .font(.body.weight(.semibold))
-                    .lineLimit(1)
+                DeckFoot.done(searchingTabs ? "Cancel" : "Done")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier(searchingTabs ? "tabs-search-cancel" : "tabs-done")
             .accessibilityShowsLargeContentViewer()
-            .frame(width: searchingTabs ? 92 : 80, height: Metrics.bar)
+            .frame(width: searchingTabs ? DeckFoot.cancelWidth : DeckFoot.doneWidth, height: Metrics.bar)
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("tabs", in: glass)
         }
@@ -407,6 +408,15 @@ struct PhoneBrowser: View {
         let tab = browser.newTab(private: showingPrivate)
         _ = browser.go(typed, in: tab)
         leaveTabs(to: nil)
+    }
+
+    /// The deck's +, and its empty room's New Tab: a new tab in the room
+    /// shown, to be typed in, the field and the keyboard up at once.
+    private func newTabFromDeck() {
+        Feel.tick.play()
+        let tab = browser.newTab(private: showingPrivate)
+        leaveTabs(to: nil)
+        typing.start(over: tab)
     }
 
     /// The tabs: a tap shows them all; holding it opens or closes one.
@@ -464,7 +474,7 @@ struct PhoneBrowser: View {
     /// The pill held: the page menu, felt as it opens; a folded bar opens
     /// with it.
     private func openMenu() {
-        guard browser.active != nil, !menuShown else { return }
+        guard browser.active != nil, !menuShown, !director.shown else { return }
         // A finger that set off a walk and then held still meant the hold.
         walk.cancel()
         Feel.nudge.play()
@@ -485,46 +495,43 @@ struct PhoneBrowser: View {
 
     // MARK: - the tab overview, zoomed into and out of
 
-    /// The page in front shrinks into its card, in the deck, as the rest come
-    /// in round it (CardDeck); with no page to show, the overview simply
-    /// comes in.
+    /// A tap on Tabs: the page shrinks into its card, in the deck, as the
+    /// rest come in round it, as a swipe up on the pill let go would.
     private func openTabs(_ tab: Tab?) {
-        // Not while a walk lands: the page in front is about to change.
-        guard !showingTabs, !opening, !walk.walking else { return }
-        opening = true
+        guard showTabs(tab) else { return }
+        director.arrive()
+    }
+
+    /// The overview over the page at the very start of its zoom, the page's
+    /// card lent the page as it shows this moment (Tab.now), for a finger
+    /// or a tap to bring it on. With no page to show, or none with a card
+    /// in the room (a pin's own page), the overview fades in instead. False
+    /// while a walk lands, the page in front about to change.
+    private func showTabs(_ tab: Tab?) -> Bool {
+        guard !director.shown, !walk.walking else { return false }
+        menuShown = false
+        tuck.untuck()
         showingPrivate = tab?.isPrivate ?? false
-        Task { @MainActor in
-            defer { opening = false }
-            director.chrome = false
-            tabQuery = ""
-            if let tab, let picture = await tab.capture() {
-                director.entry = (tab.id, picture)
-                showingTabs = true
-            } else {
-                director.entry = nil
-                withAnimation(Motion.settle) { showingTabs = true }
-            }
-            // The bar turns as the page shrinks.
-            withAnimation(Motion.glide) { barShowsTabs = true }
-        }
+        tabQuery = ""
+        let room = showingPrivate ? browser.privateTabs : browser.looseTabs
+        let carded = tab.map { tab in room.contains { $0.id == tab.id } } ?? false
+        director.begin(hero: tab?.id, picture: carded ? tab?.now() : nil, band: tab?.behindClock)
+        return true
     }
 
     /// A card picked, or Done: its card grows back to the page, over the
-    /// rest as they go (CardDeck). One with no card in sight in the room
-    /// shown — a pin, a page never seen — fades in instead.
-    private func leaveTabs(to picked: Tab?) {
+    /// rest as they go (CardDeck), from where a finger pulling it down left
+    /// it, at its `velocity`. One with no card in sight in the room shown,
+    /// or with no picture on it — a pin, a page never seen — fades in
+    /// instead.
+    private func leaveTabs(to picked: Tab?, velocity: CGFloat = 0) {
         if let picked { browser.select(picked) }
-        // The bar turns back as the card grows, not once it has.
         searchingTabs = false
         tabQuery = ""
-        withAnimation(Motion.glide) { barShowsTabs = false }
         let room = showingPrivate ? browser.privateTabs : browser.looseTabs
-        guard let target = browser.active, target.snapshot != nil, room.contains(where: { $0.id == target.id }),
-              director.leave(to: target.id, done: { showingTabs = false })
-        else {
-            withAnimation(Motion.settle) { showingTabs = false }
-            return
-        }
+        let target = browser.active
+        let grows = target.map { target in target.snapshot != nil && room.contains { $0.id == target.id } } ?? false
+        director.leave(to: target, grows: grows, velocity: velocity)
     }
 
     /// Typing: the field over the keyboard, grown from the one at rest.
@@ -566,8 +573,8 @@ final class BarTuck {
         didSet { foldMoved?(fold, false) }
     }
     @ObservationIgnored private var animating = false
-    /// Typing, picking things to hide, or the page menu up: the bar stays
-    /// open.
+    /// Typing, picking things to hide, the page menu up, or the tabs on
+    /// their way: the bar stays open.
     var held = false {
         didSet { if held { untuck() } }
     }
@@ -615,38 +622,95 @@ final class BarTuck {
     }
 }
 
+/// The deck's bar's pieces: drawn the same at rest (PhoneBrowser's
+/// overviewRow) and as the page's bar turns into them (PageRow), so the one
+/// gives way to the other unseen.
+enum DeckFoot {
+    /// Done, and Cancel while searching, wider than the round Tabs they
+    /// stand in for.
+    static let doneWidth: CGFloat = 80
+    static let cancelWidth: CGFloat = 92
+    /// Inside the search: between the glass and the words, and from its
+    /// edge.
+    static let searchGap: CGFloat = 8
+    static let searchEdge: CGFloat = 16
+    /// How much each of the page's pieces shrinks as it gives way to the
+    /// deck's, and each of the deck's grows as it comes in.
+    static let shrink: CGFloat = 0.08
+
+    static var plus: some View {
+        Image(systemName: "plus").font(.title3.weight(.medium))
+    }
+
+    static var magnifier: some View {
+        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+    }
+
+    static func searchName(private isPrivate: Bool) -> String {
+        isPrivate ? "Search private tabs" : "Search tabs"
+    }
+
+    /// What the empty search asks for: the field's own placeholder, and, as
+    /// the pill turns into the search, the same words in the same grey.
+    static func prompt(private isPrivate: Bool) -> Text {
+        Text(searchName(private: isPrivate))
+    }
+
+    static func promptShown(private isPrivate: Bool) -> some View {
+        prompt(private: isPrivate).foregroundStyle(Color(uiColor: .placeholderText))
+    }
+
+    static func done(_ word: String) -> some View {
+        Text(word).font(.body.weight(.semibold)).lineLimit(1)
+    }
+}
+
 /// Back · the pill · Tabs, folding with the page (`BarTuck.fold`): the pill
 /// closes in on the site's name and grows shorter, while Back and Tabs fade,
 /// shrink and move out of its way. Laid out from the fold itself, which the
 /// page's scrolling moves a little at a time, so every step between is
 /// drawn. A finger swiping sideways on it walks to the next tab or the one before
-/// (Walk); swiping up, it lifts the tabs.
+/// (Walk); swiping up, it lifts the page into the deck, point for point
+/// (DeckDirector). As the page goes into its card, and back, each piece
+/// turns into the deck's in its place, by how far the zoom has come: Back
+/// into +, the pill into the search, Tabs into Done.
 private struct PageRow<Tabs: View>: View {
     let tab: Tab?
     let tuck: BarTuck
     let walk: Walk
     let browser: Browser
+    let director: DeckDirector
+    /// The deck shows the private room, and what is typed in its search:
+    /// the search the pill turns into says so.
+    let deckPrivate: Bool
+    let deckQuery: String
     /// The bar's width, between the gutters.
     let width: CGFloat
     let glass: Namespace.ID
     let edit: () -> Void
+    /// A new tab, from walking on past the last, to type in.
+    let typeIn: (Tab) -> Void
     let menu: () -> Void
-    let lift: () -> Void
+    /// The finger set off up: the overview over the page, for it to lift;
+    /// false where it can't come now.
+    let lift: () -> Bool
     @ViewBuilder let tabs: () -> Tabs
     @Environment(\.dynamicTypeSize) private var typeSize
     /// Which way the finger on the bar set off; nil until it has.
     @State private var way: Way?
-    /// How far the finger had come when its way was decided: a walk follows
-    /// from there, so the page doesn't jump the slop at its first frame.
+    /// How far the finger had come sideways when its way was decided: a
+    /// walk follows from there, so the page doesn't jump the slop at its
+    /// first frame. A lift counts from where the finger landed, as a short
+    /// quick swipe needs every point of it.
     @State private var setOffAt: CGFloat = 0
     /// Whether a finger is dragging on the bar: false again however the drag
     /// ends, even taken away by a menu or a sheet, which never says so to
     /// `onEnded`.
     @GestureState private var dragging = false
-    /// How far the bar has risen with a finger swiping up, and whether the
-    /// finger is past where letting go opens the tabs.
-    @State private var risen: CGFloat = 0
-    @State private var pastCommit = false
+    /// How far up a lift last moved, and when: a finger that has stopped
+    /// before it lifts has no speed, whatever the last moves said.
+    @State private var liftedTo: CGFloat = 0
+    @State private var liftedAt: CFTimeInterval = 0
 
     /// Sideways, up, or neither (down, or sideways with nowhere to walk).
     private enum Way {
@@ -666,9 +730,14 @@ private struct PageRow<Tabs: View>: View {
 
     var body: some View {
         let f = tuck.fold
+        // How far the page has gone into the deck: the deck's pieces in
+        // place of its own from half way.
+        let m = min(1, max(0, director.progress))
         let between = Metrics.bar + Metrics.barGap
         let folded = min(width, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
         let inset = between + ((width - folded) / 2 - between) * f
+        // Tabs widens into Done, the pill making way.
+        let widened = (DeckFoot.doneWidth - Metrics.bar) * m
         let heading = walk.heading
         ZStack(alignment: .bottom) {
             // Folded, the bar is small: a tap anywhere about it opens it
@@ -686,21 +755,45 @@ private struct PageRow<Tabs: View>: View {
             } hold: {
                 menu()
             }
+            .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
+            .overlay(alignment: .leading) {
+                if m > 0 { search.modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink)) }
+            }
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("address", in: glass)
-            .padding(.horizontal, inset)
+            .padding(.leading, inset)
+            .padding(.trailing, inset + widened)
             .animation(Motion.quick, value: heading)
             // Gone, not only clear, once folded half way: a clear button
             // kept its glass, and its taps.
             if f < 0.5 {
                 HStack(spacing: 0) {
-                    BackButton(tab: tab)
+                    // Its tap goes back only on the page, not under a second
+                    // finger while the page goes into the deck.
+                    BackButton(tab: tab, acts: director.phase == .page)
+                        .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
+                        .overlay {
+                            if m > 0 {
+                                DeckFoot.plus
+                                    .modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink))
+                                    .accessibilityHidden(true)
+                            }
+                        }
                         .glassEffect(.regular.interactive(), in: .circle)
                         .glassEffectID("navigation", in: glass)
                         .offset(x: -Metrics.foldSlide * f)
                     Spacer(minLength: 0)
                     tabs()
-                        .glassEffect(.regular.interactive(), in: .circle)
+                        .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
+                        .frame(width: Metrics.bar + widened)
+                        .overlay {
+                            if m > 0 {
+                                DeckFoot.done("Done")
+                                    .modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .glassEffect(.regular.interactive(), in: .capsule)
                         .glassEffectID("tabs", in: glass)
                         .offset(x: Metrics.foldSlide * f)
                 }
@@ -710,7 +803,11 @@ private struct PageRow<Tabs: View>: View {
         }
         .frame(height: Metrics.bar, alignment: .bottom)
         .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * f)
-        .offset(y: -risen)
+        // Over the tabs, on their way or a card pulled down, not to be
+        // touched: what shows and what a touch would do differ until the
+        // deck's own bar takes over. Still to the finger lifting it, whose
+        // drag that would end.
+        .allowsHitTesting(director.phase == .page || way == .lift)
         // Beside the pill's own tap and hold, beginning only past their own
         // slop: one gesture for the whole bar, its way decided by the
         // finger's first points.
@@ -719,9 +816,25 @@ private struct PageRow<Tabs: View>: View {
             // Ended without `onEnded`: the touch taken away mid-drag.
             if !now, way != nil { abandonDrag() }
         }
-        // Taken away itself mid-drag (typing, the tabs): neither of those
-        // comes then.
+        // Taken away itself mid-drag (typing): neither of those comes then.
         .onDisappear { if way != nil { abandonDrag() } }
+    }
+
+    /// The deck's search, as the pill turns into it: what it shows empty,
+    /// for the room the deck shows.
+    private var search: some View {
+        HStack(spacing: DeckFoot.searchGap) {
+            DeckFoot.magnifier
+            if deckQuery.isEmpty {
+                DeckFoot.promptShown(private: deckPrivate)
+            } else {
+                Text(deckQuery)
+            }
+        }
+        .padding(.horizontal, DeckFoot.searchEdge)
+        .lineLimit(1)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
     }
 
     private var drag: some Gesture {
@@ -735,32 +848,41 @@ private struct PageRow<Tabs: View>: View {
                 }
                 switch way {
                 case .walk: walk.move(moved.width - setOffAt, width: screen)
-                case .lift: rise(-moved.height)
+                case .lift:
+                    if -moved.height != liftedTo {
+                        liftedTo = -moved.height
+                        liftedAt = CACurrentMediaTime()
+                    }
+                    director.follow(DeckDirector.lifted(-moved.height))
                 case .neither, nil: break
                 }
             }
             .onEnded { value in
                 switch way {
-                case .walk: walk.end(speed: value.velocity.width, width: screen)
-                case .lift: lifted(-value.translation.height, speed: -value.velocity.height)
+                case .walk: walk.end(speed: value.velocity.width, width: screen, opened: typeIn)
+                case .lift:
+                    let still = CACurrentMediaTime() - liftedAt > Tokens.Motion.still
+                    director.release(velocity: still ? 0 : -value.velocity.height / Metrics.liftTravel)
                 case .neither, nil: break
                 }
                 way = nil
             }
     }
 
-    /// The drag taken away before it ended: a walk springs back, the bar
-    /// settles.
+    /// The drag taken away before it ended: a walk springs back, a lift
+    /// lands wherever it was nearer.
     private func abandonDrag() {
-        if way == .walk { walk.cancel() }
-        withAnimation(Motion.settle) { risen = 0 }
-        pastCommit = false
+        switch way {
+        case .walk: walk.cancel()
+        case .lift: director.release(velocity: 0)
+        case .neither, nil: break
+        }
         way = nil
     }
 
     /// One gesture, one way: whichever the finger set off in. Sideways
-    /// walks, the bar opening first if it was folded; up lifts the tabs;
-    /// down does nothing.
+    /// walks, the bar opening first if it was folded; up lifts the page into
+    /// the deck; down does nothing.
     private func setOff(_ moved: CGSize) -> Way {
         // Not with the page menu up, or typing: a finger that held for the
         // menu and moves on is the menu's, not a walk's or the tabs'.
@@ -770,31 +892,8 @@ private struct PageRow<Tabs: View>: View {
             tuck.untuck()
             return .walk
         }
-        guard moved.height < 0 else { return .neither }
-        Feel.cross.prepare()
+        guard moved.height < 0, lift() else { return .neither }
         return .lift
-    }
-
-    /// The bar rising a little with a finger swiping up, giving less the
-    /// further it goes, and felt as it passes where letting go opens the
-    /// tabs.
-    private func rise(_ up: CGFloat) {
-        let past = up > Metrics.liftTravel * Metrics.liftCommit
-        if past != pastCommit {
-            Feel.cross.play()
-            pastCommit = past
-        }
-        risen = Metrics.liftRise * (1 - exp(-max(0, up) / Metrics.liftRiseScale))
-    }
-
-    /// Let go: the tabs come up if the finger was still going up fast, or,
-    /// at rest, had come far enough; the bar settles back either way.
-    private func lifted(_ up: CGFloat, speed: CGFloat) {
-        let opens = (speed > Metrics.liftFlick && up > Metrics.liftFloor)
-            || (speed >= -Metrics.liftFlick && up > Metrics.liftTravel * Metrics.liftCommit)
-        withAnimation(Motion.settle) { risen = 0 }
-        pastCommit = false
-        if opens { lift() }
     }
 }
 
@@ -802,6 +901,7 @@ private struct PageRow<Tabs: View>: View {
 /// Forward is in the page menu, beside Back again there.
 private struct BackButton: View {
     let tab: Tab?
+    var acts = true
 
     var body: some View {
         Menu {
@@ -815,6 +915,7 @@ private struct BackButton: View {
                 .frame(width: Metrics.bar, height: Metrics.bar)
                 .contentShape(Circle())
         } primaryAction: {
+            guard acts else { return }
             Feel.tick.play()
             tab?.goBack()
         }
