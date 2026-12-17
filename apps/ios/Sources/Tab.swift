@@ -51,6 +51,8 @@ final class Tab: NSObject, Identifiable {
     /// Where the page in front is on its way to, from WebKit's start until
     /// it commits or fails: what a failure names when its error doesn't.
     @ObservationIgnored private var heading: URL?
+    @ObservationIgnored private var committedFailure = false
+    @ObservationIgnored private var submitting = false
     /// The page stripped back to its article (EdenCore's ReadingMode), until
     /// the next page or a reload.
     private(set) var isReading = false
@@ -303,18 +305,35 @@ final class Tab: NSObject, Identifiable {
         if canGoForward != webView.canGoForward { canGoForward = webView.canGoForward }
     }
 
-    /// Try Again on a page that never arrived: the address it was going to,
-    /// not the page before, which the tab shows again once a load has
-    /// failed.
+    /// Once a response commits, only WebKit has the complete request and
+    /// can ask before resending a form. Before commit, a failed submission
+    /// goes back to the form so its owner can decide whether to send again.
     func retry() {
-        guard let address = failure?.address else { return reload() }
-        load(address)
+        if let address = failure?.address, !committedFailure {
+            if submitting, let previous = built?.url {
+                failure = nil
+                url = previous
+                submitting = false
+                browser?.tabChanged(self)
+            } else if !submitting {
+                load(address)
+            } else {
+                failure = nil
+                url = nil
+                submitting = false
+            }
+            return
+        }
+        failure = nil
+        reload()
+    }
+
+    var retryLabel: String {
+        submitting && !committedFailure ? (built?.url == nil ? "Back" : "Back to Form") : "Try Again"
     }
 
     func reload() {
-        // A page that never arrived is loaded again, not the one before it.
-        if failure?.address != nil { return retry() }
-        failure = nil
+        if failure != nil { return retry() }
         // Whatever was being looked for is for the page as it was.
         generation += 1
         isReading = false
@@ -758,6 +777,7 @@ extension Tab: WKNavigationDelegate {
         }
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
+            submitting = (navigationAction.request.httpMethod ?? "GET").uppercased() != "GET"
             Shield.shared.tune(configuration.userContentController, for: url.host())
         }
         return (.allow, preferences)
@@ -896,19 +916,20 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         settled(webView)
-        failed(error)
+        failed(error, committed: false)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         settled(webView)
-        failed(error)
+        failed(error, committed: true)
     }
 
     /// A load replaced by another, stopped by hand or turned into a
     /// download isn't a failure (PageFailure).
-    private func failed(_ error: Error) {
+    private func failed(_ error: Error, committed: Bool) {
         guard let failure = PageFailure(error, asked: heading ?? url) else { return }
         heading = nil
+        committedFailure = committed
         self.failure = failure
         // The address it was going to, in the bar and to type over, as the
         // page says.

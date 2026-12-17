@@ -6,6 +6,7 @@ import SwiftUI
 /// the app's own ground, whatever the page before it was.
 struct FailurePage: View {
     let failure: PageFailure
+    let retryLabel: String
     let retry: () -> Void
 
     var body: some View {
@@ -46,7 +47,7 @@ struct FailurePage: View {
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
             CapsuleButton(action: retry) {
-                Label("Try Again", systemImage: "arrow.clockwise")
+                Label(retryLabel, systemImage: "arrow.clockwise")
             }
             .accessibilityIdentifier("try-again")
         }

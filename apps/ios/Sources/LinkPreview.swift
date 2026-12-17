@@ -65,12 +65,14 @@ private struct PreviewCard: View {
                     .foregroundStyle(Palette.ink)
                     .lineLimit(1)
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(.regularMaterial, in: Capsule())
             .accessibilityElement(children: .combine)
 
             Group {
                 if let failure = tab.failure {
-                    FailurePage(failure: failure, retry: tab.retry)
+                    FailurePage(failure: failure, retryLabel: tab.retryLabel, retry: tab.retry)
                 } else if tab.previewIsFile {
                     ContentUnavailableView("Download", systemImage: "arrow.down.circle",
                                            description: Text("Open the link to download this file."))

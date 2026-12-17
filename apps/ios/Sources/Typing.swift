@@ -98,7 +98,7 @@ struct TabContent: View {
             // is made, and loads, once it has (EdenApp.startFreshIfAsked).
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let tab, let failure = tab.failure {
-            FailurePage(failure: failure) {
+            FailurePage(failure: failure, retryLabel: tab.retryLabel) {
                 Feel.tick.play()
                 tab.retry()
             }
