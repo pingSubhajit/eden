@@ -639,7 +639,7 @@ final class EdenUITests: XCTestCase {
 
         newPrivateTab()
         try open("download.html", showing: "DOWNLOAD-PAGE")
-        app.webViews.links["Get the notes"].tap()
+        app.webViews.links["Get in new window"].tap()
         XCTAssertTrue(app.staticTexts["Downloaded notes.zip"].waitForExistence(timeout: 10))
         openMenu("Downloads")
         XCTAssertTrue(app.staticTexts["Private"].waitForExistence(timeout: 5), "listed apart")

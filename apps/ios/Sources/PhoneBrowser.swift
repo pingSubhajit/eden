@@ -192,8 +192,8 @@ struct PhoneBrowser: View {
         }
         // A file begun from a page read far down: the bar opens, for its
         // ring round Tabs to show.
-        .onChange(of: browser.downloads.part == nil) { _, idle in
-            if !idle { tuck.untuck() }
+        .onChange(of: browser.downloads.busy) { _, busy in
+            if busy { tuck.untuck() }
         }
     }
 
@@ -452,7 +452,8 @@ struct PhoneBrowser: View {
         }
         .accessibilityIdentifier("tabs")
         .accessibilityLabel("Tabs")
-        .accessibilityValue(browser.downloads.part.map { "Downloading, \(Int(($0 * 100).rounded())) percent" } ?? "")
+        // In tenths, so the bar isn't drawn again for every piece that comes.
+        .accessibilityValue(browser.downloads.tenths.map { "Downloading, \($0 * 10) percent" } ?? "")
     }
 
     // MARK: - the page menu

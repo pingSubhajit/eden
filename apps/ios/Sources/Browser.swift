@@ -139,7 +139,7 @@ final class Browser {
         // Never for a page closed since, or of a space deleted since.
         guard tabs.contains(where: { $0 === opener }) else { return nil }
         let tab = Tab(owner: opener.owner, configuration: configuration, sharing: opener.privateHiding)
-        if let url = request.url { tab.opening(url) }
+        tab.opening(request.url, from: opener)
         insert(tab, after: opener)
         // In front if its opener's space — or private — is; a page of a
         // space out of sight opens it there, to be found on going back.
@@ -235,13 +235,11 @@ final class Browser {
 
     /// A tab a page opened for a file alone, which became a download:
     /// nothing to show, so it goes, never to be reopened, and the page that
-    /// offered the file, the tab before it, is in front again.
-    func closeEmptied(_ tab: Tab) {
-        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
-        let opener = tabs[..<index].last { $0.owner == tab.owner }
+    /// offered the file is in front again if it is still open.
+    func closeEmptied(_ tab: Tab, returningTo opener: Tab) {
         let wasActive = tab.id == activeID
         close(tab, remembered: false)
-        if wasActive, let opener { select(opener) }
+        if wasActive, opener.browser === self { select(opener) }
     }
 
     /// The space in front's tabs gone — its pins stay — or all the private

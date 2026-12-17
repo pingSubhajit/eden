@@ -107,6 +107,95 @@ struct BrowserTests {
         #expect(browser.tabs.last?.id == other.id)
     }
 
+    @Test func cleanupLeavesTheUsersFilesAlone() throws {
+        let files = folder.appendingPathComponent("Downloads")
+        let scratch = folder.appendingPathComponent("Temporary")
+        let incoming = scratch.appendingPathComponent("Incoming")
+        let manager = FileManager.default
+        try manager.createDirectory(at: files, withIntermediateDirectories: true)
+        try manager.createDirectory(at: incoming, withIntermediateDirectories: true)
+        let hidden = files.appendingPathComponent(".eden-notes.download")
+        try Data().write(to: hidden)
+        try Data().write(to: incoming.appendingPathComponent("partial"))
+        let notes = files.appendingPathComponent("notes.zip")
+        try Data().write(to: notes)
+        let downloads = Downloads(folder: files, privateFolder: scratch)
+        #expect(manager.fileExists(atPath: hidden.path))
+        #expect(!manager.fileExists(atPath: incoming.path))
+        #expect(downloads.items.map(\.name) == ["notes.zip"])
+        try manager.removeItem(at: notes)
+        downloads.refresh()
+        #expect(downloads.items.isEmpty)
+    }
+
+    @Test func aPrivateFileStaysWithThePageThatOpenedItsWindow() async throws {
+        let browser = browser()
+        let opener = browser.newTab(url: a, private: true)
+        let popup = try #require(browser.adopt(configuration: Tab.configuration(private: true),
+                                               request: URLRequest(url: b), from: opener))
+        browser.newTab(private: true, select: false, after: opener)
+        #expect(popup.returnFromDownload(to: nil) === opener)
+        await Task.yield()
+        #expect(browser.activeID == opener.id)
+        #expect(!browser.tabs.contains(popup))
+    }
+
+    @Test func aBlankPopupHandsItsFileToItsOpener() throws {
+        let browser = browser()
+        let opener = browser.newTab(url: a, private: true)
+        let blank = try #require(URL(string: "about:blank"))
+        let popup = try #require(browser.adopt(configuration: Tab.configuration(private: true),
+                                               request: URLRequest(url: blank), from: opener))
+        #expect(popup.returnFromDownload(to: blank, hasPrevious: true) === popup)
+        #expect(popup.returnFromDownload(to: b) === popup)
+        #expect(popup.returnFromDownload(to: blank) === opener)
+    }
+
+    @Test func aScriptedReportInABlankWindowKeepsItsDownload() async throws {
+        let browser = browser()
+        let opener = browser.newTab(url: a, private: true)
+        let blank = try #require(URL(string: "about:blank"))
+        let popup = try #require(browser.adopt(configuration: Tab.configuration(private: true),
+                                               request: URLRequest(url: blank), from: opener))
+        let view = popup.webView
+        view.load(URLRequest(url: blank))
+        for _ in 0..<200 where view.isLoading || view.url != blank {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(view.url == blank)
+        _ = try await view.evaluateJavaScript("document.open(); document.write('<p>Report</p>'); document.close(); true")
+        let report = try await view.evaluateJavaScript("document.body.textContent", contentWorld: Tab.world) as? String
+        #expect(report == "Report")
+        await popup.checkPopup(in: view)
+        #expect(popup.returnFromDownload(to: blank) === popup)
+        #expect(popup.url == blank)
+    }
+
+    @Test func closingAPrivateTabRemovesOnlyItsDownloadNotice() {
+        let browser = browser()
+        let first = browser.newTab(private: true)
+        let second = browser.newTab(private: true)
+        browser.announce("Downloaded notes.zip", look: .done, key: Downloads.noticeKey(first.id))
+        browser.close(second)
+        #expect(browser.toasts.current != nil)
+        browser.close(first)
+        #expect(browser.toasts.current == nil)
+    }
+
+    @Test func aFileDoesNotDownloadAgainWhenItsTabComesBack() throws {
+        let file = folder.appendingPathComponent("tabs.json")
+        let first = browser(session: file)
+        let tab = try #require(first.active)
+        first.go(b.absoluteString, in: tab)
+        #expect(tab.returnFromDownload(to: a) === tab)
+        Disk.drain()
+        #expect(browser(session: file).active?.url == a)
+        first.go(c.absoluteString, in: tab)
+        #expect(tab.returnFromDownload(to: nil) === tab)
+        Disk.drain()
+        #expect(browser(session: file).active?.url == nil)
+    }
+
     @Test func theSessionKeepsOrdinaryTabsAndNeverPrivateOnes() {
         let browser = browser()
         browser.tabs[0].load(a)

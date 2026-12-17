@@ -106,6 +106,15 @@ struct PadBrowser: View {
                     }
                 }
                 .frame(maxWidth: 640)
+                if browser.downloads.busy {
+                    Button { sheet = .downloads } label: {
+                        Image(systemName: "arrow.down")
+                            .frame(width: 44, height: 44)
+                            .overlay { DownloadRing(downloads: browser.downloads) }
+                    }
+                    .accessibilityLabel("Downloads")
+                    .accessibilityValue(browser.downloads.tenths.map { "Downloading, \($0 * 10) percent" } ?? "")
+                }
                 BrowserMenu(browser: browser, tab: tab, sheet: $sheet)
             }
             .labelStyle(.iconOnly)

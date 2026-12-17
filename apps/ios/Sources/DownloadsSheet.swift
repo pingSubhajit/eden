@@ -47,16 +47,16 @@ struct DownloadsSheet: View {
         ForEach(items) { item in
             DownloadRow(item: item) { downloads.stop(item) }
                 .swipeActions {
-                    Button(item.state == .going ? "Stop" : "Delete", role: .destructive) { downloads.delete(item) }
+                    Button(item.isGoing ? "Stop" : "Delete", role: .destructive) { downloads.delete(item) }
                 }
                 .contextMenu {
-                    if item.state == .done, let file = item.file {
+                    if let file = item.file {
                         Button("Open", systemImage: "eye") { FileActions.open(file) }
                         Button("Save to Files", systemImage: "folder") { FileActions.save(file) }
                         Button("Share", systemImage: "square.and.arrow.up") { FileActions.share(file) }
                         Divider()
                     }
-                    if item.state == .going {
+                    if item.isGoing {
                         Button("Stop Download", systemImage: "xmark", role: .destructive) { downloads.stop(item) }
                     } else {
                         Button("Delete", systemImage: "trash", role: .destructive) { downloads.delete(item) }
@@ -71,44 +71,53 @@ struct DownloadsSheet: View {
 private struct DownloadRow: View {
     let item: Download
     let stop: () -> Void
+    /// The kind's tile, as large as the text beside it.
+    @ScaledMetric(relativeTo: .body) private var tile = Metrics.siteIcon + 8
 
     var body: some View {
-        Button {
-            if item.state == .done, let file = item.file { FileActions.open(file) }
-        } label: {
-            HStack(spacing: 12) {
-                symbol
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(item.name)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .foregroundStyle(Palette.ink)
-                    if item.state == .going {
-                        ProgressView(value: item.fraction ?? 0)
-                            .tint(Palette.ink)
-                            .accessibilityHidden(true)
-                    }
-                    Text(detail)
-                        .font(.footnote)
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if item.state == .going {
-                    Button("Stop Download", systemImage: "xmark.circle.fill", action: stop)
-                        .labelStyle(.iconOnly)
-                        .font(.title3)
-                        .foregroundStyle(Palette.muted)
-                        .buttonStyle(.plain)
-                }
+        Group {
+            if let file = item.file {
+                Button { FileActions.open(file) } label: { contents }
+                    .buttonStyle(.plain)
+            } else {
+                contents
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityValue(detail)
+        .accessibilityActions {
+            if item.isGoing { Button("Stop Download", action: stop) }
+        }
         .accessibilityIdentifier("download-row")
+    }
+
+    private var contents: some View {
+        HStack(spacing: 12) {
+            symbol
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .foregroundStyle(Palette.ink)
+                if item.isGoing {
+                    ProgressView(value: item.fraction ?? 0)
+                        .tint(Palette.ink)
+                        .accessibilityHidden(true)
+                }
+                Text(detail)
+                    .font(.footnote)
+                    .foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 0)
+            if item.isGoing {
+                Button("Stop Download", systemImage: "xmark.circle.fill", action: stop)
+                    .labelStyle(.iconOnly)
+                    .font(.title3)
+                    .foregroundStyle(Palette.muted)
+                    .buttonStyle(.plain)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 
     /// The file's kind, on a tile of the wash as a site's icon is.
@@ -117,7 +126,7 @@ private struct DownloadRow: View {
         return Image(systemName: Self.symbol(for: item.kind))
             .font(.body)
             .foregroundStyle(item.state == .failed ? Palette.off : Palette.ink)
-            .frame(width: Metrics.siteIcon + 8, height: Metrics.siteIcon + 8)
+            .frame(width: tile, height: tile)
             .background(Palette.wash, in: shape)
             .accessibilityHidden(true)
     }
@@ -149,7 +158,8 @@ private struct DownloadRow: View {
 }
 
 /// Round Tabs while files come: how far they have, as one ring, inside the
-/// button's edge. Its own view, so only it redraws as they come.
+/// button's edge. Its own view, and the only one that reads how far, so
+/// only it redraws as they come.
 struct DownloadRing: View {
     let downloads: Downloads
 
@@ -166,7 +176,7 @@ struct DownloadRing: View {
             }
         }
         .padding(Metrics.downloadRingInset)
-        .animation(Motion.quick, value: downloads.part == nil)
+        .animation(Motion.quick, value: downloads.busy)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }
