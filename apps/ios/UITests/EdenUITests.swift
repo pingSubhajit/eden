@@ -1227,6 +1227,61 @@ final class EdenUITests: XCTestCase {
         XCTAssertFalse(labelled("MacBook").exists)
     }
 
+    func testDragTabToDevice() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"front":0,"tabs":[
+          {"title":"The winter garden","url":"\(try fixture("garden.html"))"}]}]
+        """
+        app.launch()
+        try open("coast.html", showing: "A day on the coast")
+        showTabs()
+        let mac = labelled("MacBook")
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        let card = frontCard(behind: 0)
+        card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.4)
+        expectation(for: NSPredicate(format: "value == '2 tabs'"), evaluatedWith: mac)
+        waitForExpectations(timeout: 5)
+        XCTAssertTrue(card.exists)
+        shot("Sent to device")
+    }
+
+    func testDragTabToPinnedFolder() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"front":0,"tabs":[
+          {"title":"The winter garden","url":"\(try fixture("garden.html"))"}]}]
+        """
+        app.launch()
+        try open("coast.html", showing: "A day on the coast")
+        showTabs()
+        let folder = labelled("Personal Projects")
+        // Keep the device between the source and its folder. Drag across
+        // it from the exposed edge without relying on timed auto-scroll.
+        let mac = labelled("MacBook")
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        frontCard(behind: 0).swipeLeft(velocity: .slow)
+        XCTAssertEqual(mac.frame.midX, app.frame.midX, accuracy: 8)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.5))
+            .press(forDuration: 0.55, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.90, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.4)
+        expectation(for: NSPredicate(format: "value == '2 tabs'"), evaluatedWith: folder)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(all("tab-card").count, 0)
+        XCTAssertEqual(mac.value as? String, "1 tabs")
+        folder.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertEqual(pinTiles.count, 2)
+        shot("Dropped into folder")
+    }
+
     func testDeviceStacks() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
         app.terminate()
