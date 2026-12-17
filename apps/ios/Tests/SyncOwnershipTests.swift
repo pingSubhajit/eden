@@ -70,8 +70,14 @@ struct SyncOwnershipTests {
         return items
     }
 
-    private let macApp = ["set:spaces": "true", "set:pins.list": "true", "set:pins.home": "false",
-                          "set:search.engine": "\"kagi\"", "set:look": "\"dark\""]
+    /// The Mac's settings, and its tabs: a Mac, which brings the bookmarks
+    /// in as pins itself (Browser.bringBookmarks).
+    private let macApp: [String: String] = {
+        var items = ["set:spaces": "true", "set:pins.list": "true", "set:pins.home": "false",
+                     "set:search.engine": "\"kagi\"", "set:look": "\"dark\""]
+        items.merge(SyncItems.tabs(DeviceTabs(device: "mac", name: "Mac", kind: .mac, tabs: [], at: 1))) { a, _ in a }
+        return items
+    }()
 
     /// The Mac's items on the server, and an iPhone from before spaces that
     /// synced them: its own settings and bookmarks kept, as that build kept
@@ -109,6 +115,7 @@ struct SyncOwnershipTests {
     private func upgraded(_ browser: Browser) async -> (cloud: CloudSync, syncing: Syncing) {
         for _ in 0..<500 where !browser.history.isLoaded { try? await Task.sleep(for: .milliseconds(10)) }
         let syncing = Syncing(browser: browser)
+        browser.sync = syncing
         let cloud = await sync([AppScope(syncing: syncing, browser: browser), PersonalScope(browser: browser)],
                                as: "iphone", replica: "iphone.sqlite")
         return (cloud, syncing)
@@ -139,9 +146,11 @@ struct SyncOwnershipTests {
         #expect(browser.pins.catalog.pins(of: work.id).map(\.id) == [docs.id])
         #expect(browser.pins.shared.map(\.id) == [notes.id])
         #expect(browser.settings.usesSpaces)
-        #expect(browser.settings.listsPins)
-        #expect(!browser.settings.pinsGoHome)
         #expect(browser.shownPins.map(\.def.id).contains(notes.id))
+        #expect(server.value("app/set:pins.list") == "true", "the switches it no longer has, carried for an Eden from before")
+        #expect(browser.pins.folders(in: Space.firstID).allSatisfy { $0.id != BookmarkPins.folderID },
+                "a Mac brings the bookmarks in itself")
+        #expect(browser.settings.broughtBookmarks.count == 1, "noted, so they aren't brought here later")
 
         // And a second pass is as quiet.
         await cloud.refresh()

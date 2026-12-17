@@ -4,14 +4,15 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
 (`packages/EdenCore`):
 
 - **Tabs and one field** for addresses and searches, with suggestions from
-  your other open tabs, bookmarks and history. On iPhone three pieces of
+  your other open tabs, your pins and history. On iPhone three pieces of
   glass float at the bottom: Back, a pill that names the site, and Tabs. A
   tap on the pill types over the address, the page staying in sight under
   the suggestions; holding it opens the page menu:
   the address with Back, Forward, Copy Link and Reload, tiles for Share,
   Pin, Find and Reading, the page's tools, then History, Settings and Close
   Tab. Tabs opens a deck of cards like the iPhone's app switcher that the
-  page zooms in and out of, a room for each space and one for private.
+  page zooms in and out of, a room for each space and one for private,
+  with the space's pins and their folders in tiles at its foot.
   Swiping sideways on the bar walks to the next tab or the one before,
   and swiping up brings up the tabs. Reading on down a page folds the bar
   to the site's name, following the page. The page runs up under the
@@ -22,8 +23,13 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
 - **Private tabs**, with a store of their own that keeps nothing, no history,
   and a dark bar so it's plain which kind is in front.
 - **The Mac's blocker** (Shield and its YouTube rules), on unless turned off.
-- **Bookmarks and history**, kept on the device; history is searchable and
-  can be cleared. They sync with the Mac in Phase 4.
+- **Pins** are where pages are kept, as on the Mac: squares, rows, and
+  folders of rows, in tiles at the foot of the tabs and on a new tab's start
+  page, beside the sites you visit most. Bookmarks from before are brought
+  in once as pinned rows, those at the top in a folder named Bookmarks and
+  each folder's in a folder of its name, unless a Mac you sync with brings
+  them.
+- **History**, kept on the device, searchable, and can be cleared.
 - **Settings:** the search engine, the blocker, and Handoff (off unless
   turned on, as on the Mac).
 - **Handoff** both ways: a page handed over opens here, and with Handoff on,

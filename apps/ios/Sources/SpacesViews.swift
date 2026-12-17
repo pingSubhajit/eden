@@ -1,10 +1,10 @@
 import EdenCore
 import SwiftUI
 
-// What spaces and pins look like on iPhone and iPad: the space in front by
-// name and icon, a sheet of them all to switch, make, change, reorder and
-// delete, and the pins of the space in front — squares, and rows under them
-// while Settings › Pinned Rows is on — each with what can be done to it.
+// What spaces look like on iPhone and iPad: the space in front by name and
+// icon, and a sheet of them all to switch, make, change, reorder and delete;
+// and what a pin looks like and what can be done to it. How the pins are
+// laid out is PinViews.swift's.
 
 extension SpaceAppearance.Colour {
     var color: Color { Color(red: red, green: green, blue: blue) }
@@ -214,117 +214,6 @@ struct SpaceForm: View {
 
 // MARK: - pins
 
-/// The pins of the space in front: squares, then — while Pinned Rows is on —
-/// rows. `container` scopes their identifiers ("sidebar", "start", "tabs").
-struct PinStrip: View {
-    let browser: Browser
-    let container: String
-    /// Told once a pin is picked: a sheet showing them goes away.
-    var picked: () -> Void = {}
-    @State private var renaming: Tab?
-    /// A square's height, and the room between squares.
-    private static let height: CGFloat = 56
-    private static let gap: CGFloat = 8
-
-    var body: some View {
-        let pins = browser.shownPins
-        let rows = browser.settings.listsPins ? pins.filter { $0.def.listed == true } : []
-        let tiles = pins.filter { pin in !rows.contains { $0.id == pin.id } }
-        VStack(alignment: .leading, spacing: 10) {
-            if !tiles.isEmpty { grid(tiles) }
-            ForEach(rows) { pin in row(pin) }
-        }
-        .pinRenaming($renaming, browser: browser)
-    }
-
-    /// The squares as the Mac's column lays them out (PinRows): no more than
-    /// four to a row, the rows even, each spanning the width, its squares
-    /// sharing it; one row alone of fewer than three keeps three places.
-    /// Past a square, a cell grows into a wide button, never a bigger icon.
-    private func grid(_ tiles: [ShownPin]) -> some View {
-        let split = PinRows.split(tiles.count, most: 4)
-        let places = PinRows.places(split, least: 3)
-        let starts = split.indices.map { split[..<$0].reduce(0, +) }
-        return VStack(spacing: Self.gap) {
-            ForEach(split.indices, id: \.self) { line in
-                HStack(spacing: Self.gap) {
-                    ForEach(tiles[starts[line]..<starts[line] + split[line]]) { pin in square(pin) }
-                    ForEach(0..<(places[line] - split[line]), id: \.self) { _ in
-                        Color.clear.frame(maxWidth: .infinity).frame(height: Self.height)
-                    }
-                }
-            }
-        }
-    }
-
-    private func square(_ pin: ShownPin) -> some View {
-        let active = pin.tab.id == browser.activeID
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return Button { open(pin) } label: {
-            PinMark(pin: pin, size: 28)
-                .frame(maxWidth: .infinity)
-                .frame(height: Self.height)
-                .background(Color(.secondarySystemBackground), in: shape)
-                .overlay {
-                    // The pin in front lit in its icon's own colour, as on
-                    // the Mac; outlined in ink, with no icon or no colour.
-                    if active {
-                        if let colour = PinMark.accent(of: pin) {
-                            PinGlow(colour: colour, shape: shape)
-                        } else {
-                            shape.strokeBorder(Palette.ink, lineWidth: 2)
-                        }
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if pin.shared {
-                        Image(systemName: "square.on.square").font(.caption2).foregroundStyle(.secondary).padding(4)
-                    }
-                }
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .contextMenu { PinActions(browser: browser, tab: pin.tab, renaming: $renaming) }
-        .accessibilityLabel(label(pin))
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityIdentifier("\(container)-pin-\(pin.id.uuidString)")
-    }
-
-    private func row(_ pin: ShownPin) -> some View {
-        let active = pin.tab.id == browser.activeID
-        return Button { open(pin) } label: {
-            HStack(spacing: 10) {
-                PinMark(pin: pin, size: 18)
-                    .frame(width: 28, height: 28)
-                    .background(Color(.secondarySystemBackground),
-                                in: RoundedRectangle(cornerRadius: Radius.icon, style: .continuous))
-                Text(pin.def.label).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
-            .background(active ? PinMark.accent(of: pin)?.opacity(0.15) ?? Palette.selection : .clear,
-                        in: RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .contextMenu { PinActions(browser: browser, tab: pin.tab, renaming: $renaming) }
-        .accessibilityLabel(label(pin))
-        .accessibilityAddTraits(active ? .isSelected : [])
-        .accessibilityIdentifier("\(container)-pin-\(pin.id.uuidString)")
-    }
-
-    private func open(_ pin: ShownPin) {
-        browser.select(pin.tab)
-        picked()
-    }
-
-    /// What VoiceOver says: its name, and that every space shows it.
-    private func label(_ pin: ShownPin) -> String {
-        pin.shared ? "\(pin.def.label), pinned in every space" : "\(pin.def.label), pinned"
-    }
-}
-
 /// A pin's face: its site's icon (SiteIcons), the site it was pinned at,
 /// or its letter until the icon has come.
 struct PinMark: View {
@@ -351,11 +240,6 @@ struct PinMark: View {
 
     /// Its home's site, whatever page it was taken to since.
     static func site(of pin: ShownPin) -> URL? { pin.def.homeURL ?? pin.tab.url }
-
-    /// The colour its icon wears, if it has an icon of some colour.
-    @MainActor static func accent(of pin: ShownPin) -> Color? {
-        SiteIcons.shared.icon(for: site(of: pin)).flatMap(SiteIcons.shared.accent(of:))
-    }
 }
 
 extension View {
@@ -365,52 +249,59 @@ extension View {
     }
 }
 
-/// The pinned tab in front, lit in its site icon's colour, as Dia's is and
-/// the Mac's: a wash, a glow in from the edge, and the edge itself.
-struct PinGlow<Edge: InsettableShape>: View {
-    let colour: Color
-    let shape: Edge
-
-    var body: some View {
-        ZStack {
-            shape.fill(colour.opacity(0.16))
-            shape.strokeBorder(colour.opacity(0.55), lineWidth: 5)
-            shape.strokeBorder(colour.opacity(0.9), lineWidth: 1.5)
-        }
-        .allowsHitTesting(false)
-    }
-}
-
 /// What can be done to a pin, or to a tab that could be one: in the page
-/// menu and on each pin.
+/// menu and on each pin. Named as the Mac names them.
 struct PinActions: View {
     let browser: Browser
     let tab: Tab
-    @Binding var renaming: Tab?
+    @Binding var asking: PinAsk?
     /// After any of them: the page menu closing round them.
     var then: () -> Void = {}
 
     var body: some View {
         if let def = browser.pinDef(of: tab) {
-            Button("Go Home", systemImage: "house") { browser.goHome(tab); then() }
-                .disabled(Browser.samePage(def.homeURL, tab.url))
-                .accessibilityIdentifier("pin-go-home")
-            Button("Set Current Page as Home", systemImage: "house.and.flag") { browser.setHome(tab); then() }
-                .disabled(Browser.samePage(def.homeURL, tab.url) || Continuity.page(tab.url) == nil)
-            Button("Open as New Tab", systemImage: "plus.square.on.square") { browser.openAsNewTab(tab); then() }
-            Button("Rename…", systemImage: "pencil") { renaming = tab; then() }
-            if browser.settings.listsPins {
-                Button(def.listed == true ? "Show as Square" : "Show as Row",
-                       systemImage: def.listed == true ? "square" : "list.bullet") {
-                    browser.editPin(tab) { $0.listed = $0.listed == true ? nil : true }
-                    then()
+            Button(def.listed == true ? "Show as Square" : "Show as Row",
+                   systemImage: def.listed == true ? "square" : "list.bullet") {
+                browser.editPin(tab) { pin in
+                    pin.listed = pin.listed == true ? nil : true
+                    // A square is in no folder.
+                    if pin.listed != true { pin.group = nil }
+                }
+                then()
+            }
+            if browser.canFile(tab) {
+                Button("New Folder…", systemImage: "folder.badge.plus") { asking = .newFolder(holding: tab); then() }
+                    .accessibilityIdentifier("pin-new-folder")
+                let folders = browser.pins.folders(in: browser.spaceID)
+                if !folders.isEmpty {
+                    Menu("Move to Folder", systemImage: "folder") {
+                        ForEach(folders) { folder in
+                            Button(folder.name) { browser.file(tab, into: folder.id); then() }
+                                .disabled(def.group == folder.id)
+                        }
+                        if def.group.map({ group in folders.contains { $0.id == group } }) == true {
+                            Divider()
+                            Button("Remove from Folder", systemImage: "folder.badge.minus") {
+                                browser.file(tab, into: nil)
+                                then()
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("pin-move-to-folder")
                 }
             }
+            Button("Back to Pinned Page", systemImage: "house") { browser.goHome(tab); then() }
+                .disabled(Browser.samePage(def.homeURL, tab.url))
+                .accessibilityIdentifier("pin-go-home")
+            Button("Replace Pinned Page with Current URL", systemImage: "house.and.flag") { browser.setHome(tab); then() }
+                .disabled(Browser.samePage(def.homeURL, tab.url) || Continuity.page(tab.url) == nil)
+            Button("Open as New Tab", systemImage: "plus.square.on.square") { browser.openAsNewTab(tab); then() }
+            Button("Rename…", systemImage: "pencil") { asking = .rename(tab); then() }
             if browser.settings.usesSpaces {
                 if browser.pins.isShared(def.id) {
-                    Button("Keep in This Space", systemImage: "square") { browser.keepHere(tab); then() }
+                    Button("Only in This Space", systemImage: "square") { browser.keepHere(tab); then() }
                 } else {
-                    Button("Show in Every Space", systemImage: "square.on.square") {
+                    Button("Keep in Every Space", systemImage: "square.on.square") {
                         browser.showEverywhere(tab)
                         then()
                     }
@@ -418,53 +309,19 @@ struct PinActions: View {
             }
             Button("Close Pin", systemImage: "xmark") { browser.close(tab); then() }
                 .accessibilityIdentifier("pin-close")
-            Button("Unpin", systemImage: "pin.slash") { browser.unpin(tab); then() }
-                .accessibilityIdentifier("pin-unpin")
-        } else if browser.canPin(tab) {
-            Button("Pin Tab", systemImage: "pin") { browser.pin(tab); then() }
-                .accessibilityIdentifier("pin-tab")
-        }
-    }
-}
-
-extension View {
-    /// The question that renames a pin, while `tab` is set.
-    func pinRenaming(_ tab: Binding<Tab?>, browser: Browser) -> some View {
-        modifier(PinRenaming(tab: tab, browser: browser))
-    }
-}
-
-private struct PinRenaming: ViewModifier {
-    @Binding var tab: Tab?
-    let browser: Browser
-    @State private var name = ""
-    @State private var letter = ""
-
-    func body(content: Content) -> some View {
-        content.alert("Rename Pin", isPresented: Binding(get: { tab != nil }, set: { if !$0 { tab = nil } })) {
-            TextField("Name", text: $name).accessibilityIdentifier("pin-name")
-            TextField("Letter", text: $letter).accessibilityIdentifier("pin-letter")
-            Button("Rename") {
-                if let tab {
-                    let named = name.trimmingCharacters(in: .whitespaces)
-                    let first = letter.trimmingCharacters(in: .whitespaces).first.map { String($0).uppercased() }
-                    browser.editPin(tab) { def in
-                        def.name = named.isEmpty ? nil : named
-                        // Empty leaves the letter as it was: a square with
-                        // nothing on it could never be told apart.
-                        if let first { def.letter = first }
-                    }
-                }
-                tab = nil
+            Button("Unpin", systemImage: "pin.slash") {
+                Feel.nudge.play()
+                browser.unpin(tab)
+                then()
             }
-            Button("Cancel", role: .cancel) { tab = nil }
-        } message: {
-            Text("Its name, and the letter on its square.")
-        }
-        .onChange(of: tab) { _, now in
-            guard let now, let def = browser.pinDef(of: now) else { return }
-            name = def.name ?? ""
-            letter = def.letter
+            .accessibilityIdentifier("pin-unpin")
+        } else if browser.canPin(tab) {
+            Button("Pin Tab", systemImage: "pin") {
+                Feel.nudge.play()
+                browser.pin(tab)
+                then()
+            }
+            .accessibilityIdentifier("pin-tab")
         }
     }
 }

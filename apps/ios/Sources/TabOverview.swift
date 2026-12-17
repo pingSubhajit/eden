@@ -74,22 +74,15 @@ struct TabOverview: View {
         }
     }
 
-    private var hasPins: Bool { !showingPrivate && !browser.shownPins.isEmpty }
+    private var hasPins: Bool { !showingPrivate && browser.hasPinPlaces }
 
     var body: some View {
         let cards = deck
         VStack(spacing: 0) {
             // The controls come in as the page shrinks, after it has begun,
             // so the eye stays on it, and go as early as it grows back.
-            ComesWithDeck(director: director) {
-                header
-                if hasPins {
-                    PinStrip(browser: browser, container: "tabs") { leave(browser.active, 0) }
-                        .padding(.horizontal, Metrics.gutter)
-                        .padding(.top, 12)
-                }
-            }
-            .chromeText()
+            ComesWithDeck(director: director) { header }
+                .chromeText()
             if cards.isEmpty {
                 // Not while the deck is on its way: a new tab then would
                 // be left behind it.
@@ -103,6 +96,18 @@ struct TabOverview: View {
                          close: { id in if let tab = cards.first(where: { $0.id == id }) { close(tab) } })
                     // A room of its own: another room's deck starts at its front.
                     .id(showingPrivate ? "private" : browser.spaceID.uuidString)
+            }
+            // The pins at the foot, by the thumb, over the bar; scrolling
+            // once they would take more than a third of the screen.
+            if hasPins {
+                ComesWithDeck(director: director) {
+                    PinTiles(browser: browser, container: "tabs", size: .foot, most: max(150, screen.height * 0.3)) {
+                        leave(browser.active, 0)
+                    }
+                    .padding(.horizontal, Metrics.gutter)
+                    .padding(.vertical, 10)
+                }
+                .chromeText()
             }
         }
         // The deck's own grey, the same in every room; the private room is

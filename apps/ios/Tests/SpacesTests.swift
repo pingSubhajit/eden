@@ -27,10 +27,9 @@ struct SpacesTests {
     private var tabsFile: URL { folder.appendingPathComponent("tabs.json") }
 
     /// A browser as a launch makes one, over this test's folder and settings.
-    private func launch(spaces: Bool = true, library: SpaceLibrary? = nil, pinsGoHome: Bool = true) -> Browser {
+    private func launch(spaces: Bool = true, library: SpaceLibrary? = nil) -> Browser {
         let settings = Settings(store: defaults)
         settings.usesSpaces = spaces
-        settings.pinsGoHome = pinsGoHome
         return Browser(history: History(file: "history-\(UUID().uuidString).json", read: { _ in nil }),
                        bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
                        settings: settings, curtain: Curtain(file: folder.appendingPathComponent("hidden.json")),
@@ -181,8 +180,8 @@ struct SpacesTests {
     // MARK: - pins
 
     /// A browser with one tab, on `url`.
-    private func opened(_ url: URL, spaces: Bool = true, pinsGoHome: Bool = true) throws -> (Browser, Tab) {
-        let browser = launch(spaces: spaces, pinsGoHome: pinsGoHome)
+    private func opened(_ url: URL, spaces: Bool = true) throws -> (Browser, Tab) {
+        let browser = launch(spaces: spaces)
         let tab = try #require(browser.active)
         tab.restore(url: url, title: "Page")
         return (browser, tab)
@@ -203,12 +202,10 @@ struct SpacesTests {
         #expect(browser.pins.catalog == PinCatalog())
     }
 
-    /// Each way in a test of its own, so each over a folder of its own: run
-    /// one after the other over the same folder, the first one's pin, its
-    /// file written in the background, could be what the second found (#16).
-    @Test(arguments: [true, false])
-    func closingAPinRestsItAtHomeOrWhereItWas(goesHome: Bool) throws {
-        let (browser, tab) = try opened(a, pinsGoHome: goesHome)
+    /// Closed, a pin rests at home, as on the Mac: there is no setting to
+    /// leave it where it was (#8).
+    @Test func closingAPinRestsItAtHome() throws {
+        let (browser, tab) = try opened(a)
         browser.pin(tab)
         tab.restore(url: b, title: "Elsewhere")
         let other = browser.newTab(url: c)
@@ -216,23 +213,28 @@ struct SpacesTests {
         browser.close(tab)
         let pin = try #require(browser.shownPins.first)
         #expect(pin.tab !== tab, "its page let go")
-        #expect(pin.tab.url == (goesHome ? a : b))
+        #expect(pin.tab.url == a)
         #expect(browser.active === other, "the tab beside it in front")
     }
 
-    @Test func aPinComesBackAtHomeOrWhereItWasLeft() throws {
-        for goesHome in [true, false] {
-            let (browser, tab) = try opened(a)
-            browser.pin(tab)
-            tab.restore(url: b, title: "Elsewhere")
-            browser.tabChanged(tab)
-            Disk.drain()
-            let again = launch(pinsGoHome: goesHome)
-            #expect(again.shownPins.count == 1)
-            #expect(again.shownPins.first?.tab.url == (goesHome ? a : b))
-            try? FileManager.default.removeItem(at: tabsFile)
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent("pins.json"))
-        }
+    @Test func aPinComesBackAtHome() throws {
+        let (browser, tab) = try opened(a)
+        browser.pin(tab)
+        tab.restore(url: b, title: "Elsewhere")
+        browser.tabChanged(tab)
+        Disk.drain()
+        let again = launch()
+        #expect(again.shownPins.count == 1)
+        #expect(again.shownPins.first?.tab.url == a)
+    }
+
+    @Test func aPinIsARowUnlessAskedForASquare() throws {
+        let (browser, tab) = try opened(a)
+        browser.pin(tab)
+        #expect(browser.shownPins.first?.def.listed == true)
+        let other = browser.newTab(url: b)
+        browser.pin(other, listed: false)
+        #expect(browser.pinDef(of: other)?.listed == nil)
     }
 
     @Test func aSharedPinIsEachSpacesOwnTab() throws {
@@ -309,22 +311,6 @@ struct SpacesTests {
         let resting = try #require(browser.shownPins.first?.tab)
         #expect(resting.browser === browser, "it can open pop-ups and say where it went")
         #expect(tab.browser == nil, "the one closed says nothing more")
-    }
-
-    @Test func aSavedPageOutlivesItsPinTakenAwayElsewhere() throws {
-        let (browser, tab) = try opened(a, pinsGoHome: false)
-        browser.pin(tab)
-        tab.restore(url: b, title: "Elsewhere")
-        browser.tabChanged(tab)
-        Disk.drain()
-        let again = launch(pinsGoHome: false)
-        let restored = try #require(again.shownPins.first?.tab)
-        #expect(!restored.isBuilt)
-        again.newTab()
-        // Unpinned on another device before it was ever shown here.
-        again.pins.remove(try #require(restored.pin))
-        again.pinsChanged()
-        #expect(again.looseTabs.contains { $0 === restored && $0.url == b }, "the page it was on, kept")
     }
 
     @Test func theTabOfAPinThatGaveWayInAMergeIsTheOthersNow() throws {
@@ -444,5 +430,143 @@ struct SpacesTests {
         browser.library.adopt([Space.first()])
         browser.pins.adopt([:], in: [Space.firstID], shared: [])
         #expect(told == 6, "what came from another device isn't sent back")
+    }
+
+    // MARK: - folders and bookmarks (#8)
+
+    /// Three rows of Personal, pinned.
+    private func rows() throws -> (Browser, [Tab]) {
+        let (browser, first) = try opened(a)
+        browser.pin(first)
+        let second = browser.newTab(url: b)
+        browser.pin(second)
+        let third = browser.newTab(url: c)
+        browser.pin(third)
+        return (browser, [first, second, third])
+    }
+
+    @Test func aNewFolderHoldsItsRowWhereTheRowStood() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[1], named: "  Reading  ")
+        let folder = try #require(browser.pins.folders(in: Space.firstID).first)
+        #expect(folder.name == "Reading")
+        #expect(browser.pinPlaces.map(\.id) == [tabs[0].pin, folder.id, tabs[2].pin].compactMap { $0 })
+        if case .folder(_, let held) = browser.pinPlaces[1] { #expect(held.map(\.tab) == [tabs[1]]) }
+    }
+
+    @Test func rowsGoIntoAFolderTogetherAndOutAfterIt() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[0], named: "Work")
+        let folder = try #require(browser.pins.folders(in: Space.firstID).first)
+        browser.file(tabs[2], into: folder.id)
+        #expect(browser.pinPlaces.map(\.id) == [folder.id, tabs[1].pin].compactMap { $0 })
+        #expect(browser.pinFolder(folder.id)?.rows.map(\.tab) == [tabs[0], tabs[2]])
+        browser.file(tabs[0], into: nil)
+        #expect(browser.pinPlaces.map(\.id) == [folder.id, tabs[0].pin, tabs[1].pin].compactMap { $0 },
+                "right after the folder it left")
+        #expect(browser.pinDef(of: tabs[0])?.group == nil)
+    }
+
+    /// Into a folder with rows, after them; out of one, right after the rows
+    /// it leaves; into a folder that's gone, nowhere.
+    @Test func aRowGoesAfterItsFoldersRowsAndOutAfterThem() throws {
+        let (browser, tabs) = try rows()
+        let fourth = browser.newTab(url: try #require(URL(string: "https://d.example/")))
+        browser.pin(fourth)
+        browser.newFolder(holding: tabs[0], named: "Work")
+        let work = try #require(browser.pins.folders(in: Space.firstID).first)
+        browser.file(tabs[1], into: work.id)
+        browser.file(fourth, into: work.id)
+        #expect(browser.pinFolder(work.id)?.rows.map(\.tab) == [tabs[0], tabs[1], fourth])
+        #expect(browser.pinPlaces.map(\.id) == [work.id, tabs[2].pin].compactMap { $0 })
+        browser.file(tabs[0], into: nil)
+        #expect(browser.pinPlaces.map(\.id) == [work.id, tabs[0].pin, tabs[2].pin].compactMap { $0 })
+        browser.file(tabs[2], into: UUID())
+        #expect(browser.pinDef(of: tabs[2])?.group == nil, "a folder gone meanwhile: left as it was")
+    }
+
+    /// A new folder from the only row of another folder stands where that row
+    /// stood: after the row before it, not ahead of it.
+    @Test func aNewFolderFromAFoldersOnlyRowStaysInPlace() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[0], named: "A")
+        browser.newFolder(holding: tabs[2], named: "B")
+        browser.newFolder(holding: tabs[2], named: "N")
+        let folders = browser.pins.folders(in: Space.firstID)
+        let n = try #require(folders.last)
+        #expect(n.name == "N")
+        let a = try #require(folders.first)
+        #expect(browser.pinPlaces.map(\.id).firstIndex(of: n.id) ?? 0 > browser.pinPlaces.map(\.id).firstIndex(of: tabs[1].pin ?? UUID()) ?? 0)
+        #expect(browser.pinFolder(a.id)?.rows.map(\.tab) == [tabs[0]])
+        #expect(browser.pinFolder(n.id)?.rows.map(\.tab) == [tabs[2]])
+    }
+
+    @Test func deletingAFolderKeepsItsPinsWhereItStood() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[1], named: "Work")
+        let folder = try #require(browser.pins.folders(in: Space.firstID).first)
+        browser.renameFolder(folder.id, to: "")
+        #expect(browser.pins.folders(in: Space.firstID).first?.name == "New Folder", "a folder always has a name")
+        browser.deleteFolder(folder.id)
+        #expect(browser.pins.folders(in: Space.firstID).isEmpty)
+        #expect(browser.pinPlaces.map(\.id) == tabs.compactMap(\.pin))
+        #expect(browser.shownPins.allSatisfy { $0.def.group == nil })
+    }
+
+    @Test func aSquareOrAPinEverySpaceShowsGoesInNoFolder() throws {
+        let (browser, tabs) = try rows()
+        browser.editPin(tabs[0]) { $0.listed = nil }
+        #expect(!browser.canFile(tabs[0]))
+        browser.showEverywhere(tabs[1])
+        #expect(!browser.canFile(tabs[1]))
+        #expect(browser.canFile(tabs[2]))
+    }
+
+    @Test func foldersAreKeptAcrossALaunch() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[2], named: "Later")
+        browser.tabChanged(tabs[2])
+        Disk.drain()
+        let again = launch()
+        #expect(again.pins.folders(in: Space.firstID).map(\.name) == ["Later"])
+        #expect(again.pinPlaces.count == 3)
+    }
+
+    /// Without a Mac to bring them, this device brings the bookmarks in as
+    /// rows, each once: the top's in a folder named Bookmarks, a folder's in
+    /// a folder of its name.
+    @Test func bookmarksComeInOnceAsRowsInTheirFolders() throws {
+        let browser = launch()
+        let docs = Bookmark.site("Docs", try #require(URL(string: "https://docs.example/")))
+        let news = Bookmark.site("News", try #require(URL(string: "https://news.example/")))
+        let work = Bookmark.folder("Work", [docs])
+        browser.bookmarks.adopt([work, Bookmark.site("Pinned", a), news])
+        let first = try #require(browser.active)
+        first.restore(url: a, title: "A")
+        browser.pin(first)
+        browser.bringBookmarks(macBrings: false)
+        let workFolder = try #require(browser.pinFolder(work.id))
+        #expect(workFolder.folder.name == "Work")
+        #expect(workFolder.rows.map(\.def.id) == [docs.id])
+        let loose = try #require(browser.pinFolder(BookmarkPins.folderID))
+        #expect(loose.folder.name == "Bookmarks")
+        #expect(loose.rows.map(\.def.id) == [news.id], "the page pinned already isn't pinned twice")
+        // Unpinned, it doesn't come back.
+        browser.unpin(try #require(workFolder.rows.first?.tab))
+        browser.bringBookmarks(macBrings: false)
+        #expect(!browser.shownPins.contains { $0.def.id == docs.id })
+    }
+
+    /// A Mac brings them: this device only notes them, so one the Mac brought
+    /// and you unpinned isn't brought back from here.
+    @Test func whereAMacBringsThemTheyAreOnlyNoted() throws {
+        let browser = launch()
+        let docs = Bookmark.site("Docs", try #require(URL(string: "https://docs.example/")))
+        browser.bookmarks.adopt([docs])
+        browser.bringBookmarks(macBrings: true)
+        #expect(browser.pins.folders(in: Space.firstID).isEmpty)
+        #expect(browser.settings.broughtBookmarks == [docs.id])
+        browser.bringBookmarks(macBrings: false)
+        #expect(browser.shownPins.isEmpty)
     }
 }

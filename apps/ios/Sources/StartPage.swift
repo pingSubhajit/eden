@@ -1,8 +1,10 @@
 import EdenCore
 import SwiftUI
 
-/// A tab with nowhere to be yet: your bookmarks and where you went last, to
-/// go back to in a tap. A private tab says what it keeps, which is nothing.
+/// A tab with nowhere to be yet: your pins and the sites you visit most, by
+/// the thumb, just over the bar, each a tile a tap away; above them what
+/// you were reading on another device. A private tab says what it keeps,
+/// which is nothing.
 struct StartPage: View {
     let browser: Browser
     let tab: Tab?
@@ -10,8 +12,13 @@ struct StartPage: View {
     /// yet made (a walk past the last private tab), the kind it will be.
     private let isPrivate: Bool
     /// Watched, so a visit recorded, or the history arriving from disk,
-    /// shows in Recently Visited.
+    /// shows in Often Visited.
     @ObservedObject private var history: History
+    @Environment(\.dynamicTypeSize) private var typeSize
+    /// What covers the screen's foot: the bar, or the field and keyboard.
+    @Environment(\.footNow) private var foot
+    @State private var asking: PinAsk?
+    @State private var opened: UUID?
 
     init(browser: Browser, tab: Tab?, private isPrivate: Bool? = nil) {
         self.browser = browser
@@ -20,83 +27,104 @@ struct StartPage: View {
         _history = ObservedObject(wrappedValue: browser.history)
     }
 
+    /// Four tiles across, three at the largest sizes so their names still read.
+    private var across: Int { typeSize.isAccessibilitySize ? 3 : 4 }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 28) {
-                HStack {
-                    Spacer()
-                    Logomark()
-                        .fill(.primary)
-                        .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
-                        .frame(height: 40)
-                        .accessibilityLabel("Eden")
-                    Spacer()
-                }
-                .padding(.top, 40)
-
-                if isPrivate {
-                    Label("A private tab keeps no history and its own cookies, gone when it closes.",
-                          systemImage: "eye.slash")
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("private-note")
-                }
-
-                // Carrying on from your other devices: the page in front on the
-                // one just put down, and pages closed there a moment ago.
-                if !isPrivate {
-                    let now = Date().timeIntervalSince1970
-                    if let carry = Elsewhere.continuing(from: browser.elsewhere, now: now, frontHere: nil) {
-                        continuing(carry)
+        GeometryReader { space in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 28) {
+                    HStack {
+                        Spacer()
+                        Logomark()
+                            .fill(.primary)
+                            .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
+                            .frame(height: 28)
+                            .accessibilityLabel("Eden")
+                        Spacer()
                     }
-                    let closed = Elsewhere.closed(on: browser.elsewhere, now: now, openHere: browser.openHere)
-                    if !closed.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Recently Closed on Your Other Devices").displayFont(Tokens.Display.heading)
-                            ForEach(Array(closed.enumerated()), id: \.offset) { _, offer in
-                                Button { browser.open(offer, in: tab) } label: {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: offer.kind.symbol)
-                                            .frame(width: 34, height: 34)
-                                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text(offer.page.shownTitle).lineLimit(1)
-                                            Text("Closed on \(offer.deviceName)").font(.footnote).foregroundStyle(.secondary)
-                                        }
-                                        Spacer(minLength: 0)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityIdentifier("closed-elsewhere")
-                            }
-                        }
-                    }
+                    .padding(.top, 24)
+                    // What follows sits at the foot, by the thumb.
+                    Spacer(minLength: 0)
+                    content
                 }
-
-                // The space's pins, a tap away; never in a private tab.
-                if !isPrivate, !browser.shownPins.isEmpty {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Pins").displayFont(Tokens.Display.heading)
-                        PinStrip(browser: browser, container: "start")
-                    }
-                }
-
-                if !browser.bookmarks.items.isEmpty {
-                    section("Bookmarks", sites: browser.bookmarks.items.compactMap { mark in
-                        mark.address.map { (mark.title, $0) }
-                    })
-                }
-
-                let recent = isPrivate ? [] : history.recent().prefix(6).map { ($0.title, $0.url) }
-                if !recent.isEmpty { section("Recently Visited", sites: Array(recent)) }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+                .frame(maxWidth: 640)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: max(0, space.size.height - foot), alignment: .bottom)
             }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: 640)
-            .frame(maxWidth: .infinity)
+            .defaultScrollAnchor(.bottom)
+            // Kept clear of the bar, or of the field and keyboard while
+            // typing, the tiles just above them, moving with them.
+            .contentMargins(.bottom, foot, for: .scrollContent)
+            .animation(Motion.settle, value: foot)
         }
         .scrollDismissesKeyboard(.immediately)
-        .background(Color(.systemBackground))
+        .background(Palette.ground)
+        .pinQuestions($asking, browser: browser)
+        .sheet(item: Binding(get: { opened.map(StartFolder.init) }, set: { opened = $0?.id })) { open in
+            PinFolderSheet(browser: browser, folder: open.id)
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        if isPrivate {
+            Label("A private tab keeps no history and its own cookies, gone when it closes.",
+                  systemImage: "eye.slash")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("private-note")
+        } else {
+            elsewhere
+            let places = browser.pinPlaces
+            if !places.isEmpty {
+                section("Pins") {
+                    ForEach(places) { place in pinTile(place) }
+                }
+            }
+            let often = history.topSites(limit: across * 2)
+            if !often.isEmpty {
+                section("Often Visited") {
+                    ForEach(often) { trace in siteTile(trace) }
+                }
+                .accessibilityIdentifier("often-visited")
+            }
+        }
+    }
+
+    // MARK: - carrying on from your other devices
+
+    /// The page in front on the device just put down, and pages closed there
+    /// a moment ago.
+    @ViewBuilder private var elsewhere: some View {
+        let now = Date().timeIntervalSince1970
+        if let carry = Elsewhere.continuing(from: browser.elsewhere, now: now, frontHere: nil) {
+            continuing(carry)
+        }
+        let closed = Elsewhere.closed(on: browser.elsewhere, now: now, openHere: browser.openHere)
+        if !closed.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Recently Closed on Your Other Devices").displayFont(Tokens.Display.heading)
+                ForEach(Array(closed.enumerated()), id: \.offset) { _, offer in
+                    Button { browser.open(offer, in: tab) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: offer.kind.symbol)
+                                .frame(width: 34, height: 34)
+                                .background(Palette.wash, in: RoundedRectangle(cornerRadius: Radius.icon, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(offer.page.shownTitle).lineLimit(1)
+                                Text("Closed on \(offer.deviceName)").font(.footnote).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("closed-elsewhere")
+                }
+            }
+        }
     }
 
     /// The page in front on the device just put down, to carry on with here.
@@ -115,7 +143,7 @@ struct StartPage: View {
                 Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(Palette.ink)
             }
             .padding(14)
-            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+            .background(Palette.wash, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -123,28 +151,81 @@ struct StartPage: View {
         .accessibilityIdentifier("continue-elsewhere")
     }
 
-    private func section(_ title: String, sites: [(String, URL)]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    // MARK: - tiles
+
+    /// A heading in Astheric over a grid of tiles.
+    private func section<Tiles: View>(_ title: String, @ViewBuilder tiles: () -> Tiles) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
             Text(title).displayFont(Tokens.Display.heading)
-            ForEach(Array(sites.enumerated()), id: \.offset) { _, site in
-                Button {
-                    if let tab { tab.load(site.1); browser.select(tab) } else { browser.newTab(url: site.1) }
-                } label: {
-                    HStack(spacing: 12) {
-                        Text(String((site.1.host().map(Address.withoutWWW) ?? "?").prefix(1)).uppercased())
-                            .font(.headline)
-                            .frame(width: 34, height: 34)
-                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(site.0.isEmpty ? Address.pretty(site.1) : site.0).lineLimit(1)
-                            Text(Address.pretty(site.1)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: across),
+                      spacing: 14, content: tiles)
         }
     }
+
+    /// A tile with its name under it.
+    private func named<Tile: View>(_ name: String, @ViewBuilder _ tile: () -> Tile) -> some View {
+        VStack(spacing: 6) {
+            tile()
+            Text(name)
+                .font(.caption)
+                .foregroundStyle(Palette.muted)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                // Said once, as the tile's own label.
+                .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder private func pinTile(_ place: PinPlace) -> some View {
+        switch place {
+        case .pin(let pin):
+            Button {
+                Feel.tick.play()
+                browser.select(pin.tab)
+            } label: {
+                named(pin.def.label) { PinTile(pin: pin, live: false, size: .start) }
+            }
+            .buttonStyle(.plain)
+            .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(PinTile.label(pin))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("start-pin-\(pin.id.uuidString)")
+        case .folder(let folder, let rows):
+            Button {
+                Feel.tick.play()
+                opened = folder.id
+            } label: {
+                named(folder.name) { FolderTile(folder: folder, size: .start) }
+            }
+            .buttonStyle(.plain)
+            .contextMenu { FolderActions(browser: browser, folder: folder, asking: $asking) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(folder.name), folder of \(rows.count) pinned \(rows.count == 1 ? "page" : "pages")")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("start-folder-\(folder.id.uuidString)")
+        }
+    }
+
+    /// One of the sites visited most, by its icon, or its letter till the
+    /// icon comes.
+    private func siteTile(_ trace: History.Trace) -> some View {
+        let name = trace.url.host().map(Address.withoutWWW) ?? Address.pretty(trace.url)
+        return Button {
+            Feel.tick.play()
+            if let tab { tab.load(trace.url); browser.select(tab) } else { browser.newTab(url: trace.url) }
+        } label: {
+            named(name) { SiteMark(url: trace.url, size: 24).modifier(TileFace(size: .start)) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(trace.title.isEmpty ? name : trace.title)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("often-site")
+    }
+}
+
+/// A folder's id as a sheet's item.
+private struct StartFolder: Identifiable {
+    let id: UUID
 }

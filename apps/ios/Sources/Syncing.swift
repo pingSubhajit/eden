@@ -86,7 +86,9 @@ final class Syncing {
             self?.status = status
             switch status {
             case .synced: Syncing.log.info("synced")
-            case .problem(let problem): Syncing.log.error("sync failed: \(problem.sentence, privacy: .public)")
+            case .problem(let problem):
+                Syncing.log.error("sync failed: \(problem.sentence, privacy: .public)")
+                self?.cantRun(problem)
             default: break
             }
         }
@@ -94,7 +96,6 @@ final class Syncing {
         made.scopes = [AppScope(syncing: self, browser: browser), PersonalScope(browser: browser)]
         cloud = made
         browser.changed = { [weak self] in self?.cloud?.localChange() }
-        browser.bookmarks.saved = { [weak self] in self?.cloud?.localChange() }
         browser.settings.changed = { [weak self] in self?.cloud?.localChange() }
         browser.library.changed = { [weak self] in self?.cloud?.localChange() }
         browser.pins.changed = { [weak self] in self?.cloud?.localChange() }
@@ -127,7 +128,6 @@ final class Syncing {
         timer = nil
         bag.removeAll()
         browser.changed = nil
-        browser.bookmarks.saved = nil
         browser.settings.changed = nil
         browser.library.changed = nil
         browser.pins.changed = nil
@@ -175,6 +175,31 @@ final class Syncing {
 
     func showOtherTabs(_ tabs: [DeviceTabs]) {
         if tabs != otherTabs { otherTabs = tabs }
+    }
+
+    /// A Mac syncs with this device, as its tabs say, however long ago it
+    /// last wrote them, and seen once, it is kept in mind: it brings the
+    /// bookmarks in as pins (bringBookmarks).
+    var macSyncs: Bool { browser.settings.macSeen }
+
+    fileprivate func noteDevices(in live: [String: String]) {
+        guard !macSyncs else { return }
+        let seen = live.contains { key, text in
+            key.hasPrefix("tabs:") && key != SyncItems.tabsKey(device) && SyncMerge.value(DeviceTabs.self, text)?.kind == .mac
+        }
+        if seen { browser.settings.macSeen = true }
+    }
+
+    /// Sync can't run here at all, and so never says whether a Mac brings the
+    /// bookmarks: with none ever seen, this device brings them itself rather
+    /// than leave them out of reach.
+    private func cantRun(_ problem: CloudProblem) {
+        switch problem {
+        case .noAccount, .restricted, .notEntitled:
+            if !macSyncs { browser.bringBookmarks(macBrings: false) }
+        case .erased, .unwritable, .unavailable:
+            break
+        }
     }
 
     /// Asks of this device done, by key: its snapshot leaves them out, and
@@ -350,6 +375,7 @@ final class AppScope: SyncScope {
     }
 
     func settled(_ live: [String: String]) {
+        syncing.noteDevices(in: live)
         syncing.answerAsks(in: live)
         syncing.showOtherTabs(SyncItems.otherTabs(live, except: syncing.device, now: Date().timeIntervalSince1970))
     }
@@ -535,6 +561,7 @@ final class PersonalScope: SyncScope {
         if browser.settings.foldersFingerprint(of: name) != fingerprint {
             browser.settings.setFoldersFingerprint(fingerprint, of: name)
         }
+        browser.bringBookmarks(macBrings: browser.settings.macSeen)
     }
 
     /// Personal's spaces and pins, as this build reads them: a space, their

@@ -172,8 +172,9 @@ struct PageMenu: View {
     let edit: () -> Void
     /// Closes the menu, once any of its actions has been picked.
     let done: () -> Void
-    /// A pin being renamed, from the Pin tile's own menu.
-    @Binding var renaming: Tab?
+    /// A question a pin asks, from the Pin tile's own menu: its name, a
+    /// new folder's.
+    @Binding var asking: PinAsk?
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.panel, style: .continuous) }
 
@@ -292,7 +293,7 @@ struct PageMenu: View {
         case .pinMenu:
             // Every choice in the pin's own menu closes this one too.
             Menu {
-                PinActions(browser: actions.browser, tab: actions.tab, renaming: $renaming, then: done)
+                PinActions(browser: actions.browser, tab: actions.tab, asking: $asking, then: done)
             } label: {
                 tileFace(action, enabled: true)
             }
@@ -422,7 +423,7 @@ struct BrowserMenu: View {
     let browser: Browser
     let tab: Tab?
     @Binding var sheet: BrowserSheet?
-    @State private var renaming: Tab?
+    @State private var asking: PinAsk?
 
     var body: some View {
         Menu {
@@ -443,14 +444,14 @@ struct BrowserMenu: View {
             Label("More", systemImage: "ellipsis.circle")
         }
         .accessibilityIdentifier("menu")
-        .pinRenaming($renaming, browser: browser)
+        .pinQuestions($asking, browser: browser)
     }
 
     @ViewBuilder private func item(_ action: PageAction, _ actions: PageActions) -> some View {
         switch (action, actions.kind(action)) {
         case (_, .pinMenu):
             Menu(actions.title(action), systemImage: actions.symbol(action)) {
-                PinActions(browser: browser, tab: actions.tab, renaming: $renaming)
+                PinActions(browser: browser, tab: actions.tab, asking: $asking)
             }
             .accessibilityIdentifier(actions.identifier(action))
         case (.share, .button):

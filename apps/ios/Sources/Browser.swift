@@ -299,8 +299,9 @@ final class Browser {
     // MARK: - pins (Pins.swift)
 
     /// The tab's page pinned in its space, the tab kept as it is: last among
-    /// its pins, a square or a row.
-    func pin(_ tab: Tab, listed: Bool = false) {
+    /// its pins, a row unless asked for a square. A row is how a page is
+    /// kept, as the Mac's ⌘D keeps it.
+    func pin(_ tab: Tab, listed: Bool = true) {
         guard canPin(tab), case .space(let space) = tab.owner, let url = tab.url else { return }
         let def = PinDef(id: UUID(), letter: PinDef.letter(for: url), home: url.absoluteString, title: tab.title,
                          listed: listed ? true : nil)
@@ -319,15 +320,15 @@ final class Browser {
     }
 
     /// A pin closed: its page let go, the pin kept, back at its home when it
-    /// is next shown if pins go home, else where it was. In front, the tab
-    /// beside it takes its place, or an empty one.
+    /// is next shown, as on the Mac. In front, the tab beside it takes its
+    /// place, or an empty one.
     private func rest(_ tab: Tab, at index: Int) {
         guard let id = tab.pin else { return }
         let wasActive = tab.id == activeID
         let resting = makeTab(tab.owner)
         resting.pin = id
         let home = pins.def(id)?.homeURL
-        if let url = settings.pinsGoHome ? home ?? tab.url : tab.url ?? home {
+        if let url = home ?? tab.url {
             resting.restore(url: url, title: tab.title)
             resting.restsAtHome = Browser.samePage(url, home)
         }
@@ -550,12 +551,12 @@ final class Browser {
         for (index, entry) in read.tabs.enumerated() {
             guard var url = URL(string: entry.url) else { continue }
             let tab = makeTab(owner)
-            // A pin still the space's, back at its home if pins go home.
+            // A pin still the space's, back at its home, as on the Mac.
             if let id = entry.pinID, pins.has(id, in: space),
                !tabs.contains(where: { $0.owner == owner && $0.pin == id }) {
                 tab.pin = id
                 let home = pins.def(id)?.homeURL
-                if settings.pinsGoHome, let home { url = home }
+                if let home { url = home }
                 tab.restsAtHome = Browser.samePage(url, home)
             }
             tab.restore(url: url, title: entry.title)

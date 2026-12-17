@@ -63,25 +63,6 @@ final class Settings {
         }
     }
 
-    /// Pins kept as rows under the squares, as the Mac's Pinned rows. Off
-    /// unless turned on.
-    var listsPins: Bool {
-        didSet {
-            store.set(listsPins, forKey: Keys.listsPins)
-            if listsPins != oldValue { changed?() }
-        }
-    }
-
-    /// A pin goes back to the page it was pinned at when it is closed, and
-    /// when Eden opens again, rather than staying wherever it was taken. On
-    /// unless turned off, as on the Mac.
-    var pinsGoHome: Bool {
-        didSet {
-            store.set(pinsGoHome, forKey: Keys.pinsGoHome)
-            if pinsGoHome != oldValue { changed?() }
-        }
-    }
-
     /// The space in front when Eden was left: this device's alone.
     var currentSpace: UUID {
         didSet { store.set(currentSpace.uuidString, forKey: Keys.currentSpace) }
@@ -99,12 +80,12 @@ final class Settings {
         static let syncs = "sync.icloud"
         static let readsTwins = "reader.twins"
         static let usesSpaces = "spaces"
-        static let listsPins = "pins.list"
-        static let pinsGoHome = "pins.home"
         static let currentSpace = "space.current"
         static let ownership = "sync.ownership"
         static let deletingSpaces = "spaces.deleting"
         static let foldersFingerprint = "sync.folders"
+        static let broughtBookmarks = "bookmarks.brought"
+        static let macSeen = "sync.macSeen"
     }
 
     init(store: UserDefaults = Store.settings) {
@@ -116,8 +97,6 @@ final class Settings {
         syncs = store.object(forKey: Keys.syncs) as? Bool ?? true
         readsTwins = store.bool(forKey: Keys.readsTwins)
         usesSpaces = store.bool(forKey: Keys.usesSpaces)
-        listsPins = store.bool(forKey: Keys.listsPins)
-        pinsGoHome = store.object(forKey: Keys.pinsGoHome) as? Bool ?? true
         currentSpace = store.string(forKey: Keys.currentSpace).flatMap(UUID.init(uuidString:)) ?? Space.firstID
     }
 
@@ -134,9 +113,11 @@ final class Settings {
     /// (SyncSettings there): the same keys, the same JSON.
     static let synced = Set(["set:" + Keys.engine, "set:" + Keys.customEngine, "set:" + Keys.blocks]).union(spaceSettings)
 
-    /// The spaces and pins settings: synced once this device speaks for them
-    /// (Syncing's AppScope), carried before.
-    static let spaceSettings: Set<String> = ["set:" + Keys.usesSpaces, "set:" + Keys.listsPins, "set:" + Keys.pinsGoHome]
+    /// The spaces setting: synced once this device speaks for it (Syncing's
+    /// AppScope), carried before. Pinned rows and pins going home are always
+    /// on now, as on the Mac (#8): their settings are carried for an Eden
+    /// from before, never written or deleted here.
+    static let spaceSettings: Set<String> = ["set:" + Keys.usesSpaces]
 
     var syncItems: [String: String] {
         var out: [String: String] = [:]
@@ -144,8 +125,6 @@ final class Settings {
         out["set:" + Keys.customEngine] = SyncMerge.text(customEngine)
         out["set:" + Keys.blocks] = SyncMerge.text(blocks)
         out["set:" + Keys.usesSpaces] = SyncMerge.text(usesSpaces)
-        out["set:" + Keys.listsPins] = SyncMerge.text(listsPins)
-        out["set:" + Keys.pinsGoHome] = SyncMerge.text(pinsGoHome)
         return out
     }
 
@@ -180,6 +159,20 @@ final class Settings {
         store.set(all, forKey: Keys.foldersFingerprint)
     }
 
+    /// The bookmarks this device has brought in as pins, or left to a Mac
+    /// to (Browser.bringBookmarks), by id: each only once.
+    var broughtBookmarks: Set<UUID> {
+        get { Set((store.stringArray(forKey: Keys.broughtBookmarks) ?? []).compactMap(UUID.init(uuidString:))) }
+        set { store.set(newValue.map(\.uuidString).sorted(), forKey: Keys.broughtBookmarks) }
+    }
+
+    /// A Mac has synced with this device (Syncing.macSyncs): this device's
+    /// alone, kept once seen.
+    var macSeen: Bool {
+        get { store.bool(forKey: Keys.macSeen) }
+        set { store.set(newValue, forKey: Keys.macSeen) }
+    }
+
     func setOwnership(_ version: Int, of scope: String) {
         var all = store.dictionary(forKey: Keys.ownership) as? [String: Int] ?? [:]
         all[scope] = version
@@ -200,12 +193,6 @@ final class Settings {
         }
         if let value = live["set:" + Keys.usesSpaces].flatMap({ SyncMerge.value(Bool.self, $0) }), value != usesSpaces {
             usesSpaces = value
-        }
-        if let value = live["set:" + Keys.listsPins].flatMap({ SyncMerge.value(Bool.self, $0) }), value != listsPins {
-            listsPins = value
-        }
-        if let value = live["set:" + Keys.pinsGoHome].flatMap({ SyncMerge.value(Bool.self, $0) }), value != pinsGoHome {
-            pinsGoHome = value
         }
     }
 }

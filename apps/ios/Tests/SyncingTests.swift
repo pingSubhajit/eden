@@ -4,7 +4,7 @@ import Testing
 @testable import Eden
 
 /// What this device syncs with the Mac (Syncing): bookmarks as the Mac's
-/// tree, and the settings as the Mac's own items, the same keys and JSON.
+/// tree, kept as the backup they are, and the settings as the Mac's own items, the same keys and JSON.
 @MainActor
 struct SyncingTests {
     private let file = FileManager.default.temporaryDirectory.appendingPathComponent("bookmarks-\(UUID().uuidString).json")
@@ -16,30 +16,14 @@ struct SyncingTests {
         return defaults
     }
 
-    @Test func theMacsFoldersArriveWholeAndShowAsOneList() throws {
+    @Test func theMacsFoldersArriveWholeAndGoBackTheSame() throws {
         let docs = Bookmark.site("Docs", try #require(URL(string: "https://docs.example/")))
         let news = Bookmark.site("News", try #require(URL(string: "https://news.example/")))
         let tree = [Bookmark.folder("Work", [docs]), news]
         let store = BookmarkStore(file: file)
-        var told = 0
-        store.saved = { told += 1 }
-
         store.adopt(SyncItems.applyBookmarks(SyncItems.bookmarks(tree)))
         #expect(store.roots == tree, "the folder kept as the Mac has it")
-        #expect(store.items.map(\.title) == ["Docs", "News"])
-        #expect(told == 0, "what came from another device isn't sent back as a change")
-
-        store.remove(at: IndexSet(integer: 0))
-        #expect(store.roots.first?.children == [], "taken out of its folder, the folder stays")
-        #expect(told == 1)
         #expect(SyncItems.applyBookmarks(SyncItems.bookmarks(store.roots)) == store.roots)
-    }
-
-    @Test func aSiteAddedHereGoesAtTheEndOfTheTopLevel() throws {
-        let store = BookmarkStore(file: file)
-        store.adopt([Bookmark.folder("Work", [])])
-        store.add(try #require(URL(string: "https://new.example/")), title: "New")
-        #expect(store.roots.map(\.title) == ["Work", "New"])
     }
 
     @Test func theSettingsAreTheMacsItems() {

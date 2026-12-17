@@ -37,8 +37,8 @@ struct PhoneBrowser: View {
     @FocusState private var searchingTabs: Bool
     /// The page menu, held up out of the pill.
     @State private var menuShown = false
-    /// A pin being renamed, from the page menu.
-    @State private var renaming: Tab?
+    /// A question a pin asks, from the page menu: its name, a new folder.
+    @State private var asking: PinAsk?
     /// The find bar is up over the page: the bar steps aside for it.
     @State private var finding = false
     /// How long the keyboard's last move took: the next takes as long, and
@@ -57,6 +57,7 @@ struct PhoneBrowser: View {
                 // Under the veil while typing: VoiceOver stays with the field.
                 .accessibilityHidden(veiled)
                 .environment(\.pageCovered, covered)
+                .environment(\.footNow, footInset)
                 .environment(\.pageTop, top)
                 .environment(\.barTuck, tuck)
                 .ignoresSafeArea(edges: .bottom)
@@ -115,7 +116,7 @@ struct PhoneBrowser: View {
         .sheet(item: $sheet) { which in
             BrowserSheets(which: which, browser: browser)
         }
-        .pinRenaming($renaming, browser: browser)
+        .pinQuestions($asking, browser: browser)
         // The find bar comes with the keyboard and goes with it: asked
         // again as the keyboard comes, changes and goes.
         .onReceive(Self.keyboardMoves) { note in
@@ -459,7 +460,7 @@ struct PhoneBrowser: View {
                     .putAway(closeMenu)
                     .accessibilityHidden(true)
                 PageMenu(actions: PageActions(browser: browser, tab: tab) { sheet = $0 },
-                         edit: { typing.start(over: tab) }, done: closeMenu, renaming: $renaming)
+                         edit: { typing.start(over: tab) }, done: closeMenu, asking: $asking)
                     .padding(.bottom, Metrics.menuAbove)
                     .transition(.scale(scale: 0.9, anchor: .bottom).combined(with: .opacity))
                     .accessibilityAddTraits(.isModal)
@@ -931,7 +932,6 @@ struct BrowserSheets: View {
 
     var body: some View {
         switch which {
-        case .bookmarks: BookmarksSheet(browser: browser, open: open)
         case .history: HistorySheet(browser: browser, open: open)
         case .settings: SettingsSheet(settings: browser.settings, browser: browser)
         case .hidden:
