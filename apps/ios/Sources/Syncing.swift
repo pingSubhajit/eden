@@ -176,12 +176,14 @@ final class Syncing {
     /// Keep the last list as it arrived. A pending request changes only the
     /// list on screen, never the timestamp we send back to that device.
     @ObservationIgnored private var heardTabs: [DeviceTabs] = []
+    @ObservationIgnored private(set) var pendingOpens: [String: Set<String>] = [:]
     @ObservationIgnored private var heardAsks: [String: String] = [:]
     @ObservationIgnored fileprivate private(set) var outgoing: [String: String] = [:]
     @ObservationIgnored private var waiting: [Elsewhere.Asked] = []
 
     private func clearOtherTabs() {
         heardTabs = []
+        pendingOpens = [:]
         heardAsks = [:]
         outgoing = [:]
         waiting = []
@@ -190,6 +192,9 @@ final class Syncing {
 
     func showOtherTabs(_ tabs: [DeviceTabs]) {
         heardTabs = tabs
+        let requests = heardAsks.merging(outgoing) { _, mine in mine }
+        let pending = Elsewhere.pendingOpens(requests, on: tabs, now: Date().timeIntervalSince1970)
+        if pendingOpens != pending { pendingOpens = pending }
         let standing = Set(heardAsks.keys).union(outgoing.keys)
         let result = Elsewhere.asAsked(tabs, asked: waiting, standing: standing, now: Date().timeIntervalSince1970)
         waiting = result.waiting
@@ -234,6 +239,15 @@ final class Syncing {
             browser.announce("Update Eden on the other device to close this tab")
             return
         }
+        if opening {
+            if pendingOpens[target.device]?.contains(identity) == true { return }
+            if otherTabs.first(where: { $0.device == target.device })?.tabs.contains(where: {
+                $0.address.map(History.identity(for:)) == identity
+            }) == true {
+                browser.announce("Already open on \(target.name)", symbol: target.kind.symbol)
+                return
+            }
+        }
         let known = heardAsks.merging(outgoing) { _, mine in mine }
         let at = SyncItems.askTime(for: identity, of: target.device, among: known, now: Date().timeIntervalSince1970)
         let item = opening ? SyncItems.ask(open: page, on: target.device, now: at, seen: target.at)
@@ -243,7 +257,7 @@ final class Syncing {
         waiting.append(Elsewhere.Asked(device: target.device, page: identity, at: at, key: key,
                                        opening: opening ? page : nil, closing: opening ? nil : page))
         showOtherTabs(heardTabs)
-        cloud?.localChange()
+        cloud?.sendTabChanges()
     }
 
     /// Asks of this device done, by key: its snapshot leaves them out, and
@@ -309,7 +323,7 @@ final class Syncing {
             Syncing.log.notice("asks answered, tabs on disk: \(SyncItems.askLabels(keys), privacy: .public)")
             self.retries.forget(keys)
             self.answered.formUnion(keys)
-            self.cloud?.localChange()
+            self.cloud?.sendTabChanges()
         }
     }
 

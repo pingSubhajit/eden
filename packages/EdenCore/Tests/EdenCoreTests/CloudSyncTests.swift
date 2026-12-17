@@ -50,6 +50,72 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(mac.sync.status, .synced(Date(timeIntervalSince1970: 1000)))
     }
 
+    func testTabRequestsLeaveBeforeRoutineChangesSettle() async {
+        let server = SimulatedServer()
+        let phone = Device("phone", server: server, folder: folder)
+        await phone.pass(at: 1000)
+        let key = SyncItems.openKey("mac", id: "1")
+        phone.items[key] = "request"
+        phone.sync.sendTabChanges()
+        phone.sync.localChange()
+        for _ in 0..<100 where server.value("app/" + key) == nil { await Task.yield() }
+        XCTAssertEqual(server.value("app/" + key), "request")
+    }
+
+    func testSendAcrossTwoDevicesWaitsForTheReceivingList() async throws {
+        let server = SimulatedServer()
+        let first = DeviceTabs.Page(url: "https://one.example/", title: "One")
+        let next = DeviceTabs.Page(url: "https://two.example/", title: "Two")
+        var row = DeviceTabs(device: "mac", name: "Mac", kind: .mac, tabs: [first], at: 1000)
+        let mac = Device("mac", server: server, items: SyncItems.tabs(row), folder: folder)
+        let phone = Device("phone", server: server, folder: folder) { _ in false }
+        await mac.pass(at: 1000)
+        await phone.pass(at: 1001)
+        let request = SyncItems.ask(open: next, on: "mac", now: 1002, seen: row.at)
+        let key = try XCTUnwrap(request.keys.first)
+        phone.items = request
+        await phone.pass(at: 1002)
+        phone.items = [:]
+        await phone.pass(at: 1003)
+        let before = SyncItems.otherTabs(phone.agreed, except: "phone", now: 1003)
+        XCTAssertEqual(before, [row])
+        XCTAssertEqual(Elsewhere.pendingOpens(phone.agreed, on: before, now: 1003)["mac"]?.count, 1)
+
+        mac.clock.now = 1030
+        await mac.sync.checkForTabRequests()
+        let due = SyncItems.dueAsks(mac.agreed, on: "mac", now: 1030, answered: [], answering: [], ready: { _ in true })
+        XCTAssertEqual(due.pagesToOpen, [next])
+        row.tabs += due.pagesToOpen
+        row.at = 1031
+        mac.items = SyncItems.tabs(row)
+        await mac.pass(at: 1031)
+        await phone.pass(at: 1032)
+        XCTAssertNil(phone.agreed[key])
+        let after = SyncItems.otherTabs(phone.agreed, except: "phone", now: 1032)
+        XCTAssertEqual(after, [row])
+        XCTAssertTrue(Elsewhere.pendingOpens(phone.agreed, on: after, now: 1032).isEmpty)
+    }
+
+    func testDelayedInboxReadCannotReviveAnsweredRequestsOrImportOtherItems() async throws {
+        let server = SimulatedServer()
+        let page = DeviceTabs.Page(url: "https://one.example/", title: "One")
+        let request = SyncItems.ask(open: page, on: "mac", now: 1001)
+        let key = try XCTUnwrap(request.keys.first)
+        let full = Replica.full("app", key)
+        let phone = Device("phone", server: server, items: request, folder: folder)
+        await phone.pass(at: 1001)
+        let late = try XCTUnwrap(server.item(full))
+        let mac = Device("mac", server: server, folder: folder)
+        await mac.pass(at: 1002)
+        XCTAssertNotNil(mac.agreed[key])
+        mac.items = [:]
+        await mac.pass(at: 1003)
+        XCTAssertNil(mac.agreed[key])
+        mac.sync.transport(.tabRequests([full: late, "app/open:someoneElse:1": late, "app/bm:1": late]))
+        XCTAssertTrue(mac.agreed.isEmpty)
+        XCTAssertTrue(mac.items.isEmpty)
+    }
+
     func testAChangeAndADeletionTravel() async {
         let server = SimulatedServer()
         let mac = Device("mac", server: server, items: ["bm:1": "One", "bm:2": "Two"], folder: folder)

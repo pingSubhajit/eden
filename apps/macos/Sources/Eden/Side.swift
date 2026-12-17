@@ -1124,7 +1124,7 @@ struct SideBar: View {
     /// what was turned down is.
     private func send(_ source: Tab, row: Tab, to device: String) {
         guard let tabs = Sync.shared.devicesWithTabs.first(where: { $0.device == device }) else { return }
-        browser.send(sending(source, row: row), to: tabs, dropped: true)
+        browser.send(sending(source, row: row), to: tabs)
     }
 
     /// What a device's group makes of a tab carried over it (device(for:)):

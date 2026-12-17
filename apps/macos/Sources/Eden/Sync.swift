@@ -37,7 +37,7 @@ import os
 // device saves). Eden adds a capture a moment after anything synced
 // changes here — spaces, pins, bookmarks, settings, history, a window's
 // tabs — and a fetch when it comes forward and every five minutes while it
-// is in front.
+// is in front. A short check after leaving covers missed pushes.
 
 enum SyncSettings {
     struct Setting {
@@ -156,6 +156,7 @@ final class Sync: ObservableObject {
     private var bag: Set<AnyCancellable> = []
     private var historyBag: [UUID: AnyCancellable] = [:]
     private var timer: Timer?
+    private var handoffChecks: Task<Void, Never>?
 
     private init() {
         on = Store.settings.object(forKey: Sync.onKey) as? Bool ?? true
@@ -195,9 +196,11 @@ final class Sync: ObservableObject {
         status = forgotten ? .idle : .problem(.unwritable)
         otherTabs = []
         heardTabs = []
+        pendingOpens = [:]
         asks = [:]
         asked = []
         heardAsks = []
+        heardAskItems = [:]
     }
 
     private func begin() {
@@ -232,11 +235,15 @@ final class Sync: ObservableObject {
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.scopesChanged() } }
         }.store(in: &bag)
         NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
-            .sink { [weak self] _ in self?.refresh() }.store(in: &bag)
+            .sink { [weak self] _ in
+                self?.handoffChecks?.cancel()
+                self?.refresh()
+            }.store(in: &bag)
         // Put down: when, said now, so another device can offer to carry on.
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
             .sink { [weak self] _ in
                 Sync.seen = Sync.minute(Date().timeIntervalSince1970)
+                self?.checkAfterLeaving()
                 self?.cloud?.localChange()
             }.store(in: &bag)
         timer = Timer.scheduledTimer(withTimeInterval: 300, repeats: true) { [weak self] _ in
@@ -251,7 +258,38 @@ final class Sync: ObservableObject {
         Task { await made.start() }
     }
 
+    /// A silent push can be missed while another app is in front. Check
+    /// briefly during the switch between devices, without polling all day.
+    private func checkAfterLeaving() {
+        handoffChecks?.cancel()
+        guard !otherTabs.isEmpty, let cloud else { return }
+        handoffChecks = Task { [weak self] in
+            await Self.checkForMissedPushes { [weak self] in
+                guard self?.cloud === cloud, !NSApp.isActive else { return false }
+                if case .problem = cloud.status { return false }
+                Sync.log.info("checking for missed pushes after leaving")
+                await cloud.checkForTabRequests()
+                return true
+            }
+        }
+    }
+
+    /// Stop on cancellation or after the last check. If the Mac sleeps
+    /// through a check, don't replay a burst of missed requests on wake.
+    static func checkForMissedPushes(
+        wait: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        check: () async -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + .seconds(135)
+        for delay in [10, 20, 30, 30, 30] {
+            do { try await wait(.seconds(delay)) } catch { return }
+            guard !Task.isCancelled, ContinuousClock.now < deadline, await check() else { return }
+        }
+    }
+
     private func end() {
+        handoffChecks?.cancel()
+        handoffChecks = nil
         bag.removeAll()
         historyBag.removeAll()
         timer?.invalidate()
@@ -302,6 +340,7 @@ final class Sync: ObservableObject {
     /// The other devices' tabs as last heard, before any page asked closed
     /// there is taken out.
     private var heardTabs: [DeviceTabs] = []
+    private(set) var pendingOpens: [String: Set<String>] = [:]
     /// Every device's asks among the items as last heard, by key: an ask
     /// still there still stands.
     private var heardAsks: Set<String> = []
@@ -311,8 +350,7 @@ final class Sync: ObservableObject {
     /// Asks of other devices, to be written at the next pass: written once,
     /// then only carried (SyncItems.ask).
     fileprivate private(set) var asks: [String: String] = [:]
-    /// The pages asked closed or opened there, shown so in their device's
-    /// list while the ask stands (Elsewhere.asAsked).
+    /// Local requests still awaiting an answer.
     private var asked: [Elsewhere.Asked] = []
     /// Asks of this Mac done, by key: its snapshot leaves them out, and
     /// they go everywhere (SyncItems.standingAsks).
@@ -373,7 +411,7 @@ final class Sync: ObservableObject {
                           now: Date().timeIntervalSince1970)
     }
 
-    /// An ask written down to send, and its page shown as asked meanwhile.
+    /// Remember the request until the other device answers.
     private func ask(_ item: [String: String], at: Double, device: String, page: String, opening: DeviceTabs.Page?,
                      closing: DeviceTabs.Page? = nil) {
         guard let key = item.keys.first else { return }
@@ -381,18 +419,19 @@ final class Sync: ObservableObject {
         asks.merge(item) { _, new in new }
         asked.append(Elsewhere.Asked(device: device, page: page, at: at, key: key, opening: opening, closing: closing))
         showOtherTabs(heardTabs)
-        cloud?.localChange()
+        cloud?.sendTabChanges()
     }
 
     /// One of this Mac's tabs, opened on another device too: carried onto
     /// that device's group in the column. Asked of it through iCloud, as a
-    /// close is, and in its list here at once; opened there, behind the page
+    /// close is. It appears in the list once opened there, behind the page
     /// in front, when it next syncs. False for a tab the other devices
     /// aren't shown (Sync.page(of:in:)).
     @discardableResult
     func askToOpen(_ tab: Tab, in space: UUID, on device: String) -> Bool {
         guard on, let page = Sync.page(of: tab, in: space), let url = URL(string: page.url) else { return false }
         let identity = History.identity(for: url)
+        if pendingOpens[device]?.contains(identity) == true { return false }
         let at = askTime(for: identity, on: device)
         ask(SyncItems.ask(open: page, on: device, now: at, seen: seen(device)), at: at,
             device: device, page: identity, opening: page)
@@ -469,7 +508,7 @@ final class Sync: ObservableObject {
             Sync.log.notice("asks answered, tabs on disk: \(SyncItems.askLabels(done), privacy: .public)")
             self.retries.forget(done)
             self.answered.formUnion(done)
-            self.cloud?.localChange()
+            self.cloud?.sendTabChanges()
         }
     }
 
@@ -482,11 +521,15 @@ final class Sync: ObservableObject {
         asks = [:]
         asked = []
         heardAsks = []
+        heardAskItems = [:]
         showOtherTabs(tabs)
     }
 
     private func showOtherTabs(_ tabs: [DeviceTabs]) {
         heardTabs = tabs
+        let requests = heardAskItems.merging(asks) { _, mine in mine }
+        let pending = Elsewhere.pendingOpens(requests, on: tabs, now: Date().timeIntervalSince1970)
+        if pendingOpens != pending { pendingOpens = pending }
         let (shown, waiting) = Elsewhere.asAsked(tabs, asked: asked, standing: heardAsks.union(asks.keys),
                                                  now: Date().timeIntervalSince1970)
         asked = waiting

@@ -105,17 +105,26 @@ extension Browser {
         for tab in parkedTabs where ids.contains(tab.id) { closeParked(tab) }
     }
 
-    /// A page another device sent here (Sync.askToOpen there): opened
-    /// behind the page in front, loading once it is gone to, in the space
-    /// it was in there when this Mac has it — moved there as Move to Space
-    /// moves a tab. Nothing when it is open here already.
+    /// Keep a sent page like a restored tab. Its address must be in the
+    /// session and the reply even if the site is offline. Don't start a
+    /// load with the front space's sign-ins on the way to another space.
     func openSent(_ page: DeviceTabs.Page) {
-        guard let url = URL(string: page.url) else { return }
-        let identity = History.identity(for: url)
-        guard !openHere.contains(identity) else { return }
-        let tab = open(url, foreground: false, mayWait: true, loose: true)
-        if let space = page.space, space != spaceID, spaces.contains(where: { $0.id == space }) {
-            move(tab, toSpace: space)
+        guard let url = Continuity.page(URL(string: page.url)),
+              !openHere.contains(History.identity(for: url)) else { return }
+        let space = page.space.flatMap { id in
+            prefs.usesSpaces && spaces.contains(where: { $0.id == id }) ? id : nil
+        } ?? spaceID
+        let tab = Tab(configuration: Web.configuration(space: space))
+        prepare(tab)
+        tab.restore(url: url, title: page.title, vouched: false)
+        if space == spaceID {
+            insert(tab, at: tabs.count)
+        } else {
+            var row = parked[space] ?? loadRow(space)
+            row.tabs.append(tab)
+            if row.active == nil { row.active = tab.id }
+            parked[space] = row
+            writeSession(now: true, space: space, row: row)
         }
     }
 

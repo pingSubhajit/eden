@@ -13,8 +13,6 @@ extension Browser {
         }
         if PinDef.atHome(pinDef(of: tab)?.homeURL, showing: url) {
             announce("\(target.name) has this pin already", symbol: "pin")
-        } else if target.tabs.contains(where: { $0.address.map(History.identity(for:)) == History.identity(for: url) }) {
-            announce("Already open on \(target.name)", symbol: target.kind.symbol)
         } else {
             sync.send(tab, to: target)
         }

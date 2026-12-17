@@ -47,6 +47,8 @@ public enum ZoneLoss: Equatable, Sendable {
 
 /// What a transport reports, always on the main actor, in order.
 public enum TransportEvent: Equatable, Sendable {
+    /// A second read can race the engine. Accept only unseen requests.
+    case tabRequests([String: ServerItem])
     /// The engine's state to keep, with the items it describes.
     case checkpoint(Data)
     /// The Apple Account changed under a running engine.
@@ -108,9 +110,15 @@ public protocol SyncTransport: AnyObject {
     func queue(_ keys: [String])
     /// Everything that changed on the server, now. Throws CloudProblem.
     func fetch() async throws
+    /// A targeted check while a push may be missing.
+    func fetchTabRequests(for device: String, account: String, known: Set<String>) async throws
     /// Every edit waiting, now. Throws CloudProblem.
     func send() async throws
     /// Stops: nothing more is asked of the server, and nothing more is
     /// reported.
     func stop()
+}
+
+extension SyncTransport {
+    public func fetchTabRequests(for device: String, account: String, known: Set<String>) async throws { try await fetch() }
 }
