@@ -307,6 +307,10 @@ extension Tokens {
         public static let pinTile: CGFloat = 50
         public static let startTile: CGFloat = 56
         public static let pinRing: CGFloat = 9
+        /// The ring round Tabs while files download, filling as they come:
+        /// its line, and its room inside the button's edge.
+        public static let downloadRingLine: CGFloat = 2
+        public static let downloadRingInset: CGFloat = 4
         /// A site's icon in the page menu's address.
         public static let siteIcon: CGFloat = 28
         /// A suggestion's row while typing, its room before its symbol and

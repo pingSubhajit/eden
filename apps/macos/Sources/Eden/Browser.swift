@@ -10449,8 +10449,7 @@ extension Browser: WKDownloadDelegate {
     }
 
     nonisolated private static func fileName(_ name: String) -> String {
-        let last = (name as NSString).lastPathComponent
-        return ["", ".", "..", "/"].contains(last) ? "download" : last
+        DownloadNames.file(name)
     }
 
     /// A file written here from a page (the PDF bar's download, Save Page
@@ -10607,16 +10606,7 @@ extension Browser: WKDownloadDelegate {
     /// WebKit refuses to write over a file that is already there, so the name
     /// gains a number rather than the download quietly failing.
     nonisolated static func free(_ name: String, in folder: URL) -> URL {
-        let stem = (name as NSString).deletingPathExtension
-        let ext = (name as NSString).pathExtension
-        var candidate = folder.appendingPathComponent(name)
-        var n = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            let next = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
-            candidate = folder.appendingPathComponent(next)
-            n += 1
-        }
-        return candidate
+        DownloadNames.free(name, in: folder)
     }
 }
 
