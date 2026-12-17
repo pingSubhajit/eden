@@ -14,6 +14,7 @@ import WebKit
 @MainActor
 final class CardPictures {
     static let shared = CardPictures()
+    let fronts = RemotePictures.Fronts()
 
     /// Tabs still to have a picture, nearest the one in front first.
     private var waiting: [Tab] = []
@@ -51,6 +52,7 @@ final class CardPictures {
 
     /// Clear History: every picture kept goes.
     func forgetAll() {
+        fronts.clear()
         RemotePictures.saved.forgetAll()
         PagePictures.shared.forgetAll()
     }

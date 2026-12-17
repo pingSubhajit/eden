@@ -219,7 +219,7 @@ struct TabOverview: View {
     /// Entering a device starts all its pages, including groups. Opening a
     /// group or moving a card does not change the queue.
     private func devicePages(_ levels: [DeckItem]) -> [RemotePicture] {
-        guard director.resting, phase == .active, !showingPrivate, searchWords.isEmpty else { return [] }
+        guard phase == .active, !showingPrivate, searchWords.isEmpty else { return [] }
         guard let stack = levels.dropFirst().first, let device = stack.device else {
             // The closed deck can use pictures already on this phone.
             // Visiting a site still requires entering its device stack.
@@ -227,6 +227,7 @@ struct TabOverview: View {
                 ([item] + item.backPages).compactMap { $0.frontPage.preview }
             } ?? []
         }
+        guard director.resting else { return [] }
         let pages = stack.pages
         let front = pages.firstIndex { $0.remote?.page == device.frontPage } ?? 0
         return pages.indices.sorted { abs($0 - front) < abs($1 - front) }.compactMap { pages[$0].preview }
