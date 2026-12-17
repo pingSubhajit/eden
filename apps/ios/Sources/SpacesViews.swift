@@ -252,6 +252,7 @@ extension View {
 /// What can be done to a pin, or to a tab that could be one: in the page
 /// menu and on each pin. Named as the Mac names them.
 struct PinActions: View {
+    var onClose: () -> Void = {}
     let browser: Browser
     let tab: Tab
     @Binding var asking: PinAsk?
@@ -307,7 +308,11 @@ struct PinActions: View {
                     }
                 }
             }
-            Button("Close Pin", systemImage: "xmark") { browser.close(tab); then() }
+            Button("Close Tab", systemImage: "xmark") {
+                onClose()
+                browser.closeWithUndo(tab)
+                then()
+            }
                 .accessibilityIdentifier("pin-close")
             Button("Unpin", systemImage: "pin.slash") {
                 Feel.nudge.play()

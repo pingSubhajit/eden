@@ -208,6 +208,48 @@ struct BrowserTests {
         #expect(browser.session.active == 0)
     }
 
+    @Test func closedPagesSurviveRelaunchButPrivatePagesDoNot() throws {
+        let file = folder.appendingPathComponent("tabs.json")
+        let first = browser(session: file)
+        for n in 0..<14 {
+            let url = try #require(URL(string: "https://example.org/\(n)"))
+            first.close(first.newTab(url: url))
+        }
+        first.closeWithUndo(first.newTab(url: a, private: true))
+        #expect(first.toasts.current?.text == "Private tab closed")
+        first.flush()
+        let second = browser(session: file)
+        let closed = try #require(second.closedHere[Space.firstID])
+        #expect(closed.map(\.url) == (2..<14).map { "https://example.org/\($0)" })
+        #expect(second.recentlyClosed.isEmpty)
+        #expect(second.privateTabs.isEmpty)
+    }
+
+    @Test func closingSectionsKeepsOtherPagesAndTheLatestSection() throws {
+        let browser = browser()
+        browser.close(browser.newTab(url: a))
+        for n in 0..<12 {
+            let url = try #require(URL(string: "https://example.org/#section-\(n)"))
+            browser.close(browser.newTab(url: url))
+        }
+        #expect(browser.closedHere[Space.firstID]?.map(\.url) == [a.absoluteString, "https://example.org/#section-11"])
+    }
+
+    @Test func aClosedPinReopensOnThePageItWasShowing() throws {
+        let browser = browser()
+        let tab = browser.newTab(url: a)
+        browser.pin(tab)
+        let pin = try #require(tab.pin)
+        tab.load(b)
+        browser.closeWithUndo(tab)
+        let action = try #require(browser.toasts.current?.action)
+        action.perform()
+        #expect(browser.active?.restsAtHome == false)
+        #expect(browser.active?.pin == pin)
+        #expect(browser.active?.url == b)
+        #expect(browser.pins.def(pin)?.homeURL == a)
+    }
+
     @Test func theSessionComesBackAtTheNextLaunch() {
         let file = folder.appendingPathComponent("tabs.json")
         let first = browser(session: file)

@@ -153,7 +153,7 @@ struct PageActions {
         case .history: show(.history)
         case .downloads: show(.downloads)
         case .settings: show(.settings)
-        case .closeTab: browser.close(tab)
+        case .closeTab: browser.closeWithUndo(tab)
         }
     }
 

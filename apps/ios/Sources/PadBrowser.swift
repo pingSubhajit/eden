@@ -73,8 +73,8 @@ struct PadBrowser: View {
         }
         .buttonStyle(.plain)
         .listRowBackground(tab.id == browser.activeID ? Palette.selection : nil)
-        .swipeActions { Button("Close", role: .destructive) { browser.close(tab) } }
-        .contextMenu { Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) } }
+        .swipeActions { Button("Close Tab", role: .destructive) { browser.closeWithUndo(tab) } }
+        .contextMenu { Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.closeWithUndo(tab) } }
         .accessibilityIdentifier("tab-row")
     }
 

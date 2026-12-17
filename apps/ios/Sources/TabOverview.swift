@@ -54,7 +54,7 @@ struct TabOverview: View {
     private struct Thrown {
         let title: String
         let url: URL
-        let isPrivate: Bool
+        let owner: TabOwner
         let after: Tab.ID?
     }
 
@@ -216,14 +216,10 @@ struct TabOverview: View {
     /// lighter than the foot.
     private static let moreSize: CGFloat = 40
 
-    /// The pages closed in this space a few minutes ago, newest first and
-    /// each once, but not one open here again (Browser.recentlyClosed keeps
-    /// them for your other devices, and so only for a few minutes, and never
-    /// a private one).
+    /// The last twelve pages closed here, excluding pages already open.
     private var recentlyClosed: [DeviceTabs.Closed] {
         var seen = Set(room.compactMap { $0.url.map(History.identity(for:)) })
-        let now = Date().timeIntervalSince1970
-        return DeviceTabs.recent(browser.recentlyClosed, now: now).reversed().filter { page in
+        return (browser.closedHere[browser.spaceID] ?? []).reversed().filter { page in
             guard page.space == browser.spaceID, let url = URL(string: page.url) else { return false }
             return seen.insert(History.identity(for: url)).inserted
         }
@@ -251,10 +247,10 @@ struct TabOverview: View {
         let ids = deck.map(\.id)
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
             let thrown = Thrown(title: Self.name(tab.title, url) ?? url.absoluteString, url: url,
-                                isPrivate: tab.isPrivate, after: at > 0 ? ids[at - 1] : nil)
-            browser.announce("Closed “\(thrown.title)”", symbol: "xmark",
+                                owner: tab.owner, after: at > 0 ? ids[at - 1] : nil)
+            browser.announce(tab.isPrivate ? "Private tab closed" : "Closed “\(thrown.title)”", symbol: "xmark",
                              action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
-                             key: Self.reopenKey(url, owner: tab.owner))
+                             key: Browser.reopenKey(url, owner: tab.owner))
         }
         withAnimation(Motion.closeUp) { browser.close(tab) }
         Feel.tick.play()
@@ -275,7 +271,7 @@ struct TabOverview: View {
         Feel.tick.play()
         // The toast's Reopen for this same page would bring it back a second
         // time; one for another page, a private one perhaps, stays.
-        if let key = Self.reopenKey(url, owner: .space(browser.spaceID)), browser.toasts.current?.key == key {
+        if let key = Browser.reopenKey(url, owner: .space(browser.spaceID)), browser.toasts.current?.key == key {
             browser.toasts.dismiss()
         }
         withAnimation(Motion.closeUp) {
@@ -285,18 +281,10 @@ struct TabOverview: View {
 
     private static let reopenID = "reopen-tab"
 
-    /// The toast offering `url` back, closed from `owner`, as Recently Closed
-    /// knows it: by its space, as each space lists its own; never a private
-    /// tab's, which Recently Closed never lists.
-    private static func reopenKey(_ url: URL, owner: TabOwner) -> String? {
-        guard case .space(let space) = owner else { return nil }
-        return "reopen:\(space.uuidString):" + History.identity(for: url)
-    }
-
     private func reopen(_ thrown: Thrown) {
-        let after = thrown.after.flatMap { id in browser.tabs.first { $0.id == id } }
         withAnimation(Motion.closeUp) {
-            let back = browser.newTab(url: thrown.url, private: thrown.isPrivate, select: false, after: after)
+            guard let back = browser.reopenCard(thrown.url, owner: thrown.owner, after: thrown.after) else { return }
+            showingPrivate = back.isPrivate
             focus = back.id
         }
     }
