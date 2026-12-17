@@ -12,6 +12,7 @@ final class Tab: NSObject, Identifiable {
     let id = UUID()
     /// Whose it is, for as long as it lives (Spaces.swift).
     let owner: TabOwner
+    var privateSites: [String: SiteOptions] = [:]
     var isPrivate: Bool { owner == .private }
     /// The pin it is, if it is one (Pins.swift).
     var pin: UUID?
@@ -780,6 +781,10 @@ extension Tab: WKNavigationDelegate {
         }
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
+            if navigationAction.targetFrame?.isMainFrame == true, let host = url.host()?.lowercased(),
+               let desktop = options(for: host).desktop {
+                preferences.preferredContentMode = desktop ? .desktop : .mobile
+            }
             submitting = (navigationAction.request.httpMethod ?? "GET").uppercased() != "GET"
             Shield.shared.tune(configuration.userContentController, for: url.host())
         }
@@ -896,6 +901,7 @@ extension Tab: WKNavigationDelegate {
         readEdge(force: true)
         guard let url = webView.url else { return }
         self.url = url
+        applyTextSize()
         finishedPage(url, title: webView.title ?? "")
         guard !peeking else { return }
         browser?.tabChanged(self)

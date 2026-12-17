@@ -37,6 +37,42 @@ struct BrowserTests {
     private let b = URL(string: "https://b.example/")!
     private let c = URL(string: "https://c.example/")!
 
+    @Test func siteOptionsStayOnTheirHostAndPrivateChangesStayInTheirTab() {
+        let defaults = freshDefaults()
+        let browser = browser(settings: Settings(store: defaults))
+        let normal = browser.newTab(url: a)
+        let large = SiteOptions(percent: 150, desktop: true)
+        normal.setOptions(large, for: "a.example")
+        #expect(normal.options(for: "b.example") == SiteOptions())
+        let secret = browser.newTab(url: a, private: true)
+        #expect(secret.options(for: "a.example") == SiteOptions())
+        secret.setOptions(SiteOptions(percent: 85), for: "a.example")
+        #expect(secret.options(for: "a.example").percent == 85)
+        browser.close(secret)
+        #expect(browser.newTab(url: a, private: true).options(for: "a.example") == SiteOptions())
+        #expect(Settings(store: defaults).sites == ["a.example": large])
+        normal.setOptions(SiteOptions(), for: "a.example")
+        #expect(Settings(store: defaults).sites.isEmpty)
+    }
+
+    @Test func keyboardNavigationStaysInTheRoomAndReopensTheLastTab() {
+        let browser = browser()
+        let first = browser.active
+        let last = browser.newTab(url: a)
+        browser.nextTab()
+        #expect(browser.active === first)
+        browser.selectNumber(9)
+        #expect(browser.active === last)
+        let secret = browser.newTab(url: b, private: true)
+        browser.selectNumber(1)
+        #expect(browser.active === secret)
+        browser.closeWithUndo(secret)
+        browser.reopenLast()
+        #expect(browser.active?.url == b)
+        #expect(browser.active?.isPrivate == true)
+        #expect(browser.recentlyClosed.isEmpty)
+    }
+
     @Test func aFirstLaunchHasOneEmptyTabInFront() {
         let browser = browser()
         #expect(browser.tabs.count == 1)

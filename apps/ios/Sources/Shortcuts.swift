@@ -1,0 +1,133 @@
+import EdenCore
+import SwiftUI
+import UIKit
+
+/// Home Screen actions arrive either with the new scene or in the one
+/// already running. Keep the request until the browser can take it.
+enum HomeAction: String, CaseIterable {
+    case newTab, newPrivateTab, search
+
+    var item: UIApplicationShortcutItem {
+        let title: String
+        let icon: String
+        switch self {
+        case .newTab: (title, icon) = ("New Tab", "plus")
+        case .newPrivateTab: (title, icon) = ("New Private Tab", "eye.slash")
+        case .search: (title, icon) = ("Search", "magnifyingglass")
+        }
+        return UIApplicationShortcutItem(type: rawValue, localizedTitle: title, localizedSubtitle: nil,
+                                         icon: UIApplicationShortcutIcon(systemImageName: icon), userInfo: nil)
+    }
+}
+
+final class BrowserScene: NSObject, UIWindowSceneDelegate {
+    func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
+                     completionHandler: @escaping (Bool) -> Void) {
+        guard let action = HomeAction(rawValue: shortcutItem.type), let browser = AppDelegate.browser else {
+            completionHandler(false)
+            return
+        }
+        browser.homeAction = action
+        completionHandler(true)
+    }
+}
+
+extension Browser {
+    func reopenLast(privateRoom: Bool = false) {
+        if let action = toasts.current?.action, action.identifier == "reopen-tab" {
+            // A deck swipe restores the card without selecting it. Select
+            // that new card before the keyboard takes us out of the deck.
+            let existing = Set(tabs.map(\.id))
+            toasts.dismiss()
+            action.perform()
+            if let restored = tabs.last(where: { !existing.contains($0.id) }) { select(restored) }
+            return
+        }
+        guard !privateRoom, active?.isPrivate != true else { return }
+        let open = Set(spaceTabs.compactMap { $0.url.map(History.identity(for:)) })
+        for page in (closedHere[spaceID] ?? []).reversed() {
+            guard let url = URL(string: page.url), !open.contains(History.identity(for: url)) else { continue }
+            newTab(url: url)
+            return
+        }
+    }
+
+    func selectNumber(_ number: Int) {
+        let row = active?.isPrivate == true ? privateTabs : spaceTabs
+        let index = number == 9 ? row.count - 1 : number - 1
+        if row.indices.contains(index) { select(row[index]) }
+    }
+
+    func nextTab() {
+        let row = active?.isPrivate == true ? privateTabs : spaceTabs
+        guard let index = row.firstIndex(where: { $0.id == activeID }) else { return }
+        select(row[(index + 1) % row.count])
+    }
+}
+
+/// Named buttons give the system both a shortcut and its discoverability
+/// title. They occupy no space in the touch interface.
+struct BrowserKeys: ViewModifier {
+    let browser: Browser
+    let typing: Typing
+    var deckPrivate: Bool? = nil
+    let prepare: () -> Void
+
+    private var privateRoom: Bool { deckPrivate ?? (browser.active?.isPrivate == true) }
+
+    private func take(_ action: HomeAction) {
+        let needsPrivateTab = privateRoom && browser.active?.isPrivate != true
+        prepare()
+        typing.cancel()
+        if action != .search || needsPrivateTab {
+            browser.newTab(private: action == .newPrivateTab || needsPrivateTab)
+        }
+        typing.start(over: browser.active)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: browser.homeAction, initial: true) { _, action in
+                guard let action else { return }
+                browser.homeAction = nil
+                take(action)
+            }
+            .background {
+                if browser.peek == nil && browser.picking == nil {
+                    VStack {
+                        Button("New Tab") { take(privateRoom ? .newPrivateTab : .newTab) }.keyboardShortcut("t")
+                        Button("New Private Tab") { take(.newPrivateTab) }.keyboardShortcut("n", modifiers: [.command, .shift])
+                        Button("Close Tab") {
+                            prepare()
+                            typing.cancel()
+                            if let tab = browser.active { browser.closeWithUndo(tab) }
+                        }.keyboardShortcut("w")
+                        Button("Reopen Closed Tab") {
+                            typing.cancel()
+                            browser.reopenLast(privateRoom: privateRoom)
+                            prepare()
+                        }.keyboardShortcut("t", modifiers: [.command, .shift])
+                        Button("Open Location") { take(.search) }.keyboardShortcut("l")
+                        Button("Reload") { browser.active?.reload() }.keyboardShortcut("r")
+                        Button("Back") { browser.active?.goBack() }.keyboardShortcut("[")
+                        Button("Forward") { browser.active?.goForward() }.keyboardShortcut("]")
+                        Button("Find on Page") { prepare(); typing.cancel(); browser.active?.find() }.keyboardShortcut("f")
+                        Button("Pin Tab") { if let tab = browser.active { browser.pin(tab) } }.keyboardShortcut("d")
+                        Button("Next Tab") { prepare(); typing.cancel(); browser.nextTab() }
+                            .keyboardShortcut(.tab, modifiers: .control)
+                        ForEach(1...9, id: \.self) { number in
+                            Button(number == 9 ? "Last Tab" : "Tab \(number)") {
+                                prepare()
+                                typing.cancel()
+                                browser.selectNumber(number)
+                            }.keyboardShortcut(KeyEquivalent(Character(String(number))))
+                        }
+                    }
+                    .frame(width: 0, height: 0)
+                    .clipped()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+    }
+}

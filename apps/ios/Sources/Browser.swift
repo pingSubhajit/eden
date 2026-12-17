@@ -9,6 +9,7 @@ import WebKit
 /// tabs.
 @Observable
 final class Browser {
+    var homeAction: HomeAction?
     /// Every tab of every space, and the private ones (Tab.owner).
     private(set) var tabs: [Tab] = []
     /// The tab in front, of the space in front or private. Another in front

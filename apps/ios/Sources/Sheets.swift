@@ -86,6 +86,7 @@ struct HistorySheet: View {
 
 /// What can be chosen: the engine, the blocker, Handoff and sync.
 struct SettingsSheet: View {
+    @State private var showingWelcome = false
     @Bindable var settings: Settings
     let browser: Browser
     @Environment(\.dismiss) private var dismiss
@@ -155,9 +156,14 @@ struct SettingsSheet: View {
                         Text("Your open tabs, pins, history, search engine and blocker, on your Macs, iPhone and iPad signed in to the same Apple Account, through your own private iCloud database. Never a private tab, a password or a cookie.")
                     }
                 }
-                Section {
+                Section("About") {
+                    Button("Welcome to Eden") { showingWelcome = true }
+                        .accessibilityIdentifier("show-welcome")
                     LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
                 }
+            }
+            .fullScreenCover(isPresented: $showingWelcome) {
+                Welcome(browser: browser) { showingWelcome = false }
             }
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)

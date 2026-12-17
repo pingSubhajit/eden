@@ -211,7 +211,12 @@ struct PageMenu: View {
             HStack(spacing: Metrics.menuPadding) {
                 ForEach(PageActions.tiles) { tile($0) }
             }
-            card { rows(actions.tools) }
+            card {
+                if let host = actions.page?.host()?.lowercased() {
+                    SiteControls(tab: actions.tab, host: host, done: done)
+                }
+                rows(actions.tools)
+            }
             card { rows(PageActions.app) }
         }
         .padding(Metrics.menuPadding)
@@ -437,7 +442,12 @@ struct BrowserMenu: View {
             if let tab {
                 let actions = PageActions(browser: browser, tab: tab) { sheet = $0 }
                 ForEach(Array(actions.menuSections.enumerated()), id: \.offset) { _, section in
-                    Section { ForEach(section) { item($0, actions) } }
+                    Section {
+                        if section == actions.tools, let host = actions.page?.host()?.lowercased() {
+                            SiteControls(tab: tab, host: host)
+                        }
+                        ForEach(section) { item($0, actions) }
+                    }
                 }
             } else {
                 Button("History", systemImage: "clock") { sheet = .history }

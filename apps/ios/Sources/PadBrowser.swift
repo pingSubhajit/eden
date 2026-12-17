@@ -19,6 +19,10 @@ struct PadBrowser: View {
             detail
         }
         .modifier(TabRename(tab: $renaming))
+        .modifier(BrowserKeys(browser: browser, typing: typing) {
+            browser.dropPeek()
+            sheet = nil
+        })
         .sheet(item: $sheet) { which in BrowserSheets(which: which, browser: browser) }
         .onChange(of: typing.editing) { _, editing in focused = editing }
         .onChange(of: focused) { _, now in

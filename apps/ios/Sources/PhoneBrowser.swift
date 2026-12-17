@@ -88,6 +88,12 @@ struct PhoneBrowser: View {
             footInset = now
             followFoot()
         }
+        .modifier(BrowserKeys(browser: browser, typing: typing, deckPrivate: director.shown ? showingPrivate : nil) {
+            browser.dropPeek()
+            menuShown = false
+            sheet = nil
+            if director.shown { leaveTabs(to: nil) }
+        })
         .onChange(of: finding) { followFoot() }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The overview over the page, under the bar, which is the overview's

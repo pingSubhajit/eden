@@ -1123,6 +1123,44 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["APP-LINKS"].exists, "and Cancel stays on the page")
     }
 
+    func testWelcomeCanBeReadAndDismissed() {
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launch()
+        let next = app.buttons["welcome-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        shot("welcome")
+        for title in ["Pins and spaces", "Your tabs on every device", "Make Eden yours"] {
+            next.tap()
+            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
+        }
+        app.buttons["welcome-dismiss"].tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchEnvironment["EDEN_FRESH"] = nil
+        app.launch()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        XCTAssertFalse(next.exists)
+    }
+
+    func testThePageMenuChangesAndResetsTextSize() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The phone tools card")
+        try open("page-one.html", showing: "PAGE-ONE")
+        showMenu()
+        let larger = app.buttons["site-larger"]
+        XCTAssertTrue(larger.waitForExistence(timeout: 5))
+        larger.tap()
+        let size = app.buttons["site-size"]
+        XCTAssertEqual(size.label, "110%")
+        shot("site-options")
+        size.tap()
+        XCTAssertEqual(size.label, "100%")
+        app.buttons["site-mode"].tap()
+        expectPage("PAGE-ONE")
+        showMenu()
+        XCTAssertTrue(labelled("Request Mobile Site").waitForExistence(timeout: 5))
+    }
+
     func testSettingsOffersTheEngineBlockerAndHandoff() {
         openMenu("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
