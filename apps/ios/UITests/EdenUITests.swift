@@ -345,8 +345,10 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
         app.buttons["address"].swipeLeft()
         expectPage("PAGE-TWO")
-        // Past the last, a new tab.
+        // Past the last, a new tab, the field up to type in.
         app.buttons["address"].swipeLeft()
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5), "the field up for the new tab")
+        app.buttons["cancel"].tap()
         expectation(for: NSPredicate(format: "label == 'Search or enter address'"), evaluatedWith: app.buttons["address"])
         waitForExpectations(timeout: 5)
         // From an empty tab, no other one past it.
@@ -367,6 +369,56 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs, lifted")
         expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))
         waitForExpectations(timeout: 5)
+    }
+
+    /// iPhone's deck follows the finger both ways: lifted a little and let
+    /// go it goes back to the page, lifted far enough it stays; a card
+    /// pulled down a little stays in the deck, pulled far enough it opens.
+    func testTheDeckFollowsTheFinger() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's tabs are in the sidebar")
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        let pill = app.buttons["address"]
+        /// The pill lifted `up` points, slowly, and held still before
+        /// letting go, so where it was, not its speed, decides.
+        func lift(_ up: CGFloat) {
+            XCTAssertTrue(pill.waitForExistence(timeout: 5), "the pill, to lift")
+            let from = pill.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -up)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        lift(40)
+        sleep(1)
+        XCTAssertFalse(app.buttons["tabs-done"].exists, "a little lift goes back to the page")
+        expectPage("PAGE-TWO")
+        lift(160)
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "lifted far enough, the deck stays")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
+        waitForExpectations(timeout: 5)
+        shot("deck, lifted")
+
+        /// The front card pulled down `down` points, slowly, held still.
+        func pull(_ down: CGFloat) {
+            let card = frontCard(behind: 0)
+            let from = card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: down)),
+                       withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        pull(30)
+        sleep(1)
+        XCTAssertTrue(app.buttons["tabs-done"].exists, "a little pull stays in the deck")
+        pull(180)
+        expectPage("PAGE-TWO")
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "pulled far enough, the page is back")
+        XCTAssertFalse(app.buttons["tabs-done"].exists)
+
+        // A tap brings the deck all the way, and Done takes it away.
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
+        app.buttons["tabs-done"].tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        expectPage("PAGE-TWO")
     }
 
     /// iPhone's tabs: the overview of cards. iPad has its sidebar instead.
@@ -435,6 +487,16 @@ final class EdenUITests: XCTestCase {
         app.buttons["room-tabs"].tap()
         app.buttons["tabs-done"].tap()
         expectPage("PAGE-TWO")
+
+        // The empty room's New Tab, as the bar's +: the field up to type in.
+        app.buttons["tabs"].tap()
+        XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
+        app.buttons["room-private"].tap()
+        let fresh = app.buttons["empty-new-tab"]
+        XCTAssertTrue(fresh.waitForExistence(timeout: 5))
+        fresh.tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5), "the field up for the new tab")
+        app.buttons["cancel"].tap()
     }
 
     /// The deck's More menu: a page thrown away comes back from Recently

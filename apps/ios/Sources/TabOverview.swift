@@ -5,34 +5,11 @@ import SwiftUI
 // card of its page, its site's icon and name above it, in a deck you swipe
 // through sideways — the one you were just on at the front, the rest
 // stacked behind it to the left, the newer sliding away right as you go
-// back. Swipe a card up to close it; tap it and it grows back into its page
-// (PhoneBrowser's zoom). Each space is a room of its own, wearing its colour
-// only on its icon, and private a dark one; the room's pins sit above the
-// deck, and beside the rooms a More menu holds what the deck does less
-// often. iPad has its sidebar instead.
-
-/// Between the browser and the deck, for the page's zoom into its card and
-/// out of it again (PhoneBrowser): the page the overview opens from, which
-/// the deck shrinks into its card, in its own place among the others; and a
-/// card grown back to the screen as it closes. The overview's own controls
-/// come in once the deck is on its way, and go as it leaves.
-@MainActor
-@Observable
-final class DeckDirector {
-    /// The page the overview is opening from, as it shows.
-    @ObservationIgnored var entry: (tab: Tab.ID, picture: UIImage)?
-    /// The overview's title, pins and controls: shown once it has arrived.
-    var chrome = false
-    @ObservationIgnored fileprivate weak var deck: CardDeck?
-
-    /// `tab`'s card grown back to the whole screen, then `done`; false when
-    /// it has no card in sight to grow, for the overview simply to fade.
-    func leave(to tab: Tab.ID, done: @escaping () -> Void) -> Bool {
-        guard let deck, deck.leave(to: tab, done: done) else { return false }
-        withAnimation(Motion.quick) { chrome = false }
-        return true
-    }
-}
+// back. Swipe a card up to close it; tap it, or pull it down, and it grows
+// back into its page (DeckDirector's zoom). Each space is a room of its
+// own, wearing its colour only on its icon, and private a dark one; the
+// room's pins sit above the deck, and beside the rooms a More menu holds
+// what the deck does less often. iPad has its sidebar instead.
 
 /// The overview, drawn over the browser.
 struct TabOverview: View {
@@ -43,8 +20,12 @@ struct TabOverview: View {
     /// What is typed in the search field of the bar at the foot, which the
     /// browser draws: the cards shown are those it matches.
     let query: String
-    /// A tab picked, or nil for Done: the browser goes back to it.
-    let leave: (Tab?) -> Void
+    /// A new tab in the room shown, to type in, as the bar's + makes one.
+    let newTab: () -> Void
+    /// A tab picked, or nil for Done: the browser goes back to it, from a
+    /// card pulled down at the finger's speed (of the zoom's whole way per
+    /// second, towards the deck).
+    let leave: (Tab?, CGFloat) -> Void
 
     /// The card at the front of the deck.
     @State private var focus: Tab.ID?
@@ -58,11 +39,12 @@ struct TabOverview: View {
     @Environment(\.colorScheme) private var colorScheme
 
     init(browser: Browser, showingPrivate: Binding<Bool>, director: DeckDirector, query: String,
-         leave: @escaping (Tab?) -> Void) {
+         newTab: @escaping () -> Void, leave: @escaping (Tab?, CGFloat) -> Void) {
         self.browser = browser
         _showingPrivate = showingPrivate
         self.director = director
         self.query = query
+        self.newTab = newTab
         self.leave = leave
         _focus = State(initialValue: browser.activeID)
     }
@@ -97,31 +79,32 @@ struct TabOverview: View {
     var body: some View {
         let cards = deck
         VStack(spacing: 0) {
-            Group {
+            // The controls come in as the page shrinks, after it has begun,
+            // so the eye stays on it, and go as early as it grows back.
+            ComesWithDeck(director: director) {
                 header
                 if hasPins {
-                    PinStrip(browser: browser, container: "tabs") { leave(browser.active) }
+                    PinStrip(browser: browser, container: "tabs") { leave(browser.active, 0) }
                         .padding(.horizontal, Metrics.gutter)
                         .padding(.top, 12)
                 }
             }
             .chromeText()
-            .opacity(director.chrome ? 1 : 0)
-            .offset(y: director.chrome ? 0 : -10)
             if cards.isEmpty {
+                // Not while the deck is on its way: a new tab then would
+                // be left behind it.
                 emptyRoom.frame(maxHeight: .infinity)
+                    .allowsHitTesting(director.resting)
             } else {
                 DeckView(items: items(cards), front: focus, director: director,
-                         open: { id in if let tab = cards.first(where: { $0.id == id }) { leave(tab) } },
+                         open: { id, velocity in
+                             if let tab = cards.first(where: { $0.id == id }) { leave(tab, velocity) }
+                         },
                          close: { id in if let tab = cards.first(where: { $0.id == id }) { close(tab) } })
                     // A room of its own: another room's deck starts at its front.
                     .id(showingPrivate ? "private" : browser.spaceID.uuidString)
             }
         }
-        // Over the deck, not in its way: the deck keeps its size.
-        // The controls come in a moment after the page has begun to shrink,
-        // so the eye stays on it.
-        .onAppear { withAnimation(Motion.settle.delay(0.12)) { director.chrome = true } }
         // The deck's own grey, the same in every room; the private room is
         // told it is dark below, and so takes the dark grey whatever the
         // phone's appearance.
@@ -137,10 +120,13 @@ struct TabOverview: View {
         .sheet(isPresented: $showingDevices) {
             DevicesSheet(browser: browser) {
                 showingDevices = false
-                leave(nil)
+                leave(nil, 0)
             }
         }
-        .task(id: showingPrivate ? "private" : browser.spaceID.uuidString) {
+        // Once the deck is at rest: not under a finger lifting the page, which
+        // may yet go back to it.
+        .task(id: "\(showingPrivate ? "private" : browser.spaceID.uuidString) \(director.resting)") {
+            guard director.resting else { return }
             let cards = room
             let front = cards.firstIndex { $0.id == browser.activeID } ?? cards.count - 1
             CardPictures.shared.want(cards.indices.sorted { abs($0 - front) < abs($1 - front) }.map { cards[$0] })
@@ -275,7 +261,7 @@ struct TabOverview: View {
     private func closeAll() {
         Feel.tick.play()
         browser.closeAll(private: showingPrivate)
-        leave(nil)
+        leave(nil, 0)
     }
 
     /// A page from Recently Closed, back in the deck at the front.
@@ -330,10 +316,8 @@ struct TabOverview: View {
                     .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             .padding(.horizontal, 32)
-            Button {
-                browser.newTab(private: showingPrivate)
-                leave(nil)
-            } label: {
+            // As the bar's +: a new tab with the field up to type in.
+            Button(action: newTab) {
                 Label(showingPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
                     .font(.body.weight(.semibold))
                     .padding(.horizontal, 20)
@@ -341,6 +325,7 @@ struct TabOverview: View {
             }
             .buttonStyle(.plain)
             .glassEffect(.regular.interactive(), in: .capsule)
+            .accessibilityIdentifier("empty-new-tab")
         }
         .frame(maxWidth: .infinity)
     }
@@ -356,7 +341,8 @@ struct TabOverview: View {
             let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
             return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
                             letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
-                            isPrivate: tab.isPrivate, isLoading: tab.isLoading)
+                            isPrivate: tab.isPrivate, isLoading: tab.isLoading,
+                            band: tab.url == nil ? nil : tab.behindClock)
         }
     }
 
@@ -452,6 +438,9 @@ private struct DeckItem: Equatable {
     let isPrivate: Bool
     /// Its page is on its way: a turning ring in place of its icon.
     let isLoading: Bool
+    /// The colour behind the clock over its page, which its picture doesn't
+    /// have: its page pulled out of it grows with it.
+    let band: UIColor?
 }
 
 /// The deck, as UIKit draws it (CardDeck): SwiftUI hands it the cards and
@@ -460,7 +449,8 @@ private struct DeckView: UIViewRepresentable {
     let items: [DeckItem]
     let front: Tab.ID?
     let director: DeckDirector
-    let open: (Tab.ID) -> Void
+    /// A card picked: tapped, or pulled down at a speed (DeckDirector's).
+    let open: (Tab.ID, CGFloat) -> Void
     let close: (Tab.ID) -> Void
 
     func makeUIView(context: Context) -> CardDeck {
@@ -474,8 +464,20 @@ private struct DeckView: UIViewRepresentable {
         deck.open = open
         deck.close = close
         deck.director = director
-        director.deck = deck
+        // Its cards first, so the zoom it is handed at once finds the
+        // page's card there to lend the page to.
         deck.show(items, front: front)
+        director.stage = deck
+    }
+
+    /// Taken away under a finger pulling a card (the room emptied, another
+    /// space): the zoom goes back to the deck rather than wait for a pull
+    /// that can't end.
+    static func dismantleUIView(_ deck: CardDeck, coordinator: ()) {
+        // No longer the deck the zoom is drawn on, even if something holds it
+        // a moment longer.
+        if deck.director?.stage === deck { deck.director?.stage = nil }
+        deck.director?.dropped()
     }
 }
 
@@ -486,41 +488,25 @@ private struct DeckView: UIViewRepresentable {
 /// smooth curve: the newer slide on to the right, the next lying over the
 /// front card's edge; the older gather in to the left, a sliver of each
 /// showing; and the front card moves exactly with the finger. A card swiped
-/// up is thrown away, the rest closing up as it goes.
+/// up is thrown away, the rest closing up as it goes; one pulled down opens.
 ///
 /// The page zooms into its card as the overview opens, and a card back out
-/// to the page as it closes, as part of the same placing: the card itself
-/// goes between the whole screen and its place, in its own place among the
-/// others — the newer card over it all the way — while they come in from
-/// the sides, or go out to them, its corners easing from the screen's to a
-/// card's, its shadow and every name coming in as it settles. Caught on the
-/// way, the deck goes on from wherever the cards are.
-private final class CardDeck: UIView, UIScrollViewDelegate {
-    var open: (Tab.ID) -> Void = { _ in }
+/// to the page as it closes, as part of the same placing, from wherever the
+/// zoom is (DeckDirector), a finger moving it or a spring: the card goes
+/// between the whole screen and its place, in its own place among the
+/// others, its corners easing from the screen's to a card's, its shadow and
+/// every name coming in as it settles. The rest come with it as through a
+/// camera stepping back from the page: each scaled round where the page's
+/// card is going, the further from it a moment later, so they settle one
+/// after another; the newer kept clear of the page while it fills the
+/// screen.
+private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
+    var open: (Tab.ID, CGFloat) -> Void = { _, _ in }
     var close: (Tab.ID) -> Void = { _ in }
     weak var director: DeckDirector?
-
-    /// The page's zoom into its card as the overview opens, or a card's out
-    /// to the page as it closes.
-    private enum Zoom {
-        case arriving(Tab.ID)
-        case leaving(Tab.ID, done: () -> Void)
-    }
-    private var motion: Zoom?
-    /// How far the zoom has come: nought with the page on the whole screen,
-    /// one with every card in its place.
-    private var progress: CGFloat = 1
-    private var link: CADisplayLink?
-    private var began: CFTimeInterval = 0
-    private var from: CGFloat = 1
-    private var to: CGFloat = 1
-    /// This zoom is a short ease rather than its spring: Reduce Motion was
-    /// on as it began, decided once so a zoom never changes curve halfway.
-    private var eased = false
-    /// The zoom's spring: the page lands in its card, and back, with no
-    /// overshoot; and how long it takes to settle.
-    private static let spring = Tokens.Motion.land
-    private static let settles = spring.duration()
+    /// Where the page's zoom is, as the director last said: at rest on the
+    /// deck until it says otherwise.
+    private var zoom = DeckZoom(progress: 1, resting: true)
 
     private let scroll = DeckScroll()
     private var items: [DeckItem] = []
@@ -529,6 +515,8 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     private var asked: Tab.ID?
     /// One to put at the front once the deck has a size to do it in.
     private var pending: Tab.ID?
+    /// The card lent the page's picture for the zoom.
+    private var lentTo: Tab.ID?
     /// Where the deck stood, in cards, as the finger took it.
     private var dragStart: CGFloat = 0
     /// The finger is walking the deck, or it is still moving on from one
@@ -554,6 +542,10 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
     static let label: CGFloat = 30
     /// From one card to the next, the curve grows by this much.
     private static let ratio: CGFloat = 3.24
+    /// The camera: each card a step further from the page's own sets off
+    /// this much of the way later, and none later than `lagMost`.
+    private static let lagStep: CGFloat = 0.07
+    private static let lagMost: CGFloat = 0.24
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -590,7 +582,6 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             self.pending = nil
         }
         place()
-        arriveIfAsked()
     }
 
     private func resize() {
@@ -618,6 +609,9 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             card.removeFromSuperview()
             cards[id] = nil
         }
+        lendPicture()
+        // The card pulled down gone under the finger: the pull can't end.
+        if let hero = zoom.hero, !zoom.resting, !new.contains(where: { $0.id == hero }) { director?.dropped() }
         let changed = before != new.map(\.id)
         // Newer over older: each card over the one before.
         if changed { for item in new { if let card = cards[item.id] { scroll.bringSubviewToFront(card) } } }
@@ -630,14 +624,20 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         }
         if changed {
             // The card that was at the front stays there; the rest close up
-            // round it, or make room.
+            // round it, or make room: at once while the page is on its way,
+            // whose own motion places every card each frame.
             movedForThem()
             let at = standing.flatMap(index(of:)) ?? min(frontIndex, new.count - 1)
-            UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
-                           options: [.allowUserInteraction, .beginFromCurrentState]) {
+            let closeUp = {
                 self.resize()
                 self.scroll.contentOffset.x = CGFloat(max(0, at)) * self.step
                 self.place()
+            }
+            if zoom.resting {
+                UIView.animate(withDuration: 0.42, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0,
+                               options: [.allowUserInteraction, .beginFromCurrentState], animations: closeUp)
+            } else {
+                closeUp()
             }
         } else {
             place()
@@ -647,7 +647,6 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             scroll.setContentOffset(CGPoint(x: CGFloat(at) * step, y: 0), animated: true)
         }
         asked = wanted
-        arriveIfAsked()
     }
 
     /// The deck about to be moved for the person, not by them: the cards
@@ -659,50 +658,66 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
 
     private func made(_ id: Tab.ID) -> CardView {
         let card = CardView(id: id)
-        card.open = { [weak self] in self?.open(id) }
+        card.open = { [weak self] in self?.open(id, 0) }
         card.thrown = { [weak self] in self?.close(id) }
         card.gone = { [weak self] in self?.cards[id] = nil }
+        card.pull = { [weak self] pull in self?.pulled(id, pull) }
+        // Tapped only with the deck at rest and still; pulled or thrown
+        // with it at rest, a touch stopping it as it slides.
         card.canTap = { [weak self] in
             guard let self else { return false }
-            return !scroll.isDragging && !scroll.isDecelerating && motion == nil
+            return !scroll.isDragging && !scroll.isDecelerating && zoom.resting
         }
+        card.canMove = { [weak self] in self?.zoom.resting ?? false }
         cards[id] = card
         scroll.addSubview(card)
         return card
     }
 
     /// Every card where its distance from the front puts it, and, while
-    /// the page zooms, where the zoom has got to.
+    /// the page zooms, where the camera following it has got to.
     private func place() {
         guard step > 0 else { return }
         let offset = scroll.contentOffset.x
         let stands = offset / step
         let base = width * 0.39
-        let size = CGSize(width: width, height: height + Self.label)
-        let hero = heroID.flatMap(index(of:))
-        let zoom = progress
-        let screen = screenCard()
+        let progress = zoom.progress
+        let hero = zoom.hero.flatMap(index(of:))
+        let anchor = hero ?? frontIndex
+        let screen = screenPage()
+        func rest(_ index: Int) -> CGRect {
+            CGRect(x: offset + margin + base * (pow(Self.ratio, CGFloat(index) - stands) - 1), y: top,
+                   width: width, height: height)
+        }
+        let anchorRest = rest(anchor)
         var frames = [CGRect?](repeating: nil, count: items.count)
         for index in items.indices {
             let away = CGFloat(index) - stands
             // Off the right edge, or wholly under the cards in front.
             guard (away >= -3.2 && away <= 1.75) || index == hero else { continue }
-            var frame = CGRect(x: offset + margin + base * (pow(Self.ratio, away) - 1), y: top - Self.label,
-                               width: size.width, height: size.height)
-            if let hero {
-                if index == hero {
-                    frame = Self.mix(screen, frame, zoom)
-                } else {
-                    // The rest come in from the sides with it, or go out.
-                    let out = index < hero ? -bounds.width * 0.55 : bounds.width * 1.05
-                    frame.origin.x += out * (1 - zoom)
+            var page = rest(index)
+            // The camera follows the page's card; with none to grow, the
+            // deck only fades (DeckFade).
+            if hero != nil, progress != 1 {
+                let steps = CGFloat(abs(index - anchor))
+                let lag = min(Self.lagMost, Self.lagStep * steps)
+                // The page's own card follows the zoom exactly, a little past
+                // its place too; the rest only from their moment to theirs.
+                let along = index == anchor ? progress : min(1, max(0, (progress - lag) / (1 - lag)))
+                page = Self.camera(page, anchor: anchorRest, screen: screen, along: along)
+                if index > anchor {
+                    // The newer, which lie over the page's card at rest, kept
+                    // clear of the page while it fills the screen, their
+                    // shadow too.
+                    let start = Self.camera(rest(index), anchor: anchorRest, screen: screen, along: 0)
+                    page.origin.x += max(0, screen.maxX + CardView.shadowReach - start.minX) * (1 - along)
                 }
             }
-            frames[index] = frame
+            frames[index] = CGRect(x: page.minX, y: page.minY - Self.label, width: page.width,
+                                   height: page.height + Self.label)
         }
-        // Names and icons come in over the middle of the zoom, settled
-        // before the card is, and go early as it leaves.
-        let labels = hero == nil ? 1 : min(1, max(0, (zoom - 0.15) / 0.6))
+        let labels = DeckDirector.chrome(progress)
+        let clockShare = window.map { $0.safeAreaInsets.top / max(1, $0.bounds.height) } ?? 0
         for (index, item) in items.enumerated() {
             guard let card = cards[item.id], !card.leaving else { continue }
             guard let frame = frames[index] else {
@@ -719,124 +734,117 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
             card.naming = min(1, max(0, 1 - (abs(away) - 0.25) / 0.5))
             card.labels = labels
             let zooming = index == hero
-            card.corner = zooming ? screenCorner + (CardView.corner - screenCorner) * zoom : CardView.corner
-            card.shade = zooming ? zoom : 1
+            let shrunk = min(1, max(0, progress))
+            card.corner = zooming ? screenCorner + (CardView.corner - screenCorner) * shrunk : CardView.corner
+            card.shade = zooming ? shrunk : 1
+            // The colour behind the clock goes into the card with the page,
+            // gone a quarter of the way.
+            if zooming, let band = zoom.band {
+                card.band(band, share: clockShare, shown: max(0, 1 - progress * 4))
+            } else {
+                card.band(nil, share: 0, shown: 0)
+            }
             // Its name stops short of the next card's icon.
             let next = frames.indices.contains(index + 1) ? frames[index + 1] : nil
             card.titleRoom = next.map { $0.minX - frame.minX - CardView.titleStart - 8 } ?? .greatestFiniteMagnitude
         }
     }
 
-    private var heroID: Tab.ID? {
-        switch motion {
-        case .arriving(let id): id
-        case .leaving(let id, _): id
-        case nil: nil
-        }
+    /// `page`, a card's picture where it rests, seen through the camera that
+    /// follows the page's card (`anchor`, where it rests) from the whole
+    /// `screen` in: `along` nought, the page's card fills the screen and the
+    /// rest sit round it at that size; one, everything where it rests.
+    private static func camera(_ page: CGRect, anchor: CGRect, screen: CGRect, along q: CGFloat) -> CGRect {
+        guard anchor.width > 1 else { return page }
+        let start = screen.width / anchor.width
+        let scale = start + (1 - start) * q
+        let x = screen.minX + (anchor.minX - screen.minX) * q
+        let y = screen.minY + (anchor.minY - screen.minY) * q
+        return CGRect(x: x + (page.minX - anchor.minX) * scale, y: y + (page.minY - anchor.minY) * scale,
+                      width: page.width * scale, height: page.height * scale)
     }
 
-    /// A card the size of the whole screen, its page filling it, in the
-    /// deck's own space.
-    private func screenCard() -> CGRect {
-        guard let window else { return .zero }
-        let page = scroll.convert(window.bounds, from: window)
-        return CGRect(x: page.minX, y: page.minY - Self.label, width: page.width, height: page.height + Self.label)
+    /// The whole screen, where the page fills it, in the deck's own space.
+    private func screenPage() -> CGRect {
+        guard let window else {
+            return CGRect(x: scroll.contentOffset.x, y: 0, width: bounds.width, height: bounds.height)
+        }
+        return scroll.convert(window.bounds, from: window)
     }
 
     /// The screen's own corners: rounded on an iPhone with no home button.
     private var screenCorner: CGFloat { (window?.safeAreaInsets.bottom ?? 0) > 0 ? Radius.screen : 0 }
 
-    private static func mix(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
-        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
-               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
+    // MARK: the zoom (DeckStage)
+
+    func zoomMoved(_ zoom: DeckZoom) {
+        self.zoom = zoom
+        lendPicture()
+        // Still, and not walked, while the page is on its way: a walk under
+        // way ends. Its other touches stay on: a card pulled down is in it,
+        // and taking them would end the pull without a word to the card.
+        if zoom.resting == scroll.frozen {
+            // Frozen first: ending a walk under way may set off a glide,
+            // which then finds it frozen.
+            scroll.frozen = !zoom.resting
+            if !zoom.resting {
+                scroll.setContentOffset(scroll.contentOffset, animated: false)
+                movedForThem()
+            } else if step > 0 {
+                // Back at rest after a pull that caught it sliding: on a
+                // card, not left between two.
+                let at = (scroll.contentOffset.x / step).rounded()
+                if abs(scroll.contentOffset.x - at * step) > 0.5 {
+                    scroll.setContentOffset(CGPoint(x: at * step, y: 0), animated: true)
+                }
+            }
+        }
+        place()
     }
 
-    // MARK: the zoom
-
-    /// The overview opening from a page: once the deck has its size, the
-    /// page's card starts on the whole screen, showing the page as it was.
-    private func arriveIfAsked() {
-        guard motion == nil, step > 0, window != nil, let entry = director?.entry,
-              let card = cards[entry.tab], index(of: entry.tab) != nil else { return }
-        director?.entry = nil
-        card.lend(entry.picture)
-        motion = .arriving(entry.tab)
-        run(from: 0, to: 1)
+    /// The page's card lent the page as it showed, for as long as the zoom
+    /// is on its way: once that card is there, as the zoom may come first.
+    private func lendPicture() {
+        let lend = zoom.picture == nil ? nil : zoom.hero
+        guard lend != lentTo else { return }
+        if let lentTo { cards[lentTo]?.lend(nil) }
+        lentTo = nil
+        if let lend, let card = cards[lend] {
+            card.lend(zoom.picture)
+            lentTo = lend
+        }
     }
 
-    /// `id`'s card grown to the whole screen, over the rest, as they go out
-    /// to the sides; then `done`. False with no card of it in sight.
-    func leave(to id: Tab.ID, done: @escaping () -> Void) -> Bool {
-        guard step > 0, let card = cards[id], !card.isHidden, !card.leaving else { return false }
-        if case .leaving = motion { return true }
-        if case .arriving(let other) = motion, other != id { cards[other]?.lend(nil) }
-        // It stops sliding, and takes no more touches on its way out.
-        scroll.setContentOffset(scroll.contentOffset, animated: false)
-        scroll.isUserInteractionEnabled = false
-        movedForThem()
-        scroll.bringSubviewToFront(card)
-        motion = .leaving(id, done: done)
-        run(from: progress, to: 0)
+    func shows(_ tab: Tab.ID) -> Bool {
+        guard step > 0, let card = cards[tab], !card.isHidden, !card.leaving else { return false }
+        // On the screen, not only placed: a card a little way off it is
+        // placed, and hidden only further on.
+        return scroll.convert(card.frame, to: self).intersects(bounds)
+    }
+
+    func chose(_ tab: Tab.ID, velocity: CGFloat) -> Bool {
+        guard items.contains(where: { $0.id == tab }) else { return false }
+        open(tab, velocity)
         return true
     }
 
-    private func run(from start: CGFloat, to end: CGFloat) {
-        from = start
-        to = end
-        progress = start
-        began = CACurrentMediaTime()
-        eased = Motion.reduced
-        link?.invalidate()
-        let ticking = CADisplayLink(target: self, selector: #selector(tick))
-        ticking.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
-        ticking.add(to: .main, forMode: .common)
-        link = ticking
-        place()
-    }
-
-    @objc private func tick() {
-        let elapsed = CACurrentMediaTime() - began
-        let length = eased ? Tokens.Motion.quick : Self.settles
-        let settled = elapsed >= length
-        progress = settled ? to : from + (to - from) * Self.travelled(elapsed, length: length, eased: eased)
-        place()
-        if settled { finish() }
-    }
-
-    private func finish() {
-        link?.invalidate()
-        link = nil
-        switch motion {
-        case .arriving(let id):
-            motion = nil
-            progress = 1
-            cards[id]?.lend(nil)
-            place()
-        case .leaving(_, let done):
-            // Left as it is, the page on the whole screen, for the browser
-            // to take over from.
-            done()
-        case nil:
-            break
+    /// A card pulled down: its page grows out of it under the finger, and
+    /// let go, comes the rest of the way or goes back into it.
+    private func pulled(_ id: Tab.ID, _ pull: CardView.Pull) {
+        guard let director else { return }
+        switch pull {
+        case .began:
+            director.grab(id, band: items.first { $0.id == id }?.band)
+        case .moved(let down):
+            director.follow(DeckDirector.pulled(down))
+        case .ended(let speed):
+            director.release(velocity: -speed / Metrics.liftTravel)
         }
-    }
-
-    /// How far the zoom has come after `t` of its `length`, nought to one:
-    /// on its spring, or `eased`, a short ease-out.
-    private static func travelled(_ t: CFTimeInterval, length: CFTimeInterval, eased: Bool) -> CGFloat {
-        guard !eased else {
-            let left = 1 - min(1, t / length)
-            return CGFloat(1 - left * left * left)
-        }
-        return CGFloat(spring.value(at: t))
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil {
-            link?.invalidate()
-            link = nil
-        }
+        if window != nil { place() }
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
@@ -889,16 +897,26 @@ private final class CardDeck: UIView, UIScrollViewDelegate {
         // Let go standing still, UIKit wouldn't move to it: glide there.
         if velocity.x == 0, abs(scrollView.contentOffset.x - card * step) > 0.5 {
             gliding = true
-            DispatchQueue.main.async { scrollView.setContentOffset(CGPoint(x: card * self.step, y: 0), animated: true) }
+            // Not if the deck was frozen meanwhile, the page on its way.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, gliding, !scroll.frozen else { return }
+                scrollView.setContentOffset(CGPoint(x: card * step, y: 0), animated: true)
+            }
         }
     }
 }
 
 /// The deck's scroll: it takes only a sideways drag, leaving up and down to
-/// the card under the finger.
+/// the card under the finger, and none while `frozen`, the page on its way
+/// into a card or out of one; one under way then ends.
 private final class DeckScroll: UIScrollView {
+    var frozen = false {
+        didSet { if frozen != oldValue { panGestureRecognizer.isEnabled = !frozen } }
+    }
+
     override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
         guard recognizer === panGestureRecognizer else { return super.gestureRecognizerShouldBegin(recognizer) }
+        guard !frozen else { return false }
         let travel = panGestureRecognizer.translation(in: self), speed = panGestureRecognizer.velocity(in: self)
         let sideways = travel == .zero ? abs(speed.x) >= abs(speed.y) : abs(travel.x) >= abs(travel.y)
         return sideways && super.gestureRecognizerShouldBegin(recognizer)
@@ -906,16 +924,32 @@ private final class DeckScroll: UIScrollView {
 }
 
 /// One card: its site's icon and name above the page as it last showed. A
-/// tap opens it; a swipe up throws it, from the speed it is let go at, and
-/// one let go too soon settles back.
+/// tap opens it, and so does pulling it down, its page growing out of it
+/// under the finger (the deck's zoom); a swipe up throws it, from the speed
+/// it is let go at, and one let go too soon settles back.
 private final class CardView: UIView, UIGestureRecognizerDelegate {
+    /// A finger pulling the card down: how far down it has come, in points,
+    /// and the speed it lets go at, in points a second, down.
+    enum Pull {
+        case began
+        case moved(CGFloat)
+        case ended(CGFloat)
+    }
+
     let id: Tab.ID
     var open: () -> Void = {}
     /// Thrown: the deck closes its tab and closes up, as it flies.
     var thrown: () -> Void = {}
     /// Out of sight: the deck lets it go.
     var gone: () -> Void = {}
+    /// Pulled down: the deck's zoom follows the finger back to the page.
+    var pull: (Pull) -> Void = { _ in }
+    /// Whether it may be tapped now: the deck at rest and still. A touch
+    /// that stops the deck sliding is only that, as in iOS.
     var canTap: () -> Bool = { true }
+    /// Whether it may be pulled or thrown now: the deck at rest, not the
+    /// page on its way into a card or out of one.
+    var canMove: () -> Bool = { true }
     /// On its way out: kept until it is out of sight, placed no more.
     private(set) var leaving = false
     /// How much of its name shows, by how near the middle it is.
@@ -947,6 +981,21 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     private var own: UIImage?
     private var lent: UIImage?
     private let fade = CAGradientLayer()
+    /// The colour behind the clock, over the top of the page as it grows out
+    /// of the card or goes into it.
+    private let band = UIView()
+    private var bandShare: CGFloat = 0
+    /// What the finger on it is doing: throwing it up, pulling it down, or
+    /// nothing (a pull the deck wasn't ready for); and where a pull set off.
+    private enum Way {
+        case throwing, pulling, ignored
+    }
+    private var way = Way.ignored
+    private var pullFrom: CGFloat = 0
+    /// Where a pull last moved, and when: a finger that has stopped before
+    /// it lifts has no speed, whatever the last moves said.
+    private var pulledTo: CGFloat = 0
+    private var pulledAt: CFTimeInterval = 0
 
     private let icon = UIImageView()
     private let ring = LoadingRing.RingView()
@@ -973,6 +1022,8 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     private static let shadowDark: CGFloat = 0.40
     private static let shadowRadius: CGFloat = 16
     private static let shadowDrop: CGFloat = 6
+    /// How far past its edge its shadow shows.
+    static let shadowReach: CGFloat = shadowRadius + shadowDrop
     /// How much of the faint grey its edge is drawn in.
     private static let edge: CGFloat = 0.35
     /// Thrown up past this much of its height, it goes when let go.
@@ -1029,6 +1080,9 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         standIn.addSubview(bigIcon)
         standIn.addSubview(letter)
         picture.addSubview(standIn)
+        band.isHidden = true
+        band.isUserInteractionEnabled = false
+        picture.addSubview(band)
         addSubview(icon)
         addSubview(ring)
         addSubview(title)
@@ -1042,7 +1096,8 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         accessibilityTraits = .button
         accessibilityIdentifier = "tab-card"
         accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Close") { [weak self] _ in
-            self?.thrown()
+            guard let self, canMove(), !leaving else { return false }
+            thrown()
             return true
         }]
     }
@@ -1079,12 +1134,28 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             bigIcon.frame = CGRect(x: (page.width - 64) / 2, y: (page.height - 64) / 2, width: 64, height: 64)
             letter.frame = standIn.bounds
         }
+        let bandFrame = CGRect(x: 0, y: 0, width: picture.bounds.width, height: picture.bounds.height * bandShare)
+        if band.frame != bandFrame { band.frame = bandFrame }
         let shadow = CGRect(origin: CGPoint(x: corner, y: 0), size: page.size)
         if shadow != shadowFor {
             shadowFor = shadow
             holder.layer.shadowPath = UIBezierPath(roundedRect: holder.bounds, cornerRadius: corner).cgPath
         }
         CATransaction.commit()
+    }
+
+    /// The colour behind the clock over the top `share` of its page, as much
+    /// as `shown` of it; nil for none.
+    func band(_ colour: UIColor?, share: CGFloat, shown: CGFloat) {
+        let hidden = colour == nil || shown <= 0
+        if band.isHidden != hidden { band.isHidden = hidden }
+        guard !hidden else { return }
+        if band.backgroundColor != colour { band.backgroundColor = colour }
+        if band.alpha != shown { band.alpha = shown }
+        if bandShare != share {
+            bandShare = share
+            setNeedsLayout()
+        }
     }
 
     /// A picture lent for the zoom, in place of its own, or nil for its own.
@@ -1156,9 +1227,43 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
 
     @objc private func panned(_ pan: UIPanGestureRecognizer) {
         let travel = pan.translation(in: superview).y, speed = pan.velocity(in: superview).y
-        switch pan.state {
+        if pan.state == .began {
+            // Down opens it, up throws it: whichever way the finger set off.
+            let down = travel == 0 ? speed > 0 : travel > 0
+            way = !canMove() || leaving ? .ignored : down ? .pulling : .throwing
+            pullFrom = travel
+        }
+        switch way {
+        case .pulling: pulling(pan.state, down: travel - pullFrom, speed: speed)
+        case .throwing: throwing(pan.state, travel: travel, speed: speed)
+        case .ignored: break
+        }
+    }
+
+    private func pulling(_ state: UIGestureRecognizer.State, down: CGFloat, speed: CGFloat) {
+        if down != pulledTo || state == .began {
+            pulledTo = down
+            pulledAt = CACurrentMediaTime()
+        }
+        switch state {
+        case .began:
+            pull(.began)
+            pull(.moved(down))
+        case .changed:
+            pull(.moved(down))
+        case .ended:
+            pull(.ended(CACurrentMediaTime() - pulledAt > Tokens.Motion.still ? 0 : speed))
+        case .cancelled, .failed:
+            pull(.ended(0))
+        default:
+            break
+        }
+    }
+
+    private func throwing(_ state: UIGestureRecognizer.State, travel: CGFloat, speed: CGFloat) {
+        switch state {
         case .began, .changed:
-            if pan.state == .began {
+            if state == .began {
                 Feel.tick.prepare()
                 Feel.cross.prepare()
             }
@@ -1170,10 +1275,12 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
             transform = CGAffineTransform(translationX: 0, y: lift)
             alpha = fading(lift)
             // Felt where letting go would throw it, and where it wouldn't.
-            if pan.state == .changed, past(was) != past(lift) { Feel.cross.play() }
+            if state == .changed, past(was) != past(lift) { Feel.cross.play() }
         case .ended, .cancelled:
             let lift = transform.ty
-            if pan.state == .ended, past(lift) || (speed < -700 && lift < 0) {
+            // Not once the page is on its way, a second finger having set it
+            // off: the card settles back instead.
+            if state == .ended, canMove(), past(lift) || (speed < -700 && lift < 0) {
                 leaving = true
                 let away = -(window?.bounds.height ?? 900) - bounds.height
                 let flight = UIViewPropertyAnimator(duration: 0.42, timingParameters: UISpringTimingParameters(

@@ -87,8 +87,9 @@ final class Walk {
 
     /// The finger let go at `speed` points a second: the next tab lands in
     /// front if the walk, carried on by the throw, passes Metrics.walkLand
-    /// of the page the way it went; otherwise the page springs back.
-    func end(speed: CGFloat, width: CGFloat) {
+    /// of the page the way it went; otherwise the page springs back. A new
+    /// tab, walked on to past the last, is `opened`, to be typed in.
+    func end(speed: CGFloat, width: CGFloat, opened: @escaping (Tab) -> Void) {
         guard phase == .following else { return }
         let forward = offset < 0
         let there = forward ? next : previous
@@ -120,6 +121,7 @@ final class Walk {
             // takes its place without a motion of its own.
             var now = Transaction()
             now.disablesAnimations = true
+            var made: Tab?
             withTransaction(now) {
                 // Only where the walk began is still in front, and what it
                 // walked to still open: something else (another device, a
@@ -128,12 +130,14 @@ final class Walk {
                     if let there {
                         if browser.tabs.contains(where: { $0 === there }) { browser.select(there) }
                     } else {
-                        browser.newTab(private: self.from?.isPrivate ?? false)
+                        made = browser.newTab(private: self.from?.isPrivate ?? false)
                     }
                     Feel.land.play()
                 }
                 self.finish()
             }
+            // Out of the still transaction: the field rises on its own curve.
+            if let made { opened(made) }
         }
     }
 
