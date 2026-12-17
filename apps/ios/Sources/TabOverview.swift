@@ -584,7 +584,6 @@ struct TabOverview: View {
                 .frame(width: Self.moreSize, height: Self.moreSize)
                 .contentShape(Circle())
         }
-        .glassEffect(.regular.interactive(), in: .circle)
         .confirmationDialog(closeAllTitle, isPresented: $confirmingCloseAll, titleVisibility: .visible) {
             Button(room.count == 1 ? "Close Tab" : "Close \(room.count) Tabs", role: .destructive) { closeAll() }
                 .accessibilityIdentifier("close-all-confirm")
@@ -975,12 +974,16 @@ private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
                     .offset(x: move * (44 + Metrics.barGap))
                     .allowsHitTesting(current == nil)
                     .accessibilityHidden(current != nil)
-                menu.glassEffectID("more", in: glass)
+                Color.clear.frame(width: 44, height: 44)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .glassEffectID("more", in: glass)
+                    .accessibilityHidden(true)
             }
         }
         .frame(height: 44)
-        // Keep Back outside the glass container. Otherwise accessibility
-        // can give it the whole header as its tap target.
+        // Glass can assign the whole header to its only accessible button.
+        // Keep both actions over their glass, each with its own tap area.
+        .overlay(alignment: .trailing) { menu }
         .overlay(alignment: .leading) {
             Button(action: back) {
                 Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Circle())

@@ -1000,6 +1000,7 @@ final class EdenUITests: XCTestCase {
             let back = app.buttons["stack-back"]
             XCTAssertTrue(back.waitForExistence(timeout: 5))
             XCTAssertEqual(back.frame.width, 44, accuracy: 1)
+            XCTAssertEqual(app.buttons["stack-menu"].frame.width, 44, accuracy: 1)
             XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
             back.tap()
         }
