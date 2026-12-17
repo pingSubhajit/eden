@@ -55,22 +55,29 @@ extension Browser {
             return
         }
         guard !privateRoom, active?.isPrivate != true else { return }
-        let open = Set(spaceTabs.compactMap { $0.url.map(History.identity(for:)) })
-        for page in (closedHere[spaceID] ?? []).reversed() {
-            guard let url = URL(string: page.url), !open.contains(History.identity(for: url)) else { continue }
-            newTab(url: url)
-            return
+        reopenClosedTab()
+    }
+
+    /// Follow the sidebar, counting a folder's tabs where its tile appears.
+    private func shortcutTabs(privateRoom: Bool?) -> [Tab] {
+        if privateRoom ?? (active?.isPrivate == true) { return privateTabs }
+        let pinned = pinPlaces.flatMap { place -> [Tab] in
+            switch place {
+            case .pin(let pin): return [pin.tab]
+            case .folder(_, let pins): return pins.map(\.tab)
+            }
         }
+        return pinned + looseTabs
     }
 
     func selectNumber(_ number: Int, privateRoom: Bool? = nil) {
-        let row = (privateRoom ?? (active?.isPrivate == true)) ? privateTabs : spaceTabs
+        let row = shortcutTabs(privateRoom: privateRoom)
         let index = number == 9 ? row.count - 1 : number - 1
         if row.indices.contains(index) { select(row[index]) }
     }
 
     func nextTab(privateRoom: Bool? = nil) {
-        let row = (privateRoom ?? (active?.isPrivate == true)) ? privateTabs : spaceTabs
+        let row = shortcutTabs(privateRoom: privateRoom)
         guard !row.isEmpty else { return }
         let index = row.firstIndex(where: { $0.id == activeID }) ?? -1
         select(row[(index + 1) % row.count])
@@ -128,9 +135,11 @@ struct BrowserKeys: ViewModifier {
                                 typing.cancel()
                                 tab.find()
                             }.keyboardShortcut("f")
-                            Button("Pin Tab") { browser.pin(tab) }
-                                .keyboardShortcut("d")
-                                .disabled(!browser.canPin(tab))
+                            Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") {
+                                if tab.pin == nil { browser.pin(tab) } else { browser.unpin(tab) }
+                            }
+                            .keyboardShortcut("d")
+                            .disabled(tab.pin == nil && !browser.canPin(tab))
                         }
                         Button("Next Tab") {
                             typing.cancel()

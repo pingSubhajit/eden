@@ -63,6 +63,9 @@ final class Browser {
     /// (Syncing). The local list lives longer and belongs to its space.
     @ObservationIgnored private(set) var recentlyClosed: [DeviceTabs.Closed] = []
     private(set) var closedHere: [UUID: [DeviceTabs.Closed]] = [:]
+    /// Recently Closed lists distinct pages. Keyboard undo needs individual
+    /// closures, including two copies of the same page with different names.
+    @ObservationIgnored private var closedTabs: [UUID: [Session.Entry]] = [:]
 
     /// Told when the ordinary tabs change, so sync shows them on your other
     /// devices (Syncing).
@@ -250,11 +253,31 @@ final class Browser {
                         insert(back, after: nil)
                     }
                 }
+                if case .space(let space) = owner, pin == nil, let url {
+                    consumeClosedTab(url, in: space)
+                }
                 back.nickname = nickname
                 last = back
             }
             if let last { select(last) }
         }, key: key)
+    }
+
+    /// Consume one closure whichever way it was reopened. The next press
+    /// of Shift-Command-T should go one tab further back.
+    @discardableResult
+    func consumeClosedTab(_ url: URL, in space: UUID) -> String? {
+        guard let index = closedTabs[space]?.lastIndex(where: { $0.url == url.absoluteString }) else { return nil }
+        let entry = closedTabs[space]?.remove(at: index)
+        return entry?.nickname
+    }
+
+    func reopenClosedTab() {
+        guard let entry = closedTabs[spaceID]?.last, let url = URL(string: entry.url) else { return }
+        closedTabs[spaceID]?.removeLast()
+        let tab = backgroundTab(url: url, title: entry.title, in: spaceID)
+        tab.nickname = entry.nickname
+        select(tab)
     }
 
     /// The preceding card can move or disappear while the notice is up.
@@ -266,6 +289,7 @@ final class Browser {
             enter(space)
             guard spaceID == space else { return nil }
         }
+        if case .space(let space) = owner { consumeClosedTab(url, in: space) }
         let after = tabs.first { $0.id == id && $0.owner == owner }
         let tab = newTab(url: url, private: owner == .private, select: false, after: after)
         if changesSpace { select(tab) }
@@ -293,6 +317,8 @@ final class Browser {
             let now = Date().timeIntervalSince1970
             let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
             recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
+            let entry = Session.Entry(url: page.url, title: tab.title, nickname: tab.nickname)
+            closedTabs[space] = Array(((closedTabs[space] ?? []) + [entry]).suffix(12))
             var previous = closedHere[space] ?? []
             let identity = History.identity(for: url)
             previous.removeAll { URL(string: $0.url).map(History.identity(for:)) == identity }
@@ -653,6 +679,7 @@ final class Browser {
         var tabs: [Entry]
         var active: Int?
         var closed: [DeviceTabs.Closed]?
+        var closedTabs: [Entry]?
     }
 
     /// The space in front's session.
@@ -667,7 +694,7 @@ final class Browser {
             tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin, nickname: tab.nickname) }
         }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
-        return Session(tabs: entries, active: front, closed: closedHere[space])
+        return Session(tabs: entries, active: front, closed: closedHere[space], closedTabs: closedTabs[space])
     }
 
     /// Where a space's tabs are kept: Personal's in the file there always
@@ -702,6 +729,7 @@ final class Browser {
     /// A deleted space's file gone, and any write of it still waiting with it.
     private func forgetSession(of space: UUID) {
         closedHere[space] = nil
+        closedTabs[space] = nil
         written[space] = nil
         if let file = sessionFile(of: space) { Disk.remove(file) }
     }
@@ -724,6 +752,11 @@ final class Browser {
         }
         if let closed = read.closed {
             closedHere[space] = Array(closed.filter { $0.space == space }.suffix(12))
+        }
+        if let stack = read.closedTabs {
+            closedTabs[space] = Array(stack.filter { Continuity.page(URL(string: $0.url)) != nil }.suffix(12))
+        } else {
+            closedTabs[space] = closedHere[space]?.map { Session.Entry(url: $0.url, title: $0.title) }
         }
         let owner = TabOwner.space(space)
         for (index, entry) in read.tabs.enumerated() {

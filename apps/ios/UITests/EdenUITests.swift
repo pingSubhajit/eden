@@ -1123,6 +1123,22 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["APP-LINKS"].exists, "and Cancel stays on the page")
     }
 
+    func testKeyboardReopensASecondCopyAfterTheNoticeExpires() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-one.html", showing: "PAGE-ONE")
+        app.typeKey("w", modifierFlags: .command)
+        let undo = app.buttons["reopen-tab"]
+        XCTAssertTrue(undo.waitForExistence(timeout: 4))
+        XCTAssertTrue(undo.waitForNonExistence(timeout: 9))
+        app.typeKey("t", modifierFlags: [.command, .shift])
+        expectPage("PAGE-ONE")
+        showTabs()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
+        waitForExpectations(timeout: 5)
+    }
+
     func testKeyboardOpensAndClosesATab() throws {
         try open("page-one.html", showing: "PAGE-ONE")
         app.typeKey("t", modifierFlags: .command)

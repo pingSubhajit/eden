@@ -95,6 +95,61 @@ struct BrowserTests {
         #expect(browser.active?.isPrivate == false)
     }
 
+    @Test func numberedAndNextTabShortcutsFollowTheSidebar() {
+        let browser = browser()
+        let loose = browser.newTab(url: a)
+        let row = browser.newTab(url: b)
+        browser.pin(row)
+        let square = browser.newTab(url: a)
+        browser.pin(square, listed: false)
+        browser.selectNumber(1)
+        #expect(browser.active === square)
+        browser.nextTab()
+        #expect(browser.active === row)
+        browser.selectNumber(9)
+        #expect(browser.active === loose)
+        browser.nextTab()
+        #expect(browser.active === square)
+    }
+
+    @Test func keyboardUndoRestoresCopiesOnceEachAfterTheNoticeExpires() {
+        let browser = browser()
+        let original = browser.newTab(url: a)
+        browser.close(browser.newTab(url: b))
+        for name in ["First", "Second"] {
+            let copy = browser.newTab(url: a)
+            copy.nickname = name
+            browser.closeWithUndo(copy)
+            browser.toasts.dismiss()
+        }
+        browser.reopenLast()
+        #expect(browser.active !== original)
+        #expect(browser.active?.nickname == "Second")
+        browser.reopenLast()
+        #expect(browser.active?.nickname == "First")
+        #expect(browser.tabs.filter { $0.url == a }.count == 3)
+        browser.reopenLast()
+        #expect(browser.active?.url == b)
+        let count = browser.tabs.count
+        browser.reopenLast()
+        #expect(browser.tabs.count == count)
+    }
+
+    @Test func immediateUndoConsumesItsEntryAcrossRelaunch() throws {
+        let file = folder.appendingPathComponent("reopen.json")
+        let first = browser(session: file)
+        first.newTab(url: a)
+        first.close(first.newTab(url: a))
+        first.closeWithUndo(first.newTab(url: b))
+        first.reopenLast()
+        first.flush()
+        let second = browser(session: file)
+        second.reopenLast()
+        #expect(second.active?.url == a)
+        #expect(second.tabs.filter { $0.url == a }.count == 2)
+        #expect(second.tabs.filter { $0.url == b }.count == 1)
+    }
+
     @Test func keyboardNavigationStaysInTheRoomAndReopensTheLastTab() {
         let browser = browser()
         let first = browser.active

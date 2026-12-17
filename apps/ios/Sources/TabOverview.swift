@@ -277,7 +277,11 @@ struct TabOverview: View {
             browser.toasts.dismiss()
         }
         withAnimation(Motion.closeUp) {
-            focus = browser.newTab(url: url, select: false).id
+            let nickname = browser.consumeClosedTab(url, in: browser.spaceID)
+            let back = browser.newTab(url: url, select: false)
+            back.nickname = nickname
+            browser.tabChanged(back)
+            focus = back.id
         }
     }
 
