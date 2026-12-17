@@ -1,0 +1,139 @@
+.garden-slot {
+  position: relative;
+  aspect-ratio: 1.576;
+}
+.garden-slot .wallpaper {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+.home .garden-slot .demo {
+  --window-width: 0.8;
+  width: calc(100% * var(--window-width));
+}
+.forest {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.showcase:not([data-rendered]) .forest {
+  visibility: hidden;
+}
+.showcase:not([data-rendered]) .wallpaper {
+  background: #114430 url("/clearing.webp") center/cover;
+}
+.garden-control {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 1;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  background: #072c25a6;
+  backdrop-filter: blur(8px);
+}
+.garden-control:hover {
+  background: #052c26e0;
+}
+.garden-control svg {
+  margin: auto;
+}
+.garden-control .replay,
+[data-motion="still"] .stop {
+  display: none;
+}
+[data-motion="still"] .replay {
+  display: inline;
+}
+@media (max-width: 720px) {
+  .garden-slot {
+    aspect-ratio: 0.94;
+  }
+  .home .garden-slot .demo {
+    --window-width: 0.92;
+  }
+
+  .garden-control {
+    top: 6px;
+    right: 8px;
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Bind the lock to the shot so stop, completion and renderer failure all release it. */
+  html:has(.showcase[data-motion="opening"]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: pinch-zoom;
+  }
+  .showcase[data-motion="opening"] .demo {
+    pointer-events: none;
+  }
+  .showcase:is([data-motion="waiting"], [data-motion="opening"]) .wallpaper {
+    z-index: 8;
+  }
+  .showcase[data-motion="waiting"] .wallpaper {
+    animation: wait-for-script 4s step-end forwards;
+    position: fixed;
+    inset: 0;
+    border-radius: 0;
+  }
+  .showcase[data-motion="opening"] .wallpaper {
+    animation: frame-garden 4.1s cubic-bezier(0.52, 0.06, 0.21, 1) 4.9s both;
+  }
+  .showcase[data-motion="opening"] .demo {
+    max-width: calc(var(--slot-width) * var(--window-width));
+    transform: var(--camera, scale(0.12));
+  }
+  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper {
+    animation-play-state: paused;
+  }
+  /* This still is the first frame of the mesh, shown only while WebGL starts. */
+  .showcase:is([data-motion="waiting"], [data-motion="opening"]):not(
+      [data-rendered]
+    )
+    .wallpaper::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #114430 url("/leaves.webp") center/cover;
+    pointer-events: none;
+    animation: uncover 4s step-end forwards;
+  }
+  @keyframes uncover {
+    to {
+      visibility: hidden;
+    }
+  }
+  @keyframes wait-for-script {
+    to {
+      position: absolute;
+      z-index: 0;
+    }
+  }
+  @keyframes frame-garden {
+    from {
+      inset: var(--screen);
+      border-radius: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .garden-control {
+    display: none;
+  }
+}
+@media (scripting: none) {
+  .showcase[data-motion="waiting"] .wallpaper {
+    position: absolute;
+    border-radius: 20px;
+  }
+  .showcase[data-motion="waiting"]:not([data-rendered]) .wallpaper::after {
+    display: none;
+  }
+}

@@ -29,6 +29,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On iPhone, drag a tab onto a device to send a copy, or onto a pinned folder to keep it there.
 - On iPhone, Back and Tabs fold into the address bar as you scroll and slide back out as you scroll up.
 - On iPhone, opening the tab overview from a pinned page in a folder takes you straight to that page inside the folder (#149).
+- The homepage now opens directly at / with just the introduction and interactive browser preview.
+- The homepage follows a river through a 3D jungle framed by curved palm fronds to the browser. The tab tour stops when you take over.
+- The launch post at /announcement introduces Eden and links to the build guide.
 - On iPhone, stack names move into the header as stacks open. Nearby tabs keep their place as the stack closes (#149).
 - On iPhone, the selected tab sits on top of its stack. The other tabs slide out and fold back behind it (#146).
 - On iPhone, swipe quietly through tabs, devices, pinned folders and pages in sidebar order. The grid button jumps to the final page of shortcuts (#146).

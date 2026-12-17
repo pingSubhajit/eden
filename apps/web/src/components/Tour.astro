@@ -1,0 +1,89 @@
+---
+import Scene from "./Scene.astro";
+import Garden from "./Garden.astro";
+import "../styles/garden.css";
+---
+
+<div class="tour">
+  <section
+    class="showcase"
+    data-motion="waiting"
+    aria-label="Interactive browser preview"
+  >
+    <div class="garden-slot">
+      <div class="wallpaper">
+        <Garden>
+          <button class="garden-control" hidden aria-label="Stop animation">
+            <svg
+              viewBox="0 0 24 24"
+              width="17"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path class="stop" d="M8 5v14M16 5v14" stroke-width="4" />
+              <path class="replay" d="M4 4v7h7M4 11a8 8 0 1 1 1 6" />
+            </svg>
+          </button>
+          <div class="demo">
+            <Scene />
+            <div class="overlay" hidden>
+              <strong>Letters from Elsewhere</strong>A new travel story every
+              Sunday.
+            </div>
+          </div>
+        </Garden>
+      </div>
+    </div>
+    <div class="controls">
+      <button data-side aria-pressed="false">
+        <svg class="icon" viewBox="0 0 24 24">
+          <rect x="2" y="4" width="20" height="16" rx="3" />
+          <path d="M9 4v16" />
+        </svg>
+        <span>Hide sidebar</span>
+        <kbd>⌘S</kbd>
+      </button>
+      <button data-banner aria-pressed="false">
+        <svg class="icon" viewBox="0 0 24 24">
+          <path d="M3 8V3h5m8 0h5v5M3 16v5h5m8 0h5v-5M8 8l8 8m0-8-8 8" />
+        </svg>
+        <span>Show banner</span>
+      </button>
+    </div>
+    <p class="hint" aria-live="polite">
+      Switch tabs in the sidebar to try Eden.
+    </p>
+  </section>
+</div>
+
+<script>
+  import "./garden";
+  const demo = document.querySelector(".demo");
+  const side = document.querySelector<HTMLButtonElement>("[data-side]");
+  const banner = document.querySelector<HTMLButtonElement>("[data-banner]");
+  const overlay = document.querySelector<HTMLElement>(".overlay");
+  const hint = document.querySelector(".hint");
+  const sideLabel = side?.querySelector("span");
+  const bannerLabel = banner?.querySelector("span");
+  if (demo && side && banner && overlay && hint && sideLabel && bannerLabel) {
+    side.onclick = () => {
+      const hidden = demo.classList.toggle("reading");
+      demo.querySelector(".sidebar")?.toggleAttribute("inert", hidden);
+      side.setAttribute("aria-pressed", String(hidden));
+      sideLabel.textContent = hidden ? "Show sidebar" : "Hide sidebar";
+      hint.textContent = hidden
+        ? "On Mac, press ⌘S again to bring your tabs back."
+        : "Choose another tab to see its page.";
+    };
+    banner.onclick = () => {
+      overlay.hidden = !overlay.hidden;
+      banner.setAttribute("aria-pressed", String(!overlay.hidden));
+      bannerLabel.textContent = overlay.hidden ? "Show banner" : "Hide banner";
+      hint.textContent = overlay.hidden
+        ? "Eden remembers what you hide on each site."
+        : "On Mac, press ⇧⌘H and click the banner. Here, use Hide banner.";
+    };
+  }
+</script>
