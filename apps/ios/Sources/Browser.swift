@@ -145,6 +145,40 @@ final class Browser {
         return tab
     }
 
+    /// Restore the whole batch before saving. Only the selected page needs
+    /// a web view now. The others keep their reading position until opened.
+    func addRemotePages(_ pages: [DeviceTabs.Page], from device: String, group: DeviceTabs.Group?, selectFirst: Bool) {
+        // Open All Here can reuse a closed slot in this space. Never
+        // activate a page under another space’s sign-in in the background.
+        var closed: [String: Tab] = [:]
+        if !selectFirst {
+            for tab in looseTabs where tab.putAway {
+                if let url = tab.url { closed[History.identity(for: url)] = tab }
+            }
+        }
+        var added: [Tab] = []
+        var first: Tab?
+        for page in pages {
+            guard let url = Continuity.page(page.address) else { continue }
+            let tab: Tab
+            if let resting = closed.removeValue(forKey: History.identity(for: url)) {
+                tab = resting
+                tab.putAway = false
+            } else {
+                tab = makeTab(.space(spaceID))
+                tab.group = group
+                added.append(tab)
+            }
+            tab.restore(url: url, title: page.title)
+            tab.arrival = Tab.Arrival(page: url, scroll: page.scroll, reading: page.reading == true, from: device)
+            if first == nil { first = tab }
+        }
+        guard let first else { return }
+        tabs.append(contentsOf: added)
+        if selectFirst { activeID = first.id }
+        save()
+    }
+
     /// A window a page opened (Tab's createWebViewWith): a tab right after the
     /// page's own, in front, made with WebKit's configuration. The page loads
     /// what it asked for itself; `request` only names it until then.

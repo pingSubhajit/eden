@@ -527,6 +527,10 @@ struct TabOverview: View {
         if let pin = item.pin { return pinActions(pin) }
         if let offer = item.remote {
             var list = [TabAction("Open Here", "arrow.up.forward") { browser.open(offer); leave(nil, 0) }]
+            list.append(TabAction("Open in New Tab", "plus.square.on.square") {
+                browser.openCopy(offer.page, from: offer.deviceName)
+                leave(nil, 0)
+            })
             if let url = offer.page.address {
                 list.append(TabAction("Copy Link", "doc.on.doc") { UIPasteboard.general.url = url })
                 list.append(TabAction("Share", "square.and.arrow.up") { ShareSheet.present(url) })
@@ -536,7 +540,18 @@ struct TabOverview: View {
         }
         if !item.children.isEmpty {
             var list = [TabAction("Open Stack", "rectangle.stack") { expand(item.id) }]
-            if item.device != nil {
+            if let device = item.device {
+                if let group = item.group {
+                    list.append(TabAction("Open All in Tab Group", "rectangle.stack.badge.plus") {
+                        browser.importGroup(group, from: device)
+                        leave(nil, 0)
+                    })
+                } else {
+                    list.append(TabAction("Open All Here", "square.stack") {
+                        browser.openAllHere(device)
+                        if path.last == item.id { pop() }
+                    })
+                }
                 list.append(TabAction("Refresh Tabs", "arrow.clockwise") { browser.sync?.refresh() })
             } else if var group = item.group {
                 list.append(TabAction("Rename Group…", "pencil") { edit(group, tabs: []) })
