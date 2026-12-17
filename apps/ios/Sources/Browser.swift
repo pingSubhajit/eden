@@ -48,6 +48,7 @@ final class Browser {
     var peek: Peek?
     /// Carries what every page's picker says back (Hiding.swift).
     @ObservationIgnored let veilRelay = VeilRelay()
+    @ObservationIgnored let mediaRelay = MediaRelay()
     /// The script putting on what is kept, made once per change to it; empty
     /// when nothing is (Hiding.swift).
     @ObservationIgnored var keptStyle: String?
@@ -82,6 +83,7 @@ final class Browser {
         self.stores = stores
         self.sessionFile = sessionFile
         spaceID = Space.firstID
+        mediaRelay.browser = self
         veilRelay.received = { [weak self] said, origin in self?.heard(said, from: origin) }
         downloads.browser = self
         // A deletion a crash cut short, finished before any of its tabs
@@ -205,29 +207,53 @@ final class Browser {
     /// Reopen under the same sign-in, even if another space is in front
     /// by the time the offer is taken. A private address lives only in the
     /// action, never in the session or the text of the notice.
-    func closeWithUndo(_ tab: Tab, remotely: Bool = false) {
-        guard tab.browser === self else { return }
-        let owner = tab.owner, pin = tab.pin, title = tab.title
-        let url = Continuity.page(tab.url)
-        close(tab)
-        guard let url else { return }
-        let message = remotely ? "Closed from another device" : tab.isPrivate ? "Private tab closed" : "Tab closed"
+    func closeWithUndo(_ tab: Tab) {
+        closeWithUndo([tab])
+    }
+
+    /// One notice for a group of closures. Keep only the values needed to
+    /// reopen them, never the web views or their private data stores.
+    func closeWithUndo(_ targets: [Tab], remotely: Bool = false) {
+        let here = targets.filter { $0.browser === self }
+        guard let first = here.first else { return }
+        let pages = here.map { tab in
+            (owner: tab.owner, pin: tab.pin, title: tab.title, nickname: tab.nickname, url: Continuity.page(tab.url))
+        }
+        for tab in here { close(tab) }
+        guard pages.count > 1 || pages[0].url != nil else { return }
+        let message: String
+        if remotely { message = "Closed from another device" }
+        else if pages.count > 1 { message = "Closed \(pages.count) tabs" }
+        else { message = first.isPrivate ? "Private tab closed" : "Tab closed" }
+        let key = pages.count == 1 ? pages[0].url.flatMap { Self.reopenKey($0, owner: first.owner) } : nil
         announce(message, symbol: "xmark", action: Toast.Action("Reopen", identifier: "reopen-tab") { [weak self] in
             guard let self else { return }
-            switch owner {
-            case .private:
-                newTab(url: url, private: true)
-            case .space(let space):
-                guard library.space(space) != nil, space == spaceID || settings.usesSpaces else { return }
-                if let pin, let resting = tabs.first(where: { $0.owner == owner && $0.pin == pin && $0.restsAtHome }) {
-                    resting.restsAtHome = false
-                    resting.load(url)
-                    select(resting)
-                } else {
-                    select(backgroundTab(url: url, title: title, in: space))
+            var last: Tab?
+            for (owner, pin, title, nickname, url) in pages {
+                let back: Tab
+                switch owner {
+                case .private:
+                    back = newTab(url: url, private: true, select: false)
+                case .space(let space):
+                    guard library.space(space) != nil, space == spaceID || settings.usesSpaces else { continue }
+                    if let url, let pin, let resting = tabs.first(where: {
+                        $0.owner == owner && $0.pin == pin && $0.restsAtHome
+                    }) {
+                        resting.restsAtHome = false
+                        resting.load(url)
+                        back = resting
+                    } else if let url {
+                        back = backgroundTab(url: url, title: title, in: space)
+                    } else {
+                        back = makeTab(owner)
+                        insert(back, after: nil)
+                    }
                 }
+                back.nickname = nickname
+                last = back
             }
-        }, key: Self.reopenKey(url, owner: owner))
+            if let last { select(last) }
+        }, key: key)
     }
 
     /// The preceding card can move or disappear while the notice is up.
@@ -446,7 +472,7 @@ final class Browser {
     func pin(_ tab: Tab, listed: Bool = true) {
         guard canPin(tab), case .space(let space) = tab.owner, let url = tab.url else { return }
         let def = PinDef(id: UUID(), letter: PinDef.letter(for: url), home: url.absoluteString, title: tab.title,
-                         listed: listed ? true : nil)
+                         name: tab.nickname, listed: listed ? true : nil)
         pins.add(def, in: space)
         tab.pin = def.id
         save()
@@ -621,6 +647,7 @@ final class Browser {
             /// The pin it is (Pins.swift); nil for an ordinary tab, and in
             /// every file from before pins.
             var pinID: UUID?
+            var nickname: String?
         }
         var tabs: [Entry]
         var active: Int?
@@ -635,7 +662,9 @@ final class Browser {
     /// `row`: the space's tabs, in their order.
     private func session(of space: UUID, from row: [Tab]) -> Session {
         let kept = row.filter { Continuity.page($0.url) != nil }
-        let entries = kept.compactMap { tab in tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin) } }
+        let entries = kept.compactMap { tab in
+            tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin, nickname: tab.nickname) }
+        }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
         return Session(tabs: entries, active: front, closed: closedHere[space])
     }
@@ -707,6 +736,7 @@ final class Browser {
                 if let home { url = home }
                 tab.restsAtHome = Browser.samePage(url, home)
             }
+            tab.nickname = entry.nickname
             tab.restore(url: url, title: entry.title)
             insert(tab, after: nil)
             // The one in front by its place among what was written, before

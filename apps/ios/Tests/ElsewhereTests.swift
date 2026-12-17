@@ -41,6 +41,30 @@ struct ElsewhereTests {
                    front: front, seen: seen, closed: closed)
     }
 
+    @Test func requestsAppearAtOnceAndPrivatePagesStayHere() throws {
+        let (browser, syncing) = launch()
+        browser.settings.syncs = true
+        let scope = AppScope(syncing: syncing, browser: browser)
+        let page = DeviceTabs.Page(url: a.absoluteString, title: "A")
+        let target = mac([page])
+        syncing.showOtherTabs([target])
+        syncing.send(browser.newTab(url: b, private: true), to: target)
+        #expect(scope.snapshot(agreed: [:]).keys.filter(SyncItems.isAsk).isEmpty)
+        var refreshed = target
+        refreshed.at += 1
+        syncing.showOtherTabs([refreshed])
+        syncing.close(page, on: target)
+        #expect(syncing.otherTabs.first?.tabs.isEmpty == true)
+        syncing.send(browser.newTab(url: a), to: target)
+        #expect(syncing.otherTabs.first?.tabs.map(\.url) == [a.absoluteString])
+        let snapshot = scope.snapshot(agreed: [:])
+        #expect(snapshot.keys.filter(SyncItems.isAsk).count == 2)
+        scope.settled(snapshot)
+        #expect(scope.snapshot(agreed: snapshot).keys.filter(SyncItems.isAsk).isEmpty)
+        syncing.turnOff()
+        #expect(syncing.otherTabs.isEmpty)
+    }
+
     @Test func aPageFromTheMacOpensInItsOwnSpaceAsItWasLeft() throws {
         let (browser, syncing) = launch()
         let work = browser.addSpace(named: "Work", sharesSignIns: true)

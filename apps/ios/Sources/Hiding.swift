@@ -132,6 +132,8 @@ extension Browser {
     func prepare(_ controller: WKUserContentController, for tab: Tab) {
         controller.removeScriptMessageHandler(forName: VeilRelay.name, contentWorld: Tab.world)
         controller.add(veilRelay, contentWorld: Tab.world, name: VeilRelay.name)
+        controller.removeScriptMessageHandler(forName: MediaRelay.name, contentWorld: Tab.world)
+        controller.add(mediaRelay, contentWorld: Tab.world, name: MediaRelay.name)
         install(style(in: tab.privateHiding), in: controller)
     }
 
@@ -140,6 +142,8 @@ extension Browser {
     /// its own site's rules (Veiling.style(byHost:)).
     private func install(_ style: String?, in controller: WKUserContentController) {
         controller.removeAllUserScripts()
+        controller.addUserScript(WKUserScript(source: MediaRelay.script, injectionTime: .atDocumentStart,
+                                              forMainFrameOnly: true, in: Tab.world))
         controller.addUserScript(WKUserScript(source: Veiling.picker, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: Tab.world))
         // A web link held is Eden's to preview, not the system's (LinkHold).

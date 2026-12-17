@@ -433,6 +433,7 @@ struct AddressEditor: View {
 /// page: the first, where Go goes, a shade apart; beside each that
 /// would change the field, an arrow that puts it there to go on typing from.
 struct SuggestionCard: View {
+    let browser: Browser
     let offers: [Suggestion]
     /// Whether filling a suggestion in would change the field (Typing).
     let fills: (Suggestion) -> Bool
@@ -480,6 +481,7 @@ struct SuggestionCard: View {
         VStack(spacing: 0) {
             ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0) }) { item in
                 row(item.offer, first: item.first)
+                    .contextMenu { OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active) }
             }
         }
     }

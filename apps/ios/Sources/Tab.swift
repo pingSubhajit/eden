@@ -42,6 +42,9 @@ final class Tab: NSObject, Identifiable {
     /// the address a restored tab will load when it is first shown.
     private(set) var url: URL?
     private(set) var title = ""
+    var nickname: String?
+    var mediaMuted: Bool?
+    var displayTitle: String { nickname ?? title }
     private(set) var progress = 0.0
     private(set) var isLoading = false
     private(set) var canGoBack = false
@@ -872,6 +875,7 @@ extension Tab: WKNavigationDelegate {
         settled(webView)
         keepsBlankPage = false
         heading = nil
+        mediaMuted = nil
         // Another page: whatever was being read, or picked from, was the
         // last one's.
         generation += 1

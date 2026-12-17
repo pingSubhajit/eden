@@ -21,7 +21,7 @@ extension DeviceTabs.Page {
 }
 
 /// A device's pages, under the spaces they are open in while spaces are on.
-private func grouped(_ device: DeviceTabs, in browser: Browser) -> [(title: String?, pages: [DeviceTabs.Page])] {
+func grouped(_ device: DeviceTabs, in browser: Browser) -> [(title: String?, pages: [DeviceTabs.Page])] {
     guard browser.settings.usesSpaces else { return [(nil, device.tabs)] }
     return Elsewhere.bySpace(device.tabs, order: browser.spaces.map(\.id)).map { group in
         (group.space.flatMap { browser.library.space($0)?.name }, group.pages)
@@ -57,6 +57,7 @@ private struct ElsewhereRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(browser.isOpenHere(page) ? "Switches to it here" : "Opens it here")
+        .contextMenu { CloseElsewhere(browser: browser, device: device, page: page) }
         .accessibilityIdentifier("other-tab")
     }
 }
@@ -141,5 +142,17 @@ extension Browser {
         let identity = History.identity(for: url)
         guard !ordinaryTabs.contains(where: { $0.url.map(History.identity(for:)) == identity }) else { return }
         backgroundTab(url: url, title: page.title, in: space(of: page))
+    }
+}
+
+struct CloseElsewhere: View {
+    let browser: Browser
+    let device: DeviceTabs
+    let page: DeviceTabs.Page
+
+    var body: some View {
+        Button("Close Tab on \(device.name)", systemImage: "xmark", role: .destructive) {
+            browser.sync?.close(page, on: device)
+        }
     }
 }

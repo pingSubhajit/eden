@@ -261,6 +261,9 @@ struct PinActions: View {
 
     var body: some View {
         if let def = browser.pinDef(of: tab) {
+            if let url = def.homeURL {
+                OpenInNewTab(browser: browser, url: url, source: tab)
+            }
             Button(def.listed == true ? "Show as Square" : "Show as Row",
                    systemImage: def.listed == true ? "square" : "list.bullet") {
                 browser.editPin(tab) { pin in
