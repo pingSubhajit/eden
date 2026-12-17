@@ -38,11 +38,10 @@ struct TabOverview: View {
     @State private var rootID = UUID()
     @State private var remoteIDs = RemoteCardIDs()
     @State private var path: [UUID] = []
-    @State private var pull: CGFloat = 0
+    @State private var travel = StackTravel()
     @State private var stacks = StackPositions()
     @State private var opening: UUID?
     @State private var closingStack: UUID?
-    @State private var pullStart: CGFloat = 0
     @State private var positions: [UUID: UUID] = [:]
     @State private var editing: GroupEdit?
     @State private var groupName = ""
@@ -68,7 +67,17 @@ struct TabOverview: View {
         self.newTab = newTab
         self.leave = leave
         _focus = State(initialValue: browser.activeID)
-        if let id = browser.active?.group?.id { _path = State(initialValue: [id]) }
+        // Start inside the stack before the first frame of the page zoom.
+        // Folder membership belongs to the pin, local groups to the tab.
+        if let tab = browser.active, !tab.isPrivate {
+            if let pin = browser.pinDef(of: tab) {
+                if pin.listed == true, let folder = pin.group, !browser.pins.isShared(pin.id) {
+                    _path = State(initialValue: [folder])
+                }
+            } else if let group = tab.group {
+                _path = State(initialValue: [group.id])
+            }
+        }
     }
 
     /// A tab thrown away here, as much of it as the toast's Reopen brings
@@ -152,27 +161,20 @@ struct TabOverview: View {
     }
 
     private func content(_ levels: [DeckItem], pins: DeckPins, shown: [UUID]) -> some View {
-        VStack(spacing: 0) {
-            // The controls come in as the page shrinks, after it has begun,
-            // so the eye stays on it, and go as early as it grows back.
-            ComesWithDeck(director: director) {
-                if let current = levels.last, levels.count > 1 { breadcrumb(levels, current: current) }
-                else { header(pins) }
-            }
-            .chromeText()
-            if levels.first?.children.isEmpty ?? true {
-                // Not while the deck is on its way: a new tab then would
-                // be left behind it.
-                emptyRoom.frame(maxHeight: .infinity)
-                    .allowsHitTesting(director.resting)
-            } else {
-                ZStack {
-                    ForEach(Array(levels.enumerated()), id: \.element.id) { depth, level in
-                        layer(level, depth: depth, top: levels.count - 1)
-                    }
+        StackSurface(travel: travel) {
+            VStack(spacing: 0) {
+                ComesWithDeck(director: director) {
+                    header(pins, levels: levels)
                 }
-                .id(showingPrivate ? "private" : browser.spaceID.uuidString)
-                .accessibilityAction(.escape) { pop() }
+                .chromeText()
+                if levels.first?.children.isEmpty ?? true {
+                    emptyRoom.frame(maxHeight: .infinity)
+                        .allowsHitTesting(director.resting)
+                } else if let level = levels.last {
+                    deckView(level, levels: levels)
+                        .id(showingPrivate ? "private" : browser.spaceID.uuidString)
+                        .accessibilityAction(.escape) { pop() }
+                }
             }
         }
         // The deck's own grey, the same in every room; the private room is
@@ -192,11 +194,11 @@ struct TabOverview: View {
             if searchWords.isEmpty && ids != path { path = ids }
             if let opening, opening == ids.last {
                 self.opening = nil
-                withAnimation(Motion.land) { pull = 0 }
+                withAnimation(Motion.land) { travel.amount = 0 }
             } else {
                 opening = nil
                 closingStack = nil
-                pull = 0
+                travel.amount = 0
             }
             director.groupID = levels.last?.device == nil ? levels.last?.group?.id : nil
         }
@@ -299,8 +301,7 @@ struct TabOverview: View {
         return result
     }
 
-    /// Keep the parent scroll views alive at their own positions. Only the
-    /// top one owns the browser's page zoom or receives touches.
+    /// Keep the path to the open stack so one deck can place its neighbours.
     private func layers(_ roots: [DeckItem]) -> [DeckItem] {
         var levels = [DeckItem.stack(rootID, name: browser.settings.usesSpaces ? browser.library.space(browser.spaceID)?.name ?? "Tabs" : "Tabs", children: roots)]
         for id in path {
@@ -313,10 +314,10 @@ struct TabOverview: View {
     private func expand(_ id: UUID) {
         guard director.resting, path.count < 2, opening == nil, closingStack == nil else { return }
         positions[path.last ?? rootID] = id
-        // Mount at the cover first, then animate the same fold a finger
-        // controls on the way back. Keep the parent at its scroll offset.
+        // The tapped stack may only be peeking in from an edge.
+        // Preserve its exact offset for both ends of the gesture.
         opening = id
-        pull = 1
+        travel.amount = 1
         path.append(id)
     }
 
@@ -330,11 +331,11 @@ struct TabOverview: View {
         let ticket = UUID()
         closingStack = ticket
         withAnimation(Motion.land, completionCriteria: .logicallyComplete) {
-            pull = 1
+            travel.amount = 1
         } completion: {
             guard closingStack == ticket, path.last == id else { return }
             closingStack = nil
-            pull = 0
+            travel.amount = 0
             path.removeLast()
         }
     }
@@ -346,20 +347,18 @@ struct TabOverview: View {
             // from the frame on screen, rather than the spring's destination.
             closingStack = nil
             rememberFront()
-            pullStart = stacks.visibleFold
-        case .moved(let dy): pull = min(1, max(0, pullStart + dy / 230))
+            stacks.pullStart = stacks.visibleFold
+        case .moved(let dy): travel.amount = min(1, max(0, stacks.pullStart + dy / 230))
         case .ended(let speed):
-            if speed > 680 || (speed > -480 && pull > 0.42) { pop() }
-            else { withAnimation(Motion.land) { pull = 0 } }
+            if speed > 680 || (speed > -480 && travel.amount > 0.42) { pop() }
+            else { withAnimation(Motion.land) { travel.amount = 0 } }
         }
     }
 
-    private func layer(_ level: DeckItem, depth: Int, top: Int) -> some View {
-        let active = depth == top
-        let under = max(0, CGFloat(top - depth) - pull)
-        let travel = active ? pull : 0
+    private func deckView(_ level: DeckItem, levels: [DeckItem]) -> some View {
+        let depth = levels.count - 1
         let cards = level.children
-        let wanted = active ? initialCard(in: level) : (path.indices.contains(depth) ? path[depth] : nil)
+        let wanted = initialCard(in: level)
         let back: ((CardView.Pull) -> Void)? = depth > 0 ? { gesture in returning(gesture) } : nil
         let pick: (UUID, CGFloat) -> Void = { id, speed in
             guard let item = cards.first(where: { $0.id == id }) else { return }
@@ -375,20 +374,15 @@ struct TabOverview: View {
         let remove: (UUID) -> Void = { id in
             if let tab = room.first(where: { $0.id == id }) { close(tab) }
         }
-        let view = DeckView(items: cards, front: wanted, jump: depth == 0 ? jump : 0, director: director, active: active,
-                            level: level.id, slots: level.slots, stacks: stacks, back: back, combine: { combine($0, $1) }, open: pick, menu: menu, close: remove)
-        return view
+        return DeckView(items: cards, front: wanted, jump: jump, director: director,
+                        levels: levels, stacks: stacks, back: back, combine: { combine($0, $1) },
+                        open: pick, menu: menu, close: remove)
             .overlay {
                 if level.folder != nil && cards.isEmpty {
                     ContentUnavailableView("Empty Folder", systemImage: "folder",
                                            description: Text("Hold a pinned tab and choose Move to Folder."))
                 }
             }
-            .modifier(StackFold(amount: active ? travel : min(1, under)))
-            .allowsHitTesting(active)
-            .accessibilityHidden(!active)
-            .zIndex(Double(depth))
-            .transition(.identity)
     }
 
     private func initialCard(in level: DeckItem) -> UUID? {
@@ -404,32 +398,6 @@ struct TabOverview: View {
         if let focus, cards.last?.shortcuts?.pins.contains(where: { $0.tab.id == focus }) == true { return squaresID }
         if level.id == rootID, let last = cards.last(where: { $0.isOrdinary }) { return last.id }
         return cards.first?.id
-    }
-
-    private func breadcrumb(_ levels: [DeckItem], current: DeckItem) -> some View {
-        HStack(spacing: 10) {
-            Button(action: pop) {
-                Image(systemName: "chevron.left").frame(width: 44, height: 44)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Back to \(levels.dropLast().last?.title ?? "Tabs")")
-            .accessibilityIdentifier("stack-back")
-            Text(current.title).font(.headline).lineLimit(1)
-            Spacer()
-            Menu {
-                ForEach(actions(current).filter { $0.title != "Open Stack" }) { action in
-                    if action.choices.isEmpty { action.button }
-                    else { Menu(action.title) { ForEach(action.choices) { $0.button } } }
-                }
-            } label: {
-                Image(systemName: "ellipsis").frame(width: 44, height: 44)
-            }
-            .glassEffect(.regular.interactive(), in: .circle)
-            .accessibilityLabel("Stack actions")
-        }
-        .padding(.horizontal, Metrics.gutter)
-        .padding(.top, 6)
-        .tint(Palette.ink)
     }
 
     private func combine(_ source: UUID, _ target: UUID) {
@@ -563,20 +531,21 @@ struct TabOverview: View {
         jump += 1
     }
 
-    private func header(_ pins: DeckPins) -> some View {
-        HStack(spacing: Metrics.barGap) {
+    private func header(_ pins: DeckPins, levels: [DeckItem]) -> some View {
+        let current = levels.count > 1 ? levels.last : nil
+        let previous = levels.dropLast().last
+        return OverviewHeader(current: current, previous: previous, stacks: stacks, back: pop) {
             ViewThatFits(in: .horizontal) {
                 rooms.fixedSize(horizontal: true, vertical: false)
                 ScrollView(.horizontal) { rooms }.scrollIndicators(.hidden)
             }
-            Spacer(minLength: 0)
+        } shortcut: {
             if !pins.squares.isEmpty && searchWords.isEmpty {
                 Button { jumpTo(squaresID) } label: {
                     Image(systemName: "square.grid.2x2")
                         .font(.body.weight(.medium))
                         .frame(width: 44, height: 44)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Pinned shortcuts")
                 .accessibilityIdentifier("deck-shortcuts")
             } else if !showingPrivate && searchWords.isEmpty, let first = browser.elsewhere.first(where: \.hasTabs) {
@@ -587,22 +556,52 @@ struct TabOverview: View {
                         .font(.body.weight(.medium))
                         .frame(width: Self.moreSize, height: Self.moreSize)
                 }
-                .glassEffect(.regular.interactive(), in: .circle)
                 .accessibilityLabel("Other Devices")
                 .accessibilityIdentifier("other-devices")
             }
-            more.fixedSize()
+        } menu: {
+            more(current)
         }
-        .padding(.horizontal, Metrics.gutter)
-        .padding(.top, 6)
-        .tint(.primary)
     }
 
     /// What the deck does less often than walking and closing: what was
     /// closed a moment ago, closing the room's
     /// every tab, and Settings.
-    private var more: some View {
+    private func more(_ current: DeckItem?) -> some View {
         Menu {
+            if let current {
+                ForEach(actions(current).filter { $0.title != "Open Stack" }) { action in
+                    if action.choices.isEmpty { action.button }
+                    else { Menu(action.title) { ForEach(action.choices) { $0.button } } }
+                }
+            } else {
+                mainActions
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Palette.ink)
+                .frame(width: Self.moreSize, height: Self.moreSize)
+                .contentShape(Circle())
+        }
+        .glassEffect(.regular.interactive(), in: .circle)
+        .confirmationDialog(closeAllTitle, isPresented: $confirmingCloseAll, titleVisibility: .visible) {
+            Button(room.count == 1 ? "Close Tab" : "Close \(room.count) Tabs", role: .destructive) { closeAll() }
+                .accessibilityIdentifier("close-all-confirm")
+        } message: {
+            if showingPrivate {
+                Text("Private tabs can't be reopened.")
+            } else if hasPins {
+                Text("Pinned tabs stay.")
+            }
+        }
+        .accessibilityLabel(current == nil ? "More" : "Stack actions")
+        .accessibilityIdentifier(current == nil ? "tabs-more" : "stack-menu")
+        .accessibilityShowsLargeContentViewer { Label(current == nil ? "More" : "Stack actions", systemImage: "ellipsis") }
+    }
+
+    @ViewBuilder private var mainActions: some View {
+        Group {
             if !showingPrivate {
                 if searchWords.isEmpty, let first = browser.elsewhere.first(where: \.hasTabs) {
                     Button("Other Devices", systemImage: "laptopcomputer.and.iphone") { jumpTo(remoteIDs.id(first.device)) }
@@ -629,33 +628,10 @@ struct TabOverview: View {
             Divider()
             Button("Settings", systemImage: "gear") { showingSettings = true }
                 .accessibilityIdentifier("tabs-settings")
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Palette.ink)
-                .frame(width: Self.moreSize, height: Self.moreSize)
-                .contentShape(Circle())
         }
-        .glassEffect(.regular.interactive(), in: .circle)
-        // Asked from the button it was chosen from, pointing at it.
-        .confirmationDialog(closeAllTitle, isPresented: $confirmingCloseAll, titleVisibility: .visible) {
-            Button(room.count == 1 ? "Close Tab" : "Close \(room.count) Tabs", role: .destructive) { closeAll() }
-                .accessibilityIdentifier("close-all-confirm")
-        } message: {
-            if showingPrivate {
-                Text("Private tabs can't be reopened.")
-            } else if hasPins {
-                Text("Pinned tabs stay.")
-            }
-        }
-        .accessibilityLabel("More")
-        .accessibilityIdentifier("tabs-more")
-        .accessibilityShowsLargeContentViewer { Label("More", systemImage: "ellipsis") }
     }
 
-    /// The More button: a little smaller than the bar's, as the head is
-    /// lighter than the foot.
-    private static let moreSize: CGFloat = 40
+    private static let moreSize: CGFloat = 44
 
     /// The last twelve pages closed here, excluding pages already open.
     private var recentlyClosed: [Browser.Session.Closed] {
@@ -811,7 +787,6 @@ struct TabOverview: View {
             }
         }
         .padding(2)
-        .glassEffect(.regular, in: .capsule)
     }
 
     /// A room to pick. The one shown is lit in the grey of a selection,
@@ -850,7 +825,7 @@ struct TabOverview: View {
 
     /// A room's chip, as tall as the More button beside it less the room
     /// row's own padding.
-    private static let chipHeight: CGFloat = 36
+    private static let chipHeight: CGFloat = 40
 }
 
 // MARK: - the deck
@@ -880,6 +855,7 @@ private struct DeckItem: Identifiable {
     var space: String?
     var device: DeviceTabs?
     var children: [DeckItem] = []
+    var pageCount = 0
     var slots = StackSlots([], front: nil)
     var backPages: [DeckItem] {
         slots.backs.compactMap { id in children.first { $0.id == id } }
@@ -896,7 +872,8 @@ private struct DeckItem: Identifiable {
         let symbol = group == nil ? device?.kind.symbol : nil
         return DeckItem(id: id, title: name, icon: UIImage(systemName: symbol ?? "rectangle.stack.fill"),
                         picture: nil, accent: nil, letter: nil, isPrivate: false, isLoading: false, band: nil,
-                        group: group, device: device, children: children)
+                        group: group, device: device, children: children,
+                        pageCount: children.reduce(0) { $0 + ($1.isStack ? $1.pageCount : 1) })
     }
 
     var pages: [DeckItem] { children.flatMap { $0.children.isEmpty ? [$0] : $0.children } }
@@ -906,11 +883,17 @@ private struct DeckItem: Identifiable {
     }
 }
 
-/// Decks share the same layout space. Keep the unscaled frame, including
-/// for a stack tapped at the edge. Recording it must not redraw SwiftUI.
+/// Only StackSurface watches the drag. Moving a finger must not rebuild the
+/// tab models, the pin grid, or the preview queue.
+@Observable private final class StackTravel {
+    var amount: CGFloat = 0
+}
+
 private final class StackPositions {
     var visibleFold: CGFloat = 0
+    var pullStart: CGFloat = 0
     var frames: [UUID: CGRect] = [:]
+    var offsets: [UUID: CGFloat] = [:]
     var front: [UUID: UUID] = [:]
 }
 
@@ -918,7 +901,15 @@ private extension EnvironmentValues {
     @Entry var stackFold: CGFloat = 0
 }
 
-/// Both decks move on one clock. Only Reduce Motion uses a dissolve.
+private struct StackSurface<Content: View>: View {
+    let travel: StackTravel
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        content.modifier(StackFold(amount: travel.amount))
+    }
+}
+
 private struct StackFold: ViewModifier, Animatable {
     var amount: CGFloat
     var animatableData: CGFloat {
@@ -927,9 +918,147 @@ private struct StackFold: ViewModifier, Animatable {
     }
 
     func body(content: Content) -> some View {
-        content
-            .environment(\.stackFold, Motion.reduced ? 0 : amount)
-            .opacity(Motion.reduced ? 1 - amount : 1)
+        content.environment(\.stackFold, min(1, max(0, amount)))
+    }
+}
+
+/// Keep the room picker laid out at its natural width behind the shrinking
+/// capsule. Its contents never need to rearrange around the back button.
+private struct RoomCapsule: Layout {
+    let depth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = subviews.first?.sizeThatFits(proposal).width ?? 44
+        return CGSize(width: width + (44 - width) * depth, height: 44)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: proposal)
+    }
+}
+
+/// The room control and Back share one piece of glass. The menu stays in
+/// place while the shortcut retreats into it. The name travels between its
+/// actual card label and the header, including when opening from an edge.
+private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
+    let current: DeckItem?
+    let previous: DeckItem?
+    let stacks: StackPositions
+    let back: () -> Void
+    @ViewBuilder let rooms: Rooms
+    @ViewBuilder let shortcut: Shortcut
+    @ViewBuilder let menu: Menu
+    @Environment(\.stackFold) private var fold
+    @Namespace private var glass
+
+    var body: some View {
+        let nested = previous?.device != nil
+        let depth: CGFloat = current == nil ? 0 : nested ? 1 : 1 - fold
+        let move = Motion.reduced ? 0 : depth
+        GlassEffectContainer(spacing: Metrics.barGap) {
+            HStack(spacing: Metrics.barGap) {
+                RoomCapsule(depth: Motion.reduced ? (current == nil ? 0 : 1) : move) {
+                    rooms
+                        .opacity(max(0, 1 - depth * 2.5))
+                        .allowsHitTesting(current == nil)
+                        .accessibilityHidden(current != nil)
+                }
+                .clipped()
+                .overlay(alignment: .leading) {
+                    Button(action: back) {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44).contentShape(Circle())
+                    }
+                    .opacity(max(0, min(1, depth * 2 - 0.5)))
+                    .allowsHitTesting(current != nil)
+                    .accessibilityHidden(current == nil)
+                    .accessibilityLabel("Back to \(previous?.title ?? "Tabs")")
+                    .accessibilityIdentifier("stack-back")
+                }
+                .glassEffect(.regular, in: .capsule)
+                .glassEffectID("rooms", in: glass)
+                Spacer(minLength: 0)
+                shortcut
+                    .opacity(max(0, 1 - depth * 2.5))
+                    .scaleEffect(1 - 0.35 * move)
+                    .glassEffect(.regular.interactive(), in: .circle)
+                    .glassEffectID("shortcut", in: glass)
+                    .offset(x: move * (44 + Metrics.barGap))
+                    .allowsHitTesting(current == nil)
+                    .accessibilityHidden(current != nil)
+                menu.glassEffectID("more", in: glass)
+            }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, Metrics.gutter)
+        .padding(.top, 6)
+        .overlay(alignment: .topLeading) {
+            if let current {
+                GeometryReader { proxy in
+                    if nested, let previous {
+                        caption(previous, in: proxy.size, progress: 1)
+                            .opacity(fold)
+                            .accessibilityHidden(true)
+                    }
+                    caption(current, in: proxy.size, progress: 1 - fold)
+                }
+                .allowsHitTesting(false)
+            }
+        }
+        .tint(Palette.ink)
+    }
+
+    private func caption(_ item: DeckItem, in size: CGSize, progress: CGFloat) -> some View {
+        let card = stacks.frames[item.id]
+        let end = Metrics.gutter + 54
+        let start = card?.minX ?? end
+        let y = size.height + (card?.minY ?? 42) - CardDeck.label / 2
+        let t = Motion.reduced ? 1 : progress
+        // A stack at the edge shows only its icon. Its name must clear
+        // the next card's label before they reach the same row.
+        let away = stacks.offsets[item.id] ?? 0
+        let named = StackLayout.nameOpacity(away)
+        let x = start + (end - start) * t
+        let scale = 0.765 + 0.235 * t
+        let tint = StackTint(rawValue: item.folder?.colour ?? item.group?.colour ?? "") ?? .stone
+        let span = max(1, size.width - end - Metrics.gutter - 52)
+        return HStack(spacing: 6) {
+            if let icon = item.icon {
+                Image(uiImage: icon).renderingMode(.template).resizable().scaledToFit()
+                    .frame(width: 18 / scale, height: 18 / scale)
+                    .foregroundStyle(tint.color)
+            }
+            HStack(spacing: 6) {
+                Text(item.title).lineLimit(1)
+                Text("· \(item.pageCount)").foregroundStyle(.secondary).fixedSize()
+            }
+            .opacity(max(named, min(1, (t - 0.24) / 0.36)))
+        }
+        .font(.headline)
+        .foregroundStyle(Palette.ink)
+        .frame(width: span, height: 30, alignment: .leading)
+        .scaleEffect(scale, anchor: .leading)
+        .offset(x: x, y: y + (28 - y) * t - 15)
+        .opacity(Motion.reduced ? progress : 1)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.title)
+        .accessibilityValue("\(item.pageCount) tabs")
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Only the visible neighbours of an expanded slot need to travel with it.
+private struct StackContext {
+    let parent: DeckItem
+    let index: Int
+    let delta: CGFloat
+    let neighbours: [(offset: Int, item: DeckItem)]
+
+    init(parent: DeckItem, index: Int, delta: CGFloat) {
+        self.parent = parent
+        self.index = index
+        self.delta = delta
+        let visible = StackLayout.window(count: parent.children.count, standing: CGFloat(index) - delta)
+        neighbours = visible.filter { $0 != index }.map { ($0, parent.children[$0]) }
     }
 }
 
@@ -940,9 +1069,7 @@ private struct DeckView: UIViewRepresentable {
     let front: Tab.ID?
     let jump: Int
     let director: DeckDirector
-    let active: Bool
-    let level: UUID
-    let slots: StackSlots
+    let levels: [DeckItem]
     let stacks: StackPositions
     @Environment(\.stackFold) private var fold
     private let revision = UUID()
@@ -962,25 +1089,22 @@ private struct DeckView: UIViewRepresentable {
 
     func updateUIView(_ deck: CardDeck, context: Context) {
         if deck.revision == revision {
-            deck.moveFold(to: fold)
+            deck.moveFold(to: Motion.reduced ? 0 : fold)
             return
         }
         deck.revision = revision
-        deck.level = level
-        deck.slots = slots
         deck.stacks = stacks
         deck.open = open
         deck.menu = menu
         deck.close = close
-        deck.replaced = active ? nil : front
-        deck.fold = fold
+        deck.fold = Motion.reduced ? 0 : fold
         deck.back = back
         deck.combine = combine
-        deck.director = active ? director : nil
+        deck.director = director
         // Its cards first, so the zoom it is handed at once finds the
         // page's card there to lend the page to.
-        deck.show(items, front: front, jump: jump, active: active)
-        if active { director.stage = deck }
+        deck.show(items, front: front, jump: jump, levels: levels)
+        director.stage = deck
     }
 
     /// Taken away under a finger pulling a card (the room emptied, another
@@ -1017,7 +1141,12 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     var open: (Tab.ID, CGFloat) -> Void = { _, _ in }
     var menu: (Tab.ID) -> [TabAction] = { _ in [] }
     var close: (Tab.ID) -> Void = { _ in }
-    var replaced: UUID?
+    private var context: [StackContext] = []
+    private var indices: [UUID: Int] = [:]
+    private var visible = Set<UUID>()
+    private var pendingContent = Set<UUID>()
+    private var changingLevel = false
+    private var reorder = false
     var fold: CGFloat = 0
     var level: UUID?
     var slots = StackSlots([], front: nil)
@@ -1063,8 +1192,6 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
 
     /// Room above a card for its site's icon and name.
     static let label: CGFloat = 30
-    /// From one card to the next, the curve grows by this much.
-    private static let ratio: CGFloat = 3.24
     /// The camera: each card a step further from the page's own sets off
     /// this much of the way later, and none later than `lagMost`.
     private static let lagStep: CGFloat = 0.07
@@ -1111,7 +1238,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         scroll.contentSize = CGSize(width: bounds.width + CGFloat(max(0, items.count - 1)) * step, height: bounds.height)
     }
 
-    private func index(of id: Tab.ID) -> Int? { items.firstIndex { $0.id == id } }
+    private func index(of id: Tab.ID) -> Int? { indices[id] }
 
     /// The card nearest the front.
     private var frontIndex: Int {
@@ -1120,33 +1247,70 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     }
 
     /// The cards as they are now, and the one to bring to the front.
-    func show(_ new: [DeckItem], front wanted: Tab.ID?, jump: Int, active: Bool) {
-        if !active { asked = wanted }
+    func show(_ new: [DeckItem], front wanted: Tab.ID?, jump: Int, levels: [DeckItem]) {
+        guard let current = levels.last else { return }
+        let switched = level != current.id
+        let returning = context.last?.parent.id == current.id ? level : nil
         if lastJump != jump { asked = nil; lastJump = jump }
         let before = items.map(\.id)
         let standing = before.indices.contains(frontIndex) ? before[frontIndex] : nil
-        items = new
-        for item in new {
-            let card = cards[item.id] ?? made(item.id)
-            card.show(item)
-            let target = item.id
-            card.accept = { [weak self] source in self?.combine(source, target) }
+
+        // Reuse the actual front view. Its actions now belong to the new
+        // role, but its image, corner and shadow stay on screen.
+        if switched {
+            let old = returning == nil ? current.id : level.flatMap { stacks?.front[$0] }
+            let target = returning ?? current.slots.front
+            if let old, let target, old != target, let card = cards[old],
+               !card.leaving, cards[target] == nil,
+               let source = items.first(where: { $0.id == old }),
+               let destination = new.first(where: { $0.id == target }),
+               source.frontPage.id == destination.frontPage.id {
+                cards[old] = nil
+                visible.remove(old)
+                bind(card, as: target)
+                visible.insert(target)
+            }
         }
-        for (id, card) in cards where !card.leaving && !new.contains(where: { $0.id == id }) {
+
+        level = current.id
+        slots = current.slots
+        items = new
+        indices = Dictionary(new.indices.map { (new[$0].id, $0) }, uniquingKeysWith: { first, _ in first })
+        context = zip(levels, levels.dropFirst()).compactMap { parent, child in
+            guard let index = parent.children.firstIndex(where: { $0.id == child.id }) else { return nil }
+            return StackContext(parent: parent, index: index, delta: stacks?.offsets[child.id] ?? 0)
+        }
+        let retained = Set(indices.keys).union(context.flatMap { $0.neighbours.map { $0.item.id } })
+        for (id, card) in cards where !card.leaving && !retained.contains(id) {
             card.removeFromSuperview()
             cards[id] = nil
+            visible.remove(id)
         }
-        lendPicture()
+        pendingContent = retained
         // The card pulled down gone under the finger: the pull can't end.
         if let hero = zoom.hero, !zoom.resting, !new.contains(where: { $0.id == hero }) { director?.dropped() }
         let changed = before != new.map(\.id)
-        // Newer over older: each card over the one before.
-        if changed { for item in new { if let card = cards[item.id] { scroll.bringSubviewToFront(card) } } }
+        reorder = changed || switched
+
         guard step > 0 else {
             // One asked for that isn't among these (a tab of the space just
             // left), the newest instead, as the deck opens anywhere else.
             pending = wanted.flatMap { id in new.contains { $0.id == id } ? id : nil } ?? new.last?.id
             asked = wanted
+            return
+        }
+        if switched {
+            gliding = false
+            changingLevel = true
+            resize()
+            let target = returning ?? wanted
+            let at = target.flatMap(index(of:)) ?? 0
+            let delta = returning.flatMap { stacks?.offsets[$0] } ?? 0
+            scroll.setContentOffset(CGPoint(x: max(0, min(CGFloat(new.count - 1), CGFloat(at) - delta)) * step, y: 0),
+                                    animated: false)
+            changingLevel = false
+            asked = wanted
+            place()
             return
         }
         if changed {
@@ -1176,8 +1340,9 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         asked = wanted
     }
 
-    private func made(_ id: Tab.ID) -> CardView {
-        let card = CardView(id: id)
+    private func bind(_ card: CardView, as id: Tab.ID) {
+        card.id = id
+        card.accept = { [weak self] source in self?.combine(source, id) }
         card.open = { [weak self] in self?.open(id, 0) }
         card.actions = { [weak self] in self?.menu(id) ?? [] }
         card.thrown = { [weak self] in self?.close(id) }
@@ -1192,45 +1357,100 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         card.canMove = { [weak self] in self?.zoom.resting ?? false }
         card.catchingFold = { [weak self] in (self?.fold ?? 0) > 0 }
         cards[id] = card
-        scroll.addSubview(card)
+        if card.superview == nil { scroll.addSubview(card) }
+    }
+
+    private func view(for item: DeckItem, interactive: Bool) -> CardView {
+        let id = item.id
+        let card: CardView
+        if let existing = cards[id] {
+            card = existing
+        } else {
+            card = CardView(id: id)
+            bind(card, as: id)
+            pendingContent.insert(id)
+        }
+        if pendingContent.remove(id) != nil { card.show(item) }
+        if interactive && !card.isUserInteractionEnabled { card.alpha = 1 }
+        card.isUserInteractionEnabled = interactive
+        if !interactive {
+            card.accessibilityIdentifier = nil
+            card.accessibilityLabel = nil
+        }
+        card.accessibilityElementsHidden = !interactive
+        card.isAccessibilityElement = interactive && item.shortcuts == nil
+        card.isHidden = false
         return card
     }
 
     /// Every card where its distance from the front puts it, and, while
     /// the page zooms, where the camera following it has got to.
     private func place() {
-        guard step > 0 else { return }
+        guard step > 0, !changingLevel else { return }
         let offset = scroll.contentOffset.x
         let stands = offset / step
-        let base = width * 0.39
         let progress = zoom.progress
         let hero = zoom.hero.flatMap(index(of:))
         let anchor = hero ?? frontIndex
         let screen = screenPage()
+        let layout = StackLayout(width: width, margin: margin, viewport: bounds.width)
         func rest(_ index: Int) -> CGRect {
-            let delta = CGFloat(index) - stands
-            // The buttons have no backing to hide the preceding page.
-            // Leave a gap as they enter and move the page fully offscreen.
-            if items[index].shortcuts != nil {
-                return CGRect(x: offset + margin + (width + 16) * delta, y: top, width: width, height: height)
-            }
-            let reveal = items.last?.shortcuts == nil ? 0 : min(1, max(0, stands - CGFloat(items.count - 2)))
-            let shift = reveal * (width + margin)
-            return CGRect(x: offset + margin + base * (pow(Self.ratio, delta) - 1) - shift, y: top,
-                          width: width, height: height)
+            let x = layout.left(index, standing: stands, count: items.count, grid: items.last?.shortcuts != nil)
+            return CGRect(x: offset + x, y: top, width: width, height: height)
         }
         if let level, items.indices.contains(frontIndex) { stacks?.front[level] = items[frontIndex].id }
-        let origin = replaced == nil ? level.flatMap { stacks?.frames[$0] } : nil
-        let parentIndex = replaced.flatMap(index(of:))
-        let selected = slots.front.flatMap(index(of:)) ?? frontIndex
         let folded = min(1, max(0, fold))
-        if replaced == nil { stacks?.visibleFold = folded }
+        stacks?.visibleFold = folded
+        var nextVisible = Set<UUID>()
+        var origin: CGRect?
+        for (depth, group) in context.enumerated() {
+            let nearest = depth == context.count - 1
+            let amount = nearest ? folded : 0
+            let parent = group.parent.children
+            let standing = CGFloat(group.index) - group.delta
+            let grid = parent.last?.shortcuts != nil
+            func left(_ index: Int) -> CGFloat {
+                layout.left(index, standing: standing, count: parent.count, grid: grid)
+            }
+            let rect = CGRect(x: left(group.index), y: top, width: width, height: height)
+            origin = rect
+            stacks?.frames[parent[group.index].id] = rect
+
+            for (index, item) in group.neighbours {
+                let right = index > group.index
+                let x = layout.neighbour(at: left(index), right: right, fold: amount,
+                                         reduced: Motion.reduced,
+                                         peek: abs(index - group.index) == 1 && item.shortcuts == nil)
+                guard x < bounds.width + CardView.shadowReach, x + width > -CardView.shadowReach else { continue }
+                let card = view(for: item, interactive: false)
+                nextVisible.insert(item.id)
+                card.spread = 1
+                card.displayCover()
+                card.bounds.size = CGSize(width: width, height: height + Self.label)
+                card.center = CGPoint(x: offset + x + width / 2, y: top + (height - Self.label) / 2)
+                // Keep the outside cards in their original order on BOTH
+                // sides. In particular the next page always overlaps us.
+                let plane = CGFloat(20 - depth * 6)
+                card.layer.zPosition = right ? plane + CGFloat(index - group.index) : -plane + CGFloat(index - group.index)
+                card.labels = item.shortcuts == nil ? DeckDirector.chrome(progress) * amount : 0
+                card.naming = StackLayout.nameOpacity(CGFloat(index) - standing)
+                card.titleRoom = index + 1 < parent.count ? left(index + 1) - left(index) - CardView.titleStart - 8 : .greatestFiniteMagnitude
+                card.shade = amount
+                card.alpha = min(1, max(0, progress)) * (Motion.reduced ? amount : 1)
+            }
+        }
+        let selected = slots.front.flatMap(index(of:)) ?? frontIndex
         let anchorRest = rest(anchor)
-        var frames = [CGRect?](repeating: nil, count: items.count)
-        for index in items.indices {
+        var frames: [Int: CGRect] = [:]
+        var onstage = Array(StackLayout.window(count: items.count, standing: stands))
+        if let hero, !onstage.contains(hero) { onstage.append(hero) }
+        if folded > 0 {
+            for id in slots.backs {
+                if let index = index(of: id), !onstage.contains(index) { onstage.append(index) }
+            }
+        }
+        for index in onstage {
             let away = CGFloat(index) - stands
-            // Off the right edge, or wholly under the cards in front.
-            guard (away >= -3.2 && away <= 1.75) || index == hero || (folded > 0 && slots.backs.contains(items[index].id)) else { continue }
             var page = rest(index)
             // The camera follows the page's card; with none to grow, the
             // deck only fades (DeckFade).
@@ -1250,14 +1470,10 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
                 }
             }
             if items[index].isStack {
+                stacks?.offsets[items[index].id] = away
                 stacks?.frames[items[index].id] = page.offsetBy(dx: -offset, dy: 0)
             }
-            if let parentIndex, !Motion.reduced {
-                // The child deck now draws the selected stack. Slide only its
-                // neighbours away, leaving its original frame as the anchor.
-                if index == parentIndex { continue }
-                page.origin.x += (index < parentIndex ? -1 : 1) * bounds.width * folded
-            } else if folded > 0, let origin {
+            if folded > 0, let origin {
                 let closed = slots.frame(for: items[index].id, behind: origin).offsetBy(dx: offset, dy: 0)
                 page.origin.x += (closed.minX - page.minX) * folded
                 page.origin.y += (closed.minY - page.minY) * folded
@@ -1278,15 +1494,11 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         }
         let labels = DeckDirector.chrome(progress)
         let clockShare = window.map { $0.safeAreaInsets.top / max(1, $0.bounds.height) } ?? 0
-        for (index, item) in items.enumerated() {
-            guard let card = cards[item.id], !card.leaving else { continue }
-            guard let frame = frames[index] else {
-                if !card.isHidden {
-                    card.isHidden = true
-                }
-                continue
-            }
-            if card.isHidden { card.isHidden = false }
+        for index in onstage {
+            let item = items[index]
+            guard let frame = frames[index], cards[item.id]?.leaving != true else { continue }
+            let card = view(for: item, interactive: true)
+            nextVisible.insert(item.id)
             // A group inside a device is a single page at handoff. Its
             // own neighbours emerge only as the device spreads out.
             if item.isStack { card.spread = origin == nil ? 1 : 1 - folded }
@@ -1296,12 +1508,12 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
             card.center = CGPoint(x: frame.midX, y: frame.midY)
             let behind = origin != nil && folded > StackSlots.crossing
             let depth = slots.backs.firstIndex(of: item.id).map { $0 + 1 } ?? 0
-            card.layer.zPosition = behind ? CGFloat(index == selected ? 3 : depth) : 0
+            card.layer.zPosition = behind ? CGFloat(index == selected ? 3 : depth) : CGFloat(index - frontIndex)
             // Only the card in the middle is named, as in iOS: its name
             // all there within a quarter of a card of the middle, gone by
             // three quarters, whichever way it goes.
-            card.naming = min(1, max(0, 1 - (abs(away) - 0.25) / 0.5))
-            card.labels = item.shortcuts != nil ? 0 : labels * (origin == nil ? 1 : 1 - folded)
+            card.naming = StackLayout.nameOpacity(away)
+            card.labels = item.shortcuts != nil ? 0 : labels * (origin == nil ? 1 : min(1, max(0, (0.78 - folded) / 0.62)))
             let zooming = index == hero
             let shrunk = min(1, max(0, progress))
             card.corner = zooming ? screenCorner + (CardView.corner - screenCorner) * shrunk : CardView.corner
@@ -1314,9 +1526,22 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
                 card.band(nil, share: 0, shown: 0)
             }
             // Its name stops short of the next card's icon.
-            let next = frames.indices.contains(index + 1) ? frames[index + 1] : nil
+            let next = frames[index + 1]
             card.titleRoom = next.map { $0.minX - frame.minX - CardView.titleStart - 8 } ?? .greatestFiniteMagnitude
         }
+        for id in visible.subtracting(nextVisible) where cards[id]?.leaving != true {
+            cards[id]?.isHidden = true
+        }
+        if visible != nextVisible || reorder {
+            // UIKit hit testing follows subview order, independently of
+            // layer depth. A card first seen on a reverse swipe goes behind.
+            for index in onstage.sorted() {
+                if let card = cards[items[index].id] { scroll.bringSubviewToFront(card) }
+            }
+            reorder = false
+        }
+        visible = nextVisible
+        lendPicture()
     }
 
     /// `page`, a card's picture where it rests, seen through the camera that
@@ -1385,7 +1610,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     }
 
     func shows(_ tab: Tab.ID) -> Bool {
-        guard step > 0, let card = cards[tab], !card.isHidden, !card.leaving else { return false }
+        guard step > 0, indices[tab] != nil, let card = cards[tab], !card.isHidden, !card.leaving else { return false }
         // On the screen, not only placed: a card a little way off it is
         // placed, and hidden only further on.
         return scroll.convert(card.frame, to: self).intersects(bounds)
@@ -1559,7 +1784,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         return UITargetedPreview(view: picture, parameters: parameters)
     }
 
-    let id: Tab.ID
+    var id: Tab.ID
     var open: () -> Void = {}
     /// Thrown: the deck closes its tab and closes up, as it flies.
     var thrown: () -> Void = {}
@@ -1879,6 +2104,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         }
         own = page.picture
         cover = page.remote != nil && own == nil ? page : nil
+        if cover == nil { face?.removeFromSuperview(); face = nil }
 
         let image = lent ?? own
         if picture.image !== image { picture.image = image }
@@ -1900,7 +2126,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         // Loading, the ring turns where its icon was.
         icon.isHidden = item.isLoading
         ring.isHidden = !item.isLoading
-        let suffix = stack ? " · \(item.pages.count)" : nil
+        let suffix = stack ? " · \(item.pageCount)" : nil
         if title.text != item.title || count.text != suffix {
             title.text = item.title
             count.text = suffix
@@ -1919,7 +2145,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
             accessibilityValue = [remote.deviceName, item.space, remote.page.address?.host(), progress]
                 .compactMap { $0 }.joined(separator: ", ")
         } else {
-            accessibilityValue = stack ? "\(item.pages.count) tabs" : item.isLoading ? "Loading" : nil
+            accessibilityValue = stack ? "\(item.pageCount) tabs" : item.isLoading ? "Loading" : nil
         }
     }
 

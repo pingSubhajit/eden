@@ -146,3 +146,34 @@ struct StackSlots {
         return peak + (spread - peak) * t * t
     }
 }
+
+/// All positions are in the same viewport, including the neighbouring
+/// pages left in sight when a stack opens.
+struct StackLayout {
+    let width: CGFloat
+    let margin: CGFloat
+    let viewport: CGFloat
+
+    static func window(count: Int, standing: CGFloat) -> Range<Int> {
+        let first = min(count, max(0, Int(ceil(standing - 3.2))))
+        return first..<min(count, max(first, Int(floor(standing + 1.75)) + 1))
+    }
+
+    func left(_ index: Int, standing: CGFloat, count: Int, grid: Bool) -> CGFloat {
+        let delta = CGFloat(index) - standing
+        if grid && index == count - 1 { return margin + (width + 16) * delta }
+        let reveal = grid ? min(1, max(0, standing - CGFloat(count - 2))) : 0
+        return margin + width * 0.39 * (pow(3.24, delta) - 1) - reveal * (width + margin)
+    }
+
+    static func nameOpacity(_ distance: CGFloat) -> CGFloat {
+        min(1, max(0, 1 - (abs(distance) - 0.25) / 0.5))
+    }
+
+    func neighbour(at x: CGFloat, right: Bool, fold: CGFloat, reduced: Bool, peek: Bool = true) -> CGFloat {
+        if reduced { return x }
+        let peek = peek ? min(14, margin / 4) : -56
+        let parked = right ? max(x, viewport - peek) : min(x, peek - width)
+        return parked + (x - parked) * fold
+    }
+}

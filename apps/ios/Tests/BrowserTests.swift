@@ -16,6 +16,29 @@ struct BrowserTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
+    @Test func theNextPageKeepsItsOverlapAtTheEndOfAStackClose() {
+        let layout = StackLayout(width: 272, margin: 64, viewport: 400)
+        let drive = layout.left(3, standing: 2, count: 5, grid: true)
+        #expect(drive < 64 + 272)
+        #expect(layout.neighbour(at: drive, right: true, fold: 1, reduced: false) == drive)
+        let parked = layout.neighbour(at: drive, right: true, fold: 0, reduced: false)
+        #expect(parked < 400 && parked > 336)
+        #expect(layout.neighbour(at: drive, right: true, fold: 0, reduced: false, peek: false) > 400)
+        #expect(StackLayout.nameOpacity(-1) == 0)
+        #expect(StackLayout.nameOpacity(0) == 1)
+        let half = layout.neighbour(at: drive, right: true, fold: 0.5, reduced: false)
+        #expect(drive < half && half < parked)
+        #expect(layout.neighbour(at: drive, right: true, fold: 0.5, reduced: true) == drive)
+        #expect(layout.left(4, standing: 4, count: 5, grid: true) == 64)
+    }
+
+    @Test func scrollingOnlyVisitsTheVisibleWindow() {
+        #expect(StackLayout.window(count: 0, standing: 0).isEmpty)
+        #expect(StackLayout.window(count: 10_000, standing: 400) == 397..<402)
+        #expect(StackLayout.window(count: 10_000, standing: -0.1) == 0..<2)
+        #expect(StackLayout.window(count: 10_000, standing: 9_999.2).upperBound == 10_000)
+    }
+
     @Test func foldedStackKeepsTheSelectedPageAtFullSize() {
         let a = UUID(), b = UUID(), c = UUID(), d = UUID()
         #expect(StackSlots([], front: nil).front == nil)

@@ -539,7 +539,7 @@ struct PhoneBrowser: View {
     /// The overview over the page at the very start of its zoom, the page's
     /// card lent the page as it shows this moment (Tab.now), for a finger
     /// or a tap to bring it on. With no page to show, or none with a card
-    /// in the room (a square or a folder member), the overview fades in. False
+    /// in the room (a shortcut square), the overview fades in. False
     /// while a walk lands, the page in front about to change.
     private func showTabs(_ tab: Tab?) -> Bool {
         guard !director.shown, !walk.walking else { return false }
@@ -551,7 +551,7 @@ struct PhoneBrowser: View {
         let carded = tab.map { tab in
             guard room.contains(where: { $0.id == tab.id }) else { return false }
             guard let pin = browser.pinDef(of: tab) else { return true }
-            return pin.listed == true && pin.group == nil
+            return pin.listed == true
         } ?? false
         director.begin(hero: tab?.id, picture: carded ? tab?.now() : nil, band: tab?.behindClock)
         return true

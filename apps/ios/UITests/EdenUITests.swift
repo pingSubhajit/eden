@@ -994,6 +994,14 @@ final class EdenUITests: XCTestCase {
         // away.
         let onPhone = overview
         showTabs()
+        if onPhone {
+            // The current page is already inside Reading. Back shows
+            // the folder in its place among the other pins.
+            let back = app.buttons["stack-back"]
+            XCTAssertTrue(back.waitForExistence(timeout: 5))
+            XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
+            back.tap()
+        }
         let folders = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", onPhone ? "tabs-folder-" : "sidebar-folder-"))
         XCTAssertTrue(folders.firstMatch.waitForExistence(timeout: 5), "the folder among the pins")
@@ -1149,25 +1157,60 @@ final class EdenUITests: XCTestCase {
         let mail = labelled("Mail, pinned")
         XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 6))
         shot("Shortcut grid")
-        app.swipeRight(velocity: .slow)
+        func previousCard() {
+            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.55))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: app.frame.width * 0.42, dy: 0)),
+                        withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        previousCard()
         let drive = labelled("Drive")
         XCTAssertTrue(drive.wait(for: \.isHittable, toEqual: true, timeout: 5))
         shot("Pinned page")
-        drive.swipeRight(velocity: .slow)
+        previousCard()
         let folder = labelled("Personal Projects")
         XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let menuFrame = app.buttons["tabs-more"].frame
+        let doneFrame = app.buttons["tabs-done"].frame
+        let folderFrame = folder.frame
         shot("Pinned stack")
         folder.tap()
         XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
         XCTAssertTrue(labelled("Field Notes").waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons["stack-menu"].frame, menuFrame)
+        XCTAssertEqual(app.buttons["tabs-done"].frame, doneFrame)
+        XCTAssertFalse(jump.isHittable)
+        let page = labelled("Field Notes")
+        let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 50)),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        XCTAssertTrue(app.buttons["stack-back"].isHittable)
         shot("Project pages")
         app.buttons["stack-back"].tap()
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(folder.frame.midX, folderFrame.midX, accuracy: 1)
+        XCTAssertEqual(app.buttons["tabs-more"].frame, menuFrame)
+        shot("Projects returned")
+
+        folder.tap()
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        page.tap()
+        expectPage("The winter garden")
+        showTabs()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(page.frame.midX, app.frame.midX, accuracy: 8)
+        XCTAssertFalse(drive.isHittable)
+        shot("Inside Personal Projects")
+        app.buttons["stack-back"].tap()
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(folder.frame.midX, app.frame.midX, accuracy: 8)
         jump.tap()
         XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 5))
         mail.tap()
         expectPage("PAGE-ONE")
         showTabs()
         XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["stack-back"].isHittable)
         shot("Current shortcut")
         app.buttons["room-private"].tap()
         XCTAssertTrue(app.buttons["empty-new-tab"].waitForExistence(timeout: 5))
@@ -1282,11 +1325,17 @@ final class EdenUITests: XCTestCase {
         group.tap()
         XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
         XCTAssertEqual(selected.frame.midX, center, accuracy: 8)
+        // The persistent plus button creates a member of the open group.
+        app.buttons["new-tab"].tap()
+        try open("page-one.html", showing: "PAGE-ONE")
+        showTabs()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertEqual(pages.count, 3)
         app.buttons["stack-back"].tap()
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         group.press(forDuration: 1)
         labelled("Ungroup").tap()
-        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
+        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))
         waitForExpectations(timeout: 5)
     }
 
