@@ -704,12 +704,43 @@ enum DeckFoot {
     }
 }
 
+/// Each button travels to the centre of the rounded end beside it.
+/// A very long address can grow over the buttons instead of pulling
+/// them out towards the edges of the screen.
+struct BarFold {
+    let height: CGFloat
+    let inset: CGFloat
+    let offset: CGFloat
+    let ink: CGFloat
+
+    init(width: CGFloat, nameWidth: CGFloat, fold: CGFloat) {
+        let full = Metrics.bar + Metrics.barGap
+        let end = max(0, (width - nameWidth - Metrics.pillFoldedRoom) / 2)
+        height = Metrics.bar + (Metrics.barFolded - Metrics.bar) * fold
+        inset = full + (end - full) * fold
+        // The outside edge follows the end of the pill inwards. Even
+        // when the site name fills the bar, the centre never moves out.
+        offset = max(end * fold, (Metrics.bar - height) / 2)
+        // The buttons give up their taps at halfway. Their glass keeps
+        // closing over the pill after the symbols have gone.
+        ink = min(1, max(0, (0.5 - fold) * 3))
+    }
+}
+
+/// The settling spring, like the finger, moves one value. Interpolating
+/// the symbols separately would leave them visible over the site name.
+private struct FoldingRow<Content: View>: View, Animatable {
+    var animatableData: CGFloat
+    let content: (CGFloat) -> Content
+
+    var body: some View { content(min(1, max(0, animatableData))) }
+}
+
 /// Back · the pill · Tabs, folding with the page (`BarTuck.fold`): the pill
-/// closes in on the site's name and grows shorter, while Back and Tabs fade,
-/// shrink and move out of its way. Laid out from the fold itself, which the
-/// page's scrolling moves a little at a time, so every step between is
-/// drawn. A finger swiping sideways on it walks to the next tab or the one before
-/// (Walk); swiping up, it lifts the page into the deck, point for point
+/// closes in on the site's name as Back and Tabs fold into its ends.
+/// The page's scrolling draws every step in between. Swiping sideways
+/// walks to the next tab or the one before (Walk). Swiping up lifts
+/// the page into the deck, point for point
 /// (DeckDirector). As the page goes into its card, and back, each piece
 /// turns into the deck's in its place, by how far the zoom has come: Back
 /// into +, the pill into the search, Tabs into Done.
@@ -768,17 +799,18 @@ private struct PageRow<Tabs: View>: View {
     }
 
     var body: some View {
-        let f = tuck.fold
+        FoldingRow(animatableData: tuck.fold) { row(at: $0) }
+    }
+
+    private func row(at f: CGFloat) -> some View {
         // How far the page has gone into the deck: the deck's pieces in
         // place of its own from half way.
         let m = min(1, max(0, director.progress))
-        let between = Metrics.bar + Metrics.barGap
-        let folded = min(width, AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom)
-        let inset = between + ((width - folded) / 2 - between) * f
+        let bar = BarFold(width: width, nameWidth: AddressPill.foldedNameWidth(tab, at: typeSize), fold: f)
         // Tabs widens into Done, the pill making way.
         let widened = (DeckFoot.doneWidth - Metrics.bar) * m
         let heading = walk.heading
-        ZStack(alignment: .bottom) {
+        return ZStack(alignment: .bottom) {
             // Folded, the bar is small: a tap anywhere about it opens it
             // again, and a hold opens it with the page menu.
             if f > 0.5 {
@@ -788,7 +820,7 @@ private struct PageRow<Tabs: View>: View {
                     .onTapGesture { tuck.show() }
                     .accessibilityHidden(true)
             }
-            AddressPill(tab: tab, height: Metrics.bar - (Metrics.bar - Metrics.barFolded) * f, fold: f,
+            AddressPill(tab: tab, height: bar.height, fold: f,
                         heading: heading, steps: steps) {
                 if f > 0.5 { tuck.show() } else { edit() }
             } hold: {
@@ -800,45 +832,57 @@ private struct PageRow<Tabs: View>: View {
             }
             .glassEffect(.regular.interactive(), in: .capsule)
             .glassEffectID("address", in: glass)
-            .padding(.leading, inset)
-            .padding(.trailing, inset + widened)
+            .padding(.leading, bar.inset)
+            .padding(.trailing, bar.inset + widened)
             .animation(Motion.quick, value: heading)
-            // Gone, not only clear, once folded half way: a clear button
-            // kept its glass, and its taps.
-            if f < 0.5 {
-                HStack(spacing: 0) {
-                    // Its tap goes back only on the page, not under a second
-                    // finger while the page goes into the deck.
-                    BackButton(tab: tab, acts: director.phase == .page)
-                        .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
-                        .overlay {
-                            if m > 0 {
-                                DeckFoot.plus
-                                    .modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink))
-                                    .accessibilityHidden(true)
+            // Keep the glass moving, but remove each menu when its
+            // symbol disappears so it cannot take a tap or VoiceOver focus.
+            HStack(spacing: 0) {
+                ZStack {
+                    if f < 0.5 {
+                        // Its tap goes back only on the page, not under a second
+                        // finger while the page goes into the deck.
+                        BackButton(tab: tab, acts: director.phase == .page)
+                            .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
+                            .overlay {
+                                if m > 0 {
+                                    DeckFoot.plus
+                                        .modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink))
+                                        .accessibilityHidden(true)
+                                }
                             }
-                        }
-                        .glassEffect(.regular.interactive(), in: .circle)
-                        .glassEffectID("navigation", in: glass)
-                        .offset(x: -Metrics.foldSlide * f)
-                    Spacer(minLength: 0)
-                    tabs()
-                        .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
-                        .frame(width: Metrics.bar + widened)
-                        .overlay {
-                            if m > 0 {
-                                DeckFoot.done("Done")
-                                    .modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink))
-                                    .accessibilityHidden(true)
-                            }
-                        }
-                        .glassEffect(.regular.interactive(), in: .capsule)
-                        .glassEffectID("tabs", in: glass)
-                        .offset(x: Metrics.foldSlide * f)
+                            .scaleEffect(bar.height / Metrics.bar)
+                            .opacity(bar.ink)
+                    }
                 }
-                .opacity(Double(1 - 2 * f))
-                .scaleEffect(1 - 0.12 * f, anchor: .bottom)
+                .frame(width: bar.height, height: bar.height)
+                .glassEffect(.regular.interactive(), in: .circle)
+                .glassEffectID("navigation", in: glass)
+                .offset(x: bar.offset)
+                Spacer(minLength: 0)
+                ZStack {
+                    if f < 0.5 {
+                        tabs()
+                            .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
+                            .frame(width: Metrics.bar + widened)
+                            .overlay {
+                                if m > 0 {
+                                    DeckFoot.done("Done")
+                                        .modifier(Handover(progress: m, leaving: false, shrink: DeckFoot.shrink))
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .scaleEffect(bar.height / Metrics.bar)
+                            .opacity(bar.ink)
+                    }
+                }
+                .frame(width: bar.height + widened, height: bar.height)
+                .glassEffect(.regular.interactive(), in: .capsule)
+                .glassEffectID("tabs", in: glass)
+                .offset(x: -bar.offset)
             }
+            .allowsHitTesting(f < 0.5)
+            .accessibilityHidden(f >= 0.5)
         }
         .frame(height: Metrics.bar, alignment: .bottom)
         .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * f)

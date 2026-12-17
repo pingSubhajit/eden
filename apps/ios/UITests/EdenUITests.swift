@@ -301,10 +301,14 @@ final class EdenUITests: XCTestCase {
         shot("bar in full")
         let page = app.webViews.firstMatch
         let tucked = app.buttons["address-tucked"]
-        page.swipeUp()
+        // Read slowly through the fold before testing a fling.
+        let from = page.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -85)),
+                   withVelocity: XCUIGestureVelocity(90), thenHoldForDuration: 0.2)
         XCTAssertTrue(tucked.waitForExistence(timeout: 5), "shrunk while reading on")
         sleep(1)
-        XCTAssertFalse(app.buttons["tabs"].exists && app.buttons["tabs"].isHittable, "the tabs folded away")
+        let controls = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["back", "tabs"]))
+        XCTAssertEqual(controls.count, 0, "Neither folded button takes accessibility focus")
         shot("bar shrunk")
         tucked.tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "back in full for a tap")

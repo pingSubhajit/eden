@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, Back and Tabs fold into the address bar as you scroll and slide back out as you scroll up.
 - On iPhone, opening the tab overview from a pinned page in a folder takes you straight to that page inside the folder (#149).
 - On iPhone, stack names move into the header as stacks open. Nearby tabs keep their place as the stack closes (#149).
 - On iPhone, the selected tab sits on top of its stack. The other tabs slide out and fold back behind it (#146).
