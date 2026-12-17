@@ -111,6 +111,10 @@ struct PhoneBrowser: View {
                 bar(tab)
             }
         }
+        .overlay(alignment: .bottom) {
+            ToastHost(browser.toasts, top: 0)
+                .padding(.bottom, Metrics.bar + 16)
+        }
         .overlay { pageMenu(tab) }
         .background(StatusBarStyle(style: statusBar(tab)))
         .sheet(item: $sheet) { which in
@@ -436,7 +440,7 @@ struct PhoneBrowser: View {
             }
             if let tab {
                 Divider()
-                Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.close(tab) }
+                Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.closeWithUndo(tab) }
             }
         } label: {
             Label("Tabs", systemImage: "square.on.square")
@@ -535,6 +539,7 @@ struct PhoneBrowser: View {
     /// or with no picture on it — a pin, a page never seen — fades in
     /// instead.
     private func leaveTabs(to picked: Tab?, velocity: CGFloat = 0) {
+        if browser.toasts.current?.action?.identifier == "reopen-tab" { browser.toasts.dismiss() }
         if let picked { browser.select(picked) }
         searchingTabs = false
         tabQuery = ""

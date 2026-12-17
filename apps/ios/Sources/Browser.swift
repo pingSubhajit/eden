@@ -29,7 +29,7 @@ final class Browser {
     let pins: PinStore
     /// The spaces' website stores (Spaces.swift).
     @ObservationIgnored let stores: WebsiteStores
-    /// The passing messages, dropping in at the top (Toasts, RootView).
+    /// The passing messages (Toasts).
     @ObservationIgnored let toasts = Toasts()
     /// What pages have handed over to be kept (Downloads.swift).
     @ObservationIgnored let downloads: Downloads
@@ -55,8 +55,10 @@ final class Browser {
     /// written again.
     @ObservationIgnored private var written: [UUID: Session] = [:]
     /// Pages closed here a moment ago, for your other devices to offer
-    /// (Syncing) and for the deck's Recently Closed; never a private tab's.
+    /// (Syncing). The local list lives longer and belongs to its space.
     @ObservationIgnored private(set) var recentlyClosed: [DeviceTabs.Closed] = []
+    private(set) var closedHere: [UUID: [DeviceTabs.Closed]] = [:]
+
     /// Told when the ordinary tabs change, so sync shows them on your other
     /// devices (Syncing).
     @ObservationIgnored var changed: (() -> Void)?
@@ -197,6 +199,54 @@ final class Browser {
         save()
     }
 
+    /// Reopen under the same sign-in, even if another space is in front
+    /// by the time the offer is taken. A private address lives only in the
+    /// action, never in the session or the text of the notice.
+    func closeWithUndo(_ tab: Tab, remotely: Bool = false) {
+        guard tab.browser === self else { return }
+        let owner = tab.owner, pin = tab.pin, title = tab.title
+        let url = Continuity.page(tab.url)
+        close(tab)
+        guard let url else { return }
+        let message = remotely ? "Closed from another device" : tab.isPrivate ? "Private tab closed" : "Tab closed"
+        announce(message, symbol: "xmark", action: Toast.Action("Reopen", identifier: "reopen-tab") { [weak self] in
+            guard let self else { return }
+            switch owner {
+            case .private:
+                newTab(url: url, private: true)
+            case .space(let space):
+                guard library.space(space) != nil, space == spaceID || settings.usesSpaces else { return }
+                if let pin, let resting = tabs.first(where: { $0.owner == owner && $0.pin == pin && $0.restsAtHome }) {
+                    resting.restsAtHome = false
+                    resting.load(url)
+                    select(resting)
+                } else {
+                    select(backgroundTab(url: url, title: title, in: space))
+                }
+            }
+        }, key: Self.reopenKey(url, owner: owner))
+    }
+
+    /// The preceding card can move or disappear while the notice is up.
+    /// It gives the new card its place, never its sign-in.
+    func reopenCard(_ url: URL, owner: TabOwner, after id: Tab.ID?) -> Tab? {
+        let changesSpace = owner != .private && owner != .space(spaceID)
+        if case .space(let space) = owner {
+            guard library.space(space) != nil, space == spaceID || settings.usesSpaces else { return nil }
+            enter(space)
+            guard spaceID == space else { return nil }
+        }
+        let after = tabs.first { $0.id == id && $0.owner == owner }
+        let tab = newTab(url: url, private: owner == .private, select: false, after: after)
+        if changesSpace { select(tab) }
+        return tab
+    }
+
+    static func reopenKey(_ url: URL, owner: TabOwner) -> String? {
+        guard case .space(let space) = owner else { return nil }
+        return "reopen:\(space.uuidString):" + History.identity(for: url)
+    }
+
     /// The tab gone, and if it was in front, the one beside it of the same
     /// space — or private — in front instead: the next, else the one before.
     /// The last private one gone goes back to the space in front; the space's
@@ -210,8 +260,12 @@ final class Browser {
         if tab.isPrivate { downloads.forget(privateTab: tab.id) }
         if remembered, case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
             let now = Date().timeIntervalSince1970
-            recentlyClosed = DeviceTabs.recent(recentlyClosed + [DeviceTabs.Closed(url: url.absoluteString, title: tab.title,
-                                                                                  space: space, at: now)], now: now)
+            let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
+            recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
+            var previous = closedHere[space] ?? []
+            let identity = History.identity(for: url)
+            previous.removeAll { URL(string: $0.url).map(History.identity(for:)) == identity }
+            closedHere[space] = Array((previous + [page]).suffix(12))
         }
         let wasActive = tab.id == activeID
         tabs.remove(at: index)
@@ -499,6 +553,7 @@ final class Browser {
         }
         var tabs: [Entry]
         var active: Int?
+        var closed: [DeviceTabs.Closed]?
     }
 
     /// The space in front's session.
@@ -511,7 +566,7 @@ final class Browser {
         let kept = row.filter { Continuity.page($0.url) != nil }
         let entries = kept.compactMap { tab in tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin) } }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
-        return Session(tabs: entries, active: front)
+        return Session(tabs: entries, active: front, closed: closedHere[space])
     }
 
     /// Where a space's tabs are kept: Personal's in the file there always
@@ -545,6 +600,7 @@ final class Browser {
 
     /// A deleted space's file gone, and any write of it still waiting with it.
     private func forgetSession(of space: UUID) {
+        closedHere[space] = nil
         written[space] = nil
         if let file = sessionFile(of: space) { Disk.remove(file) }
     }
@@ -564,6 +620,9 @@ final class Browser {
         guard let read = try? JSONDecoder().decode(Session.self, from: data) else {
             Store.quarantine(file)
             return
+        }
+        if let closed = read.closed {
+            closedHere[space] = Array(closed.filter { $0.space == space }.suffix(12))
         }
         let owner = TabOwner.space(space)
         for (index, entry) in read.tabs.enumerated() {

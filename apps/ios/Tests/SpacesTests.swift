@@ -43,6 +43,19 @@ struct SpacesTests {
         return try JSONDecoder().decode(Browser.Session.self, from: Data(contentsOf: file))
     }
 
+    @Test func reopenUsesTheOriginalSpaceEvenWithoutANeighbour() throws {
+        let browser = launch()
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        let tab = try #require(browser.active)
+        tab.load(a)
+        browser.close(tab)
+        browser.enter(Space.firstID)
+        let back = try #require(browser.reopenCard(a, owner: tab.owner, after: nil))
+        #expect(back.owner == .space(work.id))
+        #expect(browser.spaceID == work.id)
+        #expect(browser.active === back)
+    }
+
     @Test func tabsFromBeforeSpacesComeBackAsPersonalsWithTheOneInFront() throws {
         let old = #"{"tabs":[{"url":"https://a.example/","title":"A"},{"url":"","title":"?"},{"url":"https://b.example/","title":"B"}],"active":2}"#
         try Data(old.utf8).write(to: tabsFile)

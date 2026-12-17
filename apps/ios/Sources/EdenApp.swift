@@ -198,12 +198,11 @@ struct RootView: View {
         Group {
             if width == .regular {
                 PadBrowser(browser: browser)
+                    .overlay(alignment: .top) { ToastHost(browser.toasts, top: 8) }
             } else {
                 PhoneBrowser(browser: browser)
             }
         }
-        // The passing messages, dropping in at the top (Toasts).
-        .overlay(alignment: .top) { ToastHost(browser.toasts, top: 8) }
         .onContinueUserActivity(Activity.web, perform: take)
         .onContinueUserActivity(Activity.browsing, perform: take)
         .background { HandoffOffer(browser: browser) }

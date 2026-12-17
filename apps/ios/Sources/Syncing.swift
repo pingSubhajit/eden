@@ -219,7 +219,7 @@ final class Syncing {
                 return !PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url)
             }
             let landed = SyncItems.answer({
-                for tab in asked { browser.close(tab) }
+                for tab in asked { browser.closeWithUndo(tab, remotely: true) }
                 for page in sent { browser.openSent(page) }
             }, rewrite: browser.saveAgain)
             guard let self else { return }
