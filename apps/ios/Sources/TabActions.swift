@@ -143,8 +143,12 @@ final class MediaRelay: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, let state = message.body as? String,
-              let tab = browser?.tabs.first(where: { $0.shows(message.webView) }) else { return }
-        tab.mediaMuted = state == "idle" ? nil : state == "muted"
+              let browser, let page = message.webView else { return }
+        // Open in New Tab keeps the preview's live web view. Playback
+        // already under way there may not change again after the handoff.
+        let preview = browser.peek?.tab
+        let tab = preview?.shows(page) == true ? preview : browser.tabs.first { $0.shows(page) }
+        tab?.mediaMuted = state == "idle" ? nil : state == "muted"
     }
 
     static let script = """
