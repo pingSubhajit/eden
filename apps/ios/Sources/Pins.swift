@@ -11,8 +11,8 @@ import Observation
 // Each space has its own tab for each pin it shows, wherever you took it: a
 // shared pin opened in Work is Work's, with Work's sign-ins, and Personal's
 // stays where it was. Closing a pin rests it — its page let go, back to its
-// home when it is next shown if Settings › Return Pins Home is on — and
-// unpinning keeps the page, as an ordinary tab.
+// home when it is next shown, as on the Mac — and unpinning keeps the page,
+// as an ordinary tab.
 //
 // A space's pinned rows can be kept in folders, as on the Mac, where they
 // are its kept groups: one level deep, each row in at most one. They are
@@ -193,6 +193,68 @@ final class PinStore {
         }
     }
 
+    /// A new folder in `space`, holding the row `pin`, standing where the
+    /// row stood.
+    func addFolder(_ folder: PinFolder, holding pin: UUID, in space: UUID) {
+        changeFolders { $0[space, default: []].append(folder) }
+        file(pin, into: folder.id, in: space)
+    }
+
+    /// A folder named anew.
+    func renameFolder(_ id: UUID, to name: String) {
+        changeFolders { folders in
+            for space in folders.keys {
+                if let at = folders[space]?.firstIndex(where: { $0.id == id }) { folders[space]?[at].name = PinFolder.name(name) }
+            }
+        }
+    }
+
+    /// A folder gone, its rows kept where they stood, in no folder.
+    func deleteFolder(_ id: UUID) {
+        guard let space = folders.first(where: { $0.value.contains { $0.id == id } })?.key else { return }
+        change { catalog in
+            catalog.bySpace[space] = catalog.pins(of: space).map { def in
+                var def = def
+                if def.group == id { def.group = nil }
+                return def
+            }
+        }
+        changeFolders { $0[space]?.removeAll { $0.id == id } }
+    }
+
+    /// A row of `space` into a folder, or out of one (nil). A folder stands
+    /// where its first row is (PinTree), so a row into a folder with no rows
+    /// yet stays where it is, the folder coming to it: a new folder made from
+    /// a row stands in its place. Into a folder with rows, it goes after
+    /// them; out of one, right after the rows it leaves. Nothing for a
+    /// folder no longer there, as when another device deleted it meanwhile.
+    func file(_ id: UUID, into folder: UUID?, in space: UUID) {
+        var own = catalog.pins(of: space)
+        let here = Set(folders(in: space).map(\.id))
+        guard let at = own.firstIndex(where: { $0.id == id }), own[at].listed == true else { return }
+        if let folder, !here.contains(folder) { return }
+        let from = own[at].group.flatMap { here.contains($0) ? $0 : nil }
+        guard from != folder else { return }
+        var row = own.remove(at: at)
+        row.group = folder
+        // After the last row of the folder it goes into, or of the one it
+        // leaves; where it stood when there are none.
+        let after = folder ?? from
+        if let last = after.flatMap({ group in own.lastIndex { $0.listed == true && $0.group == group } }) {
+            own.insert(row, at: last + 1)
+        } else {
+            own.insert(row, at: at)
+        }
+        change { $0.bySpace[space] = own }
+    }
+
+    /// Bookmarks brought in (BookmarkPins.bring): the folder first, so the
+    /// rows find it.
+    func adoptBrought(_ made: BookmarkPins.Brought, in space: UUID) {
+        changeFolders { $0[space] = made.folders }
+        change { $0.bySpace[space] = made.own }
+    }
+
     /// Both files written as they are, changed or not: for sync to know
     /// they are on disk (Disk.drain(since:)).
     func save() {
@@ -237,11 +299,6 @@ final class PinStore {
 }
 
 extension PinDef {
-    /// The letter a page's pin starts with: its site's first.
-    static func letter(for url: URL) -> String {
-        String((url.host().map(Address.withoutWWW) ?? "•").prefix(1)).uppercased()
-    }
-
     /// What it is called: the name given it, else its page's title, else
     /// its site.
     var label: String {
@@ -268,10 +325,50 @@ extension Browser {
     var shownPins: [ShownPin] { shownPins(in: spaceID) }
 
     func shownPins(in space: UUID) -> [ShownPin] {
-        let mine = tabs.filter { $0.owner == .space(space) && $0.pin != nil }
-        return pins.row(in: space, showingShared: settings.usesSpaces).compactMap { def in
-            mine.first { $0.pin == def.id }.map { ShownPin(def: def, tab: $0, shared: pins.isShared(def.id)) }
+        // Each pin's tab by the pin, found once: a space can hold hundreds.
+        var mine: [UUID: Tab] = [:]
+        for tab in tabs where tab.owner == .space(space) {
+            if let id = tab.pin, mine[id] == nil { mine[id] = tab }
         }
+        let shared = Set(pins.shared.map(\.id))
+        return pins.row(in: space, showingShared: settings.usesSpaces).compactMap { def in
+            mine[def.id].map { ShownPin(def: def, tab: $0, shared: shared.contains(def.id)) }
+        }
+    }
+
+    /// Whether the space in front has anything to show among its pins: a
+    /// pin with its tab, or a folder, an empty one too, so it can still be
+    /// deleted. Asked without laying them out.
+    var hasPinPlaces: Bool {
+        !pins.folders(in: spaceID).isEmpty || !shownPins.isEmpty
+    }
+
+    /// Whether a pin can go into a folder: a row of its space's own, not one
+    /// every space shows.
+    func canFile(_ tab: Tab) -> Bool {
+        guard let def = pinDef(of: tab), def.listed == true, case .space(let space) = tab.owner else { return false }
+        return pins.catalog.pins(of: space).contains { $0.id == def.id } && !pins.isShared(def.id)
+    }
+
+    /// A new folder holding the row, where the row stood.
+    func newFolder(holding tab: Tab, named name: String) {
+        guard canFile(tab), let id = tab.pin, case .space(let space) = tab.owner else { return }
+        pins.addFolder(PinFolder(name: PinFolder.name(name)), holding: id, in: space)
+    }
+
+    /// The row into a folder of its space, or out of the one it is in (nil).
+    func file(_ tab: Tab, into folder: UUID?) {
+        guard canFile(tab), let id = tab.pin, case .space(let space) = tab.owner else { return }
+        pins.file(id, into: folder, in: space)
+    }
+
+    func renameFolder(_ id: UUID, to name: String) {
+        pins.renameFolder(id, to: name)
+    }
+
+    /// A folder gone, its pins staying pinned where it stood.
+    func deleteFolder(_ id: UUID) {
+        pins.deleteFolder(id)
     }
 
     /// The space in front's tabs that aren't pins.

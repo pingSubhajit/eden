@@ -21,7 +21,8 @@ struct BrowserTests {
         return Browser(history: History(file: "history-\(UUID().uuidString).json", read: { _ in nil }),
                        bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks-\(UUID().uuidString).json")),
                        settings: settings ?? Settings(store: defaults),
-                       library: SpaceLibrary(file: nil, store: defaults), stores: WebsiteStores(settings: defaults),
+                       library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
+                       stores: WebsiteStores(settings: defaults),
                        sessionFile: session)
     }
 
@@ -208,6 +209,7 @@ struct HidingTests {
                               bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
                               settings: Settings(store: UserDefaults(suiteName: name)!), curtain: curtain,
                               library: SpaceLibrary(file: nil, store: UserDefaults(suiteName: name)!),
+                       pins: PinStore(file: nil),
                               stores: WebsiteStores(settings: UserDefaults(suiteName: name)!), sessionFile: nil)
         return (browser, curtain)
     }
@@ -264,40 +266,18 @@ struct HidingTests {
     }
 }
 
-/// Your bookmarks, kept in their file.
+/// Your bookmarks, kept in their file as the backup they are, and synced.
 @MainActor
 struct BookmarkStoreTests {
     private let file = FileManager.default.temporaryDirectory.appendingPathComponent("bookmarks-\(UUID().uuidString).json")
-    private let page = URL(string: "https://example.com/article")!
 
-    @Test func aPageIsKeptOnceAndLetGo() {
+    @Test func theyComeBackFromTheirFile() throws {
         let store = BookmarkStore(file: file)
-        store.add(page, title: "Article")
-        store.add(page, title: "Article again")
-        #expect(store.items.count == 1)
-        #expect(store.contains(page))
-        #expect(store.toggle(page, title: "Article") == false)
-        #expect(!store.contains(page))
-        #expect(store.toggle(page, title: "Article") == true)
-    }
-
-    @Test func theyComeBackFromTheirFile() {
-        let store = BookmarkStore(file: file)
-        store.add(page, title: "Article")
+        let article = Bookmark.site("Article", try #require(URL(string: "https://example.com/article")))
+        store.adopt([Bookmark.folder("Reading", [article])])
         Disk.drain()
         let again = BookmarkStore(file: file)
-        #expect(again.items.map(\.title) == ["Article"])
-        #expect(again.items.first?.address == page)
-    }
-
-    @Test func everyWordTypedMustMatch() {
-        let store = BookmarkStore(file: file)
-        store.add(page, title: "Long Article")
-        store.add(URL(string: "https://other.example/")!, title: "Other")
-        #expect(store.matching("long art").map(\.title) == ["Long Article"])
-        #expect(store.matching("example article").count == 1)
-        #expect(store.matching("nothing").isEmpty)
-        #expect(store.matching("  ").isEmpty)
+        #expect(again.roots == store.roots)
     }
 }
 
@@ -311,6 +291,7 @@ struct SuggestionsTests {
                         .appendingPathComponent("bookmarks-\(UUID().uuidString).json")),
                        settings: Settings(store: UserDefaults(suiteName: name)!),
                        library: SpaceLibrary(file: nil, store: UserDefaults(suiteName: name)!),
+                       pins: PinStore(file: nil),
                        stores: WebsiteStores(settings: UserDefaults(suiteName: name)!), sessionFile: nil)
     }
 
@@ -326,14 +307,32 @@ struct SuggestionsTests {
         #expect(rows.first?.url.host() == "www.google.com")
     }
 
-    @Test func anOpenTabAndABookmarkAreOffered() {
+    @Test func anOpenTabAPinAndAPendingPageAreOffered() throws {
         let browser = browser()
         let page = URL(string: "https://news.example/today")!
         browser.newTab(url: page, select: false)
-        browser.bookmarks.add(URL(string: "https://docs.example/guide")!, title: "News Guide")
+        let kept = browser.newTab(url: URL(string: "https://docs.example/guide")!, select: false)
+        browser.pin(kept)
+        browser.editPin(kept) { $0.name = "Morning Daily Papers" }
+        browser.bookmarks.adopt([Bookmark.site("News Bookmark", try #require(URL(string: "https://bookmark.example/news")))])
         let rows = Suggestions.offers(for: "news", in: browser)
         #expect(rows.contains { $0.kind == .open && $0.url == page && $0.tab != nil })
-        #expect(rows.contains { $0.kind == .bookmark && $0.title == "News Guide" })
+        #expect(rows.contains { $0.kind == .bookmark })
+        browser.removePendingPage(try #require(URL(string: "https://bookmark.example/news")))
+        #expect(!Suggestions.offers(for: "news", in: browser).contains { $0.kind == .bookmark })
+        #expect(Suggestions.offers(for: "morning papers", in: browser).contains { $0.kind == .open && $0.tab == kept.id },
+                "a pin by the name it was given")
+        kept.load(try #require(URL(string: "https://other.example/")))
+        #expect(Suggestions.offers(for: "guide", in: browser).contains { $0.tab == kept.id })
+    }
+
+    /// A few open tabs and pins at most, so a space of many pins leaves
+    /// room for where you have been.
+    @Test func aFewOpenTabsAreOfferedAtMost() {
+        let browser = browser()
+        for n in 0..<6 { browser.newTab(url: URL(string: "https://news\(n).example/"), select: false) }
+        let open = Suggestions.offers(for: "news", in: browser).filter { $0.kind == .open }
+        #expect(open.count == Suggestions.mostOpen)
     }
 
     @Test func theTabInFrontIsNotOfferedAsATabToSwitchTo() {
@@ -352,7 +351,7 @@ struct SuggestionsTests {
         let browser = browser()
         let page = URL(string: "https://example.com/")!
         browser.newTab(url: page, select: false)
-        browser.bookmarks.add(page, title: "Example")
+        browser.newTab(url: page, select: false)
         let rows = Suggestions.offers(for: "example", in: browser)
         let ids = rows.filter { $0.kind != .search }.map { History.identity(for: $0.url) }
         #expect(Set(ids).count == ids.count)

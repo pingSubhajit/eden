@@ -86,7 +86,8 @@ final class Syncing {
             self?.status = status
             switch status {
             case .synced: Syncing.log.info("synced")
-            case .problem(let problem): Syncing.log.error("sync failed: \(problem.sentence, privacy: .public)")
+            case .problem(let problem):
+                Syncing.log.error("sync failed: \(problem.sentence, privacy: .public)")
             default: break
             }
         }
@@ -94,7 +95,6 @@ final class Syncing {
         made.scopes = [AppScope(syncing: self, browser: browser), PersonalScope(browser: browser)]
         cloud = made
         browser.changed = { [weak self] in self?.cloud?.localChange() }
-        browser.bookmarks.saved = { [weak self] in self?.cloud?.localChange() }
         browser.settings.changed = { [weak self] in self?.cloud?.localChange() }
         browser.library.changed = { [weak self] in self?.cloud?.localChange() }
         browser.pins.changed = { [weak self] in self?.cloud?.localChange() }
@@ -120,6 +120,7 @@ final class Syncing {
         cloud = nil
         status = forgotten ? .idle : .problem(.unwritable)
         otherTabs = []
+        browser.bringBookmarks()
     }
 
     private func detach() {
@@ -127,7 +128,6 @@ final class Syncing {
         timer = nil
         bag.removeAll()
         browser.changed = nil
-        browser.bookmarks.saved = nil
         browser.settings.changed = nil
         browser.library.changed = nil
         browser.pins.changed = nil
@@ -456,6 +456,7 @@ final class PersonalScope: SyncScope {
         items.merge(SyncItems.pins(bySpace: bySpace, shared: browser.pins.shared, base: agreed)) { mine, _ in mine }
         let folders = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, browser.pins.folders(in: $0.id)) })
         items.merge(SyncItems.pinFolders(folders)) { mine, _ in mine }
+        BookmarkPins.record(browser.settings.broughtBookmarks, in: &items)
         return folderStep.snapshot(items, agreed: agreed)
     }
 
@@ -535,6 +536,16 @@ final class PersonalScope: SyncScope {
         if browser.settings.foldersFingerprint(of: name) != fingerprint {
             browser.settings.setFoldersFingerprint(fingerprint, of: name)
         }
+    }
+
+    func settled(_ live: [String: String], entries: [String: SyncEntry]) {
+        settled(live)
+        guard owned, browser.settings.foldersFingerprint(of: name) == PinFolderSync.digest(live) else { return }
+        let recorded = BookmarkPins.recorded(in: live)
+        if !recorded.isSubset(of: browser.settings.broughtBookmarks) {
+            browser.settings.broughtBookmarks.formUnion(recorded)
+        }
+        browser.bringBookmarks(entries: entries)
     }
 
     /// Personal's spaces and pins, as this build reads them: a space, their

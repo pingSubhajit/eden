@@ -4,88 +4,20 @@ import Observation
 
 /// Your bookmarks on this iPhone or iPad, in a small file of their own: the
 /// same tree of sites and folders the Mac keeps (EdenCore's Bookmark), so
-/// the two sync through iCloud (Syncing). Shown here as one list of sites,
-/// folders flattened; a site added here goes at the end of the top level.
+/// the two sync through iCloud (Syncing). Pins are how pages are kept now
+/// (#8): the list is no longer shown, but kept and synced as the backup it
+/// is on the Mac, and brought in as pinned rows (Browser.bringBookmarks).
 @Observable
 final class BookmarkStore {
     /// The whole tree, as it is kept and as it syncs.
     private(set) var roots: [Bookmark] = []
 
-    /// Told after a change made here is kept, so sync takes it to your other
-    /// devices; not after one that came from them.
-    @ObservationIgnored var saved: (() -> Void)?
     @ObservationIgnored private let file: URL
 
     /// `file` is where they're kept; tests hand one of their own.
     init(file: URL = Store.file("bookmarks.json")) {
         self.file = file
         load()
-    }
-
-    /// Every site, top to bottom, the ones in folders where their folder is.
-    var items: [Bookmark] { BookmarkStore.sites(in: roots) }
-
-    private static func sites(in nodes: [Bookmark]) -> [Bookmark] {
-        nodes.flatMap { node in node.isFolder ? sites(in: node.children ?? []) : [node] }
-    }
-
-    /// Whether the page is one of them, by its address as it was kept.
-    func contains(_ url: URL?) -> Bool {
-        guard let url else { return false }
-        return items.contains { $0.url == url.absoluteString }
-    }
-
-    /// The page kept, unless it already is.
-    func add(_ url: URL, title: String) {
-        guard !contains(url) else { return }
-        roots.append(.site(title, url))
-        save()
-    }
-
-    /// The page no longer kept, wherever it is.
-    func remove(_ url: URL) {
-        let address = url.absoluteString
-        roots = BookmarkStore.pruned(roots) { $0.url == address }
-        save()
-    }
-
-    /// The sites at these places in `items`, no longer kept.
-    func remove(at offsets: IndexSet) {
-        let shown = items
-        let ids = Set(offsets.compactMap { shown.indices.contains($0) ? shown[$0].id : nil })
-        roots = BookmarkStore.pruned(roots) { ids.contains($0.id) }
-        save()
-    }
-
-    private static func pruned(_ nodes: [Bookmark], dropping drop: (Bookmark) -> Bool) -> [Bookmark] {
-        nodes.compactMap { node in
-            if !node.isFolder { return drop(node) ? nil : node }
-            var folder = node
-            folder.children = pruned(node.children ?? [], dropping: drop)
-            return folder
-        }
-    }
-
-    /// Kept if it wasn't, let go if it was. Whether it is kept now.
-    @discardableResult
-    func toggle(_ url: URL, title: String) -> Bool {
-        if contains(url) {
-            remove(url)
-            return false
-        }
-        add(url, title: title)
-        return true
-    }
-
-    /// The sites whose name or address has every word typed, for the
-    /// address field's suggestions.
-    func matching(_ typed: String, limit: Int = 3) -> [Bookmark] {
-        let words = typed.lowercased().split(separator: " ").map(String.init)
-        guard !words.isEmpty else { return [] }
-        return Array(items.filter { bookmark in
-            let text = (bookmark.title + " " + (bookmark.url ?? "")).lowercased()
-            return words.allSatisfy(text.contains)
-        }.prefix(limit))
     }
 
     /// The tree as your devices now agree on it (Syncing).
@@ -105,13 +37,61 @@ final class BookmarkStore {
         roots = read
     }
 
-    private func save() {
-        write()
-        saved?()
-    }
-
     private func write() {
         let snapshot = roots
         Disk.write(file) { try? JSONEncoder().encode(snapshot) }
+    }
+}
+
+/// Bookmarks are pins now (#8). The bookmarks this device hasn't brought in
+/// yet come into Personal's first space as pinned rows, those at the top in
+/// a folder named Bookmarks and each folder's in a folder of its name
+/// (EdenCore's BookmarkPins), each once: one brought before and unpinned
+/// since doesn't come back.
+extension Browser {
+    /// Local pages stay reachable even before the first cloud fetch.
+    var pendingBookmarks: [Bookmark] {
+        let brought = settings.broughtBookmarks
+        return BookmarkPins.sites(bookmarks.roots).filter { !brought.contains($0.id) }
+    }
+
+    /// The backup stays intact, just as it does after unpinning a row.
+    func removePendingPage(_ url: URL) {
+        let matching = pendingBookmarks.filter { $0.address.map(PinDef.page) == PinDef.page(url) }
+        guard !matching.isEmpty else { return }
+        settings.broughtBookmarks.formUnion(matching.map(\.id))
+    }
+
+    /// A row has its bookmark's id even if it moved to another space.
+    /// A deletion for that id also counts so an unpinned page stays gone.
+    func bringBookmarks(entries: [String: SyncEntry] = [:]) {
+        let pending = pendingBookmarks
+        guard !pending.isEmpty else { return }
+        var known = Set(pins.shared.map(\.id))
+        for rows in pins.catalog.bySpace.values { known.formUnion(rows.map(\.id)) }
+        for (key, entry) in entries where entry.v == nil && key.hasPrefix("pin:") {
+            if let last = key.split(separator: ":").last, let id = UUID(uuidString: String(last)) {
+                known.insert(id)
+            }
+        }
+        // Older devices only sent the deletion of the one row that kept
+        // a page. The backup can have more than one bookmark for that URL.
+        known.formUnion(settings.broughtBookmarks)
+        let sites = BookmarkPins.sites(bookmarks.roots)
+        let handled = Set(sites.filter { known.contains($0.id) }.compactMap { $0.address.map(PinDef.page) })
+        let duplicates = pending.filter { site in
+            guard let url = site.address else { return false }
+            return handled.contains(PinDef.page(url))
+        }
+        let brought = settings.broughtBookmarks.union(duplicates.map(\.id))
+        let space = Space.firstID
+        let made = BookmarkPins.bring(bookmarks.roots, brought: brought, own: pins.catalog.pins(of: space),
+                                      folders: pins.folders(in: space), besides: pins.shared)
+        let mark = Disk.mark()
+        pins.adoptBrought(made, in: space)
+        pinsChanged()
+        pins.save()
+        guard Disk.drain(since: mark) else { return }
+        settings.broughtBookmarks = made.brought
     }
 }

@@ -302,6 +302,11 @@ extension Tokens {
         /// The ring a loading page shows in place of its icon, and its line.
         public static let ring: CGFloat = 12
         public static let ringLine: CGFloat = 1.6
+        /// A pin's tile at the foot of the tabs, and on the start page, where
+        /// its name is under it; and the smaller ring at a loading pin's foot.
+        public static let pinTile: CGFloat = 50
+        public static let startTile: CGFloat = 56
+        public static let pinRing: CGFloat = 9
         /// A site's icon in the page menu's address.
         public static let siteIcon: CGFloat = 28
         /// A suggestion's row while typing, its room before its symbol and
@@ -345,6 +350,8 @@ extension Tokens {
         public static let walking: CGFloat = 44
         /// A pin's tile.
         public static let pin: CGFloat = 13
+        /// A tile on the start page, a little larger.
+        public static let startTile: CGFloat = 14
         /// A site's icon at 28 to 30 points, and at 18.
         public static let icon: CGFloat = 7
         public static let smallIcon: CGFloat = 5

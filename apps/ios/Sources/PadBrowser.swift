@@ -29,8 +29,11 @@ struct PadBrowser: View {
             if browser.settings.usesSpaces {
                 Section { SpaceSwitcher(browser: browser) }
             }
-            if !browser.shownPins.isEmpty {
-                Section("Pinned") { PinStrip(browser: browser, container: "sidebar") }
+            if browser.hasPinPlaces {
+                Section("Pinned") {
+                    PinTiles(browser: browser, container: "sidebar", size: .start)
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                }
             }
             Section("Tabs") {
                 ForEach(browser.looseTabs) { row($0) }

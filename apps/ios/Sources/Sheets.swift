@@ -1,51 +1,6 @@
 import EdenCore
 import SwiftUI
 
-/// Your bookmarks: tap to open in the tab in front, swipe to let one go.
-struct BookmarksSheet: View {
-    let browser: Browser
-    let open: (URL) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                ForEach(browser.bookmarks.items) { mark in
-                    Button {
-                        if let url = mark.address { open(url) }
-                        dismiss()
-                    } label: {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(mark.label).lineLimit(1)
-                            if let url = mark.address {
-                                Text(Address.pretty(url)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                        }
-                        // The whole row answers a tap, not only its words.
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("bookmark-row")
-                }
-                .onDelete { browser.bookmarks.remove(at: $0) }
-            }
-            .overlay {
-                if browser.bookmarks.items.isEmpty {
-                    ContentUnavailableView("No Bookmarks", systemImage: "book",
-                                           description: Text("Add one from the menu on any page."))
-                }
-            }
-            .navigationTitle("Bookmarks")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .topBarLeading) { EditButton() }
-            }
-        }
-    }
-}
-
 /// Where you have been, newest first, searchable: tap to go back, swipe to
 /// forget one place, or clear it all.
 struct HistorySheet: View {
@@ -165,14 +120,10 @@ struct SettingsSheet: View {
                             if !on { browser.leaveSpaces() }
                             browser.pinsChanged()
                         }
-                    Toggle("Pinned Rows", isOn: $settings.listsPins)
-                        .accessibilityIdentifier("lists-pins")
-                    Toggle("Return Pins Home", isOn: $settings.pinsGoHome)
-                        .accessibilityIdentifier("pins-go-home")
                 } header: {
-                    Text("Spaces & Pins")
+                    Text("Spaces")
                 } footer: {
-                    Text("Spaces keep separate sets of tabs, each signed in where Personal is or on its own; pins every space shows appear in each. Pinned rows keep pins as rows under the squares. Pins return home goes back to a pin's own page when it is closed, and when Eden opens.")
+                    Text("Spaces keep separate sets of tabs, each signed in where Personal is or on its own; pins every space shows appear in each.")
                 }
                 Section {
                     Toggle("Read Sites' Markdown Copies", isOn: $settings.readsTwins)
@@ -200,7 +151,7 @@ struct SettingsSheet: View {
                                 .accessibilityIdentifier("sync-status")
                         }
                     } footer: {
-                        Text("Your open tabs, bookmarks, history, search engine and blocker, on your Macs, iPhone and iPad signed in to the same Apple Account, through your own private iCloud database. Never a private tab, a password or a cookie.")
+                        Text("Your open tabs, pins, history, search engine and blocker, on your Macs, iPhone and iPad signed in to the same Apple Account, through your own private iCloud database. Never a private tab, a password or a cookie.")
                     }
                 }
                 Section {

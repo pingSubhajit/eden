@@ -227,10 +227,15 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
     }
 
+    /// A sheet can still cover Done, and the address bar takes no taps
+    /// until the page has grown back out of its card.
     private func hideTabs() {
         let done = app.buttons["tabs-done"]
         guard done.exists else { return }
+        XCTAssertTrue(done.wait(for: \.isHittable, toEqual: true, timeout: 5))
         done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["address"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
 
     /// The space in front's pins, wherever they are shown.
@@ -790,7 +795,9 @@ final class EdenUITests: XCTestCase {
         confirm.tap()
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: rows)
         waitForExpectations(timeout: 5)
-        app.buttons["Done"].firstMatch.tap()
+        // The deck behind the sheet also has a Done button.
+        app.navigationBars["Spaces"].buttons["Done"].tap()
+        XCTAssertTrue(app.navigationBars["Spaces"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.buttons["space-switcher"].label, "Space: Personal")
         hideTabs()
         expectPage("PAGE-ONE")
@@ -807,7 +814,7 @@ final class EdenUITests: XCTestCase {
         hideTabs()
         try open("page-two.html", showing: "PAGE-TWO")
         openPinMenu()
-        let home = labelled("Go Home")
+        let home = labelled("Back to Pinned Page")
         XCTAssertTrue(home.waitForExistence(timeout: 5))
         home.tap()
         expectPage("PAGE-ONE")
@@ -820,7 +827,7 @@ final class EdenUITests: XCTestCase {
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: pinTiles)
         waitForExpectations(timeout: 5)
         pinTiles.firstMatch.tap()
-        hideTabs()
+        if overview { XCTAssertTrue(app.buttons["tabs-done"].waitForNonExistence(timeout: 5)) }
         expectPage("PAGE-ONE")
         openPinMenu()
         let unpin = labelled("Unpin")
@@ -830,6 +837,47 @@ final class EdenUITests: XCTestCase {
         showTabs()
         XCTAssertEqual(pinTiles.count, 0)
         hideTabs()
+    }
+
+    /// A pinned row into a folder of its own, from the pin's menu: the
+    /// folder stands among the pins in its place, opens to its row, and a
+    /// new tab's start page shows it with the pins.
+    func testAFolderHoldsAPinAndTheStartPageShowsIt() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        openMenu("Pin Tab")
+        openPinMenu()
+        let newFolder = all("pin-new-folder").firstMatch
+        XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
+        newFolder.tap()
+        // The alert's own field and button: an identifier given inside an
+        // alert doesn't reach the tests.
+        let ask = app.alerts["New Folder"]
+        XCTAssertTrue(ask.waitForExistence(timeout: 5), "the folder's name asked for")
+        ask.textFields.firstMatch.typeText("Reading")
+        ask.buttons["Create"].tap()
+        // Asked before the tabs open, which put the Tabs button it looks for
+        // away.
+        let onPhone = overview
+        showTabs()
+        let folders = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@", onPhone ? "tabs-folder-" : "sidebar-folder-"))
+        XCTAssertTrue(folders.firstMatch.waitForExistence(timeout: 5), "the folder among the pins")
+        XCTAssertEqual(pinTiles.count, 0, "the pin in its folder, not beside it")
+        shot("folder")
+        folders.firstMatch.tap()
+        XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 5), "the folder opened, by its name")
+        // Its one row: a list's row keeps its identifier on the button
+        // inside its cell.
+        let row = app.cells.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5), "the folder opened to its row")
+        shot("folder-opened")
+        row.tap()
+        expectPage("PAGE-ONE")
+        newTab()
+        if app.buttons["cancel"].exists { app.buttons["cancel"].tap() }
+        let onStart = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'start-folder-'"))
+        XCTAssertTrue(onStart.firstMatch.waitForExistence(timeout: 5), "the start page shows the folder with the pins")
+        shot("start")
     }
 
     func testHistoryKeepsPlacesAndForgetsThem() throws {

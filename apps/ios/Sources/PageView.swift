@@ -7,6 +7,11 @@ extension EnvironmentValues {
     /// How much of the page's bottom the browser's own bar covers, the page
     /// running on under it (PhoneBrowser).
     @Entry var pageCovered: CGFloat = 0
+    /// What lies over the screen's foot now, the keyboard and the field on
+    /// it included while typing (PhoneBrowser): the start page keeps its
+    /// tiles just above it, by the thumb, where a page's own content is told
+    /// only `pageCovered`, as the page stays still under the veil.
+    @Entry var footNow: CGFloat = 0
     /// How much of its top the status bar covers, the page running on up
     /// under it as in Safari (PhoneBrowser). None where the page starts below
     /// a bar of the browser's own (PadBrowser).

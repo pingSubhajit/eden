@@ -3,7 +3,7 @@ import SwiftUI
 import WebKit
 
 // Eden for iPhone and iPad: tabs and one field for addresses and searches,
-// private tabs, the Mac's blocker, bookmarks and history, Handoff with your
+// private tabs, the Mac's blocker, pins and history, Handoff with your
 // other devices, and sync with them through iCloud (Syncing). Built on EdenCore, which it shares
 // with the Mac app (packages/).
 
@@ -21,6 +21,8 @@ struct EdenApp: App {
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
         AppDelegate.syncing = made.sync
+        // With sync, wait for the pins and deletions from other devices.
+        if !(settings.syncs && Syncing.possible) { made.bringBookmarks() }
         _browser = State(initialValue: made)
         // Pictures of pages not seen for a month (PagePictures).
         PagePictures.shared.prune()

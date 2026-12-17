@@ -66,18 +66,30 @@ struct SyncOwnershipTests {
         var items = SyncItems.spaces([work, home])
         items.merge(SyncItems.pins(bySpace: [home.id: [news, mail], work.id: [docs]], shared: [notes], base: [:])) { a, _ in a }
         items.merge(SyncItems.pinFolders([home.id: [reading, later]])) { a, _ in a }
-        items.merge(SyncItems.bookmarks([Bookmark.site("Example", URL(string: "https://example.com/")!)])) { a, _ in a }
+        items.merge(SyncItems.bookmarks([Bookmark(id: news.id, title: news.title, url: news.home, children: nil)])) { a, _ in a }
         return items
     }
 
-    private let macApp = ["set:spaces": "true", "set:pins.list": "true", "set:pins.home": "false",
-                          "set:search.engine": "\"kagi\"", "set:look": "\"dark\""]
+    /// A Mac that last sent its tabs long ago.
+    private let macApp: [String: String] = {
+        var items = ["set:spaces": "true", "set:pins.list": "true", "set:pins.home": "false",
+                     "set:search.engine": "\"kagi\"", "set:look": "\"dark\""]
+        items.merge(SyncItems.tabs(DeviceTabs(device: "mac", name: "Mac", kind: .mac, tabs: [], at: 1))) { a, _ in a }
+        return items
+    }()
 
     /// The Mac's items on the server, and an iPhone from before spaces that
     /// synced them: its own settings and bookmarks kept, as that build kept
     /// them, the rest carried; its replica left on disk.
-    private func upgradeFrom() async {
-        let mac = await sync([Held("app", macApp), Held(Syncing.personal, macPersonal)], as: "mac", replica: "mac.sqlite")
+    private func upgradeFrom(extra: Bookmark? = nil, duplicate: Bool = false) async {
+        var personal = macPersonal
+        if let extra {
+            let roots = SyncItems.applyBookmarks(personal)
+            var extras = [extra]
+            if duplicate { extras.append(Bookmark(title: "Copy", url: extra.url, children: nil)) }
+            personal.merge(SyncItems.bookmarks(roots + extras)) { _, new in new }
+        }
+        let mac = await sync([Held("app", macApp), Held(Syncing.personal, personal)], as: "mac", replica: "mac.sqlite")
         _ = mac.stop(forgetting: false)
         let oldSettings: Set<String> = ["set:search.engine", "set:search.custom", "set:shield"]
         let mine = Settings(store: defaults).syncItems.filter { oldSettings.contains($0.key) }
@@ -109,6 +121,7 @@ struct SyncOwnershipTests {
     private func upgraded(_ browser: Browser) async -> (cloud: CloudSync, syncing: Syncing) {
         for _ in 0..<500 where !browser.history.isLoaded { try? await Task.sleep(for: .milliseconds(10)) }
         let syncing = Syncing(browser: browser)
+        browser.sync = syncing
         let cloud = await sync([AppScope(syncing: syncing, browser: browser), PersonalScope(browser: browser)],
                                as: "iphone", replica: "iphone.sqlite")
         return (cloud, syncing)
@@ -118,6 +131,36 @@ struct SyncOwnershipTests {
     /// itself) left out.
     private var held: [String: SyncEntry] {
         server.records.filter { !$0.key.contains("/tabs:") }.mapValues(\.entry)
+    }
+
+    @Test func aDeletionAfterTheLastFetchWinsOverCachedBookmarks() async throws {
+        let site = Bookmark.site("Example", try #require(URL(string: "https://example.com/")))
+        await upgradeFrom(extra: site, duplicate: true)
+        // The Mac pinned and then unpinned the page while this phone was off.
+        let key = Syncing.personal + "/" + SyncItems.pinKey(Space.firstID.uuidString, site.id)
+        let deletion = SyncEntry(v: nil, t: Date().timeIntervalSince1970 - 60, d: "mac")
+        _ = try server.save(key, deletion, over: nil).get()
+        let browser = browser()
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        await cloud.refresh()
+        #expect(browser.pins.def(site.id) == nil)
+        #expect(browser.pendingBookmarks.isEmpty)
+        #expect(server.records[key]?.entry == deletion)
+        #expect(browser.pins.catalog.pins(of: Space.firstID).map(\.id) == [news.id, mail.id])
+    }
+
+    @Test func aRetiredMacDoesNotHideAnUnmigratedBookmark() async throws {
+        let site = Bookmark.site("Example", try #require(URL(string: "https://example.com/")))
+        await upgradeFrom(extra: site)
+        let browser = browser()
+        #expect(browser.pendingBookmarks.contains(site))
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        await cloud.refresh()
+        #expect(browser.pins.def(site.id)?.home == site.url)
+        #expect(browser.pendingBookmarks.isEmpty)
+        #expect(browser.pins.def(news.id)?.group == nil)
     }
 
     @Test func anUpgradeEditsAndDeletesNothingAndHoldsWhatTheMacHas() async throws {
@@ -139,9 +182,11 @@ struct SyncOwnershipTests {
         #expect(browser.pins.catalog.pins(of: work.id).map(\.id) == [docs.id])
         #expect(browser.pins.shared.map(\.id) == [notes.id])
         #expect(browser.settings.usesSpaces)
-        #expect(browser.settings.listsPins)
-        #expect(!browser.settings.pinsGoHome)
         #expect(browser.shownPins.map(\.def.id).contains(notes.id))
+        #expect(server.value("app/set:pins.list") == "true", "the switches it no longer has, carried for an Eden from before")
+        #expect(browser.pins.folders(in: Space.firstID).allSatisfy { $0.id != BookmarkPins.folderID },
+                "a Mac brings the bookmarks in itself")
+        #expect(browser.settings.broughtBookmarks.count == 1, "noted, so they aren't brought here later")
 
         // And a second pass is as quiet.
         await cloud.refresh()

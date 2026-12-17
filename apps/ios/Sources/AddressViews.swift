@@ -326,11 +326,15 @@ struct LoadProgress: View {
 /// by Core Animation: a SwiftUI animation repeating for ever would redraw
 /// the bar on the main thread every frame.
 struct LoadingRing: UIViewRepresentable {
+    /// Its width: the bar's, unless a smaller one is asked for, as a pin's
+    /// tile asks. Drawn to its bounds, its line the same at any size.
+    var size: CGFloat = Metrics.ring
+
     func makeUIView(context: Context) -> RingView { RingView() }
     func updateUIView(_ view: RingView, context: Context) {}
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RingView, context: Context) -> CGSize? {
-        CGSize(width: Metrics.ring, height: Metrics.ring)
+        CGSize(width: size, height: size)
     }
 
     final class RingView: UIView {
@@ -574,6 +578,6 @@ struct SuggestionCard: View {
 
 /// The sheets the menu opens.
 enum BrowserSheet: String, Identifiable {
-    case bookmarks, history, settings, hidden
+    case history, settings, hidden
     var id: String { rawValue }
 }

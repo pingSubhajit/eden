@@ -54,6 +54,20 @@ public struct PinFolder: Codable, Equatable, Identifiable, Sendable {
         try c.encodeIfPresent(icon, forKey: .icon)
     }
 
+    /// Its icon as either app reads it: an emoji, or a symbol by name; nil
+    /// for none, or for one this Eden doesn't know.
+    public enum Icon: Equatable, Sendable {
+        case emoji(String)
+        case symbol(String)
+    }
+
+    public var iconShown: Icon? {
+        guard let icon else { return nil }
+        if icon.hasPrefix("emoji:"), icon.count > 6 { return .emoji(String(icon.dropFirst(6))) }
+        if icon.hasPrefix("symbol:"), icon.count > 7 { return .symbol(String(icon.dropFirst(7))) }
+        return nil
+    }
+
     /// A folder always has a name.
     public static func name(_ typed: String) -> String {
         let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
