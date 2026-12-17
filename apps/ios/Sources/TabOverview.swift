@@ -29,6 +29,7 @@ struct TabOverview: View {
 
     /// The card at the front of the deck.
     @State private var focus: Tab.ID?
+    @State private var renaming: Tab?
     @State private var managingSpaces = false
     @State private var showingDevices = false
     @State private var showingSettings = false
@@ -53,6 +54,7 @@ struct TabOverview: View {
     /// back.
     private struct Thrown {
         let title: String
+        let nickname: String?
         let url: URL
         let owner: TabOwner
         let after: Tab.ID?
@@ -66,13 +68,7 @@ struct TabOverview: View {
     private var room: [Tab] { showingPrivate ? browser.privateTabs : browser.looseTabs }
 
     /// Those the search matches, by name or address; all of them unsearched.
-    private var deck: [Tab] {
-        let words = searchWords
-        guard !words.isEmpty else { return room }
-        return room.filter { tab in
-            tab.title.lowercased().contains(words) || (tab.url?.absoluteString.lowercased().contains(words) ?? false)
-        }
-    }
+    private var deck: [Tab] { browser.matchingTabs(query, private: showingPrivate) }
 
     private var hasPins: Bool { !showingPrivate && browser.hasPinPlaces }
 
@@ -92,6 +88,10 @@ struct TabOverview: View {
                 DeckView(items: items(cards), front: focus, director: director,
                          open: { id, velocity in
                              if let tab = cards.first(where: { $0.id == id }) { leave(tab, velocity) }
+                         },
+                         menu: { id in
+                             guard let tab = cards.first(where: { $0.id == id }) else { return [] }
+                             return browser.tabActions(tab, rename: { renaming = tab }, closeTab: { close(tab) })
                          },
                          close: { id in if let tab = cards.first(where: { $0.id == id }) { close(tab) } })
                     // A room of its own: another room's deck starts at its front.
@@ -120,6 +120,7 @@ struct TabOverview: View {
                 .animation(Motion.glide, value: showingPrivate)
         }
         .environment(\.colorScheme, showingPrivate ? .dark : colorScheme)
+        .modifier(TabRename(tab: $renaming))
         .sheet(isPresented: $managingSpaces) { SpacesSheet(browser: browser) }
         .sheet(isPresented: $showingSettings) { SettingsSheet(settings: browser.settings, browser: browser) }
         .sheet(isPresented: $showingDevices) {
@@ -176,7 +177,7 @@ struct TabOverview: View {
                         }
                     }
                 }
-                Button("On Your Other Devices", systemImage: "laptopcomputer.and.iphone") { showingDevices = true }
+                Button("Tabs on Other Devices", systemImage: "laptopcomputer.and.iphone") { showingDevices = true }
                     .disabled(!browser.elsewhere.contains(where: \.hasTabs))
                     .accessibilityIdentifier("other-devices")
             }
@@ -246,7 +247,8 @@ struct TabOverview: View {
     private func close(_ tab: Tab) {
         let ids = deck.map(\.id)
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
-            let thrown = Thrown(title: Self.name(tab.title, url) ?? url.absoluteString, url: url,
+            let thrown = Thrown(title: Self.name(tab.displayTitle, url) ?? url.absoluteString,
+                                nickname: tab.nickname, url: url,
                                 owner: tab.owner, after: at > 0 ? ids[at - 1] : nil)
             browser.announce(tab.isPrivate ? "Private tab closed" : "Closed “\(thrown.title)”", symbol: "xmark",
                              action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
@@ -284,6 +286,8 @@ struct TabOverview: View {
     private func reopen(_ thrown: Thrown) {
         withAnimation(Motion.closeUp) {
             guard let back = browser.reopenCard(thrown.url, owner: thrown.owner, after: thrown.after) else { return }
+            back.nickname = thrown.nickname
+            browser.tabChanged(back)
             showingPrivate = back.isPrivate
             focus = back.id
         }
@@ -325,7 +329,7 @@ struct TabOverview: View {
     private func items(_ cards: [Tab]) -> [DeckItem] {
         cards.map { tab in
             let icon = SiteIcons.shared.icon(for: tab.url)
-            let title = Self.name(tab.title, tab.url) ?? "New Tab"
+            let title = Self.name(tab.displayTitle, tab.url) ?? "New Tab"
             let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
             return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
                             letter: tab.url.map { String(Address.pretty($0).prefix(1)).uppercased() },
@@ -334,9 +338,7 @@ struct TabOverview: View {
         }
     }
 
-    /// The rooms: each space, its icon in its colour, and private; or, with
-    /// spaces off, tabs and private. The room shown says its name; tapped again,
-    /// a space shows every space, to make, change or delete one.
+    /// Tap to enter a space, hold any chip to manage spaces.
     private var rooms: some View {
         HStack(spacing: 4) {
             if browser.settings.usesSpaces {
@@ -345,13 +347,12 @@ struct TabOverview: View {
                     chip(space.name, symbol: space.symbol, tint: space.tint, on: on, named: on,
                          id: on ? "space-switcher" : "room-\(space.id.uuidString)",
                          label: on ? "Space: \(space.name)" : space.name) {
-                        if on {
-                            managingSpaces = true
-                        } else {
-                            showingPrivate = false
-                            browser.enter(space.id)
-                            focus = browser.activeID
-                        }
+                        showingPrivate = false
+                        browser.enter(space.id)
+                        focus = browser.activeID
+                    }
+                    .contextMenu {
+                        Button("Manage Spaces…", systemImage: "square.grid.2x2") { managingSpaces = true }
                     }
                 }
             } else {
@@ -439,6 +440,7 @@ private struct DeckView: UIViewRepresentable {
     let director: DeckDirector
     /// A card picked: tapped, or pulled down at a speed (DeckDirector's).
     let open: (Tab.ID, CGFloat) -> Void
+    let menu: (Tab.ID) -> [TabAction]
     let close: (Tab.ID) -> Void
 
     func makeUIView(context: Context) -> CardDeck {
@@ -450,6 +452,7 @@ private struct DeckView: UIViewRepresentable {
 
     func updateUIView(_ deck: CardDeck, context: Context) {
         deck.open = open
+        deck.menu = menu
         deck.close = close
         deck.director = director
         // Its cards first, so the zoom it is handed at once finds the
@@ -490,6 +493,7 @@ private struct DeckView: UIViewRepresentable {
 /// screen.
 private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     var open: (Tab.ID, CGFloat) -> Void = { _, _ in }
+    var menu: (Tab.ID) -> [TabAction] = { _ in [] }
     var close: (Tab.ID) -> Void = { _ in }
     weak var director: DeckDirector?
     /// Where the page's zoom is, as the director last said: at rest on the
@@ -647,6 +651,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
     private func made(_ id: Tab.ID) -> CardView {
         let card = CardView(id: id)
         card.open = { [weak self] in self?.open(id, 0) }
+        card.actions = { [weak self] in self?.menu(id) ?? [] }
         card.thrown = { [weak self] in self?.close(id) }
         card.gone = { [weak self] in self?.cards[id] = nil }
         card.pull = { [weak self] pull in self?.pulled(id, pull) }
@@ -915,13 +920,31 @@ private final class DeckScroll: UIScrollView {
 /// tap opens it, and so does pulling it down, its page growing out of it
 /// under the finger (the deck's zoom); a swipe up throws it, from the speed
 /// it is let go at, and one let go too soon settles back.
-private final class CardView: UIView, UIGestureRecognizerDelegate {
+private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate {
+    var actions: () -> [TabAction] = { [] }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard canTap(), !leaving, holder.bounds.contains(location) else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            UIMenu(children: self?.actions().map(\.element) ?? [])
+        }
+    }
+
     /// A finger pulling the card down: how far down it has come, in points,
     /// and the speed it lets go at, in points a second, down.
     enum Pull {
         case began
         case moved(CGFloat)
         case ended(CGFloat)
+    }
+
+    func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                configuration: UIContextMenuConfiguration,
+                                highlightPreviewForItemWithIdentifier identifier: NSCopying) -> UITargetedPreview? {
+        let parameters = UIPreviewParameters()
+        parameters.visiblePath = UIBezierPath(roundedRect: picture.bounds, cornerRadius: corner)
+        return UITargetedPreview(view: picture, parameters: parameters)
     }
 
     let id: Tab.ID
@@ -1027,6 +1050,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
     init(id: Tab.ID) {
         self.id = id
         super.init(frame: .zero)
+        holder.addInteraction(UIContextMenuInteraction(delegate: self))
         icon.contentMode = .scaleAspectFit
         icon.layer.cornerRadius = Radius.smallIcon
         icon.layer.cornerCurve = .continuous
@@ -1083,11 +1107,25 @@ private final class CardView: UIView, UIGestureRecognizerDelegate {
         isAccessibilityElement = true
         accessibilityTraits = .button
         accessibilityIdentifier = "tab-card"
-        accessibilityCustomActions = [UIAccessibilityCustomAction(name: "Close") { [weak self] _ in
-            guard let self, canMove(), !leaving else { return false }
-            thrown()
-            return true
-        }]
+    }
+
+    /// The card is the accessibility element. Read the current actions
+    /// when asked, including devices and spaces added since it was drawn.
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            actions().flatMap { item in
+                let choices = item.choices.isEmpty ? [item] : item.choices
+                return choices.map { choice in
+                    let name = item.choices.isEmpty ? item.title : "\(item.title) \(choice.title)"
+                    return UIAccessibilityCustomAction(name: name) { [weak self] _ in
+                        guard let self, canMove(), !leaving else { return false }
+                        choice.perform()
+                        return true
+                    }
+                }
+            }
+        }
+        set { super.accessibilityCustomActions = newValue }
     }
 
     @available(*, unavailable)
@@ -1335,12 +1373,18 @@ private struct DevicesSheet: View {
                             Label(device.name, systemImage: device.kind.symbol)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
-                                      spacing: 10) {
-                                ForEach(Array(device.tabs.enumerated()), id: \.offset) { _, page in
-                                    ElsewhereCard(page: page, openHere: browser.isOpenHere(page)) {
-                                        browser.open(Elsewhere.Offer(device: device, page: page))
-                                        opened()
+                            ForEach(Array(grouped(device, in: browser).enumerated()), id: \.offset) { _, group in
+                                if let title = group.title {
+                                    Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                                }
+                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 2),
+                                          spacing: 10) {
+                                    ForEach(Array(group.pages.enumerated()), id: \.offset) { _, page in
+                                        ElsewhereCard(page: page, openHere: browser.isOpenHere(page)) {
+                                            browser.open(Elsewhere.Offer(device: device, page: page))
+                                            opened()
+                                        }
+                                        .contextMenu { CloseElsewhere(browser: browser, device: device, page: page) }
                                     }
                                 }
                             }
@@ -1349,7 +1393,7 @@ private struct DevicesSheet: View {
                 }
                 .padding(16)
             }
-            .navigationTitle("On Your Other Devices")
+            .navigationTitle("Tabs on Other Devices")
             .navigationBarTitleDisplayMode(.inline)
         }
         .presentationDetents([.medium, .large])

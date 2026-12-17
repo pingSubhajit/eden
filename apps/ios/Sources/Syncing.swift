@@ -119,7 +119,7 @@ final class Syncing {
         let forgotten = cloud?.stop(forgetting: true) ?? true
         cloud = nil
         status = forgotten ? .idle : .problem(.unwritable)
-        otherTabs = []
+        clearOtherTabs()
         browser.bringBookmarks()
     }
 
@@ -138,7 +138,7 @@ final class Syncing {
         browser.settings.syncs = false
         detach()
         cloud = nil
-        otherTabs = []
+        clearOtherTabs()
         status = .problem(problem)
     }
 
@@ -173,8 +173,73 @@ final class Syncing {
 
     fileprivate static func minute(_ time: Double) -> Double { (time / 60).rounded(.down) * 60 }
 
+    /// Keep the last list as it arrived. A pending request changes only the
+    /// list on screen, never the timestamp we send back to that device.
+    @ObservationIgnored private var heardTabs: [DeviceTabs] = []
+    @ObservationIgnored private var heardAsks: [String: String] = [:]
+    @ObservationIgnored fileprivate private(set) var outgoing: [String: String] = [:]
+    @ObservationIgnored private var waiting: [Elsewhere.Asked] = []
+
+    private func clearOtherTabs() {
+        heardTabs = []
+        heardAsks = [:]
+        outgoing = [:]
+        waiting = []
+        otherTabs = []
+    }
+
     func showOtherTabs(_ tabs: [DeviceTabs]) {
-        if tabs != otherTabs { otherTabs = tabs }
+        heardTabs = tabs
+        let standing = Set(heardAsks.keys).union(outgoing.keys)
+        let result = Elsewhere.asAsked(tabs, asked: waiting, standing: standing, now: Date().timeIntervalSince1970)
+        waiting = result.waiting
+        if otherTabs != result.devices { otherTabs = result.devices }
+    }
+
+    fileprivate func received(_ live: [String: String]) {
+        outgoing = outgoing.filter { live[$0.key] == nil }
+        heardAsks = live.filter { SyncItems.isAsk($0.key) }
+        answerAsks(in: live)
+        showOtherTabs(SyncItems.otherTabs(live, except: device, now: Date().timeIntervalSince1970))
+    }
+
+    func send(_ tab: Tab, to device: DeviceTabs) {
+        guard tab.browser === browser, case .space(let space) = tab.owner,
+              let url = Continuity.page(tab.url) else { return }
+        let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
+                                   scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil)
+        request(page, on: device, opening: true)
+    }
+
+    func close(_ page: DeviceTabs.Page, on device: DeviceTabs) {
+        request(page, on: device, opening: false)
+    }
+
+    private func request(_ page: DeviceTabs.Page, on device: DeviceTabs, opening: Bool) {
+        guard let url = page.address else { return }
+        let identity = History.identity(for: url)
+        guard browser.settings.syncs, let target = heardTabs.first(where: { $0.device == device.device }) else {
+            browser.announce("Device unavailable", symbol: "exclamationmark.triangle")
+            return
+        }
+        // A menu can stay up through a refresh. Send to the current device,
+        // but never close a page that has since disappeared from its list.
+        guard opening || otherTabs.first(where: { $0.device == target.device })?.tabs.contains(where: {
+            $0.address.map(History.identity(for:)) == identity
+        }) == true else {
+            browser.announce("Tab no longer listed", symbol: "xmark")
+            return
+        }
+        let known = heardAsks.merging(outgoing) { _, mine in mine }
+        let at = SyncItems.askTime(for: identity, of: target.device, among: known, now: Date().timeIntervalSince1970)
+        let item = opening ? SyncItems.ask(open: page, on: target.device, now: at, seen: target.at)
+                           : SyncItems.ask(close: page.url, on: target.device, now: at, seen: target.at)
+        guard let key = item.keys.first else { return }
+        outgoing.merge(item) { _, new in new }
+        waiting.append(Elsewhere.Asked(device: target.device, page: identity, at: at, key: key,
+                                       opening: opening ? page : nil))
+        showOtherTabs(heardTabs)
+        cloud?.localChange()
     }
 
     /// Asks of this device done, by key: its snapshot leaves them out, and
@@ -219,7 +284,7 @@ final class Syncing {
                 return !PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url)
             }
             let landed = SyncItems.answer({
-                for tab in asked { browser.closeWithUndo(tab, remotely: true) }
+                browser.closeWithUndo(asked, remotely: true)
                 for page in sent { browser.openSent(page) }
             }, rewrite: browser.saveAgain)
             guard let self else { return }
@@ -310,6 +375,7 @@ final class AppScope: SyncScope {
         var items = browser.settings.syncItems
         if !owned { for key in Settings.spaceSettings { items[key] = nil } }
         items.merge(SyncItems.tabs(openTabs(agreed: agreed[own]))) { mine, _ in mine }
+        items.merge(syncing.outgoing) { mine, _ in mine }
         // What other devices asked of this one and it hasn't done yet.
         items.merge(SyncItems.standingAsks(agreed, of: syncing.device, answered: syncing.answered,
                                            now: Date().timeIntervalSince1970)) { mine, _ in mine }
@@ -350,8 +416,7 @@ final class AppScope: SyncScope {
     }
 
     func settled(_ live: [String: String]) {
-        syncing.answerAsks(in: live)
-        syncing.showOtherTabs(SyncItems.otherTabs(live, except: syncing.device, now: Date().timeIntervalSince1970))
+        syncing.received(live)
     }
 
     /// The settings are written as they are set.

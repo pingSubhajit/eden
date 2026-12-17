@@ -235,6 +235,23 @@ struct BrowserTests {
         #expect(browser.closedHere[Space.firstID]?.map(\.url) == [a.absoluteString, "https://example.org/#section-11"])
     }
 
+    @Test func closeOtherPrivateTabsReopensTheWholeGroup() throws {
+        let browser = browser()
+        let kept = browser.newTab(url: a, private: true)
+        let second = browser.newTab(url: b, private: true)
+        second.nickname = "Later"
+        browser.newTab(url: c, private: true)
+        let actions = browser.tabActions(kept, rename: {}, closeTab: {})
+        let close = try #require(actions.first { $0.title == "Close Other Tabs" })
+        close.perform()
+        #expect(browser.privateTabs.count == 1)
+        let undo = try #require(browser.toasts.current?.action)
+        undo.perform()
+        #expect(browser.privateTabs.map(\.url) == [a, b, c])
+        #expect(browser.privateTabs[1].nickname == "Later")
+        #expect(browser.recentlyClosed.isEmpty)
+    }
+
     @Test func aClosedPinReopensOnThePageItWasShowing() throws {
         let browser = browser()
         let tab = browser.newTab(url: a)

@@ -1,0 +1,170 @@
+import EdenCore
+import SwiftUI
+import UIKit
+import WebKit
+
+/// The deck draws its menu with UIKit, the sidebar with SwiftUI. Both act
+/// on the tab that was held, even if another one is in front.
+struct TabAction: Identifiable {
+    let title: String
+    let symbol: String
+    var destructive = false
+    var choices: [TabAction] = []
+    var perform: () -> Void = {}
+    var id: String { title }
+
+    init(_ title: String, _ symbol: String, destructive: Bool = false,
+         choices: [TabAction] = [], perform: @escaping () -> Void = {}) {
+        self.title = title
+        self.symbol = symbol
+        self.destructive = destructive
+        self.choices = choices
+        self.perform = perform
+    }
+
+    var element: UIMenuElement {
+        let image = UIImage(systemName: symbol)
+        if !choices.isEmpty { return UIMenu(title: title, image: image, children: choices.map(\.element)) }
+        return UIAction(title: title, image: image, attributes: destructive ? .destructive : []) { _ in perform() }
+    }
+
+    var button: some View {
+        Button(title, systemImage: symbol, role: destructive ? .destructive : nil, action: perform)
+    }
+}
+
+extension Browser {
+    func matchingTabs(_ query: String, private isPrivate: Bool) -> [Tab] {
+        let tabs = isPrivate ? privateTabs : looseTabs
+        let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty else { return tabs }
+        return tabs.filter {
+            $0.displayTitle.localizedCaseInsensitiveContains(words) ||
+                $0.url?.absoluteString.localizedCaseInsensitiveContains(words) == true
+        }
+    }
+
+    /// Moving across sign-ins needs a fresh web view in the destination.
+    /// Don't copy cookies or the old page's image into the other space.
+    func moveTab(_ tab: Tab, to space: UUID) {
+        guard tab.browser === self, !tab.isPrivate, tab.pin == nil, settings.usesSpaces,
+              tab.owner != .space(space), library.space(space) != nil,
+              let url = Continuity.page(tab.url) else { return }
+        let moved = backgroundTab(url: url, title: tab.title, in: space)
+        moved.nickname = tab.nickname
+        close(tab, remembered: false)
+    }
+
+    func tabActions(_ tab: Tab, rename: @escaping () -> Void, closeTab: @escaping () -> Void) -> [TabAction] {
+        guard tab.browser === self else { return [] }
+        var list: [TabAction] = []
+        if let url = Continuity.page(tab.url) {
+            list.append(TabAction("Duplicate", "plus.square.on.square") {
+                guard tab.browser === self else { return }
+                self.newTab(url: url, private: tab.isPrivate, select: false, after: tab)
+            })
+            list.append(TabAction("Copy Link", "doc.on.doc") { UIPasteboard.general.url = url })
+            list.append(TabAction("Share", "square.and.arrow.up") { ShareSheet.present(url) })
+            if canPin(tab) {
+                list.append(TabAction("Pin Tab", "pin") { if tab.browser === self { self.pin(tab) } })
+            }
+            if let muted = tab.mediaMuted {
+                list.append(TabAction(muted ? "Unmute" : "Mute", muted ? "speaker.wave.2" : "speaker.slash") {
+                    tab.run("globalThis.edenMute?.(\(!muted))")
+                })
+            }
+            list.append(TabAction("Rename…", "pencil", perform: rename))
+            if !tab.isPrivate {
+                let destinations = spaces.filter { tab.owner != .space($0.id) }
+                if settings.usesSpaces, !destinations.isEmpty {
+                    list.append(TabAction("Move to Space", "folder", choices: destinations.map { space in
+                        TabAction(space.name, space.symbol) { self.moveTab(tab, to: space.id) }
+                    }))
+                }
+                if !elsewhere.isEmpty {
+                    list.append(TabAction("Send to", "paperplane", choices: elsewhere.map { device in
+                        TabAction(device.name, device.kind.symbol) { self.sync?.send(tab, to: device) }
+                    }))
+                }
+            }
+        }
+        let others = tabs.filter { $0.owner == tab.owner && $0 !== tab && $0.pin == nil }
+        if !others.isEmpty {
+            list.append(TabAction("Close Other Tabs", "rectangle.stack.badge.minus", destructive: true) {
+                guard tab.browser === self else { return }
+                self.closeWithUndo(others.filter { $0.pin == nil })
+            })
+        }
+        list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))
+        return list
+    }
+}
+
+struct TabRename: ViewModifier {
+    @Binding var tab: Tab?
+    @State private var name = ""
+
+    func body(content: Content) -> some View {
+        content.onChange(of: tab?.id) { name = tab?.nickname ?? "" }
+            .alert("Rename Tab", isPresented: Binding(get: { tab != nil }, set: { if !$0 { tab = nil } }),
+                   presenting: tab) { target in
+                TextField("Name", text: $name)
+                Button("Cancel", role: .cancel) {}
+                Button("Save") {
+                    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    target.nickname = clean.isEmpty ? nil : clean
+                    target.browser?.tabChanged(target)
+                }
+            }
+    }
+}
+
+/// A held row leaves the page in front alone. A private page always opens
+/// another private tab, even if it was the last private tab.
+struct OpenInNewTab: View {
+    let browser: Browser
+    let url: URL
+    let source: Tab?
+
+    var body: some View {
+        Button("Open in New Tab", systemImage: "plus.square.on.square") {
+            guard source == nil || source?.browser === browser else { return }
+            browser.newTab(url: url, private: source?.isPrivate == true, select: false, after: source)
+        }
+    }
+}
+
+/// WebKit on iOS has no public per-tab audio switch. Offer it for playing
+/// audio and video in the main document. A popup shares its opener's
+/// controller, so route each change by the web view that sent it.
+final class MediaRelay: NSObject, WKScriptMessageHandler {
+    static let name = "edenPlayback"
+    weak var browser: Browser?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let state = message.body as? String,
+              let tab = browser?.tabs.first(where: { $0.shows(message.webView) }) else { return }
+        tab.mediaMuted = state == "idle" ? nil : state == "muted"
+    }
+
+    static let script = """
+    (() => {
+      const playing = () => Array.from(document.querySelectorAll('audio,video')).filter(m => !m.paused && !m.ended);
+      let last = 'idle';
+      function update() {
+        const media = playing();
+        const state = !media.length ? 'idle' : media.every(m => m.muted) ? 'muted' : 'playing';
+        if (state !== last) {
+          last = state;
+          window.webkit.messageHandlers.edenPlayback.postMessage(state);
+        }
+      }
+      for (const event of ['playing', 'pause', 'ended', 'emptied', 'volumechange'])
+        document.addEventListener(event, update, true);
+      globalThis.edenMute = muted => {
+        for (const item of playing()) item.muted = muted;
+        update();
+      };
+    })();
+    """
+}

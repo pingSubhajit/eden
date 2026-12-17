@@ -866,12 +866,38 @@ final class EdenUITests: XCTestCase {
         app.buttons["hide-done"].tap()
     }
 
+    private func manageSpaces() {
+        let chip = app.buttons["space-switcher"]
+        if app.buttons["tabs-done"].exists {
+            chip.press(forDuration: 1)
+            labelled("Manage Spaces…").tap()
+        } else {
+            chip.tap()
+        }
+    }
+
+    func testHoldingACardDuplicatesItWithoutReplacingThePage() throws {
+        try XCTSkipUnless(overview, "The phone deck")
+        try open("page-one.html", showing: "PAGE-ONE")
+        showTabs()
+        let card = frontCard(behind: 0)
+        card.press(forDuration: 1)
+        let duplicate = labelled("Duplicate")
+        XCTAssertTrue(duplicate.waitForExistence(timeout: 5))
+        shot("tab-actions")
+        duplicate.tap()
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
+        waitForExpectations(timeout: 5)
+        hideTabs()
+        expectPage("PAGE-ONE")
+    }
+
     /// Spaces turned on, one made, each with its own tabs, and deleted.
     func testEachSpaceKeepsItsOwnTabs() throws {
         turnOn("uses-spaces")
         try open("page-one.html", showing: "PAGE-ONE")
         showTabs()
-        app.buttons["space-switcher"].tap()
+        manageSpaces()
         app.buttons["space-new"].tap()
         let name = app.textFields["space-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
@@ -886,14 +912,14 @@ final class EdenUITests: XCTestCase {
 
         // Back in Personal: its tab, as it was left.
         showTabs()
-        app.buttons["space-switcher"].tap()
+        manageSpaces()
         app.buttons["space-option-00000000-0000-0000-0000-000000000001"].tap()
         hideTabs()
         expectPage("PAGE-ONE")
 
         // Work deleted, with its tab.
         showTabs()
-        app.buttons["space-switcher"].tap()
+        manageSpaces()
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'space-option-'"))
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: rows)
         waitForExpectations(timeout: 5)

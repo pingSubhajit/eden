@@ -29,6 +29,7 @@ struct HistorySheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu { OpenInNewTab(browser: browser, url: trace.url, source: browser.active) }
                     .accessibilityIdentifier("history-row")
                 }
                 .onDelete { offsets in

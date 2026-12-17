@@ -91,6 +91,7 @@ struct StartPage: View {
                             }
                             .buttonStyle(.plain)
                             .contextMenu {
+                                OpenInNewTab(browser: browser, url: url, source: tab)
                                 Button("Remove from Saved Pages", systemImage: "minus.circle", role: .destructive) {
                                     browser.removePendingPage(url)
                                 }
@@ -144,6 +145,9 @@ struct StartPage: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .contextMenu {
+                        if let url = offer.page.address { OpenInNewTab(browser: browser, url: url, source: tab) }
+                    }
                     .accessibilityIdentifier("closed-elsewhere")
                 }
             }
@@ -244,6 +248,7 @@ struct StartPage: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(trace.title.isEmpty ? name : trace.title)
         .accessibilityAddTraits(.isButton)
+        .contextMenu { OpenInNewTab(browser: browser, url: trace.url, source: tab) }
         .accessibilityIdentifier("often-site")
     }
 }

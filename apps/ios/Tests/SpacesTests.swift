@@ -43,6 +43,23 @@ struct SpacesTests {
         return try JSONDecoder().decode(Browser.Session.self, from: Data(contentsOf: file))
     }
 
+    @Test func movingATabKeepsItsNameAndChangesItsStore() throws {
+        let browser = launch()
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        browser.enter(Space.firstID)
+        let page = browser.newTab(url: b)
+        page.nickname = "Travel"
+        #expect(browser.matchingTabs("travel", private: false).first === page)
+        let other = browser.newTab(url: c)
+        browser.moveTab(page, to: work.id)
+        let moved = try #require(browser.tabs.first { $0.owner == .space(work.id) && $0.url == b })
+        #expect(moved.storeID != page.storeID)
+        #expect(moved.displayTitle == "Travel")
+        #expect(browser.active === other)
+        #expect(browser.recentlyClosed.isEmpty)
+        #expect(browser.session(of: work.id).tabs.first?.nickname == "Travel")
+    }
+
     @Test func reopenUsesTheOriginalSpaceEvenWithoutANeighbour() throws {
         let browser = launch()
         let work = browser.addSpace(named: "Work", sharesSignIns: false)

@@ -5,6 +5,7 @@ import SwiftUI
 /// the top of the page, its suggestions dropping down under it.
 struct PadBrowser: View {
     let browser: Browser
+    @State private var renaming: Tab?
     @State private var typing = Typing()
     @FocusState private var focused: Bool
     @State private var sheet: BrowserSheet?
@@ -17,6 +18,7 @@ struct PadBrowser: View {
         } detail: {
             detail
         }
+        .modifier(TabRename(tab: $renaming))
         .sheet(item: $sheet) { which in BrowserSheets(which: which, browser: browser) }
         .onChange(of: typing.editing) { _, editing in focused = editing }
         .onChange(of: focused) { _, now in
@@ -65,7 +67,7 @@ struct PadBrowser: View {
         Button { browser.select(tab) } label: {
             HStack(spacing: 10) {
                 Image(systemName: tab.isPrivate ? "eye.slash" : "globe").foregroundStyle(.secondary)
-                Text(tab.title.isEmpty ? (tab.url.map(Address.pretty) ?? "New Tab") : tab.title)
+                Text(tab.displayTitle.isEmpty ? (tab.url.map(Address.pretty) ?? "New Tab") : tab.displayTitle)
                     .lineLimit(1)
                 Spacer(minLength: 0)
             }
@@ -74,7 +76,18 @@ struct PadBrowser: View {
         .buttonStyle(.plain)
         .listRowBackground(tab.id == browser.activeID ? Palette.selection : nil)
         .swipeActions { Button("Close Tab", role: .destructive) { browser.closeWithUndo(tab) } }
-        .contextMenu { Button("Close Tab", systemImage: "xmark", role: .destructive) { browser.closeWithUndo(tab) } }
+        .contextMenu {
+            let actions = browser.tabActions(tab, rename: { renaming = tab }, closeTab: { browser.closeWithUndo(tab) })
+            ForEach(actions) { action in
+                if action.choices.isEmpty {
+                    action.button
+                } else {
+                    Menu(action.title, systemImage: action.symbol) {
+                        ForEach(action.choices.indices, id: \.self) { action.choices[$0].button }
+                    }
+                }
+            }
+        }
         .accessibilityIdentifier("tab-row")
     }
 
@@ -135,7 +148,7 @@ struct PadBrowser: View {
                     if typing.editing {
                         let offers = typing.offers(in: browser)
                         if !offers.isEmpty {
-                            SuggestionCard(offers: offers) {
+                            SuggestionCard(browser: browser, offers: offers) {
                                 typing.filling($0) != nil
                             } pick: {
                                 typing.pick($0, in: browser)

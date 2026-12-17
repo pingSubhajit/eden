@@ -264,7 +264,7 @@ struct PhoneBrowser: View {
                 let offers = typing.offers(in: browser)
                 VStack(spacing: Metrics.barGap) {
                     if !offers.isEmpty {
-                        SuggestionCard(offers: offers) {
+                        SuggestionCard(browser: browser, offers: offers) {
                             typing.filling($0) != nil
                         } pick: {
                             typing.pick($0, in: browser)
@@ -410,11 +410,14 @@ struct PhoneBrowser: View {
         .animation(Motion.glide, value: searchingTabs)
     }
 
-    /// Return in the overview's search: what was typed, searched for or gone
-    /// to, in a new tab of the room shown.
+    /// Return opens the first matching card, or searches in a fresh tab.
     private func searchTheWeb() {
         let typed = tabQuery.trimmingCharacters(in: .whitespaces)
         guard !typed.isEmpty else { return }
+        if let match = browser.matchingTabs(typed, private: showingPrivate).first {
+            leaveTabs(to: match)
+            return
+        }
         let tab = browser.newTab(private: showingPrivate)
         _ = browser.go(typed, in: tab)
         leaveTabs(to: nil)
