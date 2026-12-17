@@ -71,6 +71,7 @@ final class Browser {
     /// Told when the ordinary tabs change, so sync shows them on your other
     /// devices (Syncing).
     @ObservationIgnored var changed: (() -> Void)?
+    @ObservationIgnored var selectionChanged: (() -> Void)?
     /// Sync through iCloud, once the app has made it.
     @ObservationIgnored var sync: Syncing?
 
@@ -242,7 +243,7 @@ final class Browser {
         guard tabs.contains(where: { $0.id == tab.id }) else { return }
         if case .space(let id) = tab.owner, id != spaceID { enter(id) }
         activeID = tab.id
-        save()
+        save(selectionOnly: true)
     }
 
     /// When the current page goes away, never wake a closed group member.
@@ -801,8 +802,9 @@ final class Browser {
     }
 
     /// Every space whose tabs changed, written.
-    private func save() {
-        changed?()
+    private func save(selectionOnly: Bool = false) {
+        if selectionOnly, let selectionChanged { selectionChanged() }
+        else { changed?() }
         guard sessionFile != nil else { return }
         // Each space's tabs found in one pass, not one per space.
         var rows: [UUID: [Tab]] = [:]

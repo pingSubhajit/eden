@@ -50,6 +50,40 @@ final class CloudSyncTests: XCTestCase {
         XCTAssertEqual(mac.sync.status, .synced(Date(timeIntervalSince1970: 1000)))
     }
 
+    func testSelectionCapturesOnlyTabsUnlessAnotherEditIsPending() async throws {
+        final class Personal: SyncScope {
+            let name = "personal"
+            let isReady = true
+            var reads = 0
+            func snapshot(agreed: [String: String]) -> [String: String] {
+                reads += 1
+                return ["visit": "page"]
+            }
+            func owns(_ key: String, _ text: String) -> Bool { true }
+            func apply(_ live: [String: String]) {}
+            func persist() {}
+        }
+        let server = SimulatedServer()
+        let phone = Device("phone", server: server, folder: folder)
+        let personal = Personal()
+        phone.sync.scopes = [phone, personal]
+        await phone.pass(at: 1000)
+        let before = personal.reads
+        phone.items["tabs"] = "second"
+        phone.sync.tabSelectionChanged()
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(server.value("app/tabs"), "second")
+        XCTAssertEqual(personal.reads, before)
+        for first in [true, false] {
+            let reads = personal.reads
+            if first { phone.sync.localChange() }
+            phone.sync.tabSelectionChanged()
+            if !first { phone.sync.localChange() }
+            try await Task.sleep(for: .milliseconds(600))
+            XCTAssertGreaterThan(personal.reads, reads)
+        }
+    }
+
     func testTabRequestsLeaveBeforeRoutineChangesSettle() async {
         let server = SimulatedServer()
         let phone = Device("phone", server: server, folder: folder)

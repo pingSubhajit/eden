@@ -221,15 +221,6 @@ struct Handover: ViewModifier, Animatable {
     }
 }
 
-extension AnyTransition {
-    /// The same handing over, for a view put in or taken out as its glass
-    /// changes shape: the leaving one gone quickly, the coming one in just
-    /// after, never the two at once.
-    static let handover = AnyTransition.asymmetric(
-        insertion: .opacity.animation(.easeOut(duration: 0.18).delay(0.07)),
-        removal: .opacity.animation(.easeIn(duration: 0.08)))
-}
-
 /// A capsule of glass with one thing to do in it, under an empty state or
 /// an error: the empty room's New Tab, the error page's Try Again. Taller
 /// with the text, never cut.

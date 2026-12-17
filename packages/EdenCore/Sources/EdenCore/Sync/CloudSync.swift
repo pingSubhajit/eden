@@ -102,7 +102,8 @@ public final class CloudSync: SyncTransportDelegate {
     private let store: ReplicaStore
     private let clock: () -> Date
     private var replica = Replica()
-    /// Record names → full keys, worked out again once the keys change.
+    /// Only pending edits can be requested by the sender. Looking up one
+    /// changed tab must not hash every saved visit on the device.
     private var names: [String: String]?
     private var connected = false
     private var connecting = false
@@ -117,6 +118,7 @@ public final class CloudSync: SyncTransportDelegate {
     private var lastFetch: Date?
     private var captureSoon: DispatchWorkItem?
     private var urgentCapture = false
+    private var needsFullCapture = false
     private var checkingTabs = false
 
     /// `device`: this device's id, the same for every scope. `store`: where
@@ -205,6 +207,7 @@ public final class CloudSync: SyncTransportDelegate {
     public func sendTabChanges() {
         guard !stopped, !halted, !urgentCapture else { return }
         urgentCapture = true
+        needsFullCapture = false
         captureSoon?.cancel()
         DispatchQueue.main.async { [weak self] in
             self?.urgentCapture = false
@@ -212,22 +215,34 @@ public final class CloudSync: SyncTransportDelegate {
         }
     }
 
-    private func captureAndSend() {
-        guard connected, replica.fetched, reconcile(), !replica.outgoing.isEmpty else { return }
+    private func captureAndSend(tabsOnly: Bool = false) {
+        guard connected, replica.fetched, reconcile(tabsOnly: tabsOnly), !replica.outgoing.isEmpty else { return }
         Task { [weak self] in try? await self?.transport.send() }
     }
 
     /// Wait for routine edits to settle before capturing them together.
-    public func localChange() {
+    public func localChange() { scheduleCapture(tabsOnly: false) }
+
+    /// Selecting an existing tab changes the front page in the app scope.
+    /// A real edit in the same batch always wins, in either order.
+    public func tabSelectionChanged() { scheduleCapture(tabsOnly: true) }
+
+    private func scheduleCapture(tabsOnly: Bool) {
         guard !stopped, !halted else { return }
         if applying {
             echoed = true
             return
         }
         guard !urgentCapture else { return }
+        if !tabsOnly { needsFullCapture = true }
         captureSoon?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.captureAndSend() }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let onlyTabs = !self.needsFullCapture
+                self.needsFullCapture = false
+                self.captureAndSend(tabsOnly: onlyTabs)
+            }
         }
         captureSoon = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
@@ -268,12 +283,12 @@ public final class CloudSync: SyncTransportDelegate {
     /// the edits waiting. False, with nothing handed to the engine, when the
     /// replica couldn't be written.
     @discardableResult
-    private func reconcile(afterFetch: Bool = false) -> Bool {
+    private func reconcile(afterFetch: Bool = false, tabsOnly: Bool = false) -> Bool {
         guard connected, replica.fetched, !stopped else { return false }
         let now = self.now
-        replica.prune(now: now)
+        if !tabsOnly { replica.prune(now: now) }
         var queued: [String] = []
-        for scope in scopes where scope.isReady {
+        for scope in scopes where (!tabsOnly || scope.name == "app") && scope.isReady {
             // Given something when the app last stopped, with no word that it
             // was done: finished, before anything is taken for an edit.
             if let unfinished = replica.projecting[scope.name], !finish(scope, unfinished) { return false }
@@ -413,8 +428,11 @@ public final class CloudSync: SyncTransportDelegate {
             }
         case .fetched(let items, let removed):
             replica.received(items)
-            let index = recordNames()
-            replica.removed(removed.compactMap { index[$0] })
+            // Deletions arrive by hash and may name settled records too.
+            if !removed.isEmpty {
+                let deleted = Set(removed)
+                replica.removed(Array(replica.keys.filter { deleted.contains(Replica.recordName($0)) }))
+            }
             names = nil
             if replica.fetched { reconcile() } else { keep() }
         case .saved(let items):
@@ -476,7 +494,7 @@ public final class CloudSync: SyncTransportDelegate {
     private func recordNames() -> [String: String] {
         if let names { return names }
         var made: [String: String] = [:]
-        for key in replica.keys { made[Replica.recordName(key)] = key }
+        for key in replica.outgoing.keys { made[Replica.recordName(key)] = key }
         names = made
         return made
     }

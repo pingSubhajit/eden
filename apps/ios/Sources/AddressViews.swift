@@ -2,6 +2,38 @@ import EdenCore
 import SwiftUI
 import UIKit
 
+/// Observe the finger here, below the controls, menus and glass. The
+/// spring interpolates the same distance as the pages after release.
+struct SlideMotion: ViewModifier {
+    let slide: AddressSlide?
+    var incoming = false
+    var moves = false
+    var control = false
+
+    func body(content: Content) -> some View {
+        let direction = slide?.direction ?? 0
+        let distance = direction == 0 ? 0 : (slide?.walk?.offset ?? 0) / (slide?.reach ?? 1)
+        content.modifier(SlideFrame(animatableData: distance, incoming: incoming,
+                                    travel: moves && !Motion.reduced ? direction : 0, control: control))
+    }
+}
+
+private struct SlideFrame: ViewModifier, Animatable {
+    var animatableData: CGFloat
+    let incoming: Bool
+    let travel: CGFloat
+    let control: Bool
+
+    func body(content: Content) -> some View {
+        let progress = AddressSlide.progress(animatableData)
+        let shift = travel * (incoming ? progress - 1 : progress)
+        let opacity = incoming ? progress : 1 - progress
+        content
+            .visualEffect { view, proxy in view.offset(x: shift * proxy.size.width) }
+            .opacity(control ? max(0, 3 * opacity - 2) : opacity)
+    }
+}
+
 /// The address at rest, inside the bar's pill: the site's icon (a turning
 /// ring while it loads), its name in the middle, and Reload at its end with
 /// as much room kept at its start, so the name stays centred. A tap types
@@ -14,9 +46,7 @@ struct AddressPill: View {
     var height: CGFloat = 44
     /// How far the iPhone's bar has folded: 0 open, 1 the site's name alone.
     var fold: CGFloat = 0
-    /// Named in place of the site while a walk to another tab is far enough
-    /// to land there.
-    var heading: String?
+    var slide: AddressSlide = .init()
     /// Other ways to move from here, for VoiceOver: the tabs either side.
     var steps: [Step] = []
     let tap: () -> Void
@@ -26,16 +56,18 @@ struct AddressPill: View {
 
     var body: some View {
         let f = max(0, min(1, fold))
-        let reload = reloadShown(f)
-        let edge = Metrics.pillEdge - (Metrics.pillEdge - Metrics.pillEdgeFolded) * f
-        // The name in the middle, as much room kept at the start as Reload
-        // takes at the end, where it fits; where it doesn't, the room at the
-        // start goes before the name is cut short.
-        ViewThatFits(in: .horizontal) {
-            content(f).padding(.horizontal, edge + Metrics.pillEnd * reload)
-            content(f).padding(.leading, edge).padding(.trailing, edge + Metrics.pillEnd * reload)
+        let changing = slide.changes(tab)
+        let switchControl = changing && (tab?.isLoading != slide.target?.isLoading
+            || (tab?.url == nil) != (slide.target?.url == nil))
+        ZStack {
+            face(tab, fold: f, motion: SlideMotion(slide: changing ? slide : nil, moves: true))
+            if changing {
+                face(slide.target, fold: f, motion: SlideMotion(slide: slide, incoming: true, moves: true))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
-        .frame(maxWidth: .infinity)
+        .clipShape(Capsule())
         .frame(height: height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
@@ -48,17 +80,24 @@ struct AddressPill: View {
             if let hold { Button("Page Menu", action: hold) }
             ForEach(steps) { step in Button(step.name, action: step.go) }
         }
-        // In the glass, not over it, and deeper than the pill's own tap.
+        // Keep the button separate from the address for VoiceOver.
         .overlay(alignment: .trailing) {
-            if let tab, tab.url != nil, reload > 0 { reloadButton(tab, shown: reload) }
+            if let tab, tab.url != nil, f < 0.5 {
+                reloadButton(tab, shown: 1 - f * 2)
+                    .modifier(SlideMotion(slide: switchControl ? slide : nil, control: true))
+            }
+            if switchControl, let target = slide.target, target.url != nil, f < 0.5 {
+                reloadButton(target, shown: 1 - f * 2)
+                    .modifier(SlideMotion(slide: slide, incoming: true, control: true))
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .overlay(alignment: .bottom) {
-            // Along the pill's foot, where the eye already is.
             LoadProgress(tab: tab)
-                // Its own per tab: another tab's line doesn't ease across
-                // from where this one's was.
                 .id(tab?.id)
                 .clipShape(Capsule())
+                .modifier(SlideMotion(slide: slide))
         }
         .contentShape(Capsule())
         // The hold before the tap, so a finger held opens the menu while it
@@ -85,25 +124,36 @@ struct AddressPill: View {
         return said.joined(separator: ", ")
     }
 
-    /// The page's name and what is before it, or, while a walk would land
-    /// on another tab, that tab's name, one handing over to the other.
-    @ViewBuilder private func content(_ f: CGFloat) -> some View {
-        if let heading {
-            Text(heading)
-                .modifier(EasedFont(size: nameSize(f)))
-                .foregroundStyle(Palette.ink)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .id(heading)
-                .transition(.handover)
-        } else {
-            page(f).transition(.handover)
+    /// Keep Reload anchored. Only the site and its mark travel together.
+    private func face(_ tab: Tab?, fold f: CGFloat, motion: SlideMotion) -> some View {
+        let reload: CGFloat = tab?.url == nil ? 0 : max(0, 1 - f * 2)
+        let edge = Metrics.pillEdge - (Metrics.pillEdge - Metrics.pillEdgeFolded) * f
+        // Keep the moving text inside the space before Reload. Give the
+        // leading end the same room unless the address needs it.
+        let end = Metrics.pillEnd * reload
+        return ViewThatFits(in: .horizontal) {
+            page(f, tab).padding(.leading, end)
+            page(f, tab)
         }
+        .padding(.horizontal, edge)
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .modifier(motion)
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: edge)
+                Color.black
+                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: edge)
+            }
+        }
+        .padding(.trailing, end)
     }
 
     /// What is before the name folds away with the bar, with the finger: no
     /// step where it vanishes all at once.
-    private func page(_ f: CGFloat) -> some View {
+    private func page(_ f: CGFloat, _ tab: Tab?) -> some View {
         HStack(spacing: 0) {
             if let tab, tab.isPrivate {
                 Image(systemName: "eye.slash")
@@ -133,14 +183,14 @@ struct AddressPill: View {
                         .collapsing(f)
                 }
             }
-            name(f)
+            name(f, tab)
         }
     }
 
     /// The site's name, its size itself moving from the callout's to the
     /// caption's so it is laid out, and fits, at every size between. An
     /// empty tab's words in full where they fit, never cut in the middle.
-    @ViewBuilder private func name(_ f: CGFloat) -> some View {
+    @ViewBuilder private func name(_ f: CGFloat, _ tab: Tab?) -> some View {
         let size = nameSize(f)
         if tab?.url == nil {
             ViewThatFits(in: .horizontal) {
@@ -151,7 +201,7 @@ struct AddressPill: View {
             .foregroundStyle(Palette.muted)
             .lineLimit(1)
         } else {
-            Text(label)
+            Text(Address.label(for: tab))
                 .modifier(EasedFont(size: size))
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
@@ -186,12 +236,6 @@ struct AddressPill: View {
         .allowsHitTesting(shown > 0.5)
         .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
         .accessibilityIdentifier("reload")
-    }
-
-    /// How much of Reload shows: all of it open, none folded half way, nor
-    /// while a walk names another tab.
-    private func reloadShown(_ f: CGFloat) -> CGFloat {
-        tab?.url == nil || heading != nil ? 0 : max(0, 1 - f * 2)
     }
 
     private var label: String { Address.label(for: tab) }

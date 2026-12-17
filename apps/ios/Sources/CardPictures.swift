@@ -26,11 +26,28 @@ final class CardPictures {
     /// The longest a page has to load before it is photographed as it is.
     static let patience: TimeInterval = 10
 
+    /// Only the immutable image leaves the main actor. The tab checks
+    /// the document and clear-history ticket again when the card returns.
+    nonisolated static func thumbnail(_ image: UIImage) -> UIImage {
+        let width: CGFloat = 290
+        let size = CGSize(width: width, height: (image.size.height * width / max(1, image.size.width)).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        format.opaque = true
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }
+    }
+
+    private let writes = DispatchQueue(label: "Eden.cardPictures", qos: .utility)
+
     /// An ordinary tab's picture of `url`, drawn with the website store
     /// `store`, kept for the next launch; `ticket` taken before it was drawn.
     func keep(_ picture: UIImage, for url: URL, store: UUID?, ticket: PagePictures.Ticket) {
-        guard let data = picture.jpegData(compressionQuality: 0.72) else { return }
-        PagePictures.shared.keep(data, for: url, store: store, ticket: ticket)
+        writes.async {
+            guard let data = picture.jpegData(compressionQuality: 0.72) else { return }
+            PagePictures.shared.keep(data, for: url, store: store, ticket: ticket)
+        }
     }
 
     /// Pictures for `tabs`, in their order: those kept on disk first, then

@@ -5,6 +5,11 @@ import XCTest
 /// The replica's rules on their own (Replica), and items as CloudKit records
 /// and back (ItemRecord), without a server.
 final class ReplicaTests: XCTestCase {
+    func testRecordNamesKeepTheirLowercasePaddedHash() {
+        XCTAssertEqual(Replica.recordName("app/tabs:phone"),
+                       "1312c85d9c5e2dc45e8c92dfb148da25974603738f23f41baa7b1de6c0839961")
+    }
+
     private let all: (String, String) -> Bool = { _, _ in true }
 
     private func entry(_ v: String?, _ t: Double, _ d: String = "mac") -> SyncEntry { SyncEntry(v: v, t: t, d: d) }
