@@ -98,6 +98,9 @@ final class Tab: NSObject, Identifiable {
     private(set) var shown: ShownPage?
     /// Counts the pages committed to, for `shown`.
     @ObservationIgnored private var commits = 0
+    /// Opened by a page, for a window it asked for: one that turns out to be
+    /// a file alone has nothing to show, and goes (`handOver`).
+    @ObservationIgnored private var openedByPage = false
 
     /// A new tab. `configuration`: made with its space's store (Browser),
     /// or WebKit's own when a page opens a window (Browser.adopt), so the
@@ -221,6 +224,7 @@ final class Tab: NSObject, Identifiable {
     /// POST again as a bare GET.
     func opening(_ url: URL) {
         self.url = url
+        openedByPage = true
     }
 
     /// Back and forward say at once where they lead: WebKit says so only
@@ -674,11 +678,58 @@ extension Tab: WKNavigationDelegate {
             }
             return (.cancel, preferences)
         }
+        // A link that says to download what it leads to (a[download]): a
+        // file, whatever it is.
+        if navigationAction.shouldPerformDownload { return (.download, preferences) }
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
             Shield.shared.tune(configuration.userContentController, for: url.host())
         }
         return (.allow, preferences)
+    }
+
+    /// What the page can't show is downloaded, and so is what its site says
+    /// is to be saved (Content-Disposition: attachment) — in a frame too, as
+    /// a page fetching a file through a hidden one does. Something a frame
+    /// can't show is the frame's own trouble, not a file to keep.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
+        -> WKNavigationResponsePolicy {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let attachment = disposition?.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") ?? false
+        if attachment { return .download }
+        return navigationResponse.isForMainFrame && !navigationResponse.canShowMIMEType ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        handOver(download, from: webView)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        handOver(download, from: webView)
+    }
+
+    /// The page asked for turned out to be a file: Downloads takes it, and
+    /// the tab shows what it showed before. A tab with nothing before goes
+    /// back to its start page — or, opened by a page for the file alone,
+    /// goes, the page that offered it in front again.
+    private func handOver(_ download: WKDownload, from webView: WKWebView) {
+        guard let browser else { return }
+        browser.downloads.take(download, from: self)
+        failure = nil
+        guard webView.backForwardList.currentItem == nil else {
+            if let shown = webView.url, shown != url { url = shown }
+            return
+        }
+        if openedByPage {
+            // Once WebKit is done asking: the tab's page goes with it.
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.browser?.closeEmptied(self)
+            }
+        } else {
+            url = nil
+            title = ""
+        }
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {

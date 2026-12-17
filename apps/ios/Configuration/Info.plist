@@ -38,6 +38,10 @@
 	     app wakes for a moment and syncs (Syncing). -->
 	<key>UIBackgroundModes</key>
 	<array><string>remote-notification</string></array>
+	<!-- Downloads, in Documents/Downloads, shown by the Files app under On My
+	     iPhone › Eden, and opened there in place (Downloads). -->
+	<key>UIFileSharingEnabled</key><true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UILaunchScreen</key><dict/>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>

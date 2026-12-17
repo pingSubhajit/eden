@@ -620,6 +620,46 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(all("history-row").count, 0)
     }
 
+    /// A file the page can't show is downloaded, said, and listed in
+    /// Downloads; a private tab's is listed apart, and goes with its tab.
+    func testAFileIsDownloadedAndAPrivateOneGoesWithItsTab() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad closes its tabs from the sidebar")
+        try open("download.html", showing: "DOWNLOAD-PAGE")
+        app.webViews.links["Get the notes"].tap()
+        XCTAssertTrue(app.staticTexts["Downloaded notes.zip"].waitForExistence(timeout: 10), "the download is said")
+        shot("downloaded")
+        // The page it came from stays.
+        expectPage("DOWNLOAD-PAGE")
+        openMenu("Downloads")
+        XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: all("download-row"))
+        waitForExpectations(timeout: 5)
+        shot("downloads")
+        app.buttons["Done"].firstMatch.tap()
+
+        newPrivateTab()
+        try open("download.html", showing: "DOWNLOAD-PAGE")
+        app.webViews.links["Get the notes"].tap()
+        XCTAssertTrue(app.staticTexts["Downloaded notes.zip"].waitForExistence(timeout: 10))
+        openMenu("Downloads")
+        XCTAssertTrue(app.staticTexts["Private"].waitForExistence(timeout: 5), "listed apart")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("download-row"))
+        waitForExpectations(timeout: 5)
+        app.buttons["Done"].firstMatch.tap()
+
+        // The private tab closed: its file is gone, the other kept.
+        openMenu("Close Tab")
+        openMenu("Downloads")
+        XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: all("download-row"))
+        waitForExpectations(timeout: 5)
+        XCTAssertFalse(app.staticTexts["Private"].exists)
+        // Swiped away, it is deleted.
+        all("download-row").firstMatch.swipeLeft()
+        app.buttons["Delete"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["No Downloads"].waitForExistence(timeout: 5))
+    }
+
     /// The page menu: a tap outside puts it away, the address card types
     /// over the address, and Find on Page brings up the find bar, the bar
     /// stepping aside for it and coming back once it has gone.
