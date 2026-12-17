@@ -578,6 +578,6 @@ struct SuggestionCard: View {
 
 /// The sheets the menu opens.
 enum BrowserSheet: String, Identifiable {
-    case history, settings, hidden
+    case history, downloads, settings, hidden
     var id: String { rawValue }
 }

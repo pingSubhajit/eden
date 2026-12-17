@@ -31,6 +31,8 @@ final class Browser {
     @ObservationIgnored let stores: WebsiteStores
     /// The passing messages, dropping in at the top (Toasts, RootView).
     @ObservationIgnored let toasts = Toasts()
+    /// What pages have handed over to be kept (Downloads.swift).
+    @ObservationIgnored let downloads: Downloads
 
     @ObservationIgnored let history: History
     @ObservationIgnored let bookmarks: BookmarkStore
@@ -63,8 +65,10 @@ final class Browser {
 
     init(history: History, bookmarks: BookmarkStore, settings: Settings, curtain: Curtain = Curtain(),
          library: SpaceLibrary = SpaceLibrary(), pins: PinStore = PinStore(), stores: WebsiteStores = WebsiteStores(),
+         downloads: Downloads = Downloads(),
          sessionFile: URL? = Store.file(SpaceSessionFile.name(for: Space.firstID, stem: "tabs"))) {
         self.history = history
+        self.downloads = downloads
         self.bookmarks = bookmarks
         self.settings = settings
         self.curtain = curtain
@@ -74,6 +78,7 @@ final class Browser {
         self.sessionFile = sessionFile
         spaceID = Space.firstID
         veilRelay.received = { [weak self] said, origin in self?.heard(said, from: origin) }
+        downloads.browser = self
         // A deletion a crash cut short, finished before any of its tabs
         // could come back — and before the space to show is chosen.
         for id in settings.deletingSpaces { finishDeleting(id) }
@@ -134,7 +139,7 @@ final class Browser {
         // Never for a page closed since, or of a space deleted since.
         guard tabs.contains(where: { $0 === opener }) else { return nil }
         let tab = Tab(owner: opener.owner, configuration: configuration, sharing: opener.privateHiding)
-        if let url = request.url { tab.opening(url) }
+        tab.opening(request.url, from: opener)
         insert(tab, after: opener)
         // In front if its opener's space — or private — is; a page of a
         // space out of sight opens it there, to be found on going back.
@@ -195,12 +200,15 @@ final class Browser {
     /// The tab gone, and if it was in front, the one beside it of the same
     /// space — or private — in front instead: the next, else the one before.
     /// The last private one gone goes back to the space in front; the space's
-    /// last gone leaves an empty one, never none.
-    func close(_ tab: Tab) {
+    /// last gone leaves an empty one, never none. Not `remembered`, it isn't
+    /// among the recently closed: it never showed a page.
+    func close(_ tab: Tab, remembered: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         if picking?.tab == tab.id { stopHiding() }
         if tab.pin != nil { return rest(tab, at: index) }
-        if case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
+        // A private tab's files go with it (Downloads).
+        if tab.isPrivate { downloads.forget(privateTab: tab.id) }
+        if remembered, case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
             let now = Date().timeIntervalSince1970
             recentlyClosed = DeviceTabs.recent(recentlyClosed + [DeviceTabs.Closed(url: url.absoluteString, title: tab.title,
                                                                                   space: space, at: now)], now: now)
@@ -223,6 +231,15 @@ final class Browser {
             return
         }
         save()
+    }
+
+    /// A tab a page opened for a file alone, which became a download:
+    /// nothing to show, so it goes, never to be reopened, and the page that
+    /// offered the file is in front again if it is still open.
+    func closeEmptied(_ tab: Tab, returningTo opener: Tab) {
+        let wasActive = tab.id == activeID
+        close(tab, remembered: false)
+        if wasActive, opener.browser === self { select(opener) }
     }
 
     /// The space in front's tabs gone — its pins stay — or all the private

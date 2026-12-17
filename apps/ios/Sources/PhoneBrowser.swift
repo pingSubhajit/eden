@@ -190,6 +190,11 @@ struct PhoneBrowser: View {
             if now { menuShown = false }
             followFoot()
         }
+        // A file begun from a page read far down: the bar opens, for its
+        // ring round Tabs to show.
+        .onChange(of: browser.downloads.busy) { _, busy in
+            if busy { tuck.untuck() }
+        }
     }
 
     /// The bar stays open, whatever the page does: typing, picking things
@@ -438,6 +443,8 @@ struct PhoneBrowser: View {
                 .labelStyle(.iconOnly)
                 .font(.title3.weight(.medium))
                 .frame(width: Metrics.bar, height: Metrics.bar)
+                // Files coming, filling a ring round it.
+                .overlay { DownloadRing(downloads: browser.downloads) }
                 .contentShape(Circle())
         } primaryAction: {
             Feel.tick.play()
@@ -445,6 +452,8 @@ struct PhoneBrowser: View {
         }
         .accessibilityIdentifier("tabs")
         .accessibilityLabel("Tabs")
+        // In tenths, so the bar isn't drawn again for every piece that comes.
+        .accessibilityValue(browser.downloads.tenths.map { "Downloading, \($0 * 10) percent" } ?? "")
     }
 
     // MARK: - the page menu
@@ -933,6 +942,7 @@ struct BrowserSheets: View {
     var body: some View {
         switch which {
         case .history: HistorySheet(browser: browser, open: open)
+        case .downloads: DownloadsSheet(downloads: browser.downloads)
         case .settings: SettingsSheet(settings: browser.settings, browser: browser)
         case .hidden:
             if let tab = browser.active { HiddenSheet(browser: browser, tab: tab, curtain: browser.curtain) }

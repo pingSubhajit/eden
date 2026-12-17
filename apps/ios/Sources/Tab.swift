@@ -98,6 +98,10 @@ final class Tab: NSObject, Identifiable {
     private(set) var shown: ShownPage?
     /// Counts the pages committed to, for `shown`.
     @ObservationIgnored private var commits = 0
+    /// Opened by a page, for a window it asked for: one that turns out to be
+    /// a file alone has nothing to show, and goes (`handOver`).
+    @ObservationIgnored private weak var opener: Tab?
+    @ObservationIgnored private var keepsBlankPage = false
 
     /// A new tab. `configuration`: made with its space's store (Browser),
     /// or WebKit's own when a page opens a window (Browser.adopt), so the
@@ -219,8 +223,9 @@ final class Tab: NSObject, Identifiable {
     /// loads the request itself, with its method and body, into the page
     /// handed back to it — loading it here too would send it twice, a form's
     /// POST again as a bare GET.
-    func opening(_ url: URL) {
+    func opening(_ url: URL?, from opener: Tab) {
         self.url = url
+        self.opener = opener
     }
 
     /// Back and forward say at once where they lead: WebKit says so only
@@ -674,11 +679,88 @@ extension Tab: WKNavigationDelegate {
             }
             return (.cancel, preferences)
         }
+        // A link that says to download what it leads to (a[download]): a
+        // file, whatever it is.
+        if navigationAction.shouldPerformDownload {
+            await checkPopup(in: webView)
+            return (.download, preferences)
+        }
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
             Shield.shared.tune(configuration.userContentController, for: url.host())
         }
         return (.allow, preferences)
+    }
+
+    /// What the page can't show is downloaded, and so is what its site says
+    /// is to be saved (Content-Disposition: attachment) — in a frame too, as
+    /// a page fetching a file through a hidden one does. Something a frame
+    /// can't show is the frame's own trouble, not a file to keep.
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
+        -> WKNavigationResponsePolicy {
+        let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let attachment = disposition?.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") ?? false
+        guard attachment || (navigationResponse.isForMainFrame && !navigationResponse.canShowMIMEType) else {
+            return .allow
+        }
+        await checkPopup(in: webView)
+        return .download
+    }
+
+    /// A script can write a whole page into a new window without changing
+    /// its about:blank address. Only discard a blank document we know is
+    /// empty. Check before WebKit hands us the download so it has a delegate
+    /// as soon as it arrives.
+    func checkPopup(in webView: WKWebView) async {
+        guard opener != nil else { return }
+        let empty = "document.body?.childElementCount === 0 && !document.body.textContent.trim() && !document.title"
+        let discard = try? await webView.evaluateJavaScript(empty, contentWorld: Tab.world) as? Bool
+        if discard != true {
+            opener = nil
+            keepsBlankPage = true
+        }
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        handOver(download, from: webView)
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        handOver(download, from: webView)
+    }
+
+    /// The page asked for turned out to be a file: Downloads takes it, and
+    /// the tab shows what it showed before. A tab with nothing before goes
+    /// back to its start page — or, opened by a page for the file alone,
+    /// goes, the page that offered it in front again.
+    private func handOver(_ download: WKDownload, from webView: WKWebView) {
+        guard let browser else { return }
+        let history = webView.backForwardList
+        let current = history.currentItem?.url ?? (webView.url?.scheme == "about" ? webView.url : nil)
+        let owner = returnFromDownload(to: current, hasPrevious: history.backItem != nil)
+        browser.downloads.take(download, for: owner)
+    }
+
+    /// Keep the page in the saved session. Saving the file's address would
+    /// start the download again on the next launch.
+    func returnFromDownload(to previous: URL?, hasPrevious: Bool = false) -> Tab {
+        // A script can open a blank window before giving it the file URL.
+        // Keep a window that has a real page to go back to.
+        let blank = previous?.scheme == "about" && previous?.path == "blank"
+        let emptyPopup = opener != nil && !hasPrevious && blank
+        let page = emptyPopup ? nil : previous ?? (keepsBlankPage ? URL(string: "about:blank") : nil)
+        failure = nil
+        url = page
+        if page == nil { title = "" }
+        browser?.tabChanged(self)
+        // A private file belongs to the page that opened the empty window.
+        // Closing the window would otherwise discard the download with it.
+        guard page == nil, let opener, let browser, opener.browser === browser else { return self }
+        Task { @MainActor [weak self] in
+            guard let self, self.url == nil, self.browser === browser else { return }
+            browser.closeEmptied(self, returningTo: opener)
+        }
+        return opener
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -689,6 +771,7 @@ extension Tab: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         settled(webView)
+        keepsBlankPage = false
         // Another page: whatever was being read, or picked from, was the
         // last one's.
         generation += 1

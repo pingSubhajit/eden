@@ -10,7 +10,7 @@ enum PageAction: Hashable, Identifiable {
     case back, forward, copyLink, reload
     case share, pin, find, reading
     case hideElements, hiddenHere
-    case history, settings, closeTab
+    case history, downloads, settings, closeTab
 
     var id: Self { self }
 }
@@ -20,7 +20,8 @@ enum PageAction: Hashable, Identifiable {
 struct PageActions {
     let browser: Browser
     let tab: Tab
-    /// A sheet of the browser's opened: History, Settings, what is hidden.
+    /// A sheet of the browser's opened: History, Downloads, Settings, what
+    /// is hidden.
     let show: (BrowserSheet) -> Void
 
     /// Under the address: the ways about the page, and two things done to
@@ -32,7 +33,7 @@ struct PageActions {
     /// The page's tools.
     var tools: [PageAction] { browser.veils(for: tab).isEmpty ? [.hideElements] : [.hideElements, .hiddenHere] }
     /// The app's own, apart from the page's.
-    static let app: [PageAction] = [.history, .settings, .closeTab]
+    static let app: [PageAction] = [.history, .downloads, .settings, .closeTab]
     /// The same as a system menu's sections, on the iPad, whose bar has
     /// Back, Forward and Reload of its own.
     var menuSections: [[PageAction]] { [[.copyLink] + Self.tiles, tools, Self.app] }
@@ -66,6 +67,7 @@ struct PageActions {
         case .hideElements: "Hide Elements…"
         case .hiddenHere: "Hidden on This Site"
         case .history: "History"
+        case .downloads: "Downloads"
         case .settings: "Settings"
         case .closeTab: pinned ? "Close Pin" : "Close Tab"
         }
@@ -94,6 +96,7 @@ struct PageActions {
         case .hideElements: "eye.slash"
         case .hiddenHere: "eye"
         case .history: "clock"
+        case .downloads: "arrow.down.circle"
         case .settings: "gearshape"
         case .closeTab: "xmark"
         }
@@ -114,6 +117,7 @@ struct PageActions {
         case .hideElements: "hide-elements"
         case .hiddenHere: "hidden-here"
         case .history: "menu-history"
+        case .downloads: "menu-downloads"
         case .settings: "menu-settings"
         case .closeTab: "close-tab"
         }
@@ -128,7 +132,7 @@ struct PageActions {
         case .reload: tab.url != nil
         case .pin: pinned || browser.canPin(tab)
         case .hideElements: tab.shown != nil
-        case .hiddenHere, .history, .settings, .closeTab: true
+        case .hiddenHere, .history, .downloads, .settings, .closeTab: true
         }
     }
 
@@ -147,6 +151,7 @@ struct PageActions {
         case .hideElements: browser.startHiding(tab)
         case .hiddenHere: show(.hidden)
         case .history: show(.history)
+        case .downloads: show(.downloads)
         case .settings: show(.settings)
         case .closeTab: browser.close(tab)
         }
@@ -389,16 +394,14 @@ private extension View {
     }
 }
 
-/// The system's share sheet for `url`, over whatever the app shows: from
-/// the page menu, which closes as it opens. The iPad's More menu shares
-/// through ShareLink instead, which knows where to point its popover.
+/// The system's share sheet for `url`, a page or a downloaded file, over
+/// whatever the app shows: from the page menu, which closes as it opens.
+/// The iPad's More menu shares through ShareLink instead, which knows where
+/// to point its popover.
 @MainActor
 enum ShareSheet {
     static func present(_ url: URL) {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first,
-              let window = scene.keyWindow, var top = window.rootViewController else { return }
-        while let presented = top.presentedViewController { top = presented }
+        guard let top = Presenter.top, let window = top.view.window else { return }
         let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = window
         sheet.popoverPresentationController?.sourceRect = CGRect(x: window.bounds.midX, y: window.bounds.maxY,
@@ -438,6 +441,7 @@ struct BrowserMenu: View {
                 }
             } else {
                 Button("History", systemImage: "clock") { sheet = .history }
+                Button("Downloads", systemImage: "arrow.down.circle") { sheet = .downloads }
                 Button("Settings", systemImage: "gearshape") { sheet = .settings }
             }
         } label: {
