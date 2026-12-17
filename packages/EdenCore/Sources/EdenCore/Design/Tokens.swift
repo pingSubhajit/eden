@@ -175,6 +175,13 @@ extension Tokens {
         /// held within this either way, so a flick over a short way doesn't
         /// shoot past it.
         public static let thrownLimit: Double = 12
+        /// The same for the page let go into its card or back out on
+        /// `land`: held closer, so a hard flick near the end doesn't start
+        /// the page faster than the eye can follow it slowing.
+        public static let landLimit: Double = 8
+        /// How long a finger holds still before it lifts for its speed to
+        /// count as none, whatever its last moves said, in seconds.
+        public static let still: Double = 0.08
         /// Fades, and every motion when the person has asked for less of it:
         /// an ease-out this long, in seconds.
         public static let quick: Double = 0.14
@@ -230,12 +237,20 @@ extension Tokens {
         public static let walkCommit: CGFloat = 1.0 / 3
         public static let walkLand: CGFloat = 0.5
         public static let walkThrow: CGFloat = 0.15
-        /// Swiping up: how far up the finger goes before letting go opens
-        /// the tabs (of liftTravel), and the speed, in points a second, that
-        /// opens them from as little as `liftFloor` up.
+        /// The page lifted into the deck, or a card pulled back down into
+        /// its page, let go at rest: how far of the way (of liftTravel) the
+        /// tabs must have come up to open, and how much of it they must still
+        /// show to stay. Let go moving faster than `liftFlick` points a
+        /// second, the way the finger was going decides instead, opening
+        /// from as little as `liftFloor` up.
         public static let liftCommit: CGFloat = 0.3
+        public static let liftStay: CGFloat = 0.7
         public static let liftFlick: CGFloat = 120
         public static let liftFloor: CGFloat = 16
+        /// Lifted on past the deck, it gives at most this far, less the
+        /// further the finger goes (over this many points of it).
+        public static let liftGive: CGFloat = 8
+        public static let liftGiveScale: CGFloat = 40
         /// The bar rising with a finger swiping up, at most this far, giving
         /// less the further it goes (over this many points of the finger's).
         public static let liftRise: CGFloat = 8
@@ -246,7 +261,8 @@ extension Tokens {
         /// what lies over the page (the page menu's backdrop, the veil while
         /// typing) puts it away from as far.
         public static let barSlop: CGFloat = 10
-        /// How far a finger lifts the bar for the tabs to come all the way up.
+        /// How far a finger lifts the page for the tabs to come all the way
+        /// up, the page shrinking into its card point for point.
         public static let liftTravel: CGFloat = 200
         /// The page menu's foot above the safe area, clear of the bar.
         public static let menuAbove: CGFloat = bar + 18
