@@ -375,7 +375,7 @@ struct TabOverview: View {
             if let tab = room.first(where: { $0.id == id }) { close(tab) }
         }
         return DeckView(items: cards, front: wanted, jump: jump, director: director,
-                        levels: levels, stacks: stacks, back: back, combine: { combine($0, $1) },
+                        levels: levels, stacks: stacks, back: back, drop: drop,
                         open: pick, menu: menu, close: remove)
             .overlay {
                 if level.folder != nil && cards.isEmpty {
@@ -398,6 +398,21 @@ struct TabOverview: View {
         if let focus, cards.last?.shortcuts?.pins.contains(where: { $0.tab.id == focus }) == true { return squaresID }
         if level.id == rootID, let last = cards.last(where: { $0.isOrdinary }) { return last.id }
         return cards.first?.id
+    }
+
+    private func drop(_ source: UUID, on destination: DeckDestination) {
+        guard !showingPrivate else { return }
+        switch destination {
+        case .device(let device):
+            browser.sendFromDeck(source, to: device)
+        case .folder(let folder):
+            if browser.fileFromDeck(source, into: folder) {
+                positions[folder] = source
+                if path.isEmpty { jumpTo(folder) }
+            }
+        case .local(let target):
+            combine(source, target)
+        }
     }
 
     private func combine(_ source: UUID, _ target: UUID) {
@@ -508,6 +523,12 @@ struct TabOverview: View {
         guard let tab = room.first(where: { $0.id == item.id }) else { return [] }
         var list = browser.tabActions(tab, rename: { renaming = tab }, closeTab: { close(tab) })
         guard !tab.isPrivate else { return list }
+        let folders = browser.pins.folders(in: browser.spaceID)
+        if browser.canPin(tab), !folders.isEmpty {
+            list.insert(TabAction("Pin in Folder", "folder", choices: folders.map { folder in
+                TabAction(folder.name, "folder") { drop(tab.id, on: .folder(folder.id)) }
+            }), at: 0)
+        }
         var seen = Set<UUID>()
         var choices = [TabAction("New Group…", "plus") { edit(nil, tabs: [tab]) }]
         for group in browser.looseTabs.compactMap(\.group) where group.id != tab.group?.id && seen.insert(group.id).inserted {
@@ -863,6 +884,12 @@ private struct DeckItem: Identifiable {
     var folder: PinFolder?
     var shortcuts: DeckShortcuts?
 
+    var destination: DeckDestination? {
+        if let folder { return .folder(folder.id) }
+        if let device, group == nil { return .device(device.device) }
+        return isOrdinary && !isPrivate ? .local(id) : nil
+    }
+
     var isOrdinary: Bool { device == nil && remote == nil && pin == nil && folder == nil && shortcuts == nil }
     var isStack: Bool { folder != nil || !children.isEmpty }
 
@@ -1080,7 +1107,7 @@ private struct DeckView: UIViewRepresentable {
     @Environment(\.stackFold) private var fold
     private let revision = UUID()
     let back: ((CardView.Pull) -> Void)?
-    let combine: (UUID, UUID) -> Void
+    let drop: (UUID, DeckDestination) -> Void
     /// A card picked: tapped, or pulled down at a speed (DeckDirector's).
     let open: (Tab.ID, CGFloat) -> Void
     let menu: (Tab.ID) -> [TabAction]
@@ -1105,7 +1132,7 @@ private struct DeckView: UIViewRepresentable {
         deck.close = close
         deck.fold = Motion.reduced ? 0 : fold
         deck.back = back
-        deck.combine = combine
+        deck.drop = drop
         deck.director = director
         // Its cards first, so the zoom it is handed at once finds the
         // page's card there to lend the page to.
@@ -1165,7 +1192,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         place()
     }
     var back: ((CardView.Pull) -> Void)?
-    var combine: (UUID, UUID) -> Void = { _, _ in }
+    var drop: (UUID, DeckDestination) -> Void = { _, _ in }
     weak var director: DeckDirector?
     /// Where the page's zoom is, as the director last said: at rest on the
     /// deck until it says otherwise.
@@ -1348,7 +1375,7 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
 
     private func bind(_ card: CardView, as id: Tab.ID) {
         card.id = id
-        card.accept = { [weak self] source in self?.combine(source, id) }
+        card.accept = { [weak self] source, destination in self?.drop(source, destination) }
         card.open = { [weak self] in self?.open(id, 0) }
         card.actions = { [weak self] in self?.menu(id) ?? [] }
         card.thrown = { [weak self] in self?.close(id) }
@@ -1710,14 +1737,30 @@ private final class DeckScroll: UIScrollView {
     }
 }
 
+private enum DeckDestination {
+    case local(UUID)
+    case folder(UUID)
+    case device(String)
+}
+
+/// A drag carries only a local identity and the actions it can offer.
+/// The page itself never goes to the system drag pasteboard.
+private struct DeckDrag {
+    let id: UUID
+    let loose: Bool
+    let canFile: Bool
+    let canSend: Bool
+}
+
 /// One card: its site's icon and name above the page as it last showed. A
 /// tap opens it, and so does pulling it down, its page growing out of it
 /// under the finger (the deck's zoom); a swipe up throws it, from the speed
 /// it is let go at, and one let go too soon settles back.
 private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenuInteractionDelegate, UIDragInteractionDelegate, UIDropInteractionDelegate {
     var actions: () -> [TabAction] = { [] }
-    var accept: (UUID) -> Void = { _ in }
-    private var local = false
+    var accept: (UUID, DeckDestination) -> Void = { _, _ in }
+    private var source: DeckDrag?
+    private var destination: DeckDestination?
     private var stack = false
     private var synthetic = false
     private var face: UIView?
@@ -1730,21 +1773,30 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     private let previewOnly: Bool
 
     func dragInteraction(_ interaction: UIDragInteraction, itemsForBeginning session: UIDragSession) -> [UIDragItem] {
-        guard local, !stack, canTap(), !leaving else { return [] }
+        guard let source, canTap(), !leaving else { return [] }
         let item = UIDragItem(itemProvider: NSItemProvider())
-        item.localObject = id
+        item.localObject = source
         return [item]
     }
 
     func dragInteraction(_ interaction: UIDragInteraction, sessionIsRestrictedToDraggingApplication session: UIDragSession) -> Bool { true }
 
+    private func operation(_ session: UIDropSession) -> UIDropOperation {
+        guard !leaving, let source = session.items.first?.localObject as? DeckDrag,
+              source.id != id, let destination else { return .cancel }
+        switch destination {
+        case .local: return source.loose ? .move : .cancel
+        case .folder: return source.canFile ? .move : .cancel
+        case .device: return source.canSend ? .copy : .cancel
+        }
+    }
+
     func dropInteraction(_ interaction: UIDropInteraction, canHandle session: UIDropSession) -> Bool {
-        guard local, let source = session.items.first?.localObject as? UUID else { return false }
-        return source != id && !leaving
+        operation(session) != .cancel
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidUpdate session: UIDropSession) -> UIDropProposal {
-        UIDropProposal(operation: .move)
+        UIDropProposal(operation: operation(session))
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, sessionDidEnter session: UIDropSession) {
@@ -1763,7 +1815,9 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     }
 
     func dropInteraction(_ interaction: UIDropInteraction, performDrop session: UIDropSession) {
-        if let source = session.items.first?.localObject as? UUID { accept(source) }
+        guard operation(session) != .cancel, let destination,
+              let source = session.items.first?.localObject as? DeckDrag else { return }
+        accept(source.id, destination)
     }
 
     func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
@@ -2098,7 +2152,15 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
             }
             return
         }
-        local = !item.isPrivate && item.isOrdinary
+        destination = item.destination
+        if !item.isPrivate, !item.isStack, item.isOrdinary || item.pin != nil {
+            let page = Continuity.page(item.address) != nil
+            source = DeckDrag(id: item.id, loose: item.pin == nil,
+                              canFile: item.pin.map { !$0.shared && $0.def.listed == true } ?? page,
+                              canSend: page)
+        } else {
+            source = nil
+        }
         stack = item.isStack
         synthetic = stack || item.remote != nil || item.pin != nil
         let page = item.frontPage

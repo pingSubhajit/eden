@@ -126,6 +126,55 @@ struct ElsewhereTests {
                    front: front, seen: seen, closed: closed)
     }
 
+    @Test func deviceDropSendsOneCopyAndLeavesTheTabHere() throws {
+        let (browser, syncing) = launch()
+        browser.settings.syncs = true
+        let scope = AppScope(syncing: syncing, browser: browser)
+        let target = mac([DeviceTabs.Page(url: a.absoluteString, title: "A")])
+        syncing.showOtherTabs([target])
+        let tab = browser.newTab(url: b)
+        let secret = browser.newTab(url: b, private: true, select: false)
+        browser.sendFromDeck(secret.id, to: target.device)
+        browser.sendFromDeck(tab.id, to: "gone")
+        browser.sendFromDeck(browser.newTab(url: a, select: false).id, to: target.device)
+        #expect(scope.snapshot(agreed: [:]).keys.filter(SyncItems.isAsk).isEmpty)
+        browser.sendFromDeck(tab.id, to: target.device)
+        browser.sendFromDeck(tab.id, to: target.device)
+        #expect(scope.snapshot(agreed: [:]).keys.filter(SyncItems.isAsk).count == 1)
+        #expect(syncing.otherTabs.first?.tabs.map(\.url) == [a.absoluteString, b.absoluteString])
+        #expect(browser.active === tab)
+        #expect(browser.looseTabs.contains { $0 === tab })
+    }
+
+    @Test func folderDropKeepsTheLiveTabAndChecksTheSpaceAtRelease() throws {
+        let (browser, _) = launch()
+        let first = browser.newTab(url: a)
+        browser.pin(first)
+        browser.newFolder(holding: first, named: "Reading")
+        let folder = try #require(browser.pinDef(of: first)?.group)
+        let tab = browser.newTab(url: b)
+        tab.nickname = "Research"
+        browser.assign(DeviceTabs.Group(id: UUID(), name: "Loose"), to: [tab])
+        let secret = browser.newTab(url: b, private: true, select: false)
+        #expect(!browser.fileFromDeck(secret.id, into: folder))
+        #expect(!browser.fileFromDeck(tab.id, into: UUID()))
+        #expect(tab.pin == nil && tab.group != nil)
+        #expect(browser.fileFromDeck(tab.id, into: folder))
+        #expect(browser.pinFolder(folder)?.rows.map(\.tab.id) == [first.id, tab.id])
+        #expect(browser.active === tab && tab.group == nil)
+        #expect(browser.pinDef(of: tab)?.name == "Research")
+        #expect(browser.pinDef(of: tab)?.homeURL == b)
+        let other = browser.newTab(url: a)
+        browser.pin(other)
+        let pin = other.pin
+        #expect(browser.fileFromDeck(other.id, into: folder))
+        #expect(other.pin == pin)
+        _ = browser.addSpace(named: "Work", sharesSignIns: false)
+        let work = browser.newTab(url: b)
+        #expect(!browser.fileFromDeck(work.id, into: folder))
+        #expect(work.pin == nil)
+    }
+
     @Test func requestsAppearAtOnceAndPrivatePagesStayHere() throws {
         let (browser, syncing) = launch()
         browser.settings.syncs = true

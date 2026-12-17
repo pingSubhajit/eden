@@ -512,10 +512,15 @@ final class Browser {
     /// The tab's page pinned in its space, the tab kept as it is: last among
     /// its pins, a row unless asked for a square. A row is how a page is
     /// kept, as the Mac's ⌘D keeps it.
-    func pin(_ tab: Tab, listed: Bool = true) {
+    func pin(_ tab: Tab, listed: Bool = true, in folder: UUID? = nil) {
         guard canPin(tab), case .space(let space) = tab.owner, let url = tab.url else { return }
+        // A folder can disappear during a drag. Never leave a loose pin
+        // behind when the intended destination has gone.
+        if let folder {
+            guard listed, pins.folders(in: space).contains(where: { $0.id == folder }) else { return }
+        }
         let def = PinDef(id: UUID(), letter: PinDef.letter(for: url), home: url.absoluteString, title: tab.title,
-                         name: tab.nickname, listed: listed ? true : nil)
+                         name: tab.nickname, listed: listed ? true : nil, group: folder)
         pins.add(def, in: space)
         tab.group = nil
         tab.pin = def.id

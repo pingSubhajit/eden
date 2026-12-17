@@ -2,6 +2,34 @@ import EdenCore
 import SwiftUI
 
 extension Browser {
+    /// Resolve both ends again at release. Sync can replace the device
+    /// snapshot, remove a folder or close the tab while it is held.
+    func sendFromDeck(_ id: UUID, to device: String) {
+        guard let tab = spaceTabs.first(where: { $0.id == id }),
+              let url = Continuity.page(tab.url) else { return }
+        guard let sync, let target = elsewhere.first(where: { $0.device == device }) else {
+            announce("Device unavailable", symbol: "exclamationmark.triangle")
+            return
+        }
+        if PinDef.atHome(pinDef(of: tab)?.homeURL, showing: url) {
+            announce("\(target.name) has this pin already", symbol: "pin")
+        } else if target.tabs.contains(where: { $0.address.map(History.identity(for:)) == History.identity(for: url) }) {
+            announce("Already open on \(target.name)", symbol: target.kind.symbol)
+        } else {
+            sync.send(tab, to: target)
+        }
+    }
+
+    func fileFromDeck(_ id: UUID, into folder: UUID) -> Bool {
+        guard let tab = spaceTabs.first(where: { $0.id == id }) else { return false }
+        if tab.pin == nil {
+            pin(tab, in: folder)
+        } else {
+            file(tab, into: folder)
+        }
+        return pinDef(of: tab)?.group == folder
+    }
+
     func members(of id: UUID) -> [Tab] { looseTabs.filter { $0.group?.id == id } }
 
     func assign(_ group: DeviceTabs.Group?, to members: [Tab]) {
