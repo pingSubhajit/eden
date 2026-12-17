@@ -211,6 +211,7 @@ final class Tab: NSObject, Identifiable {
         view.navigationDelegate = self
         view.uiDelegate = self
         view.accessibilityIdentifier = "page"
+        if !isPrivate { view.addGestureRecognizer(PageUse()) }
         // A link held: its page, in a preview (LinkPreview).
         view.addGestureRecognizer(LinkHold { [weak self] point in self?.held(at: point) })
         let refresh = UIRefreshControl()
@@ -233,6 +234,11 @@ final class Tab: NSObject, Identifiable {
             }
         }
         return view
+    }
+
+    /// Returning to a page can renew a sign-in without a navigation.
+    func resumeSessionChecks() {
+        if let built { SessionCookies.shared.active(built.configuration.websiteDataStore) }
     }
 
     /// Whether the page has been made yet.
@@ -809,6 +815,7 @@ extension Tab: WKNavigationDelegate {
     /// can't show is the frame's own trouble, not a file to keep.
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async
         -> WKNavigationResponsePolicy {
+        SessionCookies.shared.active(webView.configuration.websiteDataStore)
         let disposition = (navigationResponse.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         let attachment = disposition?.trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") ?? false
         guard attachment || (navigationResponse.isForMainFrame && !navigationResponse.canShowMIMEType) else {
@@ -910,6 +917,7 @@ extension Tab: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        SessionCookies.shared.loaded(webView.configuration.websiteDataStore)
         settled(webView)
         readEdge(force: true)
         guard let url = webView.url else { return }
@@ -1010,6 +1018,20 @@ extension Tab: WKUIDelegate {
                 self.browser?.newTab(url: link, private: true, select: false, after: self)
             }
             return UIMenu(children: [newTab, newPrivate] + suggested)
+        }
+    }
+}
+
+/// A tap, swipe or hardware key can start a fetch long after the page loaded.
+/// Renew checks for this store alone. Fail immediately so WebKit keeps the input.
+private final class PageUse: UIGestureRecognizer {
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { used() }
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) { used() }
+
+    private func used() {
+        state = .failed
+        if let page = view as? WKWebView {
+            SessionCookies.shared.active(page.configuration.websiteDataStore)
         }
     }
 }

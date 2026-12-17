@@ -68,28 +68,15 @@ struct EdenApp: App {
             // Going to the background, the app may not come back: what was
             // asked to be written is written, and synced.
             if now == .background {
+                SessionWrite().start(.shared)
                 browser.flush()
-                EdenApp.writeSessions()
             }
             browser.sync?.active(now == .active)
             // In front, the phone is unlocked: whatever waited on it is read.
-            if now == .active { SessionCookies.shared.protectedData(open: UIApplication.shared.isProtectedDataAvailable) }
-        }
-    }
-
-    /// A UI test's launch (EDEN_PROBE, a test world of its own, with
-    /// EDEN_FRESH=1) starts with nothing: no tabs, bookmarks, history or
-    /// settings from an earlier run. Never the world somebody uses.
-    /// The sites' sessions written down as the app goes to the background
-    /// (SessionCookies), where it may not come back: given the moment iOS
-    /// allows to finish.
-    private static func writeSessions() {
-        guard SessionCookies.shared.unwritten else { return }
-        var task = UIBackgroundTaskIdentifier.invalid
-        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
-        Task { @MainActor in
-            await SessionCookies.shared.flush()
-            UIApplication.shared.endBackgroundTask(task)
+            if now == .active {
+                SessionCookies.shared.protectedData(open: UIApplication.shared.isProtectedDataAvailable)
+                browser.active?.resumeSessionChecks()
+            }
         }
     }
 
@@ -113,6 +100,9 @@ struct EdenApp: App {
         cookies.keep(Tab.ordinaryStore, restoring: true)
     }
 
+    /// A UI test's launch (EDEN_PROBE, a test world of its own, with
+    /// EDEN_FRESH=1) starts with nothing: no tabs, bookmarks, history or
+    /// settings from an earlier run. Never the world somebody uses.
     private static func startFreshIfAsked() {
         guard Store.testing, ProcessInfo.processInfo.environment["EDEN_FRESH"] == "1" else { return }
         // The stores the last run's spaces had, found before the settings
@@ -136,6 +126,30 @@ struct EdenApp: App {
                 Clearing.shared.finish()
             }
         }
+    }
+}
+
+/// WebKit can set a session cookie without notifying an identified store.
+/// Read every kept store before suspension, even when no write is pending.
+@MainActor
+final class SessionWrite {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    @discardableResult
+    func start(_ cookies: SessionCookies) -> Task<Void, Never> {
+        task = UIApplication.shared.beginBackgroundTask(withName: "Save site sessions") { self.finish() }
+        return Task {
+            await cookies.flush()
+            finish()
+        }
+    }
+
+    /// Expiration and the disk write can both finish the same background task.
+    private func finish() {
+        guard task != .invalid else { return }
+        let old = task
+        task = .invalid
+        UIApplication.shared.endBackgroundTask(old)
     }
 }
 

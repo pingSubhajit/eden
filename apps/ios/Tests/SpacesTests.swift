@@ -1,3 +1,4 @@
+import CryptoKit
 import EdenCore
 import Foundation
 import Testing
@@ -41,6 +42,45 @@ struct SpacesTests {
     private func session(_ space: UUID) throws -> Browser.Session {
         let file = folder.appendingPathComponent(SpaceSessionFile.name(for: space, stem: "tabs"))
         return try JSONDecoder().decode(Browser.Session.self, from: Data(contentsOf: file))
+    }
+
+    @Test func backgroundReadsAnUnannouncedSessionEvenWhenNothingIsPending() async throws {
+        let key = SymmetricKey(size: .bits256)
+        let first = SessionCookies(folder: folder, key: { key })
+        let work = WKWebsiteDataStore.nonPersistent()
+        // Keep a page alive in each store so WebKit can service cookie reads on iOS.
+        let view = WKWebView(frame: .zero, configuration: Tab.configuration(store: work))
+        defer { withExtendedLifetime(view) {} }
+        first.keep(work, as: "Work", restoring: true)
+        // Force the missed notification even on WebKit versions that send it.
+        work.httpCookieStore.remove(first)
+        let cookie = try #require(HTTPCookie(properties: [
+            .domain: "work.example", .path: "/", .name: "session", .value: "fixture"
+        ]))
+        await work.httpCookieStore.setCookie(cookie)
+        #expect(!first.unwritten)
+        await SessionWrite().start(first).value
+
+        let next = SessionCookies(folder: folder, key: { key })
+        next.protectedData(open: true)
+        let empty = WKWebsiteDataStore.nonPersistent()
+        let after = WKWebView(frame: .zero, configuration: Tab.configuration(store: empty))
+        defer { withExtendedLifetime(after) {} }
+        next.keep(empty, as: "Work", restoring: true)
+        var ready = false
+        next.whenRestored(empty) { ready = true }
+        for _ in 0..<100 where !ready { try await Task.sleep(for: .milliseconds(50)) }
+        try #require(ready)
+        let restored = await empty.httpCookieStore.allCookies()
+        #expect(restored.map(\.name) == ["session"])
+
+        let personal = WKWebsiteDataStore.nonPersistent()
+        next.keep(personal, as: "Personal", restoring: true)
+        var separateReady = false
+        next.whenRestored(personal) { separateReady = true }
+        try #require(separateReady)
+        let separate = await personal.httpCookieStore.allCookies()
+        #expect(separate.isEmpty)
     }
 
     @Test func movingATabKeepsItsNameAndChangesItsStore() throws {

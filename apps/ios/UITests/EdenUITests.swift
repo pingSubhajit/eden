@@ -896,10 +896,7 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
     }
 
-    /// Spaces turned on, one made, each with its own tabs, and deleted.
-    func testEachSpaceKeepsItsOwnTabs() throws {
-        turnOn("uses-spaces")
-        try open("page-one.html", showing: "PAGE-ONE")
+    private func makeWorkSpace() {
         showTabs()
         manageSpaces()
         app.buttons["space-new"].tap()
@@ -912,6 +909,27 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(app.buttons["space-switcher"].label, "Space: Work")
         shot("work")
         hideTabs()
+    }
+
+    func testSpaceKeepsFetchSignInAfterBackgrounding() throws {
+        turnOn("uses-spaces")
+        makeWorkSpace()
+        try open("session.html", showing: "Signed out")
+        app.webViews.buttons["Sign in here"].tap()
+        expectPage("Signed in")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.terminate()
+        app.launchEnvironment["EDEN_FRESH"] = nil
+        app.launch()
+        expectPage("Signed in")
+    }
+
+    /// Spaces turned on, one made, each with its own tabs, and deleted.
+    func testEachSpaceKeepsItsOwnTabs() throws {
+        turnOn("uses-spaces")
+        try open("page-one.html", showing: "PAGE-ONE")
+        makeWorkSpace()
         try open("page-two.html", showing: "PAGE-TWO")
 
         // Back in Personal: its tab, as it was left.

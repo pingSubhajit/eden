@@ -1,0 +1,16 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width">
+<title>Space session</title>
+<p id="status"></p>
+<button onclick="signIn()">Sign in here</button>
+<script>
+async function check() {
+    const response = await fetch('/session');
+    document.getElementById('status').textContent = await response.text();
+}
+async function signIn() {
+    await fetch('/sign-in');
+    await check();
+}
+check();
+</script>
