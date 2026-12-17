@@ -385,8 +385,10 @@ struct TabOverview: View {
         let remove: (UUID) -> Bool = { id in
             guard let item = cards.first(where: { $0.id == id }), !item.isStack else { return false }
             if let offer = item.remote {
-                closing = offer
-                return false
+                guard let device = browser.elsewhere.first(where: { $0.device == offer.device }),
+                      let sync = browser.sync else { return false }
+                sync.close(offer.page, on: device)
+                return !browser.elsewhere.contains { $0.device == offer.device && $0.tabs.contains(offer.page) }
             }
             if let pin = item.pin {
                 guard pin.tab.browser === browser, pin.tab.pin == pin.id else { return false }

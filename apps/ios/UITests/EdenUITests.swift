@@ -1297,12 +1297,7 @@ final class EdenUITests: XCTestCase {
         let page = labelled("The winter garden")
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         page.swipeUp()
-        let alert = app.alerts["Close tab on MacBook?"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        alert.buttons["Cancel"].tap()
-        XCTAssertTrue(page.wait(for: \.isHittable, toEqual: true, timeout: 5))
-        page.swipeUp()
-        alert.buttons["Close Tab"].tap()
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertTrue(page.waitForNonExistence(timeout: 5))
         XCTAssertTrue(labelled("A day on the coast").isHittable)
     }
