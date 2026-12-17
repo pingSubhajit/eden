@@ -150,7 +150,7 @@ struct TabOverview: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { target in
-            Text("“\(target.page.shownTitle)”\n\nThis can also close copies of this page in other spaces on that device.")
+            Text("“\(target.page.shownTitle)”")
         }
         // Once the deck is at rest: not under a finger lifting the page, which
         // may yet go back to it.

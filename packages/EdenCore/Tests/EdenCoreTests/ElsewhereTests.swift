@@ -9,6 +9,47 @@ final class ElsewhereTests: XCTestCase {
     private let now: Double = 1_000_000
     private let work = UUID()
 
+    func testCloseTargetsOnlyTheReportedTab() throws {
+        var one = page("one", space: work)
+        one.tabID = UUID()
+        var copy = one
+        copy.tabID = UUID()
+        let live = SyncItems.ask(close: one, on: "mac", now: now, seen: now)
+        let due = SyncItems.dueAsks(live, on: "mac", now: now, answered: [], answering: [], ready: { _ in true })
+        XCTAssertEqual(due.tabsToClose(in: [one, copy]), [try XCTUnwrap(one.tabID)])
+        var moved = one
+        moved.space = UUID()
+        XCTAssertTrue(due.tabsToClose(in: [moved, copy]).isEmpty)
+        moved = one
+        moved.url += "#new"
+        XCTAssertTrue(due.tabsToClose(in: [moved, copy]).isEmpty)
+        var old = DueAsks()
+        old.closing["old"] = CloseAsk(url: one.url, at: now)
+        XCTAssertTrue(old.tabsToClose(in: [one, copy]).isEmpty)
+        XCTAssertTrue(SyncItems.ask(close: page("legacy"), on: "mac", now: now, seen: now).isEmpty)
+    }
+
+    func testIndependentClosesTogetherAndAcrossPasses() throws {
+        var one = page("one", space: work)
+        one.tabID = UUID()
+        var two = one
+        two.tabID = UUID()
+        let a = SyncItems.ask(close: one, on: "mac", now: now, seen: now)
+        let b = SyncItems.ask(close: two, on: "mac", now: now + 1, seen: now)
+        func due(_ live: [String: String], _ pages: AnsweredPages = .init()) -> DueAsks {
+            SyncItems.dueAsks(live, on: "mac", now: now + 2, answered: [], answering: [], pages: pages, ready: { _ in true })
+        }
+        XCTAssertEqual(due(a.merging(b) { x, _ in x }).tabsToClose(in: [one, two]).count, 2)
+        for (first, second) in [(a, b), (b, a)] {
+            var pages = AnsweredPages()
+            pages.done(due(first).pagesDone(Set(first.keys)), at: now + 2)
+            XCTAssertEqual(due(second, pages).closing.count, 1)
+            XCTAssertTrue(due(first, pages).closing.isEmpty)
+            let stale = SyncItems.ask(open: one, on: "mac", now: now, seen: now)
+            XCTAssertTrue(due(stale, pages).opening.isEmpty)
+        }
+    }
+
     private func page(_ path: String, space: UUID? = nil) -> DeviceTabs.Page {
         DeviceTabs.Page(url: "https://\(path).example/", title: path.capitalized, space: space)
     }

@@ -93,20 +93,16 @@ extension Browser {
         }
     }
 
-    /// The tabs showing these pages (by History.identity) closed, in this
-    /// space's row and the others': asked from another device's list of
-    /// this Mac's tabs (Sync.askToClose). Closed as ⌘W closes them — a pin
-    /// put down, ⇧⌘T bringing one back — never a private one, which no
-    /// other device was shown.
-    func closeAsked(_ pages: Set<String>) {
-        let asked = { (tab: Tab) -> Bool in
-            guard !tab.shy, !tab.bench, let url = Continuity.page(tab.restAddress) else { return false }
-            // A pin at its home isn't in the list the other device had.
-            if tab.isHome(url) { return false }
-            return pages.contains(History.identity(for: url))
+    var closeCandidates: [DeviceTabs.Page] {
+        tabs.compactMap { Sync.page(of: $0, in: spaceID) } + parked.flatMap { space, row in
+            row.tabs.compactMap { Sync.page(of: $0, in: space) }
         }
-        for tab in tabs.filter(asked) { close(tab) }
-        for tab in parkedTabs.filter(asked) { closeParked(tab) }
+    }
+
+    func closeAsked(_ ids: Set<UUID>) {
+        guard !ids.isEmpty else { return }
+        for tab in tabs where ids.contains(tab.id) { close(tab) }
+        for tab in parkedTabs where ids.contains(tab.id) { closeParked(tab) }
     }
 
     /// A page another device sent here (Sync.askToOpen there): opened

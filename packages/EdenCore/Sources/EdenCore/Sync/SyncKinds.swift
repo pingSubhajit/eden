@@ -23,15 +23,18 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
         /// nil for none, and from an Eden from before groups went up, whose
         /// pages all read as in none.
         public var group: UUID?
+        /// The live tab behind this row. Never substitute another copy on close.
+        public var tabID: UUID?
 
         public init(url: String, title: String, space: UUID? = nil, scroll: Double? = nil, reading: Bool? = nil,
-                    group: UUID? = nil) {
+                    group: UUID? = nil, tabID: UUID? = nil) {
             self.url = url
             self.title = title
             self.space = space
             self.scroll = scroll
             self.reading = reading
             self.group = group
+            self.tabID = tabID
         }
 
         /// A reading position as it is sent: in twentieths, so reading down a
@@ -322,10 +325,21 @@ public struct CloseAsk: Codable, Equatable, Sendable {
     /// from an Eden from before, or a device not yet heard from.
     public var seen: Double?
 
-    public init(url: String, at: Double, seen: Double? = nil) {
+    public var tabID: UUID?
+    public var space: UUID?
+
+    public init(url: String, at: Double, seen: Double? = nil, tabID: UUID? = nil, space: UUID? = nil) {
+        self.tabID = tabID
+        self.space = space
         self.url = url
         self.at = at
         self.seen = seen
+    }
+
+    // A close invalidates older opens and closes of that same copy.
+    // A later open invalidates all older closes at the address.
+    static func scope(_ page: String, tabID: UUID?) -> String {
+        "close:\(tabID?.uuidString ?? "any"):\(page)"
     }
 
     /// How long an ask stands: a device away longer than this doesn't come
@@ -510,14 +524,31 @@ extension SyncItems {
     /// their newest asks.
     public static func newestPerPage<Ask>(_ asks: [Ask], page: (Ask) -> String, at: (Ask) -> Double,
                                           key: (Ask) -> String,
-                                          seen: (Ask) -> Double = { _ in 0 }) -> [(newest: Ask, older: [Ask])] {
+                                          seen: (Ask) -> Double = { _ in 0 },
+                                          target: (Ask) -> UUID? = { _ in nil }) -> [(newest: Ask, older: [Ask])] {
         func newer(_ a: Ask, _ b: Ask) -> Bool {
             if seen(a) != seen(b) { return seen(a) > seen(b) }
             return at(a) != at(b) ? at(a) > at(b) : key(a) > key(b)
         }
-        let groups = Dictionary(grouping: asks, by: page).values.map { group -> (newest: Ask, older: [Ask]) in
+        // Opens affect the whole address. Until the latest open, closes of
+        // different copies stand independently, even in the same sync pass.
+        var groups: [(newest: Ask, older: [Ask])] = []
+        for group in Dictionary(grouping: asks, by: page).values {
             let sorted = group.sorted(by: newer)
-            return (sorted[0], Array(sorted.dropFirst()))
+            var slots: [UUID: Int] = [:]
+            let first = groups.count
+            for (index, ask) in sorted.enumerated() {
+                guard let id = target(ask) else {
+                    if index == 0 { groups.append((ask, Array(sorted.dropFirst()))) }
+                    else { groups[first].older += sorted[index...] }
+                    break
+                }
+                if let slot = slots[id] { groups[slot].older.append(ask) }
+                else {
+                    slots[id] = groups.count
+                    groups.append((ask, []))
+                }
+            }
         }
         return groups.sorted { newer($1.newest, $0.newest) }
     }
@@ -548,6 +579,15 @@ extension SyncItems {
             let at: Double
             let seen: Double?
             let ask: Asked
+            var target: UUID? {
+                if case .close(let close) = ask { return close.tabID }
+                return nil
+            }
+
+            func outdated(in pages: AnsweredPages) -> Bool {
+                if pages.outdated(page, seen: seen) { return true }
+                return pages.outdated(CloseAsk.scope(page, tabID: target), seen: seen)
+            }
         }
         // A page whose address doesn't read is a page of its own.
         let page = { (url: String, key: String) in URL(string: url).map(History.identity(for:)) ?? key }
@@ -558,10 +598,10 @@ extension SyncItems {
         }
         var due = DueAsks()
         let open = { (key: String) in !answered.contains(key) && !answering.contains(key) }
-        let outdated = all.filter { pages.outdated($0.page, seen: $0.seen) }
+        let outdated = all.filter { $0.outdated(in: pages) }
         for ask in outdated where open(ask.key) && ready(ask.key) { due.outdated.insert(ask.key) }
-        let standing = all.filter { !pages.outdated($0.page, seen: $0.seen) }
-        for (newest, older) in newestPerPage(standing, page: \.page, at: \.at, key: \.key, seen: { $0.seen ?? 0 }) {
+        let standing = all.filter { !$0.outdated(in: pages) }
+        for (newest, older) in newestPerPage(standing, page: \.page, at: \.at, key: \.key, seen: { $0.seen ?? 0 }, target: \.target) {
             guard !answering.contains(newest.key), ready(newest.key) else { continue }
             for ask in older where open(ask.key) { due.overtaken[ask.key] = newest.key }
             guard !answered.contains(newest.key) else { continue }
@@ -607,9 +647,34 @@ public struct DueAsks: Equatable, Sendable {
     /// The pages whose asks among `done` were done here, closed or opened,
     /// by History.identity: what AnsweredPages keeps.
     public func pagesDone(_ done: Set<String>) -> Set<String> {
-        let closed = closing.filter { done.contains($0.key) }.values.compactMap { URL(string: $0.url) }
-        let opened = opening.filter { done.contains($0.key) }.values.compactMap { URL(string: $0.page.url) }
-        return Set((closed + opened).map(History.identity(for:)))
+        var pages = Set(opening.filter { done.contains($0.key) }.values.compactMap {
+            URL(string: $0.page.url).map(History.identity(for:))
+        })
+        for (key, ask) in closing where done.contains(key) {
+            guard let url = URL(string: ask.url) else { continue }
+            let page = History.identity(for: url)
+            if let id = ask.tabID {
+                pages.insert(CloseAsk.scope(page, tabID: id))
+                pages.insert(CloseAsk.scope(page, tabID: nil))
+            } else { pages.insert(page) }
+        }
+        return pages
+    }
+
+    /// Match against all eligible tabs at once, including parked windows.
+    /// An older request without a tab ID is safe only for a unique match.
+    public func tabsToClose(in candidates: [DeviceTabs.Page]) -> Set<UUID> {
+        guard !closing.isEmpty else { return [] }
+        let byPage = Dictionary(grouping: candidates) { URL(string: $0.url).map(History.identity(for:)) }
+        var result = Set<UUID>()
+        for ask in closing.values {
+            guard let url = URL(string: ask.url), let copies = byPage[History.identity(for: url)] else { continue }
+            let matches = ask.tabID == nil ? copies : copies.filter {
+                $0.tabID == ask.tabID && $0.space == ask.space && $0.url == ask.url
+            }
+            if matches.count == 1, let id = matches.first?.tabID { result.insert(id) }
+        }
+        return result
     }
 
     /// The pages to close, by History.identity.
@@ -649,6 +714,14 @@ extension SyncItems {
     /// own, to act on and delete.
     public static func asksToClose(_ key: String, on device: String) -> Bool { key.hasPrefix("close:" + device + ":") }
 
+    /// Older lists do not identify the tab and their devices close every
+    /// copy. Wait for a list from a device that can honour a targeted close.
+    public static func ask(close page: DeviceTabs.Page, on device: String, now: Double, seen: Double?) -> [String: String] {
+        guard let id = page.tabID else { return [:] }
+        let ask = CloseAsk(url: page.url, at: now, seen: seen, tabID: id, space: page.space)
+        return SyncMerge.text(ask).map { [closeKey(device, id: UUID().uuidString): $0] } ?? [:]
+    }
+
     /// An ask to close `url` on `device`, as its one item, made from its
     /// tabs as stamped `seen` (CloseAsk.seen).
     public static func ask(close url: String, on device: String, now: Double, seen: Double? = nil,
@@ -680,8 +753,11 @@ extension Elsewhere {
         public let key: String
         /// The page asked opened there; nil for one asked closed.
         public let opening: DeviceTabs.Page?
+        public let closing: DeviceTabs.Page?
 
-        public init(device: String, page: String, at: Double, key: String, opening: DeviceTabs.Page? = nil) {
+        public init(device: String, page: String, at: Double, key: String, opening: DeviceTabs.Page? = nil,
+                    closing: DeviceTabs.Page? = nil) {
+            self.closing = closing
             self.device = device
             self.page = page
             self.at = at
@@ -706,13 +782,17 @@ extension Elsewhere {
         guard !waiting.isEmpty else { return (devices, []) }
         let shown = devices.map { device -> DeviceTabs in
             let mine = SyncItems.newestPerPage(waiting.filter { $0.device == device.device },
-                                               page: \.page, at: \.at, key: \.key).map(\.newest)
+                                               page: \.page, at: \.at, key: \.key, target: { $0.closing?.tabID }).map(\.newest)
             guard !mine.isEmpty else { return device }
-            let gone = Set(mine.filter { $0.opening == nil }.map(\.page))
+            let gone = Dictionary(grouping: mine.filter { $0.opening == nil }, by: \.page)
             var kept = device
             let front = device.frontPage
             kept.tabs = device.tabs.filter { page in
-                URL(string: page.url).map { !gone.contains(History.identity(for: $0)) } ?? true
+                guard let url = URL(string: page.url), let asks = gone[History.identity(for: url)] else { return true }
+                return !asks.contains { ask in
+                    guard let target = ask.closing else { return true }
+                    return target.tabID == page.tabID && target.space == page.space && target.url == page.url
+                }
             }
             var there = Set(kept.tabs.compactMap { URL(string: $0.url).map(History.identity(for:)) })
             for ask in mine {
