@@ -5,6 +5,11 @@ import Garden from "./Garden.astro";
 import "../styles/garden.css";
 ---
 
+<!-- Start the camera worker while the browser preview module loads. -->
+<script>
+  import "./garden";
+</script>
+
 <div class="tour">
   <section
     class="showcase"
@@ -57,7 +62,3 @@ import "../styles/garden.css";
     </p>
   </section>
 </div>
-
-<script>
-  import "./garden";
-</script>

@@ -374,12 +374,16 @@ const banks = [
 </button>
 <script>
   const control = document.querySelector<HTMLButtonElement>(".cover button");
-  if (control) {
+  const landscape = document.querySelector<SVGSVGElement>(".landscape");
+  if (control && landscape) {
     control.hidden = false;
+    // Going offscreen should never undo a deliberate pause.
+    const observer = new IntersectionObserver(([entry]) => {
+      landscape.toggleAttribute("data-offscreen", !entry.isIntersecting);
+    });
+    observer.observe(landscape);
     control.addEventListener("click", () => {
-      const paused = document
-        .querySelector(".landscape")
-        ?.classList.toggle("paused");
+      const paused = landscape.classList.toggle("paused");
       control.setAttribute(
         "aria-label",
         paused ? "Play animation" : "Pause animation",
@@ -449,7 +453,7 @@ const banks = [
     .wing.right {
       --angle: 32deg;
     }
-    .landscape.paused * {
+    .landscape:is(.paused, [data-offscreen]) * {
       animation-play-state: paused;
     }
     @media (max-width: 500px) {

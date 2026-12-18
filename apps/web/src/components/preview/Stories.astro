@@ -2,11 +2,40 @@
 import TravelArt from "../TravelArt.astro";
 import { places } from "../places";
 import { essays, site } from "./session";
+
+const trees = Array.from({ length: 58 }, (_, i) => {
+  const x = i * 6;
+  const h =
+    (1 - x / 355) *
+    (36 + 30 * Math.sin(i * 1.74) ** 2 + 16 * Math.cos(i * 0.55));
+  return { x, h };
+});
 ---
 
 <!-- These two illustrations also appear in Eden’s iPhone test pages. -->
 <svg width="0" height="0" class="art-library" aria-hidden="true">
   <defs>
+    <g id="journal-bank">
+      <path d="M0 99Q110 127 178 155T355 188H0Z" />
+      {trees.map(({ x, h }) => (
+        <path
+          transform={`translate(${x} ${106 + 82 * Math.sin((x / 355) * 1.45)}) scale(${h / 60})`}
+          d="M-13 2L-6-14L-10-13L-4-29L-7-27L0-60L7-27L4-29L10-13L6-14L13 2Z"
+        />
+      ))}
+    </g>
+    <g id="journal-water">
+      {Array.from({ length: 28 }, (_, i) => (
+        <ellipse
+          cx={(i * 157) % 800}
+          cy={191 + i * 3.1}
+          rx={9 + (i % 5) * 8}
+          ry=".9"
+          fill="#fff9df"
+          opacity=".45"
+        />
+      ))}
+    </g>
     {places.map(({ view }) => (
       <TravelArt view={view} />
     ))}

@@ -2,7 +2,12 @@ import { view, waterLevel, type camera } from "./river.ts";
 
 // Contiguous groups share one vertex buffer. Bound each group once so the
 // camera can skip whole stretches of forest as it rounds the bend.
-export function batches(data: Float32Array, first: number, end: number) {
+export function batches(
+  data: Float32Array,
+  indices: Uint32Array,
+  first: number,
+  end: number,
+) {
   const result = [];
   const stride = 6;
   const size = 384 * 3;
@@ -14,7 +19,8 @@ export function batches(data: Float32Array, first: number, end: number) {
     let right = -Infinity,
       top = -Infinity,
       front = -Infinity;
-    for (let i = start * stride; i < stop * stride; i += stride) {
+    for (let j = start; j < stop; j++) {
+      const i = indices[j] * stride;
       left = Math.min(left, data[i]);
       right = Math.max(right, data[i]);
       bottom = Math.min(bottom, data[i + 1]);

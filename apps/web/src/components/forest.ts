@@ -130,6 +130,9 @@ function drawForest(canvas: OffscreenCanvas) {
     }`,
   );
   gl.linkProgram(program);
+  // Build the river while the graphics driver links the shaders.
+  const { data, indices, fallsStart, treesStart, entrance, waterStart } =
+    forest();
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     console.error(
       gl.getProgramInfoLog(program),
@@ -141,8 +144,9 @@ function drawForest(canvas: OffscreenCanvas) {
     return;
   }
   gl.useProgram(program);
-  const { data, fallsStart, treesStart, entrance, waterStart } = forest();
-  const count = data.length / 6;
+  const count = indices.length;
+  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
   for (let i = 0; i < 2; i++) {
@@ -158,10 +162,15 @@ function drawForest(canvas: OffscreenCanvas) {
     seconds = uniform("seconds"),
     resolution = uniform("resolution");
   const nearPlane = uniform("nearPlane");
-  const land = batches(data, 0, fallsStart);
-  const trees = batches(data, treesStart, entrance[0]);
+  const land = batches(data, indices, 0, fallsStart);
+  const trees = batches(data, indices, treesStart, entrance[0]);
   const triangles = (first: number, n: number) =>
-    gl.drawArrays(gl.TRIANGLES, first, n);
+    gl.drawElements(
+      gl.TRIANGLES,
+      n,
+      gl.UNSIGNED_INT,
+      first * Uint32Array.BYTES_PER_ELEMENT,
+    );
   const reflection = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, reflection);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -169,6 +178,15 @@ function drawForest(canvas: OffscreenCanvas) {
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   let previous = 0;
   let slowFrames = 0;
+  // The batch bounds include the full sway of the canopy. At the last
+  // camera position, culling and projection stay valid until the next resize.
+  let clearing:
+    | {
+        pose: ReturnType<typeof camera>;
+        win: ReturnType<typeof projectWindow>;
+        ranges: [number, number][];
+      }
+    | undefined;
   return ({ time, width, height, dpr, windowWidth, refresh }: Frame) => {
     const settled = time >= 9000;
     // Only lower the scenery resolution after sustained slow frames. Keep
@@ -207,26 +225,50 @@ function drawForest(canvas: OffscreenCanvas) {
         null,
       );
     }
-    const pose = camera(time),
-      win = projectWindow(pose, width / height);
-    // A short, wide viewport must not make the distant window wider than the bend.
-    const limit = windowWidth ? Math.min(1, (height * 1.35) / windowWidth) : 1;
-    win.scale *=
-      limit + (1 - limit) * Math.min(1, Math.max(0, (pose.z - 16) / 8));
-    gl.uniform3f(eye, pose.x, pose.y, pose.z);
-    gl.uniform3f(lens, (view * height) / width, view, pose.yaw);
-    gl.uniform1f(seconds, time / 1000);
-    gl.uniform2f(resolution, canvas.width, canvas.height);
-    const renderBoth = !settled || refresh;
+    if (!settled || refresh) clearing = undefined;
+    const renderBoth = !clearing;
     const aspect = width / height;
+    const pose = clearing?.pose ?? camera(time),
+      win = clearing?.win ?? projectWindow(pose, aspect);
+    const plane = canopyDepth(win.depth);
+    if (renderBoth) {
+      // A short, wide viewport must not make the distant window wider than the bend.
+      const limit = windowWidth
+        ? Math.min(1, (height * 1.35) / windowWidth)
+        : 1;
+      win.scale *=
+        limit + (1 - limit) * Math.min(1, Math.max(0, (pose.z - 16) / 8));
+      gl.uniform3f(eye, pose.x, pose.y, pose.z);
+      gl.uniform3f(lens, (view * height) / width, view, pose.yaw);
+      gl.uniform2f(resolution, canvas.width, canvas.height);
+      if (settled) {
+        const ranges: [number, number][] = [];
+        for (const groups of [trees, land])
+          visibleRanges(
+            groups,
+            pose,
+            aspect,
+            plane,
+            Infinity,
+            false,
+            (start, size) => ranges.push([start, size]),
+          );
+        clearing = { pose, win, ranges };
+      }
+    }
+    gl.uniform1f(seconds, time / 1000);
     const draw = (near: number, far: number, reflecting: boolean) => {
       gl.uniform1i(mirror, +reflecting);
       gl.uniform1f(nearPlane, near);
       gl.clearDepth(1 - near / far);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       gl.uniform1i(material, 0);
-      visibleRanges(trees, pose, aspect, near, far, reflecting, triangles);
-      visibleRanges(land, pose, aspect, near, far, reflecting, triangles);
+      if (clearing && !reflecting && far === Infinity) {
+        for (const [start, size] of clearing.ranges) triangles(start, size);
+      } else {
+        visibleRanges(trees, pose, aspect, near, far, reflecting, triangles);
+        visibleRanges(land, pose, aspect, near, far, reflecting, triangles);
+      }
       // The entrance leaves bend out of their original bounds, but never
       // reach beyond the first few metres of the river.
       if (pose.z < 7 && near < 7) {
@@ -239,7 +281,8 @@ function drawForest(canvas: OffscreenCanvas) {
         gl.uniform1i(material, 1);
         triangles(fallsStart, treesStart - fallsStart);
         gl.uniform1i(material, 4);
-        triangles(0, 3);
+        // The sky uses gl_VertexID directly, outside the indexed mesh.
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
       }
       if (!reflecting && (!settled || far === Infinity)) {
         gl.uniform1i(material, 2);
@@ -252,7 +295,8 @@ function drawForest(canvas: OffscreenCanvas) {
       gl.viewport(0, 0, canvas.width >> 1, canvas.height >> 1);
       // Only the lower half can reflect in the river. Leave room for ripples.
       gl.enable(gl.SCISSOR_TEST);
-      gl.scissor(0, 0, canvas.width >> 1, Math.ceil(canvas.height * 0.26));
+      const rows = Math.ceil(canvas.height * 0.26);
+      gl.scissor(0, 0, canvas.width >> 1, rows);
       draw(0.07, Infinity, true);
       gl.disable(gl.SCISSOR_TEST);
       gl.copyTexSubImage2D(
@@ -263,12 +307,11 @@ function drawForest(canvas: OffscreenCanvas) {
         0,
         0,
         canvas.width >> 1,
-        canvas.height >> 1,
+        rows,
       );
     }
     gl.viewport(0, 0, canvas.width, canvas.height);
     // Both passes share a lens, independent of the shape of each device.
-    const plane = canopyDepth(win.depth);
     draw(plane, Infinity, false);
     const image = canvas.transferToImageBitmap();
     let leaves: ImageBitmap | undefined;

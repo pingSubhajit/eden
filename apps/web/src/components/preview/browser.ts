@@ -50,6 +50,7 @@ export function mount(root: HTMLElement) {
   const layer = (d: Device) => find(d, ".layer");
   const paper = (d: Device) => find(d, ".story");
   const split = find("mac", ".splitter");
+  const column = find("mac", ".sidebar");
   const group = find("mac", ".column-scroll");
   const helm = find("mac", ".helm");
   const field = find("mac", ".field");
@@ -139,7 +140,7 @@ export function mount(root: HTMLElement) {
   }
   function hide(hidden: boolean) {
     mac.classList.toggle("reading", hidden);
-    find("mac", ".sidebar").inert = hidden;
+    column.inert = hidden;
     if (side) {
       side.setAttribute("aria-pressed", String(hidden));
       side.querySelector("span")!.textContent = hidden
@@ -165,7 +166,9 @@ export function mount(root: HTMLElement) {
     el.innerHTML = html;
   }
   function columnWidth() {
-    mac.style.setProperty("--column", String(width));
+    // The handle changes one box. Inheriting a width variable from the Mac
+    // would also restyle the article and every tab on each pointer move.
+    column.style.width = `calc(${width} * var(--u))`;
     split.setAttribute("aria-valuenow", String(width));
   }
   function columns() {

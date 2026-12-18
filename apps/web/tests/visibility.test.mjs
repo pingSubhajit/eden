@@ -11,8 +11,8 @@ import {
 import { forest } from "../src/components/terrain.ts";
 
 test("the camera keeps visible triangles on both sides of the devices and in reflections", () => {
-  const { data, treesStart, entrance } = forest();
-  const groups = batches(data, treesStart, entrance[0]);
+  const { data, indices, treesStart, entrance } = forest();
+  const groups = batches(data, indices, treesStart, entrance[0]);
   for (const ms of [0, 3200, 5100, 6800, 9000]) {
     const eye = camera(ms);
     const s = Math.sin(eye.yaw),
@@ -44,9 +44,10 @@ test("the camera keeps visible triangles on both sides of the devices and in ref
       }
       // Compare the batch decisions with individual points in camera space.
       for (let i = treesStart; i < shown.length; i += 7) {
-        const x = data[6 * i] - eye.x,
-          y = data[6 * i + 1],
-          z = data[6 * i + 2] - eye.z;
+        const offset = 6 * indices[i];
+        const x = data[offset] - eye.x,
+          y = data[offset + 1],
+          z = data[offset + 2] - eye.z;
         const depth = x * s + z * c;
         if (depth < 0.07 || Math.abs(x * c - z * s) * view > aspect * depth)
           continue;

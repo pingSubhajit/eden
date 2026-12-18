@@ -133,7 +133,7 @@
   flex: none;
   display: flex;
   flex-direction: column;
-  width: calc(var(--column, 242) * var(--u));
+  width: calc(242 * var(--u));
   padding: 0 calc(10 * var(--u));
 }
 .scene.reading .sidebar {

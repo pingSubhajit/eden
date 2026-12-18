@@ -5,59 +5,60 @@ const { sin, cos, PI } = Math;
 export function forest() {
   let seed = 17;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  // Build directly into the upload buffer to avoid a second full copy on startup.
-  let buffer = new Float32Array(5 * 1024 * 1024);
-  let used = 0;
-  function append(...values: number[]) {
-    if (used + values.length > buffer.length) {
-      const larger = new Float32Array(buffer.length * 2);
-      larger.set(buffer);
-      buffer = larger;
+  // Neighbouring faces share samples. Material boundaries below are offsets
+  // into the triangle index buffer, independent of how many vertices we reuse.
+  let vertices = new Float32Array(320 * 1024 * 6);
+  let indices = new Uint32Array(864 * 1024);
+  let used = 0,
+    count = 0;
+  function vertex(
+    x: number,
+    y: number,
+    z: number,
+    r: number,
+    g: number,
+    b: number,
+  ) {
+    if (used === vertices.length) {
+      const larger = new Float32Array(used * 2);
+      larger.set(vertices);
+      vertices = larger;
     }
-    buffer.set(values, used);
-    used += values.length;
+    const index = used / 6;
+    vertices[used++] = x;
+    vertices[used++] = y;
+    vertices[used++] = z;
+    vertices[used++] = r;
+    vertices[used++] = g;
+    vertices[used++] = b;
+    return index;
   }
-  function triangle(
+  function triangle(a: number, b: number, c: number) {
+    if (count === indices.length) {
+      const larger = new Uint32Array(count * 2);
+      larger.set(indices);
+      indices = larger;
+    }
+    indices[count++] = a;
+    indices[count++] = b;
+    indices[count++] = c;
+  }
+  function face(
     a: Point,
     b: Point,
     c: Point,
+    d: Point | null,
     color: number,
     light: number,
   ) {
     const r = ((color >> 16) * light) / 255,
       g = (((color >> 8) & 255) * light) / 255,
-      bv = ((color & 255) * light) / 255;
-    append(
-      a[0],
-      a[1],
-      a[2],
-      r,
-      g,
-      bv,
-      b[0],
-      b[1],
-      b[2],
-      r,
-      g,
-      bv,
-      c[0],
-      c[1],
-      c[2],
-      r,
-      g,
-      bv,
-    );
-  }
-  function quad(
-    a: Point,
-    b: Point,
-    c: Point,
-    d: Point,
-    color: number,
-    light: number,
-  ) {
-    triangle(a, b, c, color, light);
-    triangle(a, c, d, color, light);
+      blue = ((color & 255) * light) / 255;
+    const first = vertex(...a, r, g, blue);
+    const second = vertex(...b, r, g, blue);
+    const third = vertex(...c, r, g, blue);
+    triangle(first, second, third);
+    if (d) triangle(first, third, vertex(...d, r, g, blue));
   }
   function limb(a: Point, b: Point, r: number, end: number, color: number) {
     const angle = Math.atan2(b[0] - a[0], b[1] - a[1]);
@@ -71,7 +72,7 @@ export function forest() {
       ];
     };
     for (let i = 0; i < 10; i++)
-      quad(
+      face(
         ring(a, r, i),
         ring(a, r, i + 1),
         ring(b, end, i + 1),
@@ -107,7 +108,7 @@ export function forest() {
     };
     for (let i = 0; i < 10; i++) {
       for (const side of [-1, 1]) {
-        quad(
+        face(
           point(i, 0),
           point(i, side),
           point(i + 1, side),
@@ -140,27 +141,22 @@ export function forest() {
     const line = (j: number) =>
       Array.from({ length: cols + 1 }, (_, i) => {
         const [x, y, z, l] = sample(i / cols, j / rows);
-        return [
+        return vertex(
           x,
           y,
           z,
           ((color >> 16) * l) / 255,
           (((color >> 8) & 255) * l) / 255,
           ((color & 255) * l) / 255,
-        ];
+        );
       });
     let row = line(0);
     for (let j = 1; j <= rows; j++) {
       const next = line(j);
-      for (let i = 0; i < cols; i++)
-        append(
-          ...row[i],
-          ...next[i],
-          ...row[i + 1],
-          ...row[i + 1],
-          ...next[i],
-          ...next[i + 1],
-        );
+      for (let i = 0; i < cols; i++) {
+        triangle(row[i], next[i], row[i + 1]);
+        triangle(row[i + 1], next[i], next[i + 1]);
+      }
       row = next;
     }
   }
@@ -246,7 +242,7 @@ export function forest() {
   // Seat the source inside a rounded shelf that overlaps the hills behind it.
   mound(5.26, 2.72, end + 1.08, 2.85, 1.36, 1.12, 0x73845e, 24);
   // The water clears the lip horizontally and accelerates down to the pool.
-  const fallsStart = used / 6;
+  const fallsStart = count;
   for (let i = 0; i < 18; i++) {
     const x = 3.81 + i * 0.16;
     const point = (t: number, u: number): Point => [
@@ -257,7 +253,7 @@ export function forest() {
     for (let j = 0; j < 8; j++) {
       const a = j / 8,
         b = (j + 1) / 8;
-      quad(
+      face(
         point(a, 0),
         point(a, 0.165),
         point(b, 0.165 * (1 + 0.28 * b * b)),
@@ -267,7 +263,7 @@ export function forest() {
       );
     }
   }
-  const treesStart = used / 6;
+  const treesStart = count;
   // Sweep a tapering stem along a curved centreline. Rings follow the tangent.
   function stemPoint(
     path: (t: number) => Point,
@@ -548,7 +544,7 @@ export function forest() {
         for (let j = 1; j <= 9; j++) {
           const l = edge(j / 9, false),
             r = edge(j / 9, true);
-          quad(left, right, r, l, color, (row > 0 ? 1 : 0.84) - 0.008 * j);
+          face(left, right, r, l, color, (row > 0 ? 1 : 0.84) - 0.008 * j);
           left = l;
           right = r;
         }
@@ -658,17 +654,18 @@ export function forest() {
         const a = point(t, 0),
           b = point(u, 0);
         const light = (sign > 0 ? 0.84 : 1) * (0.985 + 0.018 * sin(i * 1.4));
-        quad(a, rim(i, sign), rim(i + 1, sign), b, color, light);
+        face(a, rim(i, sign), rim(i + 1, sign), b, color, light);
         if (i % 4 === 0) {
           const vein = (t: number, lane: number): Point => {
             const v = point(t, lane);
             v[2] -= 0.016;
             return v;
           };
-          triangle(
+          face(
             vein(t, 0),
             vein(t + 0.059, sign * 0.87),
             vein(t + 0.004, 0),
+            null,
             0xbbc481,
             0.74,
           );
@@ -685,7 +682,7 @@ export function forest() {
   }
   const entrance: number[] = [];
   for (const side of [-1, 1]) {
-    entrance.push(used / 6);
+    entrance.push(count);
     const shift = side * 0.12;
     limb(
       [2.8 * side, -2.22, 0.45],
@@ -718,32 +715,27 @@ export function forest() {
       0x2e4134,
     );
   }
-  const waterStart = used / 6;
+  const waterStart = count;
   // The second attribute on water vertices stores distance from the shore.
   function section(z: number) {
     const a = shore(-1, z),
       b = shore(1, z);
-    return [a, a + 0.25, a + 0.9, (a + b) / 2, b - 0.9, b - 0.25, b].map(
-      (x) => [x, waterLevel, z, Math.min(x - a, b - x), 0, 0],
+    return [a, a + 0.25, a + 0.9, (a + b) / 2, b - 0.9, b - 0.25, b].map((x) =>
+      vertex(x, waterLevel, z, Math.min(x - a, b - x), 0, 0),
     );
   }
   let row = section(start);
   for (let i = 1; i <= (end - start) / step; i++) {
     const next = section(start + i * step);
     for (let j = 0; j < row.length - 1; j++) {
-      append(
-        ...row[j],
-        ...row[j + 1],
-        ...next[j],
-        ...next[j],
-        ...row[j + 1],
-        ...next[j + 1],
-      );
+      triangle(row[j], row[j + 1], next[j]);
+      triangle(next[j], row[j + 1], next[j + 1]);
     }
     row = next;
   }
   return {
-    data: buffer.subarray(0, used),
+    data: vertices.subarray(0, used),
+    indices: indices.subarray(0, count),
     fallsStart,
     treesStart,
     entrance,

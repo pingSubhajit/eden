@@ -29,39 +29,46 @@ function gardenTour(stage: HTMLElement) {
   let ready = false;
   let raf = 0;
   let timeline: Animation | undefined;
-  let lastFrame = 0;
+  let width = 0,
+    height = 0;
   let settledAt = performance.now();
   let refresh = true;
   let startup: number | undefined;
   const opening = () => stage.dataset.motion === "opening";
   const awake = () =>
-    visible && !document.hidden && stage.dataset.motion !== "still";
+    !document.hidden &&
+    !document.fullscreenElement &&
+    (refresh || opening() || (visible && stage.dataset.motion !== "still"));
   const requestFrame = () => {
-    if (!raf && worker && ready) raf = requestAnimationFrame(render);
+    if (!raf && worker && ready && awake()) raf = requestAnimationFrame(render);
   };
   // The tour and the live window use the same clock. Keep the last frame
   // when the garden leaves the viewport or the user pauses the water.
   const render = (now: number) => {
     raf = 0;
-    if (!worker || !ready) return;
-    if (!refresh && !opening() && !awake()) return;
-    if (!refresh && !opening() && now - lastFrame < 55) {
-      requestFrame();
-      return;
-    }
+    if (!worker || !ready || !awake()) return;
     // Only a settled frame may reuse the foreground. A last tick can
     // already be at the CSS animation's end before animationend fires.
     const time = opening()
       ? Math.min(8999, Number(timeline?.currentTime ?? 0))
       : 9000 + Math.max(0, now - settledAt);
-    if (!canvas.clientWidth || !canvas.clientHeight) return;
-    lastFrame = now;
+    // The animated inset only changes in flight. After landing, use the
+    // last measurement so a tab change or drag never forces a layout here.
+    if (refresh || opening()) {
+      width = canvas.clientWidth;
+      height = canvas.clientHeight;
+    }
+    if (!width || !height) return;
+    // One frame in flight. A busy worker naturally skips a display tick
+    // without queuing stale frames or capping a fast display.
     ready = false;
+    if (!stage.hasAttribute("data-rendered"))
+      startup = window.setTimeout(unavailable, 4000);
     worker.postMessage({
       time,
       refresh,
-      width: canvas.clientWidth,
-      height: canvas.clientHeight,
+      width,
+      height,
       dpr: devicePixelRatio,
       windowWidth: opening() ? preview.offsetWidth : 0,
     });
@@ -97,6 +104,11 @@ function gardenTour(stage: HTMLElement) {
           return;
         }
         ready = true;
+        // A ready worker may wait for the tab to become visible before drawing.
+        if (startup !== undefined) {
+          window.clearTimeout(startup);
+          startup = undefined;
+        }
         if (data !== "ready") {
           const { win, image, leaves, time } = data;
           const fromOpening = time < 9000;
@@ -104,7 +116,6 @@ function gardenTour(stage: HTMLElement) {
             image.close();
             leaves?.close();
           } else {
-            window.clearTimeout(startup);
             valley.transferFromImageBitmap(image);
             if (leaves) screen.transferFromImageBitmap(leaves);
             // Keep the per-frame transform local to the preview. An inherited
@@ -161,7 +172,7 @@ function gardenTour(stage: HTMLElement) {
   }
   function schedule() {
     window.clearTimeout(timer);
-    if (stage.dataset.motion !== "tour" || !visible || document.hidden) return;
+    if (stage.dataset.motion !== "tour" || !visible || !awake()) return;
     timer = window.setTimeout(() => {
       stage.dispatchEvent(new Event("preview-next"));
       schedule();
@@ -169,7 +180,6 @@ function gardenTour(stage: HTMLElement) {
   }
   function update() {
     requestFrame();
-    stage.toggleAttribute("data-offscreen", !visible || document.hidden);
     schedule();
   }
 
@@ -187,10 +197,11 @@ function gardenTour(stage: HTMLElement) {
   });
   reduced.addEventListener("change", stop);
   document.addEventListener("visibilitychange", update);
+  document.addEventListener("fullscreenchange", update);
   new IntersectionObserver(([entry]) => {
     visible = entry.isIntersecting;
     update();
-  }).observe(stage);
+  }).observe(canvas);
   const fitOpening = () => {
     if (opening()) frame();
     refresh = true;

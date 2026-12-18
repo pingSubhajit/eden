@@ -32,16 +32,46 @@ test("camera follows the river from the first frame and stops in the clearing", 
   );
 });
 
+test("the mesh shares vertices without crossing material boundaries", () => {
+  const { data, indices, fallsStart, treesStart, entrance, waterStart } =
+    forest();
+  const vertices = data.length / 6;
+  assert(Number.isInteger(vertices));
+  // Include the index buffer in the cost of the upload.
+  assert(data.byteLength + indices.byteLength < indices.length * 6 * 4 * 0.6);
+  let first = 0,
+    nextVertex = 0;
+  for (const end of [
+    fallsStart,
+    treesStart,
+    ...entrance,
+    waterStart,
+    indices.length,
+  ]) {
+    assert(end > first && end % 3 === 0);
+    const startVertex = nextVertex;
+    for (let i = first; i < end; i++) {
+      const index = indices[i];
+      assert(index >= startVertex && index < vertices);
+      nextVertex = Math.max(nextVertex, index + 1);
+    }
+    first = end;
+  }
+  assert.equal(nextVertex, vertices);
+});
+
 test("the rendered water and both banks meet along their entire length", () => {
-  const { data, waterStart } = forest();
+  const { data, indices, waterStart } = forest();
   assert(data.every(Number.isFinite));
   const edge = new Set();
-  for (let i = 0; i < waterStart * 6; i += 6) {
+  for (const index of indices.subarray(0, waterStart)) {
+    const i = index * 6;
     if (data[i + 1] === Math.fround(waterLevel))
       edge.add([data[i], data[i + 2]].join());
   }
   const wet = new Set();
-  for (let i = waterStart * 6; i < data.length; i += 6) {
+  for (const index of indices.subarray(waterStart)) {
+    const i = index * 6;
     assert.equal(data[i + 1], Math.fround(waterLevel));
     if (data[i + 3] === 0) {
       const key = [data[i], data[i + 2]].join();

@@ -9,13 +9,6 @@ const lake = view === "lake";
 const sky = lake ? "#b0cfd0" : coast ? "#edada0" : "#a8bec1";
 const water = lake ? "#71a69c" : coast ? "#7a93ae" : "#799798";
 const sun = lake ? 545 : coast ? 313 : 385;
-const trees = Array.from({ length: 58 }, (_, i) => {
-  const x = i * 6;
-  const h =
-    (1 - x / 355) *
-    (36 + 30 * Math.sin(i * 1.74) ** 2 + 16 * Math.cos(i * 0.55));
-  return { x, h };
-});
 ---
 
 <symbol
@@ -32,15 +25,6 @@ const trees = Array.from({ length: 58 }, (_, i) => {
       <stop offset=".635" stop-color="#e3d9bd" />
       <stop offset="1" stop-color={water} />
     </linearGradient>
-    <g id={view + "-bank"}>
-      <path d="M0 99Q110 127 178 155T355 188H0Z" />
-      {trees.map(({ x, h }) => (
-        <path
-          transform={`translate(${x} ${106 + 82 * Math.sin((x / 355) * 1.45)}) scale(${h / 60})`}
-          d="M-13 2L-6-14L-10-13L-4-29L-7-27L0-60L7-27L4-29L10-13L6-14L13 2Z"
-        />
-      ))}
-    </g>
   </defs>
   <rect width="800" height="280" fill={`url(#${view})`} />
   <circle cx={sun} cy="102" r="43" fill="#fff3cf" opacity=".26" />
@@ -98,9 +82,9 @@ const trees = Array.from({ length: 58 }, (_, i) => {
       )}
       <path fill="#708d8b" d="M800 62Q750 57 657 121T427 179H800Z" />
       <g fill="#416760">
-        <use href={`#${view}-bank`} />
+        <use href="#journal-bank" />
         <use
-          href={`#${view}-bank`}
+          href="#journal-bank"
           transform={
             lake
               ? "translate(800 33) scale(-.76 .8)"
@@ -110,11 +94,11 @@ const trees = Array.from({ length: 58 }, (_, i) => {
       </g>
       <g fill="#416760" opacity=".25">
         <use
-          href={`#${view}-bank`}
+          href="#journal-bank"
           transform="translate(0 273) scale(1 -.45)"
         />
         <use
-          href={`#${view}-bank`}
+          href="#journal-bank"
           transform={
             lake
               ? "translate(800 249) scale(-.76 -.35)"
@@ -124,16 +108,7 @@ const trees = Array.from({ length: 58 }, (_, i) => {
       </g>
     </>
   )}
-  {Array.from({ length: 28 }, (_, i) => (
-    <ellipse
-      cx={(i * 157) % 800}
-      cy={191 + i * 3.1}
-      rx={9 + (i % 5) * 8}
-      ry=".9"
-      fill="#fff9df"
-      opacity=".45"
-    />
-  ))}
+  <use href="#journal-water" />
   {Array.from({ length: 12 }, (_, i) => (
     <ellipse
       cx={sun + Math.sin(i * 4) * 12}
