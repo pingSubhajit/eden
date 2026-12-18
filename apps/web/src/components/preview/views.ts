@@ -3,63 +3,102 @@ import {
   domain,
   essays,
   matches,
+  loose,
   names,
   other,
   site,
   tiles,
+  type Group,
   type Device,
   type Session,
   type Tab,
 } from "./session.ts";
+import { columnItems, members, itemKey, type Item } from "./column.ts";
 import { button, escape, icon, mark, option, row, tile } from "./ui.ts";
 
 export const tileCapacity = (width: number) =>
   Math.min(4, Math.max(1, Math.floor((width - 16) / 46)));
 
-export function sidebar(
-  s: Session,
-  width: number,
-  remote: boolean,
-  folder: boolean,
-) {
-  const { mac, phone } = s.windows;
-  const pins = s.pins.filter((p) => p.kind === "tile");
-  // The native grid balances rows, so six pins form two rows of three.
+export type Piece = { key: string; html: string; children?: Piece[] };
+
+// Selection and folding change in place. Neither belongs in the markup
+// used to decide whether a row needs to be created again.
+export function sidebar(s: Session, width: number): Piece[] {
+  const { tiles: pins, kept, tabs } = columnItems(s);
   const capacity = tileCapacity(width);
   const count = Math.ceil(pins.length / capacity);
-  let from = 0,
-    grid = "";
+  const grid: Piece[] = [];
+  let from = 0;
   for (let i = 0; i < count; i++) {
     const n = Math.ceil((pins.length - from) / (count - i));
-    grid += `<div class="tiles" style="--slots:${count === 1 ? Math.max(3, n) : n}">${pins
-      .slice(from, from + n)
-      .map((p) => tile(p.key))
-      .join("")}</div>`;
+    grid.push({
+      key: "tiles:" + i,
+      html: `<div class="tiles" style="--slots:${count === 1 ? Math.max(3, n) : n}"></div>`,
+      children: pins
+        .slice(from, from + n)
+        .map((p) => ({ key: itemKey(p), html: tile(p.key, p.name) })),
+    });
     from += n;
   }
-  const group = (toggle: string, title: string, open: boolean, phone = false) =>
-    `<button class="group-label" data-act="${toggle}" aria-expanded="${open}">${icon(phone ? "phone" : "folder")}<span>${title}</span>${icon(open ? "down" : "forward")}</button>`;
-  const rows = s.pins
-    .filter((p) => p.kind === "row")
-    .map((p) => row(p.key, "pin-open"))
-    .join("");
-  const projects = s.pins.filter((p) => p.kind === "folder");
-  const remoteTabs = phone.tabs.filter((t) => current(t).key);
-  return `${grid}<div class="kept">
- <div class="group" data-drop="phone">${group("remote", "iPhone", remote, true)}
- ${remote ? remoteTabs.map((t) => tabRow(t, true)).join("") || "<small>No open tabs</small>" : ""}</div>
- ${projects.length ? `<div class="group">${group("folder", "Personal Projects", folder)}${folder ? projects.map((p) => row(p.key, "pin-open")).join("") : ""}</div>` : ""}
- ${rows}</div><div class="keep-line"><hr/>${mac.tabs.some((t) => !t.pin && current(t).key) ? '<button data-act="clear-tabs" title="Close unpinned tabs">Clear</button>' : ""}</div>
- ${option("new", "New tab", "plus")}
- ${mac.tabs
-   .filter((t) => !t.pin)
-   .map((t) => tabRow(t, false))
-   .join("")}`;
+  function group(g?: Group): Piece {
+    const label = g?.name ?? "iPhone";
+    const glyph = g
+      ? '<svg class="glyph folder-symbol" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path opacity=".45" d="M1 4Q1 2 3 2H8L10 4H17Q19 4 19 6V16Q19 18 17 18H3Q1 18 1 16Z"/><rect class="cover" x="1" y="6" width="18" height="12" rx="1.7"/></svg>'
+      : icon("phone");
+    const children: Piece[] = [
+      {
+        key: "label",
+        html: `<button class="group-label" data-act="${g ? "folder" : "remote"}">${glyph}<span>${escape(label)}</span>${icon("forward")}</button>`,
+      },
+    ];
+    const rows = g
+      ? members(s, g).map(piece)
+      : s.windows.phone.tabs
+          .filter((t) => current(t).key)
+          .map((t) => ({ key: "remote:" + t.id, html: tabRow(t, true) }));
+    if (!g && !rows.length)
+      rows.push({ key: "empty", html: "<small>No open tabs</small>" });
+    for (const member of rows)
+      children.push({
+        key: "fold:" + member.key,
+        html: '<div class="fold-row"><div class="fold-clip"></div></div>',
+        children: [member],
+      });
+    return {
+      key: g ? itemKey(g) : "remote",
+      html: `<div class="group" ${g ? 'data-group="' + g.id + '"' : 'data-drop="phone"'}></div>`,
+      children,
+    };
+  }
+  function piece(item: Item): Piece {
+    if ("kept" in item) return group(item);
+    return {
+      key: itemKey(item),
+      html:
+        "key" in item
+          ? row(item.key, "pin-open", "", "", item.name)
+          : tabRow(item, false),
+    };
+  }
+  return [
+    ...grid,
+    {
+      key: "kept",
+      html: '<div class="kept"></div>',
+      children: [group(), ...kept.map(piece)],
+    },
+    {
+      key: "divider",
+      html: `<div class="keep-line"><hr/>${s.windows.mac.tabs.some((t) => loose(t) && current(t).key) ? '<button data-act="clear-tabs" title="Close ungrouped tabs">Clear</button>' : ""}</div>`,
+    },
+    { key: "new", html: option("new", "New tab", "plus") },
+    ...tabs.map(piece),
+  ];
 }
 function tabRow(t: Tab, remote: boolean) {
   const { key } = current(t);
-  const title = site(key).title;
-  return `<div class="tab-row" data-id="${t.id}" ${remote ? "" : 'draggable="true"'}>${row(key, remote ? "pickup" : "select", `draggable="${!remote}"`)}
+  const title = t.name || site(key).title;
+  return `<div class="${remote ? "device-row" : "tab-row"}" data-id="${t.id}">${row(key, remote ? "pickup" : "select", "", "", title)}
  ${remote ? "" : button("menu", "Tab options", "more")}${button(remote ? "remote-close" : "close", "Close " + title, "close")}</div>`;
 }
 
@@ -69,7 +108,7 @@ export function start(s: Session, d: Device) {
     page = current(source);
   return `<div class="start"><i class="mark"></i><div>
  ${page.key ? `<button class="continue" data-act="pickup" data-id="${source.id}">${icon(from)}<span><small>Continue from ${names[from]}</small>${escape(site(page.key).title)}${page.scroll > 0 ? `<small>${Math.round(page.scroll * 100)}% read</small>` : ""}</span>${icon("forward")}</button>` : ""}
- ${s.pins.length ? `<h4>Pins</h4><div class="pin-list">${s.pins.map((p) => tile(p.key)).join("")}</div>` : ""}
+ ${s.pins.length ? `<h4>Pins</h4><div class="pin-list">${s.pins.map((p) => tile(p.key, p.name)).join("")}</div>` : ""}
  <h4>Often Visited</h4>${[...new Set([...s.history, ...essays])]
    .slice(0, 4)
    .map((key) => row(key, "visit"))
@@ -139,7 +178,7 @@ export function deck(
     return `<div class="pin-list">${
       s.pins
         .filter((p) => matches(p.key, query))
-        .map((p) => tile(p.key))
+        .map((p) => tile(p.key, p.name))
         .join("") || "No pins"
     }</div>`;
   return cards || '<span class="empty">No tabs here</span>';

@@ -8,9 +8,11 @@ import {
   type Device,
   type Session,
   type Tab,
+  type Group,
 } from "./session.ts";
 
 const paths = {
+  editName: "M4 16 16 4l4 4L8 20H4ZM13 7l4 4",
   back: "M15 5l-7 7 7 7",
   forward: "M9 5l7 7-7 7",
   reload: "M19 9a7.5 7.5 0 1 0 .3 5M19 4v5h-5",
@@ -67,12 +69,18 @@ export function button(
 export function option(act: string, label: string, symbol: Icon, attrs = "") {
   return `<button class="option" data-act="${act}" ${attrs}>${icon(symbol)}<span>${escape(label)}</span></button>`;
 }
-export function tile(key: string) {
-  const title = escape(site(key).title);
+export function tile(key: string, name?: string) {
+  const title = escape(name || site(key).title);
   return `<button type="button" data-act="pin-open" data-key="${escape(key)}" title="${title}" aria-label="${title}">${mark(key)}<span>${title}</span></button>`;
 }
-export function row(key: string, act: string, attrs = "", subtitle = "") {
-  return `<button class="item" data-act="${act}" data-key="${escape(key)}" ${attrs}>${mark(key)}<span>${escape(site(key).title)}${subtitle ? `<small>${escape(subtitle)}</small>` : ""}</span></button>`;
+export function row(
+  key: string,
+  act: string,
+  attrs = "",
+  subtitle = "",
+  title = site(key).title,
+) {
+  return `<button class="item" data-act="${act}" data-key="${escape(key)}" ${attrs}>${mark(key)}<span>${escape(title)}${subtitle ? `<small>${escape(subtitle)}</small>` : ""}</span></button>`;
 }
 export function nav(t: Tab) {
   return (
@@ -81,6 +89,36 @@ export function nav(t: Tab) {
     button("reload", "Reload", "reload", !current(t).key)
   );
 }
+export function groupMenu(g: Group) {
+  const kind = g.kept ? "Folder" : "Group";
+  const swatches = [
+    "stone",
+    "sage",
+    "sky",
+    "heather",
+    "ochre",
+    "rose",
+    "madder",
+    "umber",
+  ]
+    .map(
+      (c) =>
+        `<button data-act="colour" data-colour="${c}" aria-label="${c}" aria-pressed="${g.colour === c}"></button>`,
+    )
+    .join("");
+  return `<div class="popup" data-folder="${g.id}">
+    <div class="menu-head">${icon("folder")}<span>${escape(g.name)}</span>${button("dismiss", "Dismiss", "close")}</div>
+    <div class="swatches">${swatches}</div>
+    ${option("rename-group", "Rename " + kind, "editName")}
+    ${g.kept ? "" : option("group-tab", "New Tab in Group", "plus")}
+    ${option(g.kept ? "new-folder" : "empty-group", "New " + kind, "folder")}
+    ${option("toggle-group", (g.open ? "Collapse " : "Expand ") + kind, g.open ? "down" : "forward")}
+    ${option("copy-group", "Copy All Links", "copy")}
+    ${option("separate", g.kept ? "Delete Folder" : "Separate Tabs", "tabs")}
+    ${g.kept ? "" : option("duplicate-group", "Duplicate", "duplicate") + option("close-group", "Close Group", "close")}
+  </div>`;
+}
+
 export function tabMenu(d: Device, t: Tab, s: Session, hidden: boolean) {
   const page = current(t),
     pinned = s.pins.find((p) => p.key === (t.pin ?? page.key));
@@ -95,8 +133,34 @@ export function tabMenu(d: Device, t: Tab, s: Session, hidden: boolean) {
        (d === "mac" && pinned?.kind !== "row"
          ? option("row-pin", "Pin Tab as Row", "sidebar")
          : "") +
-       (d === "mac" && pinned?.kind !== "folder"
-         ? option("file", "Move to Personal Projects", "folder")
+       (d === "mac"
+         ? s.groups
+             .filter((g) => g.kept && g.id !== pinned?.group)
+             .map((g) =>
+               option(
+                 "file",
+                 "Move to " + g.name,
+                 "folder",
+                 `data-folder="${g.id}"`,
+               ),
+             )
+             .join("")
+         : "") +
+       (d === "mac" && !t.pin
+         ? option("make-group", "New Group from Selection", "folder") +
+           s.groups
+             .filter((g) => !g.kept && g.id !== t.group)
+             .map((g) =>
+               option(
+                 "file",
+                 "Move to " + g.name,
+                 "folder",
+                 `data-folder="${g.id}"`,
+               ),
+             )
+             .join("") +
+           (t.group ? option("loose", "Remove from Group", "tabs") : "") +
+           option("rename-tab", "Rename Tab", "editName")
          : "") +
        option("copy", "Copy Link", "copy") +
        (essays.includes(page.key)

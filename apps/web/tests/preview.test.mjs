@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { moveItems } from "../src/components/preview/column.ts";
 import { deck, sidebar } from "../src/components/preview/views.ts";
 import {
   Session,
@@ -9,15 +10,15 @@ import {
 
 test("selecting a Mac tab keeps the sidebar rows and phone cards intact", () => {
   const s = new Session();
-  const rows = sidebar(s, 242, true, true);
+  const rows = sidebar(s, 242);
   const tabs = deck(s, "tabs", "");
   const remote = deck(s, "remote", "");
   s.select("mac", s.windows.mac.tabs[1].id);
-  assert.equal(sidebar(s, 242, true, true), rows);
+  assert.deepEqual(sidebar(s, 242), rows);
   assert.equal(deck(s, "tabs", ""), tabs);
   assert.equal(deck(s, "remote", ""), remote);
   s.visit("mac", "garden");
-  assert.notEqual(sidebar(s, 242, true, true), rows);
+  assert.notDeepEqual(sidebar(s, 242), rows);
   assert.notEqual(deck(s, "remote", ""), remote);
   assert.equal(deck(s, "tabs", ""), tabs);
 });
@@ -90,12 +91,16 @@ test("only web addresses reach the page frame", () => {
 test("reordering tiles changes both pin lists without dropping a page", () => {
   const s = new Session();
   s.openPin("mac", "code");
-  s.movePin("code", "mail");
+  const code = s.pins.find((pin) => pin.key === "code");
+  moveItems(s, [code], { area: "tiles", before: s.pins[0] });
   assert.equal(s.pins[0].key, "code");
   assert.equal(s.active("mac").pin, "code");
   s.openPin("phone", s.pins[0].key);
   assert.equal(current(s.active("phone")).key, "code");
-  s.movePin("code", "drive");
+  moveItems(s, [code], {
+    area: "kept",
+    before: s.pins.find((p) => p.key === "drive"),
+  });
   assert.equal(s.pins.find((p) => p.key === "code").kind, "row");
   assert.equal(s.pins.length, 8);
 });

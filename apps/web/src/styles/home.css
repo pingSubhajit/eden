@@ -22,8 +22,7 @@
 }
 .overview .cta,
 .home .secondary,
-.home .release,
-.tour .controls button {
+.home .release {
   display: inline-flex;
   align-items: center;
   gap: 8px;
@@ -48,8 +47,7 @@
   padding: clamp(80px, 8vw, 132px) 20px clamp(76px, 7.2vw, 116px);
 }
 .home .release,
-.home .secondary,
-.tour .controls button {
+.home .secondary {
   background: var(--wash);
 }
 .home .release {
@@ -62,8 +60,7 @@
   font-size: 16px;
 }
 .home .release:hover,
-.home .secondary:hover,
-.tour .controls button:hover {
+.home .secondary:hover {
   background: #eaeaea;
   text-decoration: none;
 }
@@ -83,11 +80,6 @@
   font-size: 12px;
   color: var(--muted);
 }
-.tour p {
-  color: var(--muted);
-  font-size: 15px;
-  line-height: 1.6;
-}
 .tour {
   padding-bottom: var(--gutter);
 }
@@ -103,70 +95,6 @@
 .home .demo {
   position: relative;
   width: 100%;
-}
-.tour .overlay {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  box-shadow: 0 15px 80px #0003;
-  padding: 32px;
-  background: #fff;
-  text-align: center;
-  border-radius: 16px;
-  font-size: 14px;
-  min-width: min(82%, 345px);
-}
-.overlay strong {
-  display: block;
-  font-size: 18px;
-  margin-bottom: 4px;
-}
-.tour .controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.tour .controls {
-  justify-content: center;
-  margin: 0;
-}
-.tour .controls button {
-  font-size: 13px;
-  padding: 8px 15px;
-}
-.tour .controls button[aria-pressed="true"] {
-  background: #202122;
-  color: white;
-}
-.tour .icon {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  flex: none;
-}
-.tour .hint {
-  text-align: center;
-  font-size: 13px;
-}
-.tour kbd {
-  font: inherit;
-  opacity: 0.75;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .tour .overlay:not([hidden]) {
-    animation: appear 0.45s cubic-bezier(0.18, 0.75, 0.25, 1);
-  }
-  @keyframes appear {
-    from {
-      opacity: 0;
-      translate: 0 7px;
-    }
-  }
 }
 @media (max-width: 720px) {
   .home main {
@@ -191,49 +119,9 @@
   .wallpaper {
     border-radius: 16px;
   }
-
-  .tour .controls {
-    gap: 6px;
-  }
-  .tour .controls button {
-    padding: 8px 12px;
-    font-size: 12px;
-  }
-  .tour .controls kbd {
-    display: none;
-  }
-  .tour .overlay {
-    padding: 18px;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
   .home :is(a, button, .sidebar) {
     transition: none;
   }
-}
-
-.demo-commands {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin: 22px auto 12px;
-}
-.demo-commands .preview-tools {
-  margin: 0;
-}
-.demo-commands .controls button {
-  background: #f3f4f1;
-}
-/* Keep the row still when a label switches between Show and Hide. */
-.demo-commands .controls button span {
-  min-width: 6.25em;
-}
-.demo-commands .controls button:disabled {
-  opacity: 0.3;
-  cursor: default;
-}
-.demo-commands .controls button[aria-pressed="true"] {
-  background: #202122;
 }

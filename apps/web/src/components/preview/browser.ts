@@ -28,15 +28,22 @@ import {
   phoneBar,
   row,
   tabMenu,
+  groupMenu,
 } from "./ui.ts";
+import { collection, deck, start, suggestions, tileCapacity } from "./views.ts";
+import { renderSidebar, foldGroups } from "./sidebar.ts";
 import {
-  collection,
-  deck,
-  sidebar,
-  start,
-  suggestions,
-  tileCapacity,
-} from "./views.ts";
+  columnItems,
+  groupLinks,
+  allItems,
+  createGroup,
+  moveItems,
+  members,
+  separate,
+  type Member,
+} from "./column.ts";
+import { carry, movable } from "./carry.ts";
+import { rename, selection } from "./selection.ts";
 import { hoverCards } from "./hover.ts";
 import { gestures } from "./gestures.ts";
 
@@ -60,16 +67,9 @@ export function mount(root: HTMLElement) {
   split.setAttribute("aria-valuemax", "440");
   const small = matchMedia("(max-width: 820px)");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
-  const side = host.querySelector<HTMLButtonElement>("[data-side]");
-  const banner = host.querySelector<HTMLButtonElement>("[data-banner]");
-  const overlay = find("mac", ".overlay");
   let s = new Session();
-  let width = 242,
-    remote = false,
-    folder = false;
+  let width = 242;
   let mode: "tabs" | "remote" | "pins" = "tabs";
-  let dragging = 0,
-    draggedPin = "";
   const painted = new Map<Device, Entry>();
   const parts =
     ".masthead,.illustration,.issue,.field-notes>svg,.essay>p,.essay>h3,.botanical>h3,.location,.essay>button";
@@ -89,7 +89,24 @@ export function mount(root: HTMLElement) {
       ? root.querySelector<HTMLTemplateElement>(`template[data-story="${key}"]`)
       : null;
 
-  const clearHover = hoverCards(mac, group, template);
+  const clearHover = hoverCards(mac, group, template, groupAction);
+  const picked = selection(group, () => s, draw);
+  const cancelCarry = carry(
+    root,
+    group,
+    phone,
+    () => s,
+    picked.press,
+    () => {
+      picked.clear();
+      draw();
+    },
+    (tabs) => {
+      picked.clear();
+      for (const tab of tabs) transfer("mac", tab.id, false);
+    },
+    clearHover,
+  );
   function save(d: Device) {
     const entry = painted.get(d),
       el = paper(d);
@@ -110,8 +127,6 @@ export function mount(root: HTMLElement) {
       const d = send.dataset.source as Device;
       send.disabled = view === other(d) || !focused(d).key;
     }
-    if (side) side.disabled = view === "phone";
-    if (banner) banner.disabled = view === "phone";
   }
   function show(view: string) {
     if (small.matches && view === "both") view = "mac";
@@ -141,22 +156,7 @@ export function mount(root: HTMLElement) {
   function hide(hidden: boolean) {
     mac.classList.toggle("reading", hidden);
     column.inert = hidden;
-    if (side) {
-      side.setAttribute("aria-pressed", String(hidden));
-      side.querySelector("span")!.textContent = hidden
-        ? "Show sidebar"
-        : "Hide sidebar";
-    }
     restore("mac");
-  }
-  function setBanner(shown: boolean) {
-    overlay.hidden = !shown;
-    if (banner) {
-      banner.setAttribute("aria-pressed", String(shown));
-      banner.querySelector("span")!.textContent = shown
-        ? "Hide banner"
-        : "Show banner";
-    }
   }
   // Updating one device should not replace focused controls on the other.
   const markup = new WeakMap<HTMLElement, string>();
@@ -172,23 +172,7 @@ export function mount(root: HTMLElement) {
     split.setAttribute("aria-valuenow", String(width));
   }
   function columns() {
-    const html = sidebar(s, width, remote, folder);
-    if (markup.get(group) !== html) {
-      clearHover();
-      update(group, html);
-    }
-    const active = s.active("mac");
-    for (const el of group.querySelectorAll<HTMLButtonElement>(
-      '[data-act="pin-open"], [data-act="select"]',
-    )) {
-      const pin = el.dataset.act === "pin-open";
-      const selected = pin
-        ? el.dataset.key === active.pin
-        : numberOf(el) === active.id;
-      if (el.ariaPressed !== String(selected))
-        el.ariaPressed = String(selected);
-      if (pin && !el.draggable) el.draggable = true;
-    }
+    renderSidebar(group, s, width);
   }
   function resize(value: number) {
     const next = Math.min(440, Math.max(176, Math.round(value)));
@@ -373,19 +357,20 @@ export function mount(root: HTMLElement) {
       `<div class="popup">${tabMenu(d, t, s, hidden[d].has(domain(current(t).key)))}</div>`,
       t,
     );
-    if (d === "mac" && anchor) {
-      const pop = l.firstElementChild as HTMLElement;
-      const r = anchor.getBoundingClientRect(),
-        bounds = mac.getBoundingClientRect();
-      pop.style.top =
-        Math.max(
-          4,
-          Math.min(
-            r.bottom - bounds.top,
-            mac.clientHeight - pop.offsetHeight - 6,
-          ),
-        ) + "px";
-    }
+    if (d === "mac" && anchor) positionMenu(l, anchor);
+  }
+  function positionMenu(l: HTMLElement, anchor: HTMLElement) {
+    const pop = l.firstElementChild as HTMLElement;
+    const r = anchor.getBoundingClientRect(),
+      bounds = mac.getBoundingClientRect();
+    pop.style.top =
+      Math.max(
+        4,
+        Math.min(
+          r.bottom - bounds.top,
+          mac.clientHeight - pop.offsetHeight - 6,
+        ),
+      ) + "px";
   }
   function chooseElement(d: Device) {
     panel(
@@ -538,6 +523,7 @@ export function mount(root: HTMLElement) {
    <div class="menu-head">${icon("home")}Personal${button("dismiss", "Dismiss", "close")}</div>
    ${option("new", "New tab", "plus")}${option("history", "History", "history")}
    ${option("send", "Send to " + names[other(d)], other(d), focused(d).key ? "" : "disabled")}
+   ${d === "mac" ? option("empty-group", "New Group", "folder") + option("new-folder", "New Folder", "folder") + option("fold-all", "Fold All Groups", "forward") + option("unfold-all", "Unfold All Groups", "down") : ""}
    ${d === "mac" ? option("hide", "Hide sidebar", "sidebar") : option("pins", "Pins", "grid")}
    ${s.windows[d].closed.length ? option("undo", "Reopen Closed Tab", "history") : ""}
    </div>`,
@@ -627,8 +613,8 @@ export function mount(root: HTMLElement) {
         paint(d, true);
         break;
       case "clear-tabs":
-        for (const tab of [...s.windows.mac.tabs])
-          if (!tab.pin) s.close("mac", tab.id);
+        picked.clear();
+        s.clearTabs();
         break;
       case "clear":
         find(d, ".receipt").hidden = true;
@@ -658,13 +644,19 @@ export function mount(root: HTMLElement) {
         menu(d, t, target);
         return;
       case "remote":
-        remote = !remote;
-        columns();
+        s.remoteOpen = !s.remoteOpen;
+        foldGroups(group, s);
         return;
-      case "folder":
-        folder = !folder;
-        columns();
+      case "folder": {
+        const section = s.groups.find(
+          (g) =>
+            g.id ===
+            Number(target?.closest<HTMLElement>("[data-group]")?.dataset.group),
+        );
+        if (section) section.open = !section.open;
+        foldGroups(group, s);
         return;
+      }
       case "send":
         transfer(d, t.id, false);
         return;
@@ -684,18 +676,96 @@ export function mount(root: HTMLElement) {
         s.openPin(d, key);
         break;
       case "pin":
-        s.pin(d, t.id, "tile");
+      case "row-pin": {
+        const item = s.pins.find((p) => p.key === t.pin) ?? t;
+        if (d === "mac") {
+          const area = act === "pin" ? "tiles" : "kept";
+          moveItems(s, picked.block(item), { area });
+          picked.clear();
+        } else s.pin(d, t.id, act === "pin" ? "tile" : "row");
         break;
-      case "row-pin":
-        s.pin(d, t.id, "row");
-        break;
+      }
+      case "as-square":
+      case "as-row":
+      case "move-pin":
+      case "folder-from-pin":
+      case "rename-pin": {
+        const p = s.pins.find((p) => p.key === key);
+        if (!p) return;
+        dismiss("mac");
+        if (act === "rename-pin") {
+          rename(group, p, draw);
+          return;
+        }
+        const rows = picked.block(p);
+        picked.clear();
+        if (act === "folder-from-pin") {
+          const g = createGroup(s, true, rows);
+          draw();
+          rename(group, g, draw);
+          return;
+        }
+        const folder = s.groups.find(
+          (g) => g.id === Number(target?.dataset.folder),
+        );
+        if (
+          moveItems(s, rows, {
+            area: act === "as-square" ? "tiles" : "kept",
+            group: folder,
+          }) &&
+          folder
+        )
+          folder.open = true;
+        draw();
+        return;
+      }
       case "show":
         hide(false);
         break;
-      case "file":
-        s.pin(d, t.id, "folder");
-        folder = true;
+      case "make-group":
+      case "empty-group":
+      case "new-folder": {
+        const rows =
+          act === "make-group"
+            ? picked.block(t)
+            : act === "empty-group"
+              ? [s.create("mac")]
+              : [];
+        const g = createGroup(s, act === "new-folder", rows);
+        picked.clear();
+        dismiss(d);
+        draw();
+        rename(group, g, draw);
+        return;
+      }
+      case "rename-tab":
+        dismiss(d);
+        rename(group, t, draw);
+        return;
+      case "loose":
+        moveItems(s, picked.block(t), { area: "tabs" });
+        picked.clear();
         break;
+      case "fold-all":
+      case "unfold-all":
+        for (const g of s.groups) g.open = act === "unfold-all";
+        break;
+      case "file": {
+        const folder = s.groups.find(
+          (g) => g.id === Number(target?.dataset.folder),
+        );
+        const item = t.pin ? (s.pins.find((p) => p.key === pin) ?? t) : t;
+        if (
+          folder &&
+          moveItems(s, picked.block(item), {
+            area: folder.kept ? "kept" : "tabs",
+            group: folder,
+          })
+        )
+          folder.open = true;
+        picked.clear();
+        break;
+      }
       case "unpin":
         s.unpin(pin);
         break;
@@ -751,11 +821,12 @@ export function mount(root: HTMLElement) {
   }
 
   function reset() {
+    cancelCarry();
+    picked.clear();
     s = new Session();
     painted.clear();
     hidden.mac.clear();
     hidden.phone.clear();
-    folder = remote = false;
     width = 242;
     columnWidth();
     for (const d of ["mac", "phone"] as const) {
@@ -764,7 +835,6 @@ export function mount(root: HTMLElement) {
     }
     group.scrollTop = 0;
     hide(false);
-    setBanner(false);
     draw();
     show(small.matches ? "phone" : "both");
   }
@@ -803,9 +873,130 @@ export function mount(root: HTMLElement) {
     const b = el.closest<HTMLElement>("[data-act]");
     if (b) handle(d, b.dataset.act!, b);
   });
+  group.addEventListener("dblclick", (event) => {
+    const el = (event.target as HTMLElement).closest<HTMLElement>(
+      ".item, [data-act=pin-open]",
+    );
+    if (!el) return;
+    const key = el.closest<HTMLElement>(movable)?.dataset.part;
+    const item = key && allItems(s).get(key);
+    if (item) rename(group, item, draw);
+  });
+  group.addEventListener("auxclick", (event) => {
+    if (event.button !== 1) return;
+    const el = (event.target as HTMLElement).closest<HTMLElement>(
+      ".tab-row, [data-act=pin-open]",
+    );
+    if (!el) return;
+    event.preventDefault();
+    const tab = el.dataset.key
+      ? s.windows.mac.tabs.find((t) => t.pin === el.dataset.key)
+      : s.tab("mac", numberOf(el));
+    if (tab) close("mac", tab.id);
+  });
+  function showGroupMenu(label: HTMLElement) {
+    const g = s.groups.find(
+      (g) =>
+        g.id ===
+        Number(label.closest<HTMLElement>("[data-group]")?.dataset.group),
+    );
+    if (!g) return;
+    const l = panel("mac", "group", groupMenu(g));
+    positionMenu(l, label);
+    const popup = l.firstElementChild as HTMLElement;
+    popup.onclick = (event) => {
+      const btn = (event.target as Element).closest("button");
+      if (!btn) return;
+      event.stopPropagation();
+      const act = btn.dataset.act;
+      if (act === "colour") {
+        g.colour = btn.dataset.colour!;
+        for (const swatch of popup.querySelectorAll<HTMLButtonElement>(
+          ".swatches button",
+        ))
+          swatch.ariaPressed = String(swatch === btn);
+        foldGroups(group, s);
+        return;
+      }
+      dismiss("mac");
+      if (act) groupAction(g.id, act);
+    };
+  }
+  function groupAction(id: number, act: string) {
+    const g = s.groups.find((g) => g.id === id);
+    if (!g) return;
+    const rows = members(s, g);
+    const url = (item: Member) =>
+      "key" in item ? item.key : current(item).key;
+    switch (act) {
+      case "rename-group":
+        rename(group, g, draw);
+        return;
+      case "toggle-group":
+        g.open = !g.open;
+        foldGroups(group, s);
+        return;
+      case "separate":
+        separate(s, g);
+        break;
+      case "close-group":
+        separate(s, g);
+        for (const row of rows) if ("stack" in row) s.close("mac", row.id);
+        break;
+      case "group-tab": {
+        g.open = true;
+        const tab = s.create("mac");
+        moveItems(s, [tab], { area: "tabs", group: g });
+        draw();
+        editor("mac", true);
+        return;
+      }
+      case "duplicate-group": {
+        const lane = columnItems(s).tabs;
+        const before = lane[lane.indexOf(g) + 1];
+        const copies = rows
+          .filter((row) => url(row))
+          .map((row) => {
+            const t = s.create("mac", url(row), false);
+            t.name = row.name;
+            return t;
+          });
+        if (!copies.length) return;
+        const copy = createGroup(s, false, copies);
+        copy.name = g.name;
+        copy.colour = g.colour;
+        copy.open = g.open;
+        if (before) moveItems(s, [copy], { area: "tabs", before });
+        break;
+      }
+      case "copy-group": {
+        const links = groupLinks(rows);
+        if (links && navigator.clipboard)
+          navigator.clipboard
+            .writeText(links)
+            .catch(() => receipt("mac", "Could not copy links"));
+        else if (links) receipt("mac", "Clipboard unavailable");
+        return;
+      }
+      case "new-folder":
+      case "empty-group":
+        handle("mac", act);
+        return;
+      default:
+        return;
+    }
+    picked.clear();
+    draw();
+  }
   root.addEventListener("contextmenu", (event) => {
     const el = event.target as HTMLElement,
       d = deviceOf(el);
+    const label = el.closest<HTMLElement>('[data-act="folder"]');
+    if (label) {
+      event.preventDefault();
+      showGroupMenu(label);
+      return;
+    }
     const anchor = el.closest<HTMLElement>(
       ".tab-row,.field,.phone-bar,.deck-card,[data-act='pin-open']",
     );
@@ -817,12 +1008,38 @@ export function mount(root: HTMLElement) {
       return;
     event.preventDefault();
     if (anchor.dataset.act === "pin-open") {
-      const pin = anchor.dataset.key!;
-      panel(
+      const pin = s.pins.find((p) => p.key === anchor.dataset.key);
+      if (!pin) return;
+      const attr = `data-key="${escape(pin.key)}"`;
+      const square = pin.kind === "tile";
+      const actions =
+        d === "mac" && group.contains(anchor)
+          ? option("rename-pin", "Rename Pin", "editName", attr) +
+            (square
+              ? option("as-row", "Show as Row", "sidebar", attr)
+              : option("as-square", "Show as Square", "grid", attr)) +
+            option("folder-from-pin", "New Folder", "folder", attr) +
+            s.groups
+              .filter((g) => g.kept && g.id !== pin.group)
+              .map((g) =>
+                option(
+                  "move-pin",
+                  "Move to " + g.name,
+                  "folder",
+                  attr + ` data-folder="${g.id}"`,
+                ),
+              )
+              .join("") +
+            (pin.group
+              ? option("as-row", "Remove from Folder", "tabs", attr)
+              : "")
+          : "";
+      const l = panel(
         d,
         "pin",
-        `<div class="popup">${row(pin, "pin-open")}${option("unpin-key", "Unpin", "pin", `data-key="${escape(pin)}"`)}</div>`,
+        `<div class="popup">${row(pin.key, "pin-open", "", "", pin.name)}${actions}${option("unpin-key", "Unpin", "pin", attr)}</div>`,
       );
+      if (d === "mac") positionMenu(l, anchor);
       return;
     }
     const tab = s.tab(d, numberOf(anchor)) ?? s.active(d);
@@ -837,6 +1054,32 @@ export function mount(root: HTMLElement) {
     }
     if (!event.metaKey && !event.ctrlKey) return;
     if (el.matches("input")) return;
+    if (
+      d === "mac" &&
+      event.altKey &&
+      (event.code === "BracketLeft" || event.code === "BracketRight")
+    ) {
+      event.preventDefault();
+      handle("mac", event.code === "BracketLeft" ? "fold-all" : "unfold-all");
+      return;
+    }
+    if (d === "mac" && event.altKey && event.code === "KeyT") {
+      event.preventDefault();
+      const id = s.active("mac").group;
+      if (id) groupAction(id, "group-tab");
+      else openNew("mac");
+      return;
+    }
+    if (
+      d === "mac" &&
+      event.ctrlKey &&
+      event.metaKey &&
+      event.code === "KeyN"
+    ) {
+      event.preventDefault();
+      handle("mac", "empty-group");
+      return;
+    }
     const shortcut = (
       {
         s: "hide",
@@ -862,62 +1105,6 @@ export function mount(root: HTMLElement) {
       )
         dismiss(d);
     }
-  });
-  group.addEventListener("dragstart", (e) => {
-    const anchor = e.target as HTMLElement;
-    draggedPin =
-      anchor.closest<HTMLElement>('[data-act="pin-open"]')?.dataset.key ?? "";
-    dragging = numberOf(anchor) || 0;
-    if (e.dataTransfer) e.dataTransfer.setData("text/plain", String(dragging));
-  });
-  root.addEventListener("dragover", (e) => {
-    if (!dragging && !draggedPin) return;
-    const target = (e.target as HTMLElement).closest<HTMLElement>(
-      draggedPin
-        ? '[data-act="pin-open"]'
-        : ".handset,[data-drop],.tab-row,.tiles",
-    );
-    if (!target) return;
-    e.preventDefault();
-    target.classList.add("drag-target");
-  });
-  function clearDrag() {
-    for (const item of root.querySelectorAll(".drag-target"))
-      item.classList.remove("drag-target");
-  }
-  root.addEventListener("dragleave", clearDrag);
-  root.addEventListener("dragend", () => {
-    dragging = 0;
-    draggedPin = "";
-    clearDrag();
-  });
-  root.addEventListener("drop", (e) => {
-    if (!dragging && !draggedPin) return;
-    e.preventDefault();
-    clearDrag();
-    const el = e.target as HTMLElement,
-      id = dragging;
-    dragging = 0;
-    if (draggedPin) {
-      const dest = el.closest<HTMLElement>('[data-act="pin-open"]')?.dataset
-        .key;
-      if (dest) s.movePin(draggedPin, dest);
-      draggedPin = "";
-      draw();
-      return;
-    }
-    if (el.closest(".handset,[data-drop]")) {
-      transfer("mac", id, false);
-      return;
-    }
-    if (el.closest(".tiles")) s.pin("mac", id, "tile");
-    else {
-      const tabs = s.windows.mac.tabs;
-      const from = tabs.findIndex((t) => t.id === id),
-        to = tabs.findIndex((t) => t.id === numberOf(el));
-      if (from >= 0 && to >= 0) tabs.splice(to, 0, ...tabs.splice(from, 1));
-    }
-    draw();
   });
   gestures(
     split,
@@ -950,14 +1137,6 @@ export function mount(root: HTMLElement) {
     // Restore only after layout, including while dragging the divider.
     new ResizeObserver(() => restore(d)).observe(el);
   }
-  if (side)
-    side.onclick = () => {
-      hide(!mac.classList.contains("reading"));
-    };
-  if (banner)
-    banner.onclick = () => {
-      setBanner(overlay.hidden);
-    };
   host.querySelector(".preview-tools")?.addEventListener("click", (e) => {
     const b = (e.target as Element).closest("button");
     if (!b) return;

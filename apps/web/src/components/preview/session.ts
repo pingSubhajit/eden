@@ -68,20 +68,54 @@ export function address(input: string) {
 }
 
 export type Entry = { key: string; scroll: number; reader: boolean };
-export type Tab = { id: number; stack: Entry[]; index: number; pin?: string };
-export type Pin = { key: string; kind: "tile" | "row" | "folder" };
+export type Tab = {
+  id: number;
+  stack: Entry[];
+  index: number;
+  pin?: string;
+  group?: number;
+  name?: string;
+};
+export type Pin = {
+  key: string;
+  kind: "tile" | "row";
+  group?: number;
+  name?: string;
+};
+export type Group = {
+  id: number;
+  name: string;
+  kept: boolean;
+  open: boolean;
+  position: number;
+  colour: string;
+};
 export const current = (tab: Tab) => tab.stack[tab.index];
 const entry = (key: string): Entry => ({ key, scroll: 0, reader: false });
-type WindowState = { tabs: Tab[]; selected: number; closed: Tab[] };
+export const loose = (t: Tab) => !t.pin && !t.group;
+type Closed = { saved: { tab: Tab; index: number }[]; front: number };
+type WindowState = { tabs: Tab[]; selected: number; closed: Closed[] };
 const windowState = (): WindowState => ({ tabs: [], selected: 0, closed: [] });
 
 export class Session {
   windows = { mac: windowState(), phone: windowState() };
   pins: Pin[] = [
     ...tiles.map((key) => ({ key, kind: "tile" as const })),
-    { key: "garden", kind: "folder" },
+    { key: "garden", kind: "row", group: 1 },
     { key: "drive", kind: "row" },
   ];
+  groups: Group[] = [
+    {
+      id: 1,
+      name: "Personal Projects",
+      kept: true,
+      open: false,
+      position: 0,
+      colour: "stone",
+    },
+  ];
+  remoteOpen = false;
+  nextGroup = 2;
   history: string[] = [];
   private serial = 0;
   constructor() {
@@ -131,25 +165,49 @@ export class Session {
     this.record(current(tab).key);
   }
   close(d: Device, id: number) {
-    const w = this.windows[d],
-      i = w.tabs.findIndex((t) => t.id === id);
-    if (i < 0) return;
-    const [tab] = w.tabs.splice(i, 1);
-    if (!tab.pin && current(tab).key)
-      w.closed = [tab, ...w.closed].slice(0, 10);
-    if (w.selected !== id) return;
-    const next = w.tabs[i] ?? w.tabs[i - 1];
-    if (next) this.select(d, next.id);
+    this.closeTabs(d, (t) => t.id === id);
+  }
+  clearTabs() {
+    this.closeTabs("mac", loose);
+  }
+  // Clear is a single undo step. Keep the slots so that reopening it
+  // restores the loose tabs on either side of a group.
+  private closeTabs(d: Device, shouldClose: (t: Tab) => boolean) {
+    const w = this.windows[d];
+    const saved: Closed["saved"] = [];
+    let next = -1,
+      kept = 0;
+    w.tabs = w.tabs.filter((tab, index) => {
+      if (!shouldClose(tab)) {
+        kept++;
+        return true;
+      }
+      if (tab.id === w.selected) next = kept;
+      if (!tab.pin && current(tab).key) saved.push({ tab, index });
+      return false;
+    });
+    if (saved.length)
+      w.closed = [{ saved, front: w.selected }, ...w.closed].slice(0, 10);
+    if (next < 0) return;
+    const tab = w.tabs[next] ?? w.tabs[next - 1];
+    if (tab) this.select(d, tab.id);
     else this.create(d);
   }
   reopen(d: Device) {
     const w = this.windows[d],
-      tab = w.closed.shift();
-    if (!tab) return;
-    if (!current(this.active(d)).key)
-      w.tabs = w.tabs.filter((t) => t.id !== w.selected);
-    w.tabs.push(tab);
-    this.select(d, tab.id);
+      batch = w.closed.shift();
+    if (!batch) return;
+    const active = this.active(d);
+    if (loose(active) && !current(active).key)
+      w.tabs = w.tabs.filter((t) => t !== active);
+    for (const { tab, index } of batch.saved) {
+      if (!this.groups.some((g) => g.id === tab.group && !g.kept))
+        delete tab.group;
+      w.tabs.splice(index, 0, tab);
+    }
+    const front =
+      batch.saved.find(({ tab }) => tab.id === batch.front) ?? batch.saved[0];
+    this.select(d, front.tab.id);
   }
   // A shared pin is a home address. Each window gets its own navigation history.
   openPin(d: Device, key: string) {
@@ -163,6 +221,7 @@ export class Session {
       ? this.create(d, key)
       : this.active(d);
     if (!current(tab).key) this.visit(d, key);
+    delete tab.group;
     tab.pin = key;
   }
   pin(d: Device, id: number, kind: Pin["kind"]) {
@@ -171,18 +230,14 @@ export class Session {
     const key = tab.pin ?? current(tab).key;
     if (!key) return;
     const existing = this.pins.find((p) => p.key === key);
-    if (existing) existing.kind = kind;
-    else this.pins.push({ key, kind });
+    if (existing) {
+      existing.kind = kind;
+      delete existing.group;
+    } else this.pins.push({ key, kind, name: tab.name });
     const holder = this.windows[d].tabs.find((t) => t.pin === key);
     if (holder && holder !== tab) delete holder.pin;
+    delete tab.group;
     tab.pin = key;
-  }
-  movePin(key: string, destination: string) {
-    const from = this.pins.findIndex((p) => p.key === key);
-    const to = this.pins.findIndex((p) => p.key === destination);
-    if (from < 0 || to < 0 || from === to) return;
-    this.pins[from].kind = this.pins[to].kind;
-    this.pins.splice(to, 0, ...this.pins.splice(from, 1));
   }
   unpin(key: string) {
     this.pins = this.pins.filter((p) => p.key !== key);
@@ -205,8 +260,10 @@ export class Session {
       else tab = this.create(dest, snapshot.key, foreground);
     }
     // Reuse the shared tile for a pin opened on the other device.
-    if (source.pin && !tab.pin && !w.tabs.some((t) => t.pin === source.pin))
+    if (source.pin && !tab.pin && !w.tabs.some((t) => t.pin === source.pin)) {
+      delete tab.group;
       tab.pin = source.pin;
+    }
     tab.stack[tab.index] = { ...snapshot };
     if (foreground) this.select(dest, tab.id);
     return tab;
