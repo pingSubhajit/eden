@@ -30,38 +30,45 @@ public struct PinFolderSync: Sendable {
     public let inStep: Bool
     /// The spaces agreed, by id.
     private let spaces: Set<String>
-    /// Each pin of a space's own agreed, and its space.
+    /// Each row of a space's own agreed, and its space.
     private let pinSpace: [String: String]
+    /// A title may arrive before its pin, or the pin before its space.
+    private let titlePins: Set<String>
+    private let pinLists: Set<String>
     /// Each folder agreed, and its space.
     private let folderSpace: [String: String]
 
     /// `agreed`: what the scope was last given. `kept`: the fingerprint
     /// kept when it last took the folders in; nil if it never has, or its
-    /// folders were lost since.
-    public init(agreed: [String: String], kept: String?) {
+    /// folders were lost since. A pin can also belong to a space made
+    /// here since that pass (localSpaces).
+    public init(agreed: [String: String], kept: String?, localSpaces: [UUID] = []) {
         inStep = kept == PinFolderSync.digest(agreed)
         var spaces = Set<String>(), pinSpace: [String: String] = [:], folderSpace: [String: String] = [:]
-        var shared = Set<String>()
+        var shared = Set<String>(), pins: [(id: String, space: String)] = []
         // Only what this build reads and holds counts as agreed: a newer
         // Eden's pin, folder or space it carries is nothing it can hold a
-        // row or a folder in. And of the pins only a space's own rows: a
-        // square, or a pin every space shows, is in no folder here, so the
-        // folder an item says it is in isn't one this device can hold yet.
+        // row or a folder in. Every pin can have a title, but only a
+        // space's own row can have a folder.
         for (key, text) in agreed where key.hasPrefix("space:") || key.hasPrefix("pin:") || key.hasPrefix("folder:") {
             let parts = key.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
             switch (parts.first, parts.count) {
             case ("space", 2) where UUID(uuidString: parts[1]) != nil && SyncMerge.value(SyncedSpace.self, text) != nil:
                 spaces.insert(parts[1])
-            case ("pin", 3) where parts[1] == SyncItems.sharedSpace:
-                shared.insert(parts[2])
-            case ("pin", 3) where UUID(uuidString: parts[2]) != nil && SyncMerge.value(SyncedPin.self, text)?.listed == true:
-                pinSpace[parts[2]] = parts[1]
+            case ("pin", 3):
+                if parts[1] == SyncItems.sharedSpace { shared.insert(parts[2]) }
+                guard UUID(uuidString: parts[2]) != nil, let pin = SyncMerge.value(SyncedPin.self, text) else { continue }
+                pins.append((parts[2], parts[1]))
+                if pin.listed == true { pinSpace[parts[2]] = parts[1] }
             case ("folder", 3) where UUID(uuidString: parts[2]) != nil && SyncMerge.value(SyncedPinFolder.self, text) != nil:
                 folderSpace[parts[2]] = parts[1]
             default: break
             }
         }
         self.spaces = spaces
+        let lists = spaces.union(localSpaces.map(\.uuidString)).union([SyncItems.sharedSpace])
+        self.pinLists = lists
+        self.titlePins = Set(pins.compactMap { lists.contains($0.space) ? $0.id : nil })
         self.pinSpace = pinSpace.filter { !shared.contains($0.key) }
         self.folderSpace = folderSpace
     }
@@ -82,6 +89,20 @@ public struct PinFolderSync: Sendable {
         var out = items.filter { !SyncItems.isPinFolderItem($0.key) }
         for (key, text) in agreed where SyncItems.isPinFolderItem(key) { out[key] = text }
         return out
+    }
+
+    /// Pins don't depend on the folders being in step. They do need a
+    /// space, unless shared. Count an agreed space even after it was
+    /// deleted here, so the deletion still takes its pins with it.
+    public func ownsPin(_ key: String, _ text: String) -> Bool {
+        let parts = key.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count == 3, SyncItems.understood(key, text) else { return false }
+        switch parts[0] {
+        case "pin": return pinLists.contains(parts[1]) && UUID(uuidString: parts[2]) != nil
+        case "order": return parts[1] == "pins" && pinLists.contains(parts[2])
+        case "title": return parts[1] == "pin" && titlePins.contains(parts[2])
+        default: return false
+        }
     }
 
     /// Whether the device speaks for a folder item: in step, one this build

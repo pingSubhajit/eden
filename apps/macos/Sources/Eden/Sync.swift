@@ -673,8 +673,7 @@ final class Sync: ObservableObject {
     // MARK: - a profile's things
 
     /// A profile's spaces, pins and bookmarks as items.
-    static func items(of profile: UUID, base: [String: String]) -> [String: String] {
-        let spaces = Spaces.read(profile: profile)
+    static func items(of profile: UUID, spaces: [Space], base: [String: String]) -> [String: String] {
         var bySpace: [UUID: [PinDef]] = [:]
         for space in spaces {
             let defs = Pins.defs(space.id)
@@ -848,7 +847,7 @@ private final class AppScope: SyncScope {
 
 /// A profile's spaces, pins, bookmarks and history.
 @MainActor
-private final class ProfileScope: SyncScope {
+final class ProfileScope: SyncScope {
     let profile: Profile
     let history: History
     let name: String
@@ -875,15 +874,20 @@ private final class ProfileScope: SyncScope {
         // The kept groups read first: a file found lost or damaged as they
         // are read takes the fingerprint away (Sync.foldersLost).
         Pins.load()
-        folderStep = PinFolderSync(agreed: agreed, kept: Store.settings.string(forKey: Sync.foldersKey(profile.id)))
+        let spaces = Spaces.read(profile: profile.id)
+        folderStep = PinFolderSync(agreed: agreed, kept: Store.settings.string(forKey: Sync.foldersKey(profile.id)),
+                                   localSpaces: spaces.map(\.id))
         tookIn = false
-        var items = folderStep.snapshot(Sync.items(of: profile.id, base: agreed), agreed: agreed)
+        var items = folderStep.snapshot(Sync.items(of: profile.id, spaces: spaces, base: agreed), agreed: agreed)
         items.merge(history.syncItems()) { mine, _ in mine }
         return items
     }
 
     func owns(_ key: String, _ text: String) -> Bool {
         if SyncItems.isPinFolderItem(key) { return folderStep.owns(key, text) }
+        if key.hasPrefix("pin:") || key.hasPrefix("order:pins:") || key.hasPrefix("title:pin:") {
+            return folderStep.ownsPin(key, text)
+        }
         return SyncItems.understood(key, text) || history.understands(key)
     }
 
