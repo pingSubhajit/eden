@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, Dark websites turns light pages dark, including the space behind pull to refresh. Dark sites keep their own colours (#187).
 - The homepage intro no longer leaves a green strip behind the iPhone address bar or pull to refresh (#184).
 - Website links now draw their arrows inline so they stay visible on Mac and iPhone, including during local development.
 - The website dev server now accepts requests through the preview tunnel.
