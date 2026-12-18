@@ -28,6 +28,21 @@ final class HistoryForgetTests: XCTestCase {
         super.tearDown()
     }
 
+    func testRangeIncludesHomepageCreditsAndKeepsOlderPages() async throws {
+        let name = "history-range-\(UUID().uuidString).json"
+        defer { try? FileManager.default.removeItem(at: Store.file(name)) }
+        let history = History(file: name, read: { _ in nil })
+        let earlier = try XCTUnwrap(URL(string: "https://old.example/page"))
+        let page = try XCTUnwrap(URL(string: "https://today.example/article"))
+        let cutoff = Date().addingTimeInterval(-3600)
+        history.take(earlier, title: "Yesterday", count: 1, last: cutoff.addingTimeInterval(-1))
+        history.record(page, title: "Today")
+        history.forget(since: cutoff)
+        history.flush()
+        XCTAssertEqual(history.everything().map(\.url), [earlier])
+        XCTAssertFalse(history.suggestions(for: "today").contains { $0.url.host() == "today.example" })
+    }
+
     func testForgettingAPlaceTellsTheApp() async throws {
         let name = "history-forget-\(UUID().uuidString).json"
         defer { try? FileManager.default.removeItem(at: Store.file(name)) }

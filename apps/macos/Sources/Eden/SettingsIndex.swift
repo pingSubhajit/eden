@@ -1,3 +1,4 @@
+import EdenCore
 import SwiftUI
 
 // Every line of Settings, written down once.
@@ -478,9 +479,9 @@ enum SettingsIndex {
         return items
             .filter { item in
                 let group = SettingsIndex.group(item.group)
-                let hay = ([item.title, item.detail, item.more ?? "", group?.title ?? "", item.page.title]
-                    + item.words + item.keys).joined(separator: " ").lowercased()
-                return words.allSatisfy { hay.contains($0) }
+                let fields = [item.title, item.detail, item.more ?? "", group?.title ?? "", item.page.title]
+                    + item.words + item.keys
+                return SettingsPage.matches(words, in: fields)
             }
             .sorted { (order.firstIndex(of: $0.page) ?? 0, groupOrder($0.group)) < (order.firstIndex(of: $1.page) ?? 0, groupOrder($1.group)) }
     }
