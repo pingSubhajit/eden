@@ -79,6 +79,7 @@ struct BrowserTests {
                        settings: settings ?? Settings(store: defaults),
                        library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
                        stores: WebsiteStores(settings: defaults),
+                       downloads: Downloads(privateFolder: folder.appendingPathComponent("private")),
                        sessionFile: session)
     }
 
@@ -363,6 +364,54 @@ struct BrowserTests {
         #expect(b.go("flowers", in: next))
         #expect(b.active === next && b.tabs.count == 2)
         #expect(b.session.tabs.count == 2)
+    }
+
+    @Test func localDestinationsHaveCardsButStayOutOfTheSavedSession() {
+        let b = browser()
+        for address in ["data:text/html,hello", "about:blank"] {
+            let page = b.newTab()
+            #expect(b.go(address, in: page))
+            #expect(page.url?.absoluteString == address)
+            #expect(b.tabs.last === page)
+            #expect(b.newTab() !== page)
+        }
+        #expect(b.tabs.count == 2)
+        #expect(b.session.tabs.isEmpty)
+        let secret = b.newTab(private: true)
+        #expect(b.go("data:text/html,private", in: secret))
+        #expect(b.privateTabs.first === secret)
+        b.closeAll(private: true)
+        #expect(secret.browser == nil)
+        #expect(b.privateTabs.isEmpty)
+        #expect(b.recentlyClosed.isEmpty)
+    }
+
+    @Test func leavingAPrivateDraftClearsItsDownloadNotice() {
+        let b = browser()
+        let page = b.newTab(url: a)
+        for leave in [{ b.select(page) }, { _ = b.newTab() }, { b.closeAll(private: true) }] {
+            let draft = b.newTab(private: true)
+            b.announce("Downloaded notes.zip", look: .done, key: Downloads.noticeKey(draft.id))
+            leave()
+            #expect(draft.browser == nil)
+            #expect(b.toasts.current == nil)
+        }
+    }
+
+    @Test func closingAPrivateDataDownloadDeletesTheFile() async throws {
+        let b = browser()
+        let page = b.newTab(private: true)
+        #expect(b.go("data:application/octet-stream;base64,SGVsbG8=", in: page))
+        _ = page.webView
+        for _ in 0..<300 {
+            if b.downloads.privateItems.first?.file != nil { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let file = try #require(b.downloads.privateItems.first?.file)
+        #expect(try Data(contentsOf: file) == Data("Hello".utf8))
+        b.closeAll(private: true)
+        #expect(b.downloads.privateItems.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
     @Test func aNewTabGoesAfterItsOpenerAndInFront() {

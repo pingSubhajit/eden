@@ -575,6 +575,8 @@ final class Tab: NSObject, Identifiable {
 
     /// The page and everything it keeps let go, as the tab closes.
     func close() {
+        // A draft can be replaced without ever passing through Browser.close.
+        if isPrivate { browser?.downloads.forget(privateTab: id) }
         // Nothing it is still asked does anything to the browser.
         browser = nil
         watching.forEach { $0.invalidate() }

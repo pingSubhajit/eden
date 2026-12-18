@@ -156,7 +156,8 @@ final class Browser {
     }
 
     func admitDestination(_ tab: Tab) {
-        guard draft === tab, Continuity.page(tab.url) != nil else { return }
+        // A local page belongs in the deck even when it cannot be synced.
+        guard draft === tab, tab.url != nil else { return }
         draft = nil
         beforeDraft = nil
         if let group = tab.group { tab.group = members(of: group.id).first?.group }
@@ -427,8 +428,6 @@ final class Browser {
         if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
         if tab.pin != nil { return rest(tab, at: index) }
-        // A private tab's files go with it (Downloads).
-        if tab.isPrivate { downloads.forget(privateTab: tab.id) }
         if remembered, case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
             let now = Date().timeIntervalSince1970
             let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
@@ -539,6 +538,7 @@ final class Browser {
     /// ones.
     func closeAll(private isPrivate: Bool) {
         for tab in (isPrivate ? privateTabs : looseTabs) { close(tab) }
+        if isPrivate, let draft, draft.isPrivate { close(draft) }
     }
 
     // MARK: - spaces (Spaces.swift)
