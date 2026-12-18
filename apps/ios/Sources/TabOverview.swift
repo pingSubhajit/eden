@@ -56,6 +56,7 @@ struct TabOverview: View {
     @State private var jump = 0
     @State private var asking: PinAsk?
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @State private var remotePictures = RemotePictures()
 
@@ -196,13 +197,17 @@ struct TabOverview: View {
                     header(pins, levels: levels)
                 }
                 .chromeText()
-                if levels.first?.children.isEmpty ?? true {
-                    emptyRoom.frame(maxHeight: .infinity)
-                        .allowsHitTesting(director.resting)
-                } else if let level = levels.last {
-                    deckView(level, levels: levels)
-                        .id(showingPrivate ? "private" : browser.spaceID.uuidString)
-                        .accessibilityAction(.escape) { pop() }
+                // Private is the last chip. Each room enters and leaves
+                // through its own edge, even when it has no cards yet.
+                ZStack {
+                    if showingPrivate {
+                        roomContents(levels)
+                            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                    } else {
+                        roomContents(levels)
+                            .id(browser.spaceID)
+                            .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                    }
                 }
             }
         }
@@ -232,8 +237,32 @@ struct TabOverview: View {
             director.groupID = levels.last?.device == nil ? levels.last?.group?.id : nil
         }
         .onDisappear { director.groupID = nil }
-        .onChange(of: showingPrivate) { path = []; positions = [:]; focus = room.last?.id }
+        // Each selection has already chosen its front card. Changing it
+        // here would start a second scroll during the room slide.
+        .onChange(of: showingPrivate) { path = []; positions = [:] }
         .onChange(of: focus) { positions[rootID] = nil }
+    }
+
+    private func roomContents(_ levels: [DeckItem]) -> some View {
+        ZStack {
+            if levels.first?.children.isEmpty ?? true {
+                emptyRoom.allowsHitTesting(director.resting)
+            } else if let level = levels.last {
+                deckView(level, levels: levels)
+                    .accessibilityAction(.escape) { pop() }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(RoomBounds())
+    }
+
+    /// The next card can extend past the screen. Keep it in its own
+    /// room as the two slide past, leaving the page free to zoom over
+    /// the header and the bottom bar.
+    nonisolated private struct RoomBounds: Shape {
+        func path(in rect: CGRect) -> Path {
+            Path(rect.insetBy(dx: 0, dy: -rect.height))
+        }
     }
 
     /// Entering a device starts all its pages, including groups. Opening a
@@ -1222,10 +1251,11 @@ private struct DeckView: UIViewRepresentable {
     /// space): the zoom goes back to the deck rather than wait for a pull
     /// that can't end.
     static func dismantleUIView(_ deck: CardDeck, coordinator: ()) {
-        // No longer the deck the zoom is drawn on, even if something holds it
-        // a moment longer.
-        if deck.director?.stage === deck { deck.director?.stage = nil }
-        deck.director?.dropped()
+        // The incoming room may already be following a new pull by the
+        // time the outgoing deck finishes sliding away.
+        guard let director = deck.director, director.stage === deck else { return }
+        director.stage = nil
+        director.dropped()
     }
 }
 

@@ -154,7 +154,7 @@ final class Downloads: NSObject {
         // Nothing of a private tab outlives the run it was open in, and a
         // file cut short when the app last ended is no file.
         try? FileManager.default.removeItem(at: privateFolder)
-        items = Self.found(in: folder)
+        items = Self.savedFiles(in: folder)
     }
 
     /// The private ones, while their tabs are open.
@@ -245,11 +245,40 @@ final class Downloads: NSObject {
             return !FileManager.default.fileExists(atPath: file.path)
         }
         let listed = Set(items.compactMap { $0.privateTab == nil ? $0.file?.standardizedFileURL : nil })
-        let added = Self.found(in: folder).filter { found in
+        let added = Self.savedFiles(in: folder).filter { found in
             found.file.map { !listed.contains($0.standardizedFileURL) } ?? false
         }
         guard !added.isEmpty else { return }
         items = (items + added).sorted { $0.date > $1.date }
+    }
+
+    // Files can add or replace a folder while Eden is running. Never
+    // follow a linked directory or accept a path in place of a name.
+    static func validFolder(_ name: String) -> Bool {
+        !name.isEmpty && !name.hasPrefix(".") && !name.contains("/") && !name.contains(":")
+            && name.utf8.count <= 128 && !name.contains(where: \.isNewline)
+    }
+
+    func destination(_ name: String) throws -> URL {
+        if name.isEmpty { return folder }
+        guard Self.validFolder(name) else { throw CocoaError(.fileWriteInvalidFileName) }
+        let target = folder.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        guard try target.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink != true else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        return target
+    }
+
+    private static func savedFiles(in folder: URL) -> [Download] {
+        let keys: Set<URLResourceKey> = [.isDirectoryKey, .isSymbolicLinkKey]
+        let children = (try? FileManager.default.contentsOfDirectory(at: folder,
+            includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])) ?? []
+        let folders = children.filter { child in
+            guard let values = try? child.resourceValues(forKeys: keys) else { return false }
+            return values.isDirectory == true && values.isSymbolicLink != true
+        }
+        return ([folder] + folders).flatMap { found(in: $0) }.sorted { $0.date > $1.date }
     }
 
     /// What the folder holds, newest first, each as a download that came.
@@ -271,8 +300,9 @@ final class Downloads: NSObject {
     }
 
     /// Where a download lands: its private tab's own folder, or Downloads.
-    private func place(for item: Download) -> URL {
-        item.privateTab.map { privateFolder.appendingPathComponent($0.uuidString, isDirectory: true) } ?? folder
+    private func place(for item: Download) throws -> URL {
+        if let id = item.privateTab { return privateFolder.appendingPathComponent(id.uuidString, isDirectory: true) }
+        return try destination(browser?.settings.phone.downloadFolder ?? "")
     }
 }
 
@@ -284,9 +314,10 @@ extension Downloads: WKDownloadDelegate {
     func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
                   suggestedFilename: String) async -> URL? {
         guard let item = item(for: download) else { return nil }
-        let place = place(for: item)
+        let place: URL
         do {
             try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
+            place = try self.place(for: item)
             try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
         } catch {
             // Declining a destination need not trigger a failure callback.

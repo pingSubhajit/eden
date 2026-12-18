@@ -47,15 +47,28 @@ final class Syncing {
     @ObservationIgnored private var cloud: CloudSync?
     @ObservationIgnored private var refreshPicture = false
 
+    func picturePreferenceChanged() {
+        refreshPicture = true
+        if !browser.settings.phone.sharePictures { shareFront(nil, closed: nil) }
+        cloud?.tabSelectionChanged()
+    }
+
     func picture(for key: ContinuePicture) async -> Data? {
-        await cloud?.picture(for: key)
+        guard browser.settings.phone.sharePictures else { return nil }
+        return await cloud?.picture(for: key)
     }
 
     func keepClosed(_ page: DeviceTabs.Closed, store: UUID?, image: CGImage?) {
+        guard browser.settings.phone.sharePictures else { return }
         cloud?.keepClosed(page, store: store, image: image)
     }
 
     fileprivate func shareFront(_ page: DeviceTabs.Page?, closed: [DeviceTabs.Closed]?) {
+        guard browser.settings.phone.sharePictures else {
+            cloud?.shareClosed([])
+            cloud?.shareFront(nil) { nil }
+            return
+        }
         cloud?.shareClosed(closed)
         let force = refreshPicture
         refreshPicture = false

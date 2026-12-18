@@ -2,6 +2,9 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSFaceIDUsageDescription</key><string>Unlock your private tabs when you return to Eden.</string>
+	<key>NSCameraUsageDescription</key><string>Let a website use the camera when you allow it.</string>
+	<key>NSMicrophoneUsageDescription</key><string>Let a website use the microphone when you allow it.</string>
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleDisplayName</key><string>Eden</string>
 	<key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>

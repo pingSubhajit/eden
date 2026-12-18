@@ -21,6 +21,27 @@ enum HomeAction: String, CaseIterable {
 }
 
 final class BrowserScene: NSObject, UIWindowSceneDelegate {
+    private var privacyScreen: UIView?
+
+    // iOS can take the app-switcher snapshot before SwiftUI has replaced
+    // the page. Cover the whole window, including any presented sheet.
+    func sceneWillResignActive(_ scene: UIScene) {
+        guard let window = (scene as? UIWindowScene)?.keyWindow, let browser = AppDelegate.browser,
+              browser.settings.phone.lockPrivate || browser.settings.phone.closePrivate,
+              browser.active?.isPrivate == true || !browser.privateTabs.isEmpty else { return }
+        privacyScreen?.removeFromSuperview()
+        let cover = UIView(frame: window.bounds)
+        cover.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        cover.backgroundColor = UIColor(Palette.ground)
+        window.addSubview(cover)
+        privacyScreen = cover
+    }
+
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        privacyScreen?.removeFromSuperview()
+        privacyScreen = nil
+    }
+
     func windowScene(_ windowScene: UIWindowScene, performActionFor shortcutItem: UIApplicationShortcutItem,
                      completionHandler: @escaping (Bool) -> Void) {
         guard let action = HomeAction(rawValue: shortcutItem.type), let browser = AppDelegate.browser else {

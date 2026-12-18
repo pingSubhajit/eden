@@ -10,6 +10,28 @@ import WebKit
 @Observable
 final class Browser {
     var homeAction: HomeAction?
+    var privateLocked = false
+
+    func protectPrivateTabs() {
+        let choice = settings.phone
+        guard choice.closePrivate || choice.lockPrivate else { return }
+        // A private undo action can outlive its last tab.
+        if toasts.current?.action?.identifier == "reopen-tab" { toasts.dismiss() }
+        guard draft?.isPrivate == true || !privateTabs.isEmpty else { return }
+        if choice.closePrivate {
+            closeAll(private: true)
+        } else {
+            privateLocked = true
+        }
+    }
+
+    func openExternal(_ url: URL) {
+        if settings.usesSpaces, let target = settings.phone.externalSpace, library.space(target) != nil {
+            enter(target)
+        }
+        newTab(url: url)
+    }
+
     /// Every tab of every space, and the private ones (Tab.owner).
     private(set) var tabs: [Tab] = []
     /// An address being composed needs its own owner and store, but no card,
@@ -22,10 +44,18 @@ final class Browser {
     /// ends picking on the one that was (Hiding.swift).
     private(set) var activeID: Tab.ID? {
         didSet {
+            // A draft has no session entry. Record the visit only when we
+            // leave it for a real page, after clearing the draft itself.
+            let previous = beforeDraft ?? oldValue
             if let draft, draft.id != activeID {
                 draft.close()
                 self.draft = nil
                 beforeDraft = nil
+            }
+            if draft == nil, oldValue != activeID {
+                let now = Date()
+                tabs.first { $0.id == previous }?.lastUsed = now
+                active?.lastUsed = now
             }
             if active?.putAway == true { active?.putAway = false }
             if let session = picking, session.tab != activeID { stopHiding() }
@@ -148,20 +178,29 @@ final class Browser {
         }
         let tab = makeTab(owner)
         if after?.owner == owner { tab.group = after?.group }
-        insert(tab, after: after)
+        insert(tab, after: after ?? (select ? newNeighbour(for: tab) : nil))
         tab.load(url)
         if select { activeID = tab.id }
         save()
         return tab
     }
 
+    private func newNeighbour(for tab: Tab) -> Tab? {
+        guard settings.phone.placement == .next else { return nil }
+        let previous = frontForSync
+        return tabs.first { $0.id == previous && $0.owner == tab.owner && $0.group?.id == tab.group?.id && $0.pin == nil }
+    }
+
     func admitDestination(_ tab: Tab) {
         // A local page belongs in the deck even when it cannot be synced.
         guard draft === tab, tab.url != nil else { return }
+        let neighbour = newNeighbour(for: tab)
+        tabs.first { $0.id == beforeDraft }?.lastUsed = Date()
+        tab.lastUsed = Date()
         draft = nil
         beforeDraft = nil
         if let group = tab.group { tab.group = members(of: group.id).first?.group }
-        insert(tab, after: nil)
+        insert(tab, after: neighbour)
         activeID = tab.id
         save()
     }
@@ -434,7 +473,7 @@ final class Browser {
             let picture = tab.closingPicture(for: url)
             sync?.keepClosed(page, store: tab.storeID, image: picture?.cgImage)
             recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
-            let entry = Session.Entry(url: page.url, title: tab.title, nickname: tab.nickname, group: tab.group)
+            let entry = Session.Entry(url: page.url, title: tab.title, closedAt: Date(timeIntervalSince1970: now), nickname: tab.nickname, group: tab.group)
             closedTabs[space] = Array(((closedTabs[space] ?? []) + [entry]).suffix(12))
             var previous = closedHere[space] ?? []
             let identity = History.identity(for: url)
@@ -541,6 +580,36 @@ final class Browser {
         if isPrivate, let draft, draft.isPrivate { close(draft) }
     }
 
+    func expireInactiveTabs(now: Date = Date()) {
+        guard let cutoff = settings.phone.lifetime.cutoff(from: now), !downloads.busy else { return }
+        // Keep the chosen page of every space, including the one behind a draft.
+        let chosen = Set(selections.values)
+        for tab in tabs where !tab.isPrivate && tab.pin == nil && tab.group == nil &&
+            !chosen.contains(tab.id) && tab !== active && tab.mediaMuted == nil &&
+            !tab.isLoading && tab.lastUsed < cutoff {
+            close(tab)
+        }
+    }
+
+    func clearHistory(since cutoff: Date?) {
+        if let cutoff {
+            history.forget(since: cutoff)
+        } else {
+            history.forget()
+        }
+        let start = cutoff ?? Date.distantPast
+        recentlyClosed.removeAll { $0.at >= start.timeIntervalSince1970 }
+        for space in spaces {
+            closedHere[space.id]?.removeAll { $0.at >= start.timeIntervalSince1970 }
+            closedTabs[space.id]?.removeAll { ($0.closedAt ?? .distantFuture) >= start }
+        }
+        toasts.dismiss()
+        SiteIcons.shared.forgetAll()
+        CardPictures.shared.forgetAll()
+        Disk.sweep()
+        save()
+    }
+
     // MARK: - spaces (Spaces.swift)
 
     /// Another space in front, with the tab that was in front there when it
@@ -588,6 +657,7 @@ final class Browser {
     /// Crossed off only once all that is known to be on disk; otherwise the
     /// next launch does it again.
     private func finishDeleting(_ id: UUID) {
+        if settings.phone.externalSpace == id { settings.phone.externalSpace = nil }
         guard id != Space.firstID else {
             settings.deletingSpaces.remove(id)
             return
@@ -807,6 +877,8 @@ final class Browser {
             /// The pin it is (Pins.swift); nil for an ordinary tab, and in
             /// every file from before pins.
             var pinID: UUID?
+            var lastUsed: Date?
+            var closedAt: Date?
             var putAway: Bool?
             var nickname: String?
             var group: DeviceTabs.Group?
@@ -837,7 +909,7 @@ final class Browser {
     private func session(of space: UUID, from row: [Tab]) -> Session {
         let kept = row.filter { Continuity.page($0.url) != nil }
         let entries = kept.compactMap { tab in
-            tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin,
+            tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin, lastUsed: tab.lastUsed,
                                         putAway: tab.putAway ? true : nil, nickname: tab.nickname, group: tab.group) }
         }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
@@ -920,6 +992,7 @@ final class Browser {
                 if let home { url = home }
                 tab.restsAtHome = Browser.samePage(url, home)
             }
+            tab.lastUsed = entry.lastUsed ?? Date()
             tab.nickname = entry.nickname
             if tab.pin == nil { tab.group = entry.group }
             tab.putAway = tab.group != nil && entry.putAway == true
@@ -948,6 +1021,8 @@ final class Browser {
     /// The blocker switched on or off for every page already open.
     func applyBlocking() {
         Shield.shared.enabled = settings.blocks
-        Shield.shared.apply(to: tabs.filter(\.isBuilt).map { $0.webView.configuration.userContentController })
+        for tab in tabs where tab.isBuilt {
+            Shield.shared.tune(tab.webView.configuration.userContentController, for: tab.url?.host())
+        }
     }
 }
