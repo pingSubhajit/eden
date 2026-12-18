@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, the homepage animation stays sharp behind the clock, even when you replay it after scrolling (#194).
 - On iPhone, pages that request the full screen can draw behind the clock. Other pages keep their usual spacing (#190).
 - On touchscreens, swipe over the preview to scroll the homepage. Tap an article to scroll inside it (#191).
 - The jungle opening uses the space behind the iPhone clock. The controls stay clear of it (#190).

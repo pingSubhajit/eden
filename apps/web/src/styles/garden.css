@@ -103,6 +103,12 @@
     animation: clear-clock var(--arrival);
     animation-play-state: inherit;
   }
+  /* The poster covers this canvas while the renderer starts. Keep
+     its leaf colour available for clock contrast from the first frame. */
+  .showcase[data-motion="opening"] .valley {
+    visibility: visible;
+    background-color: #30493d;
+  }
   .showcase[data-motion="opening"] .wallpaper {
     z-index: 8;
     background-color: transparent;

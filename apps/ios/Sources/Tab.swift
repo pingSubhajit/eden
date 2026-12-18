@@ -90,6 +90,8 @@ final class Tab: NSObject, Identifiable {
     /// A page that asks for the whole screen lays out its own controls
     /// with WebKit's safe area. Reading mode has its own layout.
     var drawsUnderClock: Bool { viewportCoversScreen && !isReading && failure == nil }
+    private var pictureColour: UIColor?
+    var pictureUnderClock: Bool { drawsUnderClock && pictureColour != nil }
     /// The colour the page names for itself (its theme-color), for when
     /// nothing at its top says.
     private var themeColor: UIColor?
@@ -240,6 +242,9 @@ final class Tab: NSObject, Identifiable {
         let refresh = UIRefreshControl()
         refresh.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
         view.scrollView.refreshControl = refresh
+        let scripts = configuration.userContentController
+        scripts.removeScriptMessageHandler(forName: "edenPicture", contentWorld: Self.world)
+        scripts.add(PictureRelay(), contentWorld: Self.world, name: "edenPicture")
         Shield.shared.protect(configuration.userContentController)
         browser?.prepare(configuration.userContentController, for: self)
         built = view
@@ -672,13 +677,25 @@ final class Tab: NSObject, Identifiable {
     /// Keep the page itself visible in both the live tab and its picture.
     /// Its edge still tells us which colour to use for the clock.
     var behindClock: UIColor? { drawsUnderClock ? nil : clockColour }
-    var clockIsLight: Bool? { Tab.isLight(clockColour) }
+    // The page filter leaves canvas colours alone. If the canvas is
+    // transparent, keep using the page colour with its filter applied.
+    var clockIsLight: Bool? { Tab.isLight(pictureUnderClock ? pictureColour : clockColour) }
 
     /// `colour` as a solid one, or nil for one too clear to stand behind the
     /// clock.
     private static func opaque(_ colour: UIColor?) -> UIColor? {
         guard let colour, colour.cgColor.alpha > 0.5 else { return nil }
         return colour.withAlphaComponent(1)
+    }
+
+    /// A picture can fill the screen and recede again with the scroll
+    /// position unchanged. Ask the current document again at each crossing.
+    private final class PictureRelay: NSObject, WKScriptMessageHandler {
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.frameInfo.isMainFrame, let view = message.webView,
+                  let tab = view.navigationDelegate as? Tab, tab.shows(view) else { return }
+            tab.readEdge(force: true)
+        }
     }
 
     /// A change in Settings needs a fresh reading even if the page hasn't
@@ -712,7 +729,11 @@ final class Tab: NSObject, Identifiable {
         }
         edgeReadAt = now
         let page = generation
-        let script = darkPages.map { Self.edgeScript + "(\($0))" } ?? Self.sampleEdge
+        // Follow the picture until it passes the clock, even as its corners
+        // start to move away from the very edge of the screen.
+        let clockY = max(1, built.scrollView.verticalScrollIndicatorInsets.top / 2)
+        let filter = darkPages?.description ?? "undefined"
+        let script = Self.edgeScript + "(\(filter), \(clockY), \(Tokens.Motion.edgeRead * 1000))"
         built.evaluateJavaScript(script, in: nil, in: Self.world) { [weak self, weak built] result in
             guard let self, let built, self.built === built, self.generation == page,
                   let sample = (try? result.get()) as? [String: Any],
@@ -723,17 +744,17 @@ final class Tab: NSObject, Identifiable {
             if colour != self.edge { self.edge = colour }
             if darkened != self.darkened { self.darkened = darkened }
             if cover != self.viewportCoversScreen { self.viewportCoversScreen = cover }
+            let picture = (sample["picture"] as? String).flatMap { Self.colour(css: $0) }
+            if picture != self.pictureColour { self.pictureColour = picture }
         }
     }
-
-    private static let sampleEdge = edgeScript + "()"
 
     /// The first element under the top of the page with a colour of its
     /// own, from the left where logos don't sit, the middle and the right:
     /// two that agree win, else the left's, else the body's. Any colour as
     /// rgb(), a canvas turning whatever CSS gives (oklch, a name) into one.
     private static let edgeScript = """
-    (function(darkPages){
+    (function(darkPages, clockY, wait){
       var pen = null;
       function rgb(c){ if (!c || /^rgba?\\(/.test(c)) return c;
         pen = pen || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -781,13 +802,70 @@ final class Tab: NSObject, Identifiable {
         getComputedStyle(root).filter.includes('invert(');
       const viewport = document.head?.querySelector('meta[name="viewport" i]')?.content || '';
       const cover = /(?:^|[,;\\s])viewport-fit\\s*=\\s*cover(?=$|[,;\\s])/i.test(viewport);
+      let picture = null;
+      if (cover) {
+        const art = document.querySelectorAll('canvas[aria-hidden="true"]');
+        if (art.length) {
+          const state = globalThis.edenPictures ??= {};
+          state.y = clockY / (visualViewport?.scale || 1);
+          function fillsScreen(canvas) {
+            const y = state.y, r = canvas.getBoundingClientRect();
+            return r.left <= y && r.top <= y && r.right >= innerWidth - y && r.bottom >= innerHeight - y &&
+              getComputedStyle(canvas).pointerEvents === 'none';
+          }
+          function uncovered() {
+            // Decorative canvases pass touches through to their container.
+            // Check across each end of the status bar and the centre.
+            if (!state.active || !fillsScreen(state.active)) return false;
+            const behind = x => document.elementFromPoint(x, state.y) === state.active.parentElement;
+            const step = Math.max(12, state.y / 2);
+            for (let x = step; x < innerWidth / 3; x += step) {
+              if (!behind(x) || !behind(innerWidth - x)) return false;
+            }
+            return behind(innerWidth / 2);
+          }
+          function backdrop() {
+            if (!uncovered()) return null;
+            const style = getComputedStyle(state.active);
+            if (style.visibility !== 'visible' || style.opacity !== '1') return null;
+            return rgb(style.backgroundColor);
+          }
+          if (!state.resize) {
+            const changed = () => {
+              const colour = backdrop();
+              if (colour === state.colour) return;
+              state.colour = colour;
+              window.webkit.messageHandlers.edenPicture.postMessage(null);
+            };
+            // Panels can slide over a stationary picture without changing
+            // layout. Sample only while it fills the screen, at the same
+            // rate as the page colour. Only crossings reach the app.
+            state.track = canvas => {
+              if (state.active === canvas) return;
+              state.active = canvas;
+              clearInterval(state.timer);
+              if (canvas) state.timer = setInterval(() => {
+                if (!document.hidden) changed();
+              }, wait);
+            };
+            state.resize = new ResizeObserver(entries => {
+              if (!state.active || !fillsScreen(state.active))
+                state.track(entries.find(e => fillsScreen(e.target))?.target);
+              changed();
+            });
+          }
+          for (const canvas of art) state.resize.observe(canvas);
+          state.track(Array.from(art).find(fillsScreen));
+          picture = state.colour = backdrop();
+        }
+      }
       var w = window.innerWidth, picks = [6, w / 2, w - 6], seen = {}, left = null;
       for (var i = 0; i < picks.length; i++) {
         var c = bg(document.elementFromPoint(picks[i], 1));
         if (i === 0) left = c;
-        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return { colour: c, darkened, cover }; }
+        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return { colour: c, darkened, cover, picture }; }
       }
-      return { colour: left || bg(document.body) || bg(document.documentElement), darkened, cover };
+      return { colour: left || bg(document.body) || bg(document.documentElement), darkened, cover, picture };
     })
     """
 
@@ -1024,6 +1102,7 @@ extension Tab: WKNavigationDelegate {
         edge = nil
         darkened = false
         viewportCoversScreen = false
+        pictureColour = nil
         readEdge(force: true)
         browser?.pageChanged(in: self)
     }

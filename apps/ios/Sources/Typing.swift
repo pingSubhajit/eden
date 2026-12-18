@@ -150,14 +150,14 @@ struct TabContent: View {
     }
 }
 
-/// On an edge-to-edge page, keep the clock legible over moving pictures
-/// without hiding them. Other pages extend their top colour to the edge.
+/// Leave full-screen pictures clear. Keep text legible as it scrolls
+/// behind the clock. Other pages extend their top colour to the edge.
 struct ClockBand: View {
     let tab: Tab
     @Environment(\.pageTop) private var top
 
     var body: some View {
-        if top > 0, tab.drawsUnderClock {
+        if top > 0, tab.drawsUnderClock, !tab.pictureUnderClock {
             let light = tab.clockIsLight ?? true
             Rectangle()
                 .fill(.ultraThinMaterial)

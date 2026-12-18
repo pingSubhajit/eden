@@ -191,13 +191,109 @@ struct BrowserTests {
                 <meta name="viewport" content="width=device-width, viewport-fit = \(fit)">
                 <title>\(fit)</title><style>body { margin: 0; background: #123 }</style>
                 """, baseURL: a)
-            for _ in 0..<300 where view.isLoading || view.title != fit || tab.clockIsLight != false {
+            for _ in 0..<300 where view.isLoading || view.title != fit || tab.clockIsLight != false
+                || tab.drawsUnderClock != (fit == "cover") {
                 try await Task.sleep(for: .milliseconds(10))
             }
             try #require(view.title == fit)
             #expect(tab.drawsUnderClock == (fit == "cover"))
             #expect((tab.behindClock == nil) == (fit == "cover"))
             #expect(tab.clockIsLight == false)
+        }
+    }
+
+    @Test func aFullScreenPictureCanOpenAndRecedeBehindTheClock() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let stage = try #require(CardPictures.shared.stageInWindow())
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+        stage.addSubview(view)
+        defer { view.removeFromSuperview() }
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.verticalScrollIndicatorInsets.top = 60
+        view.loadHTMLString("""
+            <!doctype html>
+            <meta name="viewport" content="width=device-width, viewport-fit=cover">
+            <style>
+              body { margin: 0; background: white; height: 300vh }
+              main { position: fixed; inset: 0 }
+              canvas { width: 100%; height: 100%; pointer-events: none; background: #30493d }
+            </style>
+            <main><canvas aria-hidden="true"></canvas></main>
+            """, baseURL: a)
+        for _ in 0..<300 where view.isLoading || !tab.pictureUnderClock {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(tab.pictureUnderClock)
+        #expect(tab.clockIsLight == false)
+        view.scrollView.contentOffset.y = 120
+        for (top, open) in [(160, false), (10, true), (160, false), (0, true)] {
+            _ = await tab.ask("document.querySelector('main').style.top = '\(top)px'")
+            for _ in 0..<200 where tab.pictureUnderClock != open {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(tab.pictureUnderClock == open)
+            #expect(tab.clockIsLight == !open)
+            #expect(tab.drawsUnderClock)
+        }
+
+        // A panel can cover just the clock or the battery without moving the page.
+        for (side, x) in [("left", 0.08), ("right", 0.92)] {
+            _ = await tab.ask("""
+                document.body.insertAdjacentHTML('beforeend',
+                  '<section style="position:fixed;z-index:1;top:0;bottom:0;\(side):0;width:12%;overflow:auto">' +
+                  '<div style="height:300vh">Text</div></section>')
+                """)
+            let covered = await tab.ask("document.elementFromPoint(innerWidth * \(x), 30)?.tagName")
+            try #require(covered as? String == "DIV")
+            for _ in 0..<200 where tab.pictureUnderClock {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(!tab.pictureUnderClock)
+            #expect(tab.clockIsLight == true)
+            _ = await tab.ask("""
+                document.querySelector('section').animate(
+                  [{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }],
+                  { duration: 350, fill: 'forwards' })
+                """)
+            for _ in 0..<200 where !tab.pictureUnderClock {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(tab.pictureUnderClock)
+            _ = await tab.ask("document.querySelector('section').remove()")
+        }
+    }
+
+    @Test func transparentCanvasKeepsThePageContrast() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+        view.loadHTMLString("""
+            <!doctype html>
+            <meta name="viewport" content="width=device-width, viewport-fit=cover">
+            <meta name="theme-color" content="white">
+            <style>
+              body { margin: 0; background: white }
+              main { position: fixed; inset: 0 }
+              canvas { width: 100%; height: 100%; pointer-events: none }
+            </style>
+            <main><canvas aria-hidden="true"></canvas></main>
+            """, baseURL: a)
+        for _ in 0..<300 where view.isLoading || !tab.drawsUnderClock {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(tab.drawsUnderClock)
+        for enabled in [false, true, false] {
+            browser.settings.darkPages = enabled
+            tab.applyPageStyle()
+            let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
+            #expect(filter?.contains("invert") == enabled)
+            #expect(!tab.pictureUnderClock)
+            #expect(tab.clockIsLight == !enabled)
         }
     }
 
