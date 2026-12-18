@@ -1675,12 +1675,48 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(result.exists)
     }
 
-    func testGroupingCards() throws {
+    func testAddressSwipesStayOnTheVisibleDeckLevel() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
-        try open("coast.html", showing: "A day on the coast")
+        try open("tall.html", showing: "TOP-TEXT")
         newTab()
-        try open("garden.html", showing: "The winter garden")
+        try open("page-one.html", showing: "PAGE-ONE")
         showTabs()
+        groupFrontCards()
+
+        // Open a loose tab, then add a page at the end inside the group.
+        let stack = all("deck-stack").firstMatch
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        app.buttons["new-tab"].tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        try open("page-two.html", showing: "PAGE-TWO")
+        showTabs()
+        app.swipeRight()
+        XCTAssertTrue(stack.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        stack.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        app.buttons["new-tab"].tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        try open("garden.html", showing: "The winter garden")
+        let bar = app.buttons["address"]
+        bar.swipeRight()
+        expectPage("PAGE-ONE")
+        bar.swipeLeft()
+        expectPage("The winter garden")
+
+        // In the main deck the group now sits before both loose pages.
+        showTabs()
+        app.buttons["stack-back"].tap()
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        app.buttons["new-tab"].tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        try open("coast.html", showing: "A day on the coast")
+        bar.swipeRight()
+        expectPage("PAGE-TWO")
+        bar.swipeLeft()
+        expectPage("A day on the coast")
+    }
+
+    private func groupFrontCards() {
         let card = frontCard(behind: 0)
         let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.48))
         card.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -1693,6 +1729,15 @@ final class EdenUITests: XCTestCase {
         expectation(for: NSPredicate(format: "enabled == true AND hittable == true"), evaluatedWith: save)
         waitForExpectations(timeout: 5)
         save.tap()
+    }
+
+    func testGroupingCards() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        try open("coast.html", showing: "A day on the coast")
+        newTab()
+        try open("garden.html", showing: "The winter garden")
+        showTabs()
+        groupFrontCards()
         let group = all("deck-stack").firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 5))
         XCTAssertEqual(all("tab-card").count, 0)

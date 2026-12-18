@@ -118,6 +118,69 @@ struct WalkTests {
         #expect(walk.phase == .idle)
     }
 
+    @Test func aSwipeSkipsHiddenMembersAndStaysInTheOpenGroup() async throws {
+        let (browser, tabs) = try browser()
+        let last = browser.newTab(url: URL(string: "https://d.example/"))
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        browser.assign(group, to: [tabs[0], tabs[2]])
+        let walk = Walk()
+
+        // The deck shows [A, C] as a stack, followed by B and D.
+        #expect(walk.begin(in: browser))
+        #expect(walk.previous === tabs[1])
+        walk.move(width * 0.7, width: width)
+        walk.end(speed: 0, width: width) { _ in }
+        try await settled(walk)
+        #expect(browser.active === tabs[1])
+        #expect(!walk.canStep(-1, in: browser))
+        walk.step(1, in: browser)
+        #expect(browser.active === last)
+
+        browser.select(tabs[0])
+        #expect(walk.begin(in: browser))
+        #expect(walk.next === tabs[2])
+        walk.move(-width * 0.7, width: width)
+        walk.end(speed: 0, width: width) { _ in }
+        try await settled(walk)
+        #expect(browser.active === tabs[2])
+        #expect(!walk.canStep(1, in: browser))
+        walk.step(-1, in: browser)
+        #expect(browser.active === tabs[0])
+    }
+
+    @Test func aSwipeNeverLandsInAnotherGroupAfterTheDragStarts() async throws {
+        let (browser, tabs) = try browser()
+        let walk = Walk()
+        #expect(walk.begin(in: browser))
+        walk.move(-width * 0.7, width: width)
+        browser.assign(DeviceTabs.Group(id: UUID(), name: "Reading"), to: [tabs[2]])
+        walk.end(speed: 0, width: width) { _ in }
+        try await settled(walk)
+        #expect(browser.active === tabs[1])
+        #expect(browser.draft == nil)
+    }
+
+    @Test func walkingPastAClosedMemberMakesADraftInTheSameGroup() async throws {
+        let (browser, tabs) = try browser()
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        browser.assign(group, to: [tabs[1], tabs[2]])
+        browser.closeWithUndo(tabs[2])
+        let closed = browser.members(of: group.id).first(where: \.putAway)
+        let resting = try #require(closed)
+        let walk = Walk()
+        #expect(!walk.canStep(1, in: browser))
+        #expect(walk.begin(in: browser))
+        #expect(walk.next == nil && walk.previous == nil)
+        walk.move(-width * 0.7, width: width)
+        walk.end(speed: 0, width: width) { _ in }
+        try await settled(walk)
+        #expect(resting.putAway)
+        let draft = try #require(browser.draft)
+        #expect(draft.group == group)
+        walk.step(-1, in: browser)
+        #expect(browser.active === tabs[1])
+    }
+
     @Test func addressStaysStillForTheSameSiteAndReversesWithTheFinger() throws {
         let (browser, tabs) = try browser()
         tabs[2].load(try #require(URL(string: "https://b.example/another")))
