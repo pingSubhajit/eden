@@ -1556,6 +1556,59 @@ final class EdenUITests: XCTestCase {
         shot("Imported group")
     }
 
+    func testDeviceStackFollowsThePageHeader() throws {
+        try XCTSkipUnless(overview, "The phone shows the page behind the clock")
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"front":0,"tabs":[
+          {"title":"Page header","url":"\(try fixture("header.html"))#top"}]}]
+        """
+        app.launch()
+        try open("header.html", showing: "Light header")
+
+        func cardLightness(_ card: XCUIElement) throws -> UInt8 {
+            let screen = XCUIScreen.main.screenshot().image
+            let frame = card.frame
+            // Below the card's title, where the clock sits on the live page.
+            let area = CGRect(x: frame.midX - 40, y: frame.minY + 40, width: 80, height: 10)
+            let pixels = area.applying(CGAffineTransform(scaleX: screen.scale, y: screen.scale))
+            let sample = try XCTUnwrap(screen.cgImage?.cropping(to: pixels))
+            let grey = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                               bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            grey.interpolationQuality = .high
+            grey.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return try XCTUnwrap(grey.data?.assumingMemoryBound(to: UInt8.self).pointee)
+        }
+
+        // Warm the MacBook stack with the light copy first. Its URL differs
+        // by a fragment, but it should still follow a newer local capture.
+        showTabs()
+        let mac = labelled("MacBook")
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        frontCard(behind: 0).swipeLeft(velocity: .slow)
+        XCTAssertEqual(mac.frame.midX, app.frame.midX, accuracy: 8)
+        XCTAssertGreaterThan(try cardLightness(mac), 150)
+        hideTabs()
+        newTab()
+        try open("header.html#dark", showing: "Dark header")
+        showTabs()
+        let card = frontCard(behind: 0)
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Dark tab preview")
+        XCTAssertLessThan(try cardLightness(card), 65)
+        card.swipeLeft(velocity: .slow)
+        XCTAssertEqual(mac.frame.midX, app.frame.midX, accuracy: 8)
+        shot("Dark device stack")
+        XCTAssertLessThan(try cardLightness(mac), 65)
+        mac.tap()
+        let preview = all("remote-preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertLessThan(try cardLightness(preview), 65)
+        shot("Dark device tab")
+        hideTabs()
+    }
+
     func testDeviceStacks() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
         app.terminate()

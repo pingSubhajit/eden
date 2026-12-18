@@ -1,0 +1,15 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Page header</title>
+<style>
+  body { margin: 0; background: white }
+  header { height: 180px; background: white; color: black }
+  header:target { background: black; color: white }
+  header:target .light, header:not(:target) .dark { display: none }
+  main { height: 360px; margin: 24px; background: repeating-linear-gradient(#666 0 4px, white 4px 22px) }
+</style>
+<header id="dark">
+  <span class="light">Light header</span>
+  <span class="dark">Dark header</span>
+</header>
+<main></main>

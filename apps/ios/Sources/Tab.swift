@@ -410,9 +410,16 @@ final class Tab: NSObject, Identifiable {
         return cg
     }
 
-    /// The page as it shows now: kept small as its card (`snapshot`), and
-    /// handed back as drawn, for the page to shrink into that card. Nil with
-    /// no page on screen.
+    /// Use the inset that was actually on this web view at capture time.
+    /// A page loaded just for a preview has no browser controls over it.
+    private func clock(in page: WKWebView) -> CardPictures.Clock? {
+        let top = page.obscuredContentInsets.top
+        guard top > 0, top < page.bounds.height, let colour = behindClock else { return nil }
+        return CardPictures.Clock(colour: colour, share: top / page.bounds.height)
+    }
+
+    /// Keep a small card with the clock's background. Hand back WebKit's
+    /// original image, or nil if there is no page to capture.
     @MainActor func capture() async -> UIImage? {
         guard let built, built.window != nil, let url, failure == nil, !peeking else { return nil }
         let document = generation
@@ -420,10 +427,11 @@ final class Tab: NSObject, Identifiable {
         let revision = pictureRevision
         // Taken before drawing: a picture drawn across Clear History isn't kept.
         let ticket = PagePictures.shared.ticket()
+        let band = clock(in: built)
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = false
         guard let image = try? await built.takeSnapshot(configuration: configuration) else { return nil }
-        await keep(image, for: url, document: document, revision: revision, ticket: ticket)
+        await keep(image, for: url, document: document, revision: revision, ticket: ticket, clock: band)
         return image
     }
 
@@ -449,6 +457,7 @@ final class Tab: NSObject, Identifiable {
             ground.setFill()
             context.fill(bounds)
             drawn = built.drawHierarchy(in: bounds, afterScreenUpdates: false)
+            clock(in: built)?.draw(in: bounds, scale: format.scale, context: context)
         }
         // Nothing drawn: no picture, rather than the bare ground kept as
         // the card over a good one.
@@ -477,15 +486,16 @@ final class Tab: NSObject, Identifiable {
     /// `image` kept small as the page's card, and on disk for the next
     /// launch, never a private tab's (CardPictures).
     @MainActor private func keep(_ image: UIImage, for url: URL, document: Int, revision: Int,
-                                 ticket: PagePictures.Ticket) async {
+                                 ticket: PagePictures.Ticket, clock: CardPictures.Clock? = nil) async {
         guard pictureRevision == revision, generation == document, self.url == url else { return }
-        let picture = await Task.detached(priority: .utility) { CardPictures.thumbnail(image) }.value
+        let picture = await Task.detached(priority: .utility) { CardPictures.thumbnail(image, clock: clock) }.value
         guard pictureRevision == revision, generation == document, self.url == url, built != nil,
               !peeking, failure == nil, PagePictures.shared.ticket() == ticket else { return }
         snapshot = picture
         snapshotURL = url
         snapshotTicket = ticket
         if !isPrivate {
+            CardPictures.shared.fronts.captured(picture, for: url, store: storeID)
             CardPictures.shared.keep(picture, for: url, store: storeID, ticket: ticket)
         }
     }

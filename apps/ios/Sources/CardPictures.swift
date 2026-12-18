@@ -26,16 +26,32 @@ final class CardPictures {
     /// The longest a page has to load before it is photographed as it is.
     static let patience: TimeInterval = 10
 
-    /// Only the immutable image leaves the main actor. The tab checks
-    /// the document and clear-history ticket again when the card returns.
-    nonisolated static func thumbnail(_ image: UIImage) -> UIImage {
+    /// WebKit reserves the clock's space but Eden paints it above the
+    /// web view. Include that colour in the picture before it is reused
+    /// by another card, where the original tab may no longer exist.
+    nonisolated struct Clock: Sendable {
+        let colour: UIColor
+        let share: CGFloat
+
+        func draw(in bounds: CGRect, scale: CGFloat, context: UIGraphicsImageRendererContext) {
+            let height = ceil(bounds.height * share * scale) / scale
+            colour.setFill()
+            context.fill(CGRect(origin: bounds.origin, size: CGSize(width: bounds.width, height: height)))
+        }
+    }
+
+    /// The tab checks the document and clear-history ticket again
+    /// when the card returns from the background queue.
+    nonisolated static func thumbnail(_ image: UIImage, clock: Clock? = nil) -> UIImage {
         let width: CGFloat = 290
         let size = CGSize(width: width, height: (image.size.height * width / max(1, image.size.width)).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 2
         format.opaque = true
-        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
-            image.draw(in: CGRect(origin: .zero, size: size))
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            let bounds = CGRect(origin: .zero, size: size)
+            image.draw(in: bounds)
+            clock?.draw(in: bounds, scale: format.scale, context: context)
         }
     }
 
@@ -78,8 +94,10 @@ final class CardPictures {
         // Those kept on disk: quick, so all of them first.
         for tab in waiting where !tab.isPrivate {
             guard tab.snapshot == nil, let url = tab.url else { continue }
+            let ticket = PagePictures.shared.ticket()
             let data = await PagePictures.shared.kept(for: url, store: tab.storeID)
-            if let data, let picture = UIImage(data: data) { tab.adopt(snapshot: picture) }
+            if let data, let picture = UIImage(data: data),
+               ticket == PagePictures.shared.ticket(), tab.url == url { tab.adopt(snapshot: picture) }
         }
         // The rest, one page at a time.
         while !waiting.isEmpty {
@@ -97,6 +115,7 @@ final class CardPictures {
         let page = tab.webView
         // Shown somewhere already: its own picture comes from there.
         guard page.superview == nil else { return }
+        page.scrollView.contentInsetAdjustmentBehavior = .never
         page.translatesAutoresizingMaskIntoConstraints = true
         page.frame = stage.bounds
         stage.addSubview(page)

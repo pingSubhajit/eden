@@ -111,41 +111,101 @@ final class RemotePictures {
     static let saved = PagePictures(folder: Store.folder.appendingPathComponent("device-pictures"), most: 200)
     private var pictures: [RemotePicture: UIImage] = [:]
 
+    /// Index requests once as they enter the deck. A capture during a
+    /// swipe needn't go through every address on a device.
+    private struct LocalPage: Hashable {
+        let identity: String
+        let store: UUID?
+
+        init(_ url: URL, store: UUID?) {
+            identity = History.identity(for: url)
+            self.store = store
+        }
+    }
+    @ObservationIgnored private var requests: [LocalPage: Set<RemotePicture>] = [:]
+    @ObservationIgnored private var captures: [LocalPage: UIImage] = [:]
+
     /// Only the page facing out of each device stack survives the deck.
     /// Warm it from disk when sync supplies the tabs, without visiting a site.
     @MainActor @Observable
     final class Fronts {
         private var wanted = Set<RemotePicture>()
         private(set) var images: [RemotePicture: UIImage] = [:]
+        // A deck can show a different page from the one selected on the
+        // other device. Let it receive captures only while it is alive.
+        private let decks = NSHashTable<RemotePictures>.weakObjects()
+
+        fileprivate func register(_ deck: RemotePictures) { decks.add(deck) }
 
         func prepare(_ requests: [RemotePicture]) async {
             wanted = Set(requests)
             images = images.filter { wanted.contains($0.key) }
+            // A card already on screen can become the device's front before
+            // the JPEG write finishes. Promote the capture with the card.
+            let open = decks.allObjects
+            for request in wanted where request.canRecall {
+                let page = LocalPage(request.url, store: request.store)
+                if let capture = open.lazy.compactMap({ $0.captures[page] }).first {
+                    images[request] = capture
+                }
+            }
             await RemotePictures(fronts: self).fill(requests.filter { images[$0] == nil }, visit: false)
         }
 
         func remember(_ image: UIImage, for request: RemotePicture) {
-            if wanted.contains(request) { images[request] = image }
+            // A local capture can arrive while the previous picture is
+            // being read from disk. Don't replace it with the older one.
+            if wanted.contains(request), images[request] == nil { images[request] = image }
         }
 
-        func clear() { images.removeAll() }
+        /// Match the disk key even if a device omits the trailing slash
+        /// or has scrolled to a different fragment on the same page.
+        func captured(_ image: UIImage, for url: URL, store: UUID?) {
+            guard let url = Continuity.page(url) else { return }
+            let page = LocalPage(url, store: store)
+            let visible = decks.allObjects.filter { $0.requests[page] != nil }
+            let matches = wanted.filter {
+                $0.canRecall && $0.store == store && History.identity(for: $0.url) == page.identity
+            }
+            guard !matches.isEmpty || !visible.isEmpty, RemotePictures.hasContent(image) else { return }
+            for request in matches { images[request] = image }
+            for deck in visible {
+                deck.captures[page] = image
+                for request in deck.requests[page] ?? [] { deck.pictures[request] = image }
+            }
+        }
+
+        func clear() {
+            images.removeAll()
+            for deck in decks.allObjects {
+                deck.pictures.removeAll()
+                deck.requests.removeAll()
+                deck.captures.removeAll()
+            }
+        }
     }
 
     private let fronts: Fronts
 
     init(fronts: Fronts = CardPictures.shared.fronts) {
         self.fronts = fronts
+        fronts.register(self)
     }
 
-    func image(for request: RemotePicture) -> UIImage? { pictures[request] ?? fronts.images[request] }
+    func image(for request: RemotePicture) -> UIImage? { fronts.images[request] ?? pictures[request] }
 
     private func remember(_ image: UIImage, for request: RemotePicture) {
-        pictures[request] = image
+        guard pictures[request] == nil else { return }
+        pictures[request] = fronts.images[request] ?? image
         fronts.remember(image, for: request)
     }
 
     func fill(_ requests: [RemotePicture], visit: Bool = true) async {
         guard !requests.isEmpty else { return }
+        for request in requests where request.canRecall && pictures[request] == nil {
+            let key = LocalPage(request.url, store: request.store)
+            self.requests[key, default: []].insert(request)
+        }
         let ticket = Self.saved.ticket()
         var missing: [RemotePicture] = []
         var seen = Set<RemotePicture>()
@@ -158,7 +218,7 @@ final class RemotePictures {
                 missing.append(request)
             }
         }
-        for request in missing {
+        for request in missing where image(for: request) == nil {
             guard !Task.isCancelled, ticket == Self.saved.ticket(), UIApplication.shared.applicationState == .active else { return }
             guard let image = await preview(request.url), !Task.isCancelled, ticket == Self.saved.ticket(),
                   let data = image.jpegData(compressionQuality: 0.78) else { continue }
@@ -199,6 +259,8 @@ final class RemotePictures {
         configuration.userContentController.add(rules)
         Shield.shared.protect(configuration.userContentController)
         let page = WKWebView(frame: stage.bounds, configuration: configuration)
+        // There is no status bar in a standalone device preview.
+        page.scrollView.contentInsetAdjustmentBehavior = .never
         let policy = PreviewPolicy()
         page.navigationDelegate = policy
         page.isUserInteractionEnabled = false

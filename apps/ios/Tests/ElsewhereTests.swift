@@ -50,6 +50,123 @@ struct ElsewhereTests {
         }
     }
 
+    private func lightness(_ image: UIImage, y: CGFloat) throws -> UInt8 {
+        let cg = try #require(image.cgImage)
+        let rect = CGRect(x: CGFloat(cg.width / 2), y: CGFloat(cg.height) * y, width: 2, height: 2)
+        let sample = try #require(cg.cropping(to: rect))
+        let grey = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
+                                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        grey.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return try #require(grey.data?.assumingMemoryBound(to: UInt8.self).pointee)
+    }
+
+    @Test func webKitCaptureIncludesTheClockInset() async throws {
+        let (browser, _) = launch()
+        let tab = browser.newTab(private: true)
+        let stage = try #require(CardPictures.shared.stageInWindow())
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
+        stage.addSubview(view)
+        defer { view.removeFromSuperview() }
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.obscuredContentInsets.top = 60
+        view.scrollView.contentInset.top = 60
+        view.scrollView.contentOffset.y = -60
+        view.loadHTMLString("""
+            <meta name="viewport" content="width=device-width">
+            <title>Header</title>
+            <body style="margin:0;background:white"><header style="height:30px;background:black"></header></body>
+            """, baseURL: a)
+        for _ in 0..<300 where view.isLoading || view.title != "Header" || tab.clockIsLight != false {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(tab.clockIsLight == false)
+        // Let WebKit finish painting before asking for the current frame.
+        _ = try await view.takeSnapshot(configuration: nil)
+        let capture = await tab.capture()
+        try #require(capture != nil)
+        let picture = try #require(tab.snapshot)
+        #expect(try lightness(picture, y: 0.08) < 10)
+        #expect(try lightness(picture, y: 0.4) > 240)
+    }
+
+    @Test func deviceStacksKeepThePageColourInTheClockArea() async throws {
+        let (browser, _) = launch()
+        let url = a.appendingPathComponent(UUID().uuidString)
+        let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
+        let request = try #require(RemotePicture(page, browser: browser))
+        let cache = PagePictures.shared
+        let fronts = RemotePictures.Fronts()
+        let deck = RemotePictures(fronts: fronts)
+        let size = CGSize(width: 180, height: 400)
+        let original = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor.white.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: size.width, height: 28))
+            context.fill(CGRect(x: 20, y: 80, width: 140, height: 180))
+        }
+
+        func restored(_ image: UIImage) async throws -> UIImage {
+            let data = try #require(image.jpegData(compressionQuality: 0.72))
+            cache.keep(data, for: url, store: request.store, ticket: cache.ticket())
+            let result = await deck.recalled(request)
+            return try #require(result)
+        }
+
+        // A white header on a page with no inset is real content.
+        let header = try await restored(CardPictures.thumbnail(original))
+        #expect(try lightness(header, y: 0.03) > 240)
+        await fronts.prepare([request])
+        await deck.fill([request], visit: false)
+        let before = try #require(deck.image(for: request))
+
+        let clock = CardPictures.Clock(colour: .black, share: 0.07)
+        let picture = CardPictures.thumbnail(original, clock: clock)
+        fronts.captured(picture, for: url, store: UUID())
+        #expect(deck.image(for: request) === before)
+        fronts.captured(picture, for: url, store: request.store)
+        fronts.remember(before, for: request)
+        #expect(deck.image(for: request) === picture)
+        let saved = try await restored(picture)
+        #expect(try lightness(saved, y: 0.03) < 10)
+        #expect(try lightness(saved, y: 0.25) > 240)
+    }
+
+    @Test func aNewCaptureFollowsTheDisplayedDeviceCard() async throws {
+        let (browser, _) = launch()
+        let url = a.appendingPathComponent(UUID().uuidString)
+        func request(_ url: URL) throws -> RemotePicture {
+            let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
+            return try #require(RemotePicture(page, browser: browser))
+        }
+        let page = try request(url)
+        let fragment = try request(#require(URL(string: url.absoluteString + "#section")))
+        let cache = PagePictures.shared
+        cache.keep(try #require(pageImage().pngData()), for: url, store: page.store, ticket: cache.ticket())
+        let fronts = RemotePictures.Fronts()
+        await fronts.prepare([fragment])
+        let deck = RemotePictures(fronts: fronts)
+        await deck.fill([page, fragment], visit: false)
+        let fresh = pageImage()
+        fronts.captured(fresh, for: url, store: page.store)
+        #expect(deck.image(for: fragment) === fresh)
+        #expect(deck.image(for: page) === fresh)
+        // The Mac switches pages, but the phone is still looking at this one.
+        await fronts.prepare([try request(b)])
+        #expect(deck.image(for: fragment) === fresh)
+        let newer = pageImage()
+        fronts.captured(newer, for: url, store: page.store)
+        #expect(deck.image(for: page) === newer)
+        #expect(deck.image(for: fragment) === newer)
+        // The Mac picks this page again before the phone's JPEG write finishes.
+        await fronts.prepare([fragment])
+        #expect(deck.image(for: fragment) === newer)
+        #expect(RemotePictures(fronts: fronts).image(for: fragment) === newer)
+        fronts.clear()
+        #expect(deck.image(for: page) == nil)
+    }
+
     @Test func emptyPicturesKeepTheirCover() async throws {
         let (browser, _) = launch()
         let url = a.appendingPathComponent(UUID().uuidString)

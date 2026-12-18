@@ -943,8 +943,7 @@ private struct DeckItem: Identifiable {
     let isPrivate: Bool
     /// Its page is on its way: a turning ring in place of its icon.
     let isLoading: Bool
-    /// The colour behind the clock over its page, which its picture doesn't
-    /// have: its page pulled out of it grows with it.
+    /// The live colour behind the clock as the page grows out of its card.
     let band: UIColor?
     var group: DeviceTabs.Group?
     var address: URL?
