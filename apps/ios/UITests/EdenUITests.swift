@@ -269,6 +269,144 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["reload"].exists)
     }
 
+    func testNewTabDeckDestinations() throws {
+        try XCTSkipUnless(overview, "Uses the phone start page")
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now),"front":0,"tabs":[
+          {"title":"The winter garden","url":"\(try fixture("garden.html"))","scroll":0.45}]}]
+        """
+        app.launch()
+        let device = app.buttons["start-device-mac"]
+        XCTAssertTrue(device.waitForExistence(timeout: 8))
+        shot("Start before preview")
+        device.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(all("remote-preview").firstMatch.waitForExistence(timeout: 14))
+        shot("Device from start")
+        func returnToStart() {
+            app.buttons["tabs-done"].tap()
+            XCTAssertTrue(device.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        returnToStart()
+
+        shot("Start with destinations")
+        XCTAssertFalse(app.buttons["start-shortcuts"].exists)
+        XCTAssertFalse(all("often-visited").firstMatch.exists)
+        app.buttons["start-pinned"].tap()
+        let folder = labelled("Personal Projects")
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(folder.frame.midX, app.frame.midX, accuracy: 3)
+        returnToStart()
+        all("continue-elsewhere").firstMatch.tap()
+        expectPage("The winter garden")
+    }
+
+    func testLastClosedShowsThePagePicture() throws {
+        try XCTSkipUnless(overview, "Uses the phone start page")
+        try open("garden.html", showing: "The winter garden")
+        showTabs()
+        frontCard(behind: 0).swipeUp()
+        XCTAssertTrue(app.buttons["reopen-tab"].waitForExistence(timeout: 5))
+        app.buttons["tabs-done"].tap()
+        let card = all("last-closed").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+        // The garden has green foliage on cream paper. The fallback has
+        // no colour above the caption, in either appearance.
+        let painted = NSPredicate { _, _ in
+            guard let image = card.screenshot().image.cgImage,
+                  let canvas = CGContext(data: nil, width: 32, height: 32, bitsPerComponent: 8,
+                                         bytesPerRow: 128, space: CGColorSpaceCreateDeviceRGB(),
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+                  let pixels = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+            canvas.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 32))
+            return (0..<(32 * 22)).filter { Int(pixels[$0 * 4 + 1]) > Int(pixels[$0 * 4 + 2]) + 15 }.count > 20
+        }
+        expectation(for: painted, evaluatedWith: card)
+        waitForExpectations(timeout: 6)
+        shot("Local closed preview")
+    }
+
+    func testLastClosedAcrossDevices() throws {
+        try XCTSkipUnless(overview, "Uses the phone start page")
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now),"front":0,
+          "tabs":[{"title":"The winter garden","url":"\(try fixture("garden.html"))"}],
+          "closed":[{"title":"Page One","url":"\(try fixture("page-one.html"))","at":\(now - 1)}]},
+         {"device":"other","name":"Studio","kind":"mac","at":\(now - 20),"tabs":[],
+          "closed":[{"title":"Page Two","url":"\(try fixture("page-two.html"))","at":\(now - 2)},
+                    {"title":"On the coast","url":"\(try fixture("coast.html"))","at":\(now - 3)},
+                    {"title":"Older copy","url":"\(try fixture("page-one.html"))","at":\(now - 5)}]}]
+        """
+        app.launch()
+        let carry = all("continue-elsewhere").firstMatch
+        XCTAssertTrue(carry.waitForExistence(timeout: 6))
+        let mac = app.buttons["start-device-mac"]
+        mac.tap()
+        XCTAssertTrue(all("remote-preview").firstMatch.waitForExistence(timeout: 14))
+        app.buttons["tabs-done"].tap()
+        XCTAssertTrue(mac.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Return cards")
+        carry.swipeLeft()
+        let closed = all("last-closed").firstMatch
+        XCTAssertTrue(closed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Last closed card")
+        closed.tap()
+        let pages = all("last-closed-page")
+        XCTAssertTrue(pages.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(pages.count, 3)
+        XCTAssertTrue(pages.firstMatch.label.contains("Page One"))
+        let back = app.buttons["last-closed-back"]
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Closed stack")
+        pages.element(boundBy: 1).swipeUp()
+        XCTAssertTrue(pages.element(boundBy: 2).wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Scrolled stack")
+        back.tap()
+        XCTAssertTrue(closed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Folded stack")
+        closed.tap()
+        XCTAssertTrue(back.waitForExistence(timeout: 5))
+        pages.element(boundBy: 1).swipeDown()
+        XCTAssertTrue(pages.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        pages.firstMatch.tap()
+        expectPage("PAGE-ONE")
+    }
+
+    func testRepeatedNewTabDoesNotAddCards() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        try open("page-one.html", showing: "PAGE-ONE")
+        for _ in 0..<2 {
+            newTab()
+            app.buttons["cancel"].tap()
+        }
+        showTabs()
+        XCTAssertTrue(all("tab-card").firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(all("tab-card").count, 1)
+    }
+
+    func testSiteChipKeepsTheKeyboardAndQuery() {
+        let field = app.textFields["address-field"]
+        if !field.exists { app.buttons["address"].tap() }
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("wiki")
+        let scope = app.buttons["search-site"]
+        XCTAssertTrue(scope.waitForExistence(timeout: 5))
+        scope.tap()
+        let chip = app.buttons["site-chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        field.typeText("tides")
+        XCTAssertTrue(app.staticTexts["Search Wikipedia"].waitForExistence(timeout: 5))
+        shot("Site search")
+        chip.tap()
+        XCTAssertEqual(field.value as? String, "tides")
+        XCTAssertFalse(chip.exists)
+    }
+
     /// Words go to the search engine. Its results page is the network's: this
     /// waits for its links rather than for words it may change.
     func testWordsAreSearched() {
@@ -385,7 +523,7 @@ final class EdenUITests: XCTestCase {
         sleep(1)
         app.buttons["address"].swipeUp()
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5), "the tabs, lifted")
-        expectation(for: NSPredicate(format: "count == 3"), evaluatedWith: all("tab-card"))
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: all("tab-card"))
         waitForExpectations(timeout: 5)
     }
 
@@ -448,12 +586,12 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
         shot("tabs")
         app.buttons["new-tab"].tap()
-        // A new tab: the field is up to type in, and put away, it asks for
-        // an address; there are two tabs.
+        // Only choosing a destination creates the second card.
         XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
         app.buttons["cancel"].tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["address"].label, "Search or enter address")
+        try open("page-two.html", showing: "PAGE-TWO")
         app.buttons["tabs"].tap()
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
         // Done is the browser's bar turning, a moment before the cards come.
@@ -519,7 +657,7 @@ final class EdenUITests: XCTestCase {
 
     /// The deck's More menu: a page thrown away comes back from Recently
     /// Closed, Settings opens over the deck, and Close All Tabs asks first,
-    /// then leaves the room with one empty tab.
+    /// then leaves the room empty.
     func testTheDecksMoreMenuReopensAndClosesAll() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad shows its tabs in the sidebar")
         try open("page-one.html", showing: "PAGE-ONE")
@@ -570,12 +708,13 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 5), "closing every tab asks first")
         shot("close all asks")
         confirm.tap()
-        // Back on the one empty tab left.
+        // New Tab is visible, but the room has no cards.
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
         expectAddress("Search or enter address")
         app.buttons["tabs"].tap()
         XCTAssertTrue(app.buttons["tabs-done"].waitForExistence(timeout: 5))
-        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: cards)
+        XCTAssertTrue(app.buttons["empty-new-tab"].waitForExistence(timeout: 5))
+        expectation(for: NSPredicate(format: "count == 0"), evaluatedWith: cards)
         waitForExpectations(timeout: 5)
     }
 
@@ -1058,7 +1197,7 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
         newTab()
         if app.buttons["cancel"].exists { app.buttons["cancel"].tap() }
-        let onStart = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'start-folder-'"))
+        let onStart = onPhone ? all("start-pinned") : app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'start-folder-'"))
         XCTAssertTrue(onStart.firstMatch.waitForExistence(timeout: 5), "the start page shows the folder with the pins")
         shot("start")
     }

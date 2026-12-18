@@ -109,7 +109,7 @@ struct PadBrowser: View {
                 Group {
                     if typing.editing {
                         HStack(spacing: 10) {
-                            AddressEditor(text: $typing.text, selection: $typing.selection, focus: $focused) {
+                            AddressEditor(typing: typing, focus: $focused) {
                                 typing.submit(in: browser)
                             }
                             .background(.regularMaterial, in: Capsule())
@@ -144,7 +144,7 @@ struct PadBrowser: View {
             .tint(Palette.ink)
             .chromeText()
 
-            TabContent(browser: browser, tab: tab)
+            TabContent(browser: browser, tab: tab, searching: typing.searching)
                 // Below the page, never over what is to be tapped.
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     if browser.picking != nil { HidingBar(browser: browser) }
@@ -153,7 +153,7 @@ struct PadBrowser: View {
                     if typing.editing {
                         let offers = typing.offers(in: browser)
                         if !offers.isEmpty {
-                            SuggestionCard(browser: browser, offers: offers) {
+                            SuggestionCard(browser: browser, typing: typing, offers: offers) {
                                 typing.filling($0) != nil
                             } pick: {
                                 typing.pick($0, in: browser)

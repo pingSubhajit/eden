@@ -12,13 +12,24 @@ final class Browser {
     var homeAction: HomeAction?
     /// Every tab of every space, and the private ones (Tab.owner).
     private(set) var tabs: [Tab] = []
+    /// An address being composed needs its own owner and store, but no card,
+    /// session entry or sync record. Only the current draft can become a tab.
+    private(set) var draft: Tab?
+    private var beforeDraft: UUID?
+    var frontForSync: UUID? { draft == nil ? activeID : beforeDraft }
+
     /// The tab in front, of the space in front or private. Another in front
     /// ends picking on the one that was (Hiding.swift).
     private(set) var activeID: Tab.ID? {
         didSet {
+            if let draft, draft.id != activeID {
+                draft.close()
+                self.draft = nil
+                beforeDraft = nil
+            }
             if active?.putAway == true { active?.putAway = false }
             if let session = picking, session.tab != activeID { stopHiding() }
-            if let active, case .space(let id) = active.owner { selections[id] = active.id }
+            if draft == nil, let active, case .space(let id) = active.owner { selections[id] = active.id }
         }
     }
     /// The space in front (Spaces.swift): Personal while spaces are off.
@@ -102,13 +113,12 @@ final class Browser {
             settings.currentSpace = Space.firstID
         }
         restore()
-        // Always a tab to type into: a first launch, or a space of none,
-        // starts with an empty one.
+        // A first launch starts at New Tab without putting a blank card in the deck.
         if activeID == nil { newTab() }
         stores.sweep()
     }
 
-    var active: Tab? { tabs.first { $0.id == activeID } }
+    var active: Tab? { draft ?? tabs.first { $0.id == activeID } }
     /// Every space's tabs, the private ones left out.
     var ordinaryTabs: [Tab] { tabs.filter { !$0.isPrivate } }
     var privateTabs: [Tab] { tabs.filter(\.isPrivate) }
@@ -124,13 +134,35 @@ final class Browser {
         // deleted since, says nothing.
         let after = after.flatMap { opener in tabs.contains { $0 === opener } ? opener : nil }
         let owner: TabOwner = isPrivate ? .private : after.map(\.owner).flatMap { $0 == .private ? nil : $0 } ?? .space(spaceID)
+        guard let url else {
+            if let draft, draft.owner == owner {
+                draft.group = nil
+                return draft
+            }
+            if draft == nil { beforeDraft = activeID }
+            draft?.close()
+            let page = makeTab(owner)
+            draft = page
+            activeID = page.id
+            return page
+        }
         let tab = makeTab(owner)
         if after?.owner == owner { tab.group = after?.group }
         insert(tab, after: after)
-        if let url { tab.load(url) }
+        tab.load(url)
         if select { activeID = tab.id }
         save()
         return tab
+    }
+
+    func admitDestination(_ tab: Tab) {
+        guard draft === tab, Continuity.page(tab.url) != nil else { return }
+        draft = nil
+        beforeDraft = nil
+        if let group = tab.group { tab.group = members(of: group.id).first?.group }
+        insert(tab, after: nil)
+        activeID = tab.id
+        save()
     }
 
     /// A tab in `space`, after its last one, behind the page in front: its
@@ -249,7 +281,7 @@ final class Browser {
     /// When the current page goes away, never wake a closed group member.
     func selectLastOpenTab() {
         if let next = looseTabs.last(where: { !$0.putAway }) { select(next) }
-        else { newTab() }
+        else { newTab(); save() }
     }
 
     /// Single-page closes keep a group member in its slot. Replace the
@@ -383,6 +415,14 @@ final class Browser {
     /// last gone leaves an empty one, never none. Not `remembered`, it isn't
     /// among the recently closed: it never showed a page.
     func close(_ tab: Tab, remembered: Bool = true) {
+        if tab === draft {
+            if let last = tabs.first(where: { $0.id == beforeDraft && !$0.putAway && ($0.isPrivate || $0.owner == .space(spaceID)) }) {
+                select(last)
+            } else {
+                selectLastOpenTab()
+            }
+            return
+        }
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
@@ -392,6 +432,8 @@ final class Browser {
         if remembered, case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
             let now = Date().timeIntervalSince1970
             let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
+            let picture = tab.closingPicture(for: url)
+            sync?.keepClosed(page, store: tab.storeID, image: picture?.cgImage)
             recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
             let entry = Session.Entry(url: page.url, title: tab.title, nickname: tab.nickname, group: tab.group)
             closedTabs[space] = Array(((closedTabs[space] ?? []) + [entry]).suffix(12))
@@ -416,10 +458,7 @@ final class Browser {
                 activeID = nil
             }
         }
-        if activeID == nil {
-            newTab()
-            return
-        }
+        if activeID == nil { newTab() }
         save()
     }
 
@@ -518,9 +557,7 @@ final class Browser {
         } else if let last = row.last(where: { $0.pin == nil && !$0.putAway }) {
             activeID = last.id
         } else {
-            // Nothing in front there yet: an empty tab beside its pins.
             newTab()
-            return
         }
         save()
     }
@@ -739,6 +776,18 @@ final class Browser {
         Task {
             guard await tab.toggleReading(twins: settings.readsTwins) == .nothing, activeID == tab.id else { return }
             announce("Nothing to read on this page")
+        }
+    }
+
+    /// A file can be the first address. Keep a private download's owner
+    /// until it closes. An ordinary download belongs to the browser.
+    func returnToStart(_ tab: Tab) {
+        if tab.url == nil, !tab.isPrivate, tab.pin == nil, tab.id == activeID,
+           let index = tabs.firstIndex(where: { $0 === tab }) {
+            tabs.remove(at: index)
+            draft = tab
+            beforeDraft = looseTabs.last(where: { !$0.putAway })?.id
+            selections[spaceID] = beforeDraft
         }
     }
 

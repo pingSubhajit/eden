@@ -62,7 +62,8 @@ struct TileSize {
 
     /// At the foot of the tabs.
     static let foot = TileSize(height: Metrics.pinTile, corner: Radius.pin, wash: 0.55)
-    /// On the start page, and in the iPad's sidebar.
+    /// On the start page the glass supplies the ground.
+    static let shortcut = TileSize(height: 58, corner: 16, wash: 0)
     static let start = TileSize(height: Metrics.startTile, corner: Radius.startTile, wash: 1)
 }
 

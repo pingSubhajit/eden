@@ -445,16 +445,38 @@ struct LoadingRing: UIViewRepresentable {
 /// The address field while typing: the words, a way to clear them, and the
 /// keyboard's Go. Like the field at rest, it draws no surface of its own.
 struct AddressEditor: View {
-    @Binding var text: String
-    @Binding var selection: TextSelection?
+    @Bindable var typing: Typing
     var focus: FocusState<Bool>.Binding
     var height: CGFloat = 44
     let submit: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Search or enter address", text: $text, selection: $selection)
+            if let site = typing.site {
+                Button {
+                    typing.removeScope()
+                    focus.wrappedValue = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(site.name).lineLimit(1).truncationMode(.tail)
+                        Image(systemName: "xmark").font(.caption2.bold())
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(Palette.wash, in: Capsule())
+                    .frame(maxWidth: 136, minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove \(site.name) search")
+                .accessibilityIdentifier("site-chip")
+            } else {
+                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            }
+            TextField(typing.site == nil ? "Search or enter address" : "Search",
+                      text: $typing.text, selection: $typing.selection)
+                .frame(minWidth: 58)
                 .focused(focus)
                 .keyboardType(.webSearch)
                 .textInputAutocapitalization(.never)
@@ -462,8 +484,8 @@ struct AddressEditor: View {
                 .submitLabel(.go)
                 .onSubmit(submit)
                 .accessibilityIdentifier("address-field")
-            if !text.isEmpty {
-                Button("Clear", systemImage: "xmark.circle.fill") { text = "" }
+            if !typing.text.isEmpty {
+                Button("Clear", systemImage: "xmark.circle.fill") { typing.text = "" }
                     .labelStyle(.iconOnly)
                     .foregroundStyle(.secondary)
             }
@@ -478,6 +500,7 @@ struct AddressEditor: View {
 /// would change the field, an arrow that puts it there to go on typing from.
 struct SuggestionCard: View {
     let browser: Browser
+    let typing: Typing
     let offers: [Suggestion]
     /// Whether filling a suggestion in would change the field (Typing).
     let fills: (Suggestion) -> Bool
@@ -523,6 +546,23 @@ struct SuggestionCard: View {
 
     private var rows: some View {
         VStack(spacing: 0) {
+            if let site = typing.suggestedSite {
+                Button {
+                    typing.scope(to: site)
+                } label: {
+                    HStack(spacing: Metrics.suggestionInset) {
+                        Image(systemName: "globe").frame(width: Metrics.menuSymbol)
+                        Text("Search \(site.name)").lineLimit(1)
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.turn.down.right").font(.footnote)
+                    }
+                    .padding(.horizontal, Metrics.suggestionInset)
+                    .frame(minHeight: Metrics.suggestionRow)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("search-site")
+            }
             ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0) }) { item in
                 row(item.offer, first: item.first)
                     .contextMenu { OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active) }

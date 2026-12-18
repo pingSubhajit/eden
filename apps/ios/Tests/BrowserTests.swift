@@ -82,6 +82,30 @@ struct BrowserTests {
                        sessionFile: session)
     }
 
+    @Test func siteSearchIsExplicitAndKeepsTheQueryWhenRemoved() throws {
+        let b = browser()
+        let typing = Typing()
+        typing.start(over: nil)
+        typing.text = "wiki"
+        let wiki = try #require(typing.suggestedSite)
+        #expect(wiki.name == "Wikipedia")
+        #expect(typing.offers(in: b).first?.url == b.destination(for: "wiki"))
+        typing.scope(to: wiki)
+        #expect(typing.offers(in: b).isEmpty)
+        typing.text = "a.com/?x=1&y=2"
+        let offer = try #require(typing.offers(in: b).first)
+        #expect(offer.url.host()?.hasSuffix(".wikipedia.org") == true)
+        #expect(URLComponents(url: offer.url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == typing.text)
+        typing.removeScope()
+        #expect(typing.text == "a.com/?x=1&y=2")
+        #expect(typing.suggestedSite == nil)
+        typing.text = "gh"
+        #expect(typing.suggestedSite?.host == "github.com")
+        typing.scope(to: wiki)
+        typing.cancel()
+        #expect(typing.site == nil)
+    }
+
     private func freshDefaults() -> UserDefaults {
         let name = "eden-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
@@ -114,6 +138,7 @@ struct BrowserTests {
     @Test func textSizeWorksOnARestrictedPageAndOnlyOnTheMatchingDocument() async throws {
         let browser = browser()
         let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
         let view = tab.webView
         view.loadHTMLString("""
             <style>body { -webkit-text-size-adjust: 100%; }</style>
@@ -146,7 +171,7 @@ struct BrowserTests {
         browser.openLocation(.search, privateRoom: true)
         #expect(browser.active?.isPrivate == true)
         browser.openLocation(.newPrivateTab, privateRoom: false)
-        #expect(browser.privateTabs.count == 2)
+        #expect(browser.active?.isPrivate == true && browser.privateTabs.isEmpty)
         browser.openLocation(.search, privateRoom: false)
         #expect(browser.active?.isPrivate == false)
     }
@@ -295,7 +320,7 @@ struct BrowserTests {
 
     @Test func keyboardNavigationStaysInTheRoomAndReopensTheLastTab() {
         let browser = browser()
-        let first = browser.active
+        let first = browser.newTab(url: c)
         let last = browser.newTab(url: a)
         browser.nextTab()
         #expect(browser.active === first)
@@ -311,16 +336,38 @@ struct BrowserTests {
         #expect(browser.recentlyClosed.isEmpty)
     }
 
-    @Test func aFirstLaunchHasOneEmptyTabInFront() {
+    @Test func aFirstLaunchShowsNewTabWithoutACard() {
         let browser = browser()
-        #expect(browser.tabs.count == 1)
+        #expect(browser.tabs.isEmpty)
         #expect(browser.active?.url == nil)
         #expect(browser.active?.isPrivate == false)
     }
 
+    @Test func newTabIsOnlyAdmittedOnceThereIsADestination() throws {
+        let b = browser()
+        let real = b.newTab(url: a)
+        let saved = b.session
+        let blank = b.newTab()
+        #expect(b.newTab() === blank)
+        #expect(b.tabs.map(\.id) == [real.id])
+        #expect(b.session == saved)
+        #expect(b.frontForSync == real.id)
+        #expect(!b.go("  ", in: blank))
+        let secret = b.newTab(private: true)
+        #expect(b.newTab(private: true) === secret)
+        #expect(b.privateTabs.isEmpty)
+        b.close(secret)
+        #expect(b.active === real)
+        #expect(b.recentlyClosed.isEmpty)
+        let next = b.newTab()
+        #expect(b.go("flowers", in: next))
+        #expect(b.active === next && b.tabs.count == 2)
+        #expect(b.session.tabs.count == 2)
+    }
+
     @Test func aNewTabGoesAfterItsOpenerAndInFront() {
         let browser = browser()
-        let first = browser.tabs[0]
+        let first = browser.newTab(url: c)
         let last = browser.newTab(url: a)
         let beside = browser.newTab(url: b, select: false, after: first)
         #expect(browser.tabs.map(\.id) == [first.id, beside.id, last.id])
@@ -329,7 +376,7 @@ struct BrowserTests {
 
     @Test func closingTheTabInFrontPicksTheNextOfItsKind() {
         let browser = browser()
-        let first = browser.tabs[0]
+        let first = browser.newTab(url: c)
         let second = browser.newTab(url: a)
         let hidden = browser.newTab(url: b, private: true)
         let third = browser.newTab(url: c)
@@ -345,8 +392,8 @@ struct BrowserTests {
 
     @Test func closingTheLastTabLeavesAnEmptyOne() {
         let browser = browser()
-        browser.close(browser.tabs[0])
-        #expect(browser.tabs.count == 1)
+        browser.close(browser.newTab(url: a))
+        #expect(browser.tabs.isEmpty)
         #expect(browser.active?.url == nil)
     }
 
@@ -407,7 +454,7 @@ struct BrowserTests {
         let opener = browser.newTab(url: a, private: true)
         let popup = try #require(browser.adopt(configuration: Tab.configuration(private: true),
                                                request: URLRequest(url: b), from: opener))
-        browser.newTab(private: true, select: false, after: opener)
+        browser.newTab(url: c, private: true, select: false, after: opener)
         #expect(popup.returnFromDownload(to: nil) === opener)
         await Task.yield()
         #expect(browser.activeID == opener.id)
@@ -447,8 +494,8 @@ struct BrowserTests {
 
     @Test func closingAPrivateTabRemovesOnlyItsDownloadNotice() {
         let browser = browser()
-        let first = browser.newTab(private: true)
-        let second = browser.newTab(private: true)
+        let first = browser.newTab(url: a, private: true)
+        let second = browser.newTab(url: b, private: true)
         browser.announce("Downloaded notes.zip", look: .done, key: Downloads.noticeKey(first.id))
         browser.close(second)
         #expect(browser.toasts.current != nil)
@@ -466,13 +513,14 @@ struct BrowserTests {
         #expect(browser(session: file).active?.url == a)
         first.go(c.absoluteString, in: tab)
         #expect(tab.returnFromDownload(to: nil) === tab)
+        #expect(first.tabs.isEmpty && first.newTab() === tab)
         Disk.drain()
         #expect(browser(session: file).active?.url == nil)
     }
 
     @Test func theSessionKeepsOrdinaryTabsAndNeverPrivateOnes() {
         let browser = browser()
-        browser.tabs[0].load(a)
+        browser.active?.load(a)
         browser.newTab(url: b)
         browser.newTab(url: c, private: true)
         let session = browser.session
@@ -564,6 +612,7 @@ struct BrowserTests {
     @Test func retryLoadsTheFailedAddressInWebKit() async throws {
         let browser = browser()
         let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
         let view = tab.webView
         let target = try #require(URL(string: "data:text/html,%3Ctitle%3ERetried%3C/title%3E"))
         let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
@@ -580,7 +629,7 @@ struct BrowserTests {
 
     @Test func keepingAPreviewCountsOnlyOneFinishedVisit() throws {
         let browser = browser()
-        let opener = try #require(browser.active)
+        let opener = browser.newTab(url: c)
         browser.peek(a, from: opener)
         let early = try #require(browser.peek?.tab)
         browser.keepPeek()
@@ -613,7 +662,7 @@ struct BrowserTests {
     @Test func theSessionComesBackAtTheNextLaunch() {
         let file = folder.appendingPathComponent("tabs.json")
         let first = browser(session: file)
-        first.tabs[0].load(a)
+        first.active?.load(a)
         first.newTab(url: b)
         first.newTab(url: c, private: true)
         first.select(first.tabs[0])
@@ -627,7 +676,7 @@ struct BrowserTests {
     @Test func withAPrivateTabInFrontTheSpacesTabComesBackInFront() {
         let file = folder.appendingPathComponent("tabs.json")
         let first = browser(session: file)
-        first.tabs[0].load(a)
+        first.active?.load(a)
         first.newTab(url: b)
         first.select(first.tabs[0])
         first.newTab(url: c, private: true)
@@ -678,7 +727,7 @@ struct BrowserTests {
         let file = folder.appendingPathComponent("tabs.json")
         try Data("not json".utf8).write(to: file)
         let browser = browser(session: file)
-        #expect(browser.tabs.count == 1)
+        #expect(browser.tabs.isEmpty)
         let aside = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         #expect(aside.contains { $0.hasPrefix("tabs.unreadable-") })
     }
@@ -747,8 +796,8 @@ struct HidingTests {
 
     @Test func aPrivateWindowSharesItsOpenersChanges() throws {
         let (browser, _) = browser()
-        let opener = browser.newTab(private: true)
         let page = try #require(URL(string: "https://example.com/"))
+        let opener = browser.newTab(url: page, private: true)
         let popUp = try #require(browser.adopt(configuration: Tab.configuration(private: true),
                                                request: URLRequest(url: page), from: opener))
         #expect(popUp.privateHiding === opener.privateHiding, "the same scripts serve both")

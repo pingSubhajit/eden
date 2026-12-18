@@ -60,17 +60,37 @@ struct TabOverview: View {
     @State private var remotePictures = RemotePictures()
 
     init(browser: Browser, showingPrivate: Binding<Bool>, director: DeckDirector, query: String,
-         newTab: @escaping () -> Void, leave: @escaping (Tab?, CGFloat) -> Void) {
+         target: StartTarget? = nil, newTab: @escaping () -> Void, leave: @escaping (Tab?, CGFloat) -> Void) {
         self.browser = browser
         _showingPrivate = showingPrivate
         self.director = director
         self.query = query
         self.newTab = newTab
         self.leave = leave
+        if let target, !showingPrivate.wrappedValue {
+            switch target {
+            case .device(let device):
+                let ids = RemoteCardIDs()
+                let id = ids.id(device)
+                _remoteIDs = State(initialValue: ids)
+                _path = State(initialValue: [id])
+                _focus = State(initialValue: id)
+            case .pinned:
+                switch DeckPins(browser.pinPlaces).rows.first {
+                case .folder(let folder, _): _focus = State(initialValue: folder.id)
+                case .pin(let pin): _focus = State(initialValue: pin.tab.id)
+                case nil:
+                    let id = UUID()
+                    _squaresID = State(initialValue: id)
+                    _focus = State(initialValue: id)
+                }
+            }
+            return
+        }
         _focus = State(initialValue: browser.activeID)
         // Start inside the stack before the first frame of the page zoom.
         // Folder membership belongs to the pin, local groups to the tab.
-        if let tab = browser.active, !tab.isPrivate {
+        if let tab = browser.active, tab !== browser.draft, !tab.isPrivate {
             if let pin = browser.pinDef(of: tab) {
                 if pin.listed == true, let folder = pin.group, !browser.pins.isShared(pin.id) {
                     _path = State(initialValue: [folder])

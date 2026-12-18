@@ -1,30 +1,32 @@
+import CoreImage.CIFilterBuiltins
 import EdenCore
 import SwiftUI
 
-/// A tab with nowhere to be yet: your pins and the sites you visit most, by
-/// the thumb, just over the bar, each a tile a tap away; above them what
-/// you were reading on another device. A private tab says what it keeps,
-/// which is nothing.
+/// New Tab keeps the pages you can return to within thumb reach.
 struct StartPage: View {
     let browser: Browser
     let tab: Tab?
     /// Whether it is a private tab's: its own tab's kind, or, for a tab not
     /// yet made (a walk past the last private tab), the kind it will be.
     private let isPrivate: Bool
-    /// Watched, so a visit recorded, or the history arriving from disk,
-    /// shows in Often Visited.
-    @ObservedObject private var history: History
+    private let searching: Bool
+    private let openDeck: ((StartTarget) -> Void)?
+    @Environment(\.accessibilityReduceMotion) private var still
+    @State private var showingClosed = false
+    @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 330
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What covers the screen's foot: the bar, or the field and keyboard.
     @Environment(\.footNow) private var foot
     @State private var asking: PinAsk?
     @State private var opened: UUID?
 
-    init(browser: Browser, tab: Tab?, private isPrivate: Bool? = nil) {
+    init(browser: Browser, tab: Tab?, private isPrivate: Bool? = nil, searching: Bool = false,
+         openDeck: ((StartTarget) -> Void)? = nil) {
+        self.openDeck = openDeck
+        self.searching = searching
         self.browser = browser
         self.tab = tab
         self.isPrivate = isPrivate ?? tab?.isPrivate ?? false
-        _history = ObservedObject(wrappedValue: browser.history)
     }
 
     /// Four tiles across, three at the largest sizes so their names still read.
@@ -33,7 +35,7 @@ struct StartPage: View {
     var body: some View {
         GeometryReader { space in
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 20) {
                     HStack {
                         Spacer()
                         Logomark()
@@ -55,10 +57,31 @@ struct StartPage: View {
                 .frame(minHeight: max(0, space.size.height - foot), alignment: .bottom)
             }
             .defaultScrollAnchor(.bottom)
+            .allowsHitTesting(!showingClosed)
+            .accessibilityHidden(showingClosed)
             // Kept clear of the bar, or of the field and keyboard while
             // typing, the tiles just above them, moving with them.
             .contentMargins(.bottom, foot, for: .scrollContent)
             .animation(Motion.settle, value: foot)
+            .overlayPreferenceValue(ClosedSlot.self) { slot in
+                if let slot {
+                    ClosedDeck(browser: browser, pages: slot.pages, origin: space[slot.bounds],
+                               foot: foot, expanded: $showingClosed) { offer in
+                        showingClosed = false
+                        if offer.device.isEmpty, let url = offer.page.address {
+                            browser.select(browser.reopenRecent(url))
+                        } else {
+                            browser.open(offer, in: tab)
+                        }
+                    }
+                }
+            }
+            .opacity(searching ? 0 : 1)
+            .allowsHitTesting(!searching)
+            .accessibilityHidden(searching)
+            .animation(still ? nil : Motion.quick, value: searching)
+            .onChange(of: searching) { if searching { showingClosed = false } }
+            .onChange(of: browser.spaceID) { showingClosed = false }
         }
         .scrollDismissesKeyboard(.immediately)
         .background(Palette.ground)
@@ -86,7 +109,7 @@ struct StartPage: View {
                                 if let tab { tab.load(url); browser.select(tab) } else { browser.newTab(url: url) }
                             } label: {
                                 named(site.title.isEmpty ? Address.pretty(url) : site.title) {
-                                    Image(systemName: "bookmark").modifier(TileFace(size: .start))
+                                    Image(systemName: "bookmark").modifier(TileFace(size: .shortcut))
                                 }
                             }
                             .buttonStyle(.plain)
@@ -102,90 +125,123 @@ struct StartPage: View {
                 }
             }
             let places = browser.pinPlaces
-            if !places.isEmpty {
-                section("Pins") {
-                    ForEach(places) { place in pinTile(place) }
-                }
-            }
-            let often = history.topSites(limit: across * 2)
-            if !often.isEmpty {
-                section("Often Visited") {
-                    ForEach(often) { trace in siteTile(trace) }
-                }
-                .accessibilityIdentifier("often-visited")
+            if let openDeck {
+                destinations(DeckPins(places), open: openDeck)
+            } else if !places.isEmpty {
+                section("Pins") { ForEach(places) { pinTile($0) } }
             }
         }
     }
 
-    // MARK: - carrying on from your other devices
+    // MARK: - continuing and reopening
 
-    /// The page in front on the device just put down, and pages closed there
-    /// a moment ago.
+    /// Use the same time window and page identity as the synced list.
+    /// The empty device id marks local entries, which can restore a group.
+    private func lastClosed(now: Double) -> [Elsewhere.Offer] {
+        let local = (browser.closedHere[browser.spaceID] ?? []).map {
+            DeviceTabs.Closed(url: $0.url, title: $0.nickname ?? $0.title, space: $0.space, at: $0.at)
+        }
+        let here = DeviceTabs(device: "", name: "This iPhone", kind: .iphone, tabs: [], at: now, closed: local)
+        return Elsewhere.closed(on: [here] + browser.elsewhere, now: now, openHere: browser.openHere, limit: 12)
+    }
+
     @ViewBuilder private var elsewhere: some View {
         let now = Date().timeIntervalSince1970
-        if let carry = Elsewhere.continuing(from: browser.elsewhere, now: now, frontHere: nil) {
-            continuing(carry)
-        }
-        let closed = Elsewhere.closed(on: browser.elsewhere, now: now, openHere: browser.openHere)
-        if !closed.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Recently Closed on Your Other Devices").displayFont(Tokens.Display.heading)
-                ForEach(Array(closed.enumerated()), id: \.offset) { _, offer in
-                    Button { browser.open(offer, in: tab) } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: offer.kind.symbol)
-                                .frame(width: 34, height: 34)
-                                .background(Palette.wash, in: RoundedRectangle(cornerRadius: Radius.icon, style: .continuous))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(offer.page.shownTitle).lineLimit(1)
-                                Text("Closed on \(offer.deviceName)").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            Spacer(minLength: 0)
+        let carry = Elsewhere.continuing(from: browser.elsewhere, now: now, frontHere: nil)
+        let closed = lastClosed(now: now)
+        if carry != nil || !closed.isEmpty {
+            let paired = carry != nil && !closed.isEmpty
+            let height = min(490, max(310, cardHeight))
+            ScrollView(.horizontal) {
+                HStack(spacing: 12) {
+                    if let carry {
+                        Button { browser.open(carry, in: tab) } label: {
+                            ReturnCard(browser: browser, offer: carry).frame(height: height)
                         }
-                        .contentShape(Rectangle())
+                        .accessibilityIdentifier("continue-elsewhere")
+                        .contextMenu {
+                            if let url = carry.page.address { OpenInNewTab(browser: browser, url: url, source: tab) }
+                        }
+                        .containerRelativeFrame(.horizontal) { width, _ in width - (paired ? 28 : 0) }
                     }
-                    .buttonStyle(.plain)
-                    .contextMenu {
-                        if let url = offer.page.address { OpenInNewTab(browser: browser, url: url, source: tab) }
+                    if let latest = closed.first {
+                        Button {
+                            withAnimation(still ? nil : Motion.settle) { showingClosed = true }
+                        } label: {
+                            Color.clear.frame(height: height).contentShape(Rectangle())
+                                .anchorPreference(key: ClosedSlot.self, value: .bounds) {
+                                    ClosedSlot(bounds: $0, pages: closed)
+                                }
+                        }
+                        .accessibilityLabel("Last closed, \(closed.count), \(latest.page.shownTitle)")
+                        .accessibilityIdentifier("last-closed")
+                        .accessibilityHint("Shows recently closed tabs across devices")
+                        .containerRelativeFrame(.horizontal) { width, _ in width - (paired ? 28 : 0) }
                     }
-                    .accessibilityIdentifier("closed-elsewhere")
+                }
+                .buttonStyle(.plain)
+                .scrollTargetLayout()
+            }
+            .scrollIndicators(.hidden)
+            .scrollTargetBehavior(.viewAligned)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            // Allow the next page to travel through the gutter to the screen edge.
+            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .padding(.horizontal, -20)
+            .padding(.bottom, closed.count > 1 ? 16 : 0)
+        }
+    }
+
+    @ViewBuilder private func destinations(_ pins: DeckPins, open: @escaping (StartTarget) -> Void) -> some View {
+        let devices = browser.elsewhere.filter(\.hasTabs)
+        let hasPins = !pins.rows.isEmpty || !pins.squares.isEmpty
+        let count = devices.count + (hasPins ? 1 : 0)
+        if count > 0 {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10),
+                                      count: typeSize.isAccessibilitySize || count == 1 ? 1 : 2), spacing: 10) {
+                if hasPins {
+                    destination("Pinned", id: "start-pinned", action: { open(.pinned) }) {
+                        Image(systemName: "pin.fill")
+                    }
+                }
+                ForEach(devices, id: \.device) { device in
+                    destination(device.name, id: "start-device-\(device.device)", action: { open(.device(device.device)) }) {
+                        Image(systemName: device.kind.symbol)
+                    }
                 }
             }
         }
     }
 
-    /// The page in front on the device just put down, to carry on with here.
-    private func continuing(_ offer: Elsewhere.Offer) -> some View {
-        Button { browser.open(offer, in: tab) } label: {
-            HStack(spacing: 14) {
-                Image(systemName: offer.kind.symbol).font(.title2).foregroundStyle(Palette.ink).frame(width: 34)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("Continue from \(offer.deviceName)").font(.footnote).foregroundStyle(.secondary)
-                    Text(offer.page.shownTitle).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
-                    if let scroll = offer.page.scroll, scroll > 0 {
-                        Text("\(Int((scroll * 100).rounded()))% read").font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
+    private func destination<Mark: View>(_ name: String, id: String, action: @escaping () -> Void,
+                                         @ViewBuilder mark: () -> Mark) -> some View {
+        Button(action: action) {
+            HStack(spacing: 9) {
+                mark().frame(width: 26, height: 26).accessibilityHidden(true)
+                Text(name).font(.subheadline.weight(.medium)).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                Image(systemName: "arrow.right.circle.fill").font(.title2).foregroundStyle(Palette.ink)
+                Image(systemName: "chevron.right").font(.caption2.bold()).foregroundStyle(.secondary)
             }
-            .padding(14)
-            .background(Palette.wash, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.horizontal, 13)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(Palette.wash, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("continue-elsewhere")
+        .accessibilityLabel(name)
+        .accessibilityHint("Opens in the tab overview")
+        .accessibilityIdentifier(id)
     }
 
-    // MARK: - tiles
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 10, alignment: .top), count: across)
+    }
 
     /// A heading in Astheric over a grid of tiles.
     private func section<Tiles: View>(_ title: String, @ViewBuilder tiles: () -> Tiles) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).displayFont(Tokens.Display.heading)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12, alignment: .top), count: across),
-                      spacing: 14, content: tiles)
+            Text(title).displayFont(21)
+            LazyVGrid(columns: columns, spacing: 12, content: tiles)
         }
     }
 
@@ -193,6 +249,8 @@ struct StartPage: View {
     private func named<Tile: View>(_ name: String, @ViewBuilder _ tile: () -> Tile) -> some View {
         VStack(spacing: 6) {
             tile()
+                .frame(maxWidth: TileSize.shortcut.height)
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: TileSize.shortcut.corner, style: .continuous))
             Text(name)
                 .font(.caption)
                 .foregroundStyle(Palette.muted)
@@ -210,7 +268,7 @@ struct StartPage: View {
                 Feel.tick.play()
                 browser.select(pin.tab)
             } label: {
-                named(pin.def.label) { PinTile(pin: pin, live: false, size: .start) }
+                named(pin.def.label) { PinTile(pin: pin, live: false, size: .shortcut) }
             }
             .buttonStyle(.plain)
             .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
@@ -223,7 +281,7 @@ struct StartPage: View {
                 Feel.tick.play()
                 opened = folder.id
             } label: {
-                named(folder.name) { FolderTile(folder: folder, size: .start) }
+                named(folder.name) { FolderTile(folder: folder, size: .shortcut) }
             }
             .buttonStyle(.plain)
             .contextMenu { FolderActions(browser: browser, folder: folder, asking: $asking) }
@@ -233,27 +291,271 @@ struct StartPage: View {
             .accessibilityIdentifier("start-folder-\(folder.id.uuidString)")
         }
     }
-
-    /// One of the sites visited most, by its icon, or its letter till the
-    /// icon comes.
-    private func siteTile(_ trace: History.Trace) -> some View {
-        let name = trace.url.host().map(Address.withoutWWW) ?? Address.pretty(trace.url)
-        return Button {
-            Feel.tick.play()
-            if let tab { tab.load(trace.url); browser.select(tab) } else { browser.newTab(url: trace.url) }
-        } label: {
-            named(name) { SiteMark(url: trace.url, size: 24).modifier(TileFace(size: .start)) }
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(trace.title.isEmpty ? name : trace.title)
-        .accessibilityAddTraits(.isButton)
-        .contextMenu { OpenInNewTab(browser: browser, url: trace.url, source: tab) }
-        .accessibilityIdentifier("often-site")
-    }
 }
 
 /// A folder's id as a sheet's item.
 private struct StartFolder: Identifiable {
     let id: UUID
+}
+
+enum StartTarget {
+    case pinned, device(String)
+}
+
+/// The carousel owns the tap target. The cards themselves live above the
+/// scroll views so they can travel beyond the horizontal row in either direction.
+private struct ClosedSlot: PreferenceKey {
+    let bounds: Anchor<CGRect>
+    let pages: [Elsewhere.Offer]
+    static var defaultValue: ClosedSlot? { nil }
+    static func reduce(value: inout ClosedSlot?, nextValue: () -> ClosedSlot?) {
+        value = nextValue() ?? value
+    }
+}
+
+private struct ClosedDeck: View {
+    let browser: Browser
+    let pages: [Elsewhere.Offer]
+    let origin: CGRect
+    let foot: CGFloat
+    @Binding var expanded: Bool
+    let open: (Elsewhere.Offer) -> Void
+    @Environment(\.accessibilityReduceMotion) private var still
+    // The scroll view already moves the pages. Only folding needs the
+    // distance, so a scroll tick must not invalidate every preview.
+    private final class Position { var y: CGFloat = 0 }
+    @State private var position = Position()
+
+    private let header: CGFloat = 60
+    private let gap: CGFloat = 14
+
+    private func back() {
+        withAnimation(still ? nil : Motion.settle) { expanded = false }
+    }
+
+    var body: some View {
+        GeometryReader { space in
+            ZStack(alignment: .top) {
+                Palette.ground.opacity(expanded ? 1 : 0)
+                ScrollView {
+                    VStack(spacing: gap) {
+                        ForEach(Array(pages.enumerated()), id: \.element.page.url) { index, offer in
+                            let depth = CGFloat(min(index, 2))
+                            // Cancel the scroll distance on the way back. Every page
+                            // returns to its slot, even after a long vertical scroll.
+                            let foldedY = origin.minY - header + position.y - CGFloat(index) * (origin.height + gap)
+                            Button { open(offer) } label: {
+                                ReturnCard(browser: browser, offer: offer, closedCount: pages.count,
+                                           stacked: !expanded && index == 0, fetch: expanded || index < 3)
+                                    .frame(width: origin.width, height: origin.height)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                            .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
+                                    }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("last-closed-page")
+                            .scaleEffect(expanded ? 1 : 1 - depth * 0.045, anchor: .bottom)
+                            .offset(x: expanded ? 0 : origin.midX - space.size.width / 2,
+                                    y: expanded ? 0 : foldedY + depth * 9)
+                            .zIndex(-Double(index))
+                        }
+                    }
+                    .padding(.bottom, foot + 20)
+                    .frame(maxWidth: .infinity)
+                }
+                .scrollClipDisabled()
+                .scrollDisabled(!expanded)
+                .scrollIndicators(.hidden)
+                .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in
+                    position.y = y
+                }
+                .padding(.top, header)
+                HStack(spacing: 12) {
+                    Button(action: back) {
+                        Image(systemName: "chevron.left").frame(width: 44, height: 44)
+                    }
+                    .glassEffect(.regular, in: .circle)
+                    .tint(.primary)
+                    .accessibilityLabel("Back")
+                    .accessibilityIdentifier("last-closed-back")
+                    Text("Last closed").font(.headline)
+                    Text("\(pages.count)").foregroundStyle(.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .frame(height: header)
+                .background(Palette.ground)
+                .opacity(expanded ? 1 : 0)
+            }
+        }
+        .clipped()
+        .allowsHitTesting(expanded)
+        .accessibilityHidden(!expanded)
+        .accessibilityAction(.escape) { back() }
+        .onDisappear { expanded = false }
+    }
+}
+
+private struct ReturnCard: View {
+    let browser: Browser
+    let offer: Elsewhere.Offer
+    var closedCount = 0
+    var stacked = false
+    var fetch = true
+    @State private var captionHeight: CGFloat = 54
+    @State private var recalled: (RemotePicture, UIImage)?
+    @State private var loaded: (ContinuePicture, UIImage)?
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    // The tint reaches full strength at the first line of the caption.
+    private static let shade: [Gradient.Stop] = (0...16).map { step in
+        let t = Double(step) / 16
+        return .init(color: .black.opacity(0.64 * t * t * (3 - 2 * t)), location: CGFloat(t))
+    }
+
+    private var key: ContinuePicture? { ContinuePicture(offer: offer) }
+
+    private var image: UIImage? {
+        if let loaded, loaded.0 == key { return loaded.1 }
+        guard let request = RemotePicture(offer.page, browser: browser), request.canRecall else { return nil }
+        if let recalled, recalled.0 == request { return recalled.1 }
+        return CardPictures.shared.fronts.images[request]
+    }
+
+    var body: some View {
+        let page = offer.page
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 7) {
+                Image(systemName: closedCount > 0 ? "clock.arrow.circlepath" : offer.kind.symbol)
+                Text(stacked ? "Last closed" : closedCount > 0 ? offer.deviceName : "Continue from \(offer.deviceName)").lineLimit(1)
+                Spacer(minLength: 0)
+                if stacked {
+                    Label("\(closedCount)", systemImage: "square.stack")
+                } else if let scroll = page.scroll, scroll.isFinite, scroll > 0 {
+                    Text("\(Int(min(1, scroll) * 100))% read")
+                }
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(.white.opacity(0.85))
+            HStack(spacing: 10) {
+                if let url = page.address { SiteMark(url: url, size: 26, cachedOnly: true).accessibilityHidden(true) }
+                Text(page.shownTitle).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Image(systemName: stacked ? "chevron.up" : "arrow.up.right").font(.body.weight(.medium))
+            }
+        }
+        .foregroundStyle(.white)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { captionHeight = $0 }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .background {
+            GeometryReader { box in
+                let caption = captionHeight + 18
+                ZStack {
+                    if let image {
+                        ProgressivePreview(image: image, size: box.size, caption: caption)
+                    } else {
+                        Image(systemName: closedCount > 0 ? "square.stack" : offer.kind.symbol).font(.system(size: 72))
+                            .foregroundStyle(.white.opacity(0.25)).offset(y: -36)
+                    }
+                    LinearGradient(stops: Self.shade,
+                                   startPoint: UnitPoint(x: 0.5, y: 1 - (caption + 64) / max(1, box.size.height)),
+                                   endPoint: UnitPoint(x: 0.5, y: 1 - (caption - 6) / max(1, box.size.height)))
+                }
+                .frame(width: box.size.width, height: box.size.height)
+                .background(Color(white: 0.2))
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .contentShape(Rectangle())
+        .task(id: RemotePicture(page, browser: browser)) {
+            guard let request = RemotePicture(page, browser: browser), request.canRecall, image == nil else { return }
+            let ticket = RemotePictures.saved.ticket()
+            // Closing the last tab can show New Tab while its picture is
+            // still being written. Give that local write time to finish.
+            for delay in offer.device.isEmpty ? [0, 150, 500] : [0] {
+                try? await Task.sleep(for: .milliseconds(delay))
+                guard !Task.isCancelled, ticket == RemotePictures.saved.ticket() else { return }
+                if let saved = await RemotePictures().recalled(request), !Task.isCancelled,
+                   ticket == RemotePictures.saved.ticket() {
+                    recalled = (request, saved)
+                    return
+                }
+            }
+        }
+        .task(id: fetch ? key : nil) {
+            guard fetch, let key, loaded?.0 != key else { return }
+            // The tab list and the picture travel separately. Give a late
+            // asset another chance without hiding the title or delaying taps.
+            for delay in [0, 2, 6] {
+                try? await Task.sleep(for: .seconds(delay))
+                guard !Task.isCancelled else { return }
+                if let bytes = await browser.sync?.picture(for: key), let image = UIImage(data: bytes),
+                   !Task.isCancelled {
+                    withAnimation(still ? nil : Motion.quick) { loaded = (key, image) }
+                    return
+                }
+            }
+        }
+    }
+}
+
+/// Render once for the visible crop. Scrolling the cards only moves the result.
+private struct ProgressivePreview: View {
+    let image: UIImage
+    let size: CGSize
+    let caption: CGFloat
+    @State private var rendered: (Crop, UIImage)?
+
+    private struct Crop: Equatable {
+        let source: UIImage
+        let size: CGSize
+        let caption: CGFloat
+    }
+
+    var body: some View {
+        let crop = Crop(source: image, size: size, caption: caption)
+        let centered = image.size.height > image.size.width * 1.5
+        Group {
+            if let rendered, rendered.0 == crop {
+                Image(uiImage: rendered.1).resizable()
+            } else {
+                Image(uiImage: image).resizable().scaledToFill()
+            }
+        }
+        .frame(width: size.width, height: size.height, alignment: centered ? .center : .top)
+        .clipped()
+        .task(id: crop) {
+            guard let input = image.cgImage, size.width > 0, size.height > 0 else { return }
+            let output = await Self.blur(input, size: size, centered: centered, caption: caption)
+            guard !Task.isCancelled, let output else { return }
+            rendered = (crop, UIImage(cgImage: output))
+        }
+    }
+
+    nonisolated private static let context = CIContext(options: [.cacheIntermediates: false])
+
+    @concurrent private static func blur(_ input: CGImage, size: CGSize, centered: Bool, caption: CGFloat) async -> CGImage? {
+        let scale = min(2, max(CGFloat(input.width) / size.width, CGFloat(input.height) / size.height))
+        let rect = CGRect(x: 0, y: 0, width: (size.width * scale).rounded(.up), height: (size.height * scale).rounded(.up))
+        let fill = max(rect.width / CGFloat(input.width), rect.height / CGFloat(input.height))
+        let page = CIImage(cgImage: input).transformed(by: .init(scaleX: fill, y: fill))
+        let y = (rect.height - page.extent.height) * (centered ? 0.5 : 1)
+        let visible = page.transformed(by: .init(translationX: rect.midX - page.extent.midX, y: y)).cropped(to: rect)
+
+        // Core Image measures y from the bottom. Keep the top sharp and
+        // gradually increase the radius as the page meets the caption.
+        let ramp = CIFilter.smoothLinearGradient()
+        ramp.point0 = CGPoint(x: 0, y: (caption + 64) * scale)
+        ramp.point1 = CGPoint(x: 0, y: max(0, caption - 24) * scale)
+        ramp.color0 = .black
+        ramp.color1 = .white
+        let blur = CIFilter.maskedVariableBlur()
+        blur.inputImage = visible.clampedToExtent()
+        blur.mask = ramp.outputImage?.cropped(to: rect)
+        blur.radius = Float(26 * scale)
+        guard let result = blur.outputImage else { return nil }
+        return context.createCGImage(result, from: rect)
+    }
 }

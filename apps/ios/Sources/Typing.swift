@@ -8,12 +8,32 @@ import SwiftUI
 final class Typing {
     var text = ""
     var editing = false
+    private(set) var site: SearchSite?
+
+    var suggestedSite: SearchSite? {
+        guard site == nil, !text.contains("."), !text.contains(":") else { return nil }
+        return SearchSite.match(text)
+    }
+
+    var searching: Bool { editing && (site != nil || !text.isEmpty) }
+
+    func scope(to target: SearchSite) {
+        site = target
+        selection = nil
+        text = ""
+    }
+
+    func removeScope() {
+        site = nil
+    }
+
     /// What is selected in the field: all of the address it starts with, so
     /// typing replaces it, as in Safari; a tap puts the cursor where it lands.
     var selection: TextSelection?
 
     /// Starts typing over the tab's address, or an empty field.
     func start(over tab: Tab?) {
+        site = nil
         text = tab?.url.flatMap { Continuity.page($0) }.map(Address.editable) ?? ""
         selection = nil
         editing = true
@@ -33,6 +53,7 @@ final class Typing {
 
     func cancel() {
         editing = false
+        site = nil
     }
 
     /// What putting `offer` in the field would leave there to go on typing
@@ -59,12 +80,17 @@ final class Typing {
 
     /// Return: what was typed opened in the tab in front, or a new tab.
     func submit(in browser: Browser) {
-        if browser.go(text, in: browser.active) { editing = false }
+        if let site {
+            guard let offer = siteOffer(site) else { return }
+            pick(offer, in: browser)
+        } else if browser.go(text, in: browser.active) {
+            cancel()
+        }
     }
 
     /// A suggestion picked: its tab if it is open, else its page here.
     func pick(_ offer: Suggestion, in browser: Browser) {
-        defer { editing = false }
+        defer { cancel() }
         if offer.kind == .open, let id = offer.tab, let tab = browser.tabs.first(where: { $0.id == id }) {
             browser.select(tab)
             return
@@ -82,7 +108,14 @@ final class Typing {
     }
 
     func offers(in browser: Browser) -> [Suggestion] {
-        Suggestions.offers(for: text, in: browser)
+        if let site { return siteOffer(site).map { [$0] } ?? [] }
+        return Suggestions.offers(for: text, in: browser)
+    }
+
+    /// Scoped text is always a query, even when it looks like an address.
+    private func siteOffer(_ site: SearchSite) -> Suggestion? {
+        guard let url = site.url(for: text) else { return nil }
+        return Suggestion(key: text, title: site.name, url: url, kind: .search)
     }
 }
 
@@ -90,6 +123,8 @@ final class Typing {
 struct TabContent: View {
     let browser: Browser
     let tab: Tab?
+    var searching = false
+    var openDeck: ((StartTarget) -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -111,7 +146,7 @@ struct TabContent: View {
                 // bar or header reads as running up to the screen's edge.
                 .overlay(alignment: .top) { ClockBand(tab: tab) }
         } else {
-            StartPage(browser: browser, tab: tab)
+            StartPage(browser: browser, tab: tab, searching: searching, openDeck: openDeck)
                 .environment(\.colorScheme, tab?.isPrivate == true ? .dark : colorScheme)
         }
     }

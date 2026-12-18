@@ -10,6 +10,11 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Last closed shows previews from the device that closed each page. Up to twelve per device stay available for ten minutes.
+- Mac and iPhone cap each Continue preview at 100 KB and skip uploads when the same page looks unchanged.
+- On iPhone, New Tab shows a preview of the page on your other device. Swipe to Last closed and tap to spread the cards from all devices into a vertical deck. Pinned jumps to the first pin in the deck. Visit suggestions appear as you type.
+- On mobile, New Tab only adds a card once you choose a page or run a search.
+- On mobile, type a site name and tap its search option to search just that site.
 - On iPhone, swiping between tabs moves the live page immediately. Switching tabs skips unrelated sync work (#177).
 - On iPhone, swiping between tabs keeps the site icon and address together, eases between light and dark pages and no longer taps your hand (#176).
 - On iPhone and iPad, keep sign-ins made without a page reload when you leave Eden and reopen it (#79).

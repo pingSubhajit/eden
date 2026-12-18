@@ -45,6 +45,26 @@ final class Syncing {
 
     @ObservationIgnored private unowned let browser: Browser
     @ObservationIgnored private var cloud: CloudSync?
+    @ObservationIgnored private var refreshPicture = false
+
+    func picture(for key: ContinuePicture) async -> Data? {
+        await cloud?.picture(for: key)
+    }
+
+    func keepClosed(_ page: DeviceTabs.Closed, store: UUID?, image: CGImage?) {
+        cloud?.keepClosed(page, store: store, image: image)
+    }
+
+    fileprivate func shareFront(_ page: DeviceTabs.Page?, closed: [DeviceTabs.Closed]?) {
+        cloud?.shareClosed(closed)
+        let force = refreshPicture
+        refreshPicture = false
+        cloud?.shareFront(page, force: force) { [weak browser] in
+            guard let page, let tab = browser?.active, tab.id == page.tabID,
+                  case .space(let space) = tab.owner, space == page.space else { return nil }
+            return await tab.continuePicture(for: page.url)
+        }
+    }
     /// When Eden was last in use here, to the minute: what the other devices
     /// read to offer carrying on from this one (DeviceTabs.seen).
     @ObservationIgnored fileprivate var seen: Double?
@@ -151,6 +171,7 @@ final class Syncing {
         timer = nil
         // Put down: when, said now, so another device can offer to carry on.
         if !now, cloud != nil {
+            refreshPicture = true
             seen = Syncing.minute(Date().timeIntervalSince1970)
             cloud?.localChange()
         }
@@ -395,7 +416,9 @@ final class AppScope: SyncScope {
         if !owned { takeOwnership(of: agreed) }
         var items = browser.settings.syncItems
         if !owned { for key in Settings.spaceSettings { items[key] = nil } }
-        items.merge(SyncItems.tabs(openTabs(agreed: agreed[own]))) { mine, _ in mine }
+        let tabs = openTabs(agreed: agreed[own])
+        syncing.shareFront(tabs.frontPage, closed: tabs.closed)
+        items.merge(SyncItems.tabs(tabs)) { mine, _ in mine }
         items.merge(syncing.outgoing) { mine, _ in mine }
         // What other devices asked of this one and it hasn't done yet.
         items.merge(SyncItems.standingAsks(agreed, of: syncing.device, answered: syncing.answered,
@@ -461,7 +484,7 @@ final class AppScope: SyncScope {
             let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
                                        scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil,
                                        group: tab.group?.id, tabID: tab.id)
-            let inFront = tab.id == browser.activeID
+            let inFront = tab.id == browser.frontForSync
             // Each page once: the tab in front, when it is one of two.
             if let at = listed[page.url] {
                 if inFront {

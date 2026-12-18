@@ -10,7 +10,7 @@ macOS 14 or later · iOS and iPadOS 27 or later · free. No public download yet,
 
 ## Across your devices
 
-Eden keeps your Mac, iPhone and iPad in step through your own iCloud. It syncs your open tabs, history, spaces, pins and their folders, and settings. Pins are where you keep pages, on the Mac, iPhone and iPad, and ⌘D pins the page in front on the Mac.
+Eden keeps your Mac, iPhone and iPad in step through your own iCloud. It syncs your open tabs, small previews of the front page and up to twelve recently closed pages per device, history, spaces, pins and their folders, and settings. Pins are where you keep pages, on the Mac, iPhone and iPad, and ⌘D pins the page in front on the Mac.
 
 - **Your other devices' tabs, beside your own.** On the Mac, each device gets a group in the column, under your pins, listing what it has open in the space you're in. On iPhone and iPad they sit in the tab overview and the sidebar.
 - **Carry on where you stopped.** Open a page from another device and Eden puts it in the space it came from, scrolled to where you were, in reading mode if you were reading. If the page is open here already, Eden switches to it.
@@ -36,7 +36,7 @@ Eden has no account, no server and no telemetry.
 |---|---|---|
 | Passwords | The macOS keychain, as items tagged `Eden` | No |
 | Tabs, bookmarks, history, spaces, pins, settings | `~/Library/Application Support/Eden/` | To your private CloudKit database |
-| Hidden elements, page pictures | `~/Library/Application Support/Eden/` | No |
+| Hidden elements, full-size page pictures | `~/Library/Application Support/Eden/` | No |
 | Session cookies kept for a restart | The same folder, sealed with a key in the keychain | No |
 | Cookies and site data | WebKit's store | No |
 | Extensions | `~/Library/Application Support/Eden/Extensions/` and WebKit's extension store | No |
