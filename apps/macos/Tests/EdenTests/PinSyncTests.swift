@@ -81,7 +81,19 @@ final class PinSyncTests: XCTestCase {
         try await rebuild(corrupt: true)
     }
 
-    private func rebuild(corrupt: Bool) async throws {
+    func testRebuiltSharedRowCanBecomeASquareBeforeSync() async throws {
+        try await rebuild(corrupt: false) { $0[0].listed = nil }
+    }
+
+    func testRenameInTheSecondSessionSurvivesRecovery() async throws {
+        try await rebuild(corrupt: false) { $0[0].name = "Plans" }
+    }
+
+    func testUnpinInTheSecondSessionSurvivesRecovery() async throws {
+        try await rebuild(corrupt: false) { $0.removeAll() }
+    }
+
+    private func rebuild(corrupt: Bool, edit: ((inout [PinDef]) -> Void)? = nil) async throws {
         func pin(_ letter: String, listed: Bool? = true) -> PinDef {
             PinDef(id: UUID(), letter: letter, home: "https://\(letter).example/", title: letter, listed: listed)
         }
@@ -137,12 +149,22 @@ final class PinSyncTests: XCTestCase {
         madeSquare.listed = nil
         let mine = Pins.defs(home.id).filter { $0.id != unpinned.id && $0.id != changed.id }
         Pins.adopt([home.id: mine + [madeSquare]], in: [home.id], shared: [], profile: profile.id)
+        var expectedShared = [shared]
+        if let edit {
+            // Edit the row in the newer session, then quit
+            // before sync. The older session never knew it was a row.
+            XCTAssertEqual(Pins.defs(second.id).first?.listed, true)
+            edit(&expectedShared)
+            Pins.adopt([second.id: expectedShared], in: [second.id], shared: [], profile: profile.id)
+            Disk.drain()
+            Pins.readPins()
+        }
         await sync.refresh()
         await sync.refresh()
         XCTAssertEqual(Pins.defs(home.id), rows + [madeSquare])
         XCTAssertTrue(Pins.defs(second.id).isEmpty)
-        XCTAssertEqual(Pins.shared(profile.id), [shared])
-        let restored = SyncItems.pins(bySpace: [home.id: rows + [madeSquare]], shared: [shared], base: items)
+        XCTAssertEqual(Pins.shared(profile.id), expectedShared)
+        let restored = SyncItems.pins(bySpace: [home.id: rows + [madeSquare]], shared: expectedShared, base: items)
         for key in items.keys {
             let text = SyncItems.isPinFolderItem(key) ? items[key] : restored[key]
             XCTAssertEqual(server.value(full(key)), text, key)

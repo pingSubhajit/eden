@@ -1,3 +1,4 @@
+import CryptoKit
 import EdenCore
 import Foundation
 
@@ -133,21 +134,42 @@ enum Pins {
         // so a real unpin or change to a square before sync still counts.
         // The rebuilt file can outlive this launch before sync runs.
         for (profile, list) in Dictionary(grouping: spaces, by: \.profileID) {
-            let pins = list.flatMap { bySpace[$0.id] ?? [] }
-            // A shared pin may have an older copy in another session.
-            let rows = Dictionary(pins.map { ($0.id.uuidString, $0.listed == true) }, uniquingKeysWith: { $0 && $1 })
-            Store.settings.set(rows, forKey: rebuiltKey(profile))
+            // Copies of a shared pin can come from sessions of different ages.
+            var copies: RebuiltPins = [:]
+            for space in list {
+                for pin in bySpace[space.id] ?? [] {
+                    copies[pin.id, default: [:]][space.id] = SessionPin(pin)
+                }
+            }
+            Store.settings.set(try? PropertyListEncoder().encode(copies), forKey: rebuiltKey(profile))
         }
         save()
     }
 
     private static func rebuiltKey(_ profile: UUID) -> String { "sync.rebuiltPins." + profile.uuidString }
 
+    /// Pin id, then space id. Keep enough to recognise an edit after a
+    /// restart without copying page addresses or names into preferences.
+    private typealias RebuiltPins = [UUID: [UUID: SessionPin]]
+
+    private struct SessionPin: Codable, Equatable {
+        let listed: Bool
+        let details: Data
+
+        init(_ pin: PinDef) {
+            listed = pin.listed == true
+            // A page can change its title without the user editing the pin.
+            let fields = SyncMerge.text([pin.home, pin.letter, pin.name]) ?? ""
+            details = Data(SHA256.hash(data: Data(fields.utf8)))
+        }
+    }
+
     /// Fill gaps in the sessions once, before sync compares them with
     /// what this profile last held. A readable pins file needs no repair.
     static func recover(_ agreed: [String: String], in spaces: [UUID], profile: UUID) {
         let key = rebuiltKey(profile)
-        guard let rebuilt = Store.settings.dictionary(forKey: key) as? [String: Bool] else { return }
+        guard let data = Store.settings.data(forKey: key),
+              let rebuilt = try? PropertyListDecoder().decode(RebuiltPins.self, from: data) else { return }
         let ids = Set(spaces)
         let local = bySpace.filter { ids.contains($0.key) }
         let shared = sharedBy[profile] ?? []
@@ -156,18 +178,40 @@ enum Pins {
             Store.settings.removeObject(forKey: key)
             return
         }
-        let here = Dictionary((shared + spaces.flatMap { local[$0] ?? [] }).map { ($0.id, $0) },
-                              uniquingKeysWith: { first, _ in first })
         let knownPins = saved.shared + saved.bySpace.values.flatMap { $0 }
-        let rows = Set(knownPins.filter { $0.listed == true && rebuilt[$0.id.uuidString] == false }.map(\.id))
+        var rows = Set(knownPins.filter {
+            $0.listed == true && rebuilt[$0.id]?.values.contains(where: { !$0.listed }) == true
+        }.map(\.id))
+        var here = Dictionary(shared.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var edited = Set(here.keys)
+        var missing = rebuilt
+        for space in spaces {
+            for pin in local[space] ?? [] {
+                // An edit to any copy wins over the other sessions.
+                let before = missing[pin.id]?.removeValue(forKey: space)
+                if before != SessionPin(pin) {
+                    if before?.listed == true, pin.listed != true { rows.remove(pin.id) }
+                    edited.insert(pin.id)
+                    here[pin.id] = pin
+                } else if here[pin.id] == nil {
+                    here[pin.id] = pin
+                }
+            }
+        }
+        // Unpinning in one space leaves old copies in the other sessions.
+        // Deleting a space or moving the pin is not an unpin.
+        let unpinned = Set(saved.shared.map(\.id).filter {
+            !edited.contains($0) && missing[$0]?.keys.contains(where: ids.contains) == true
+        })
+        for id in unpinned { here[id] = nil }
 
         func restore(_ mine: [PinDef], from known: [PinDef], shared: Bool = false) -> [PinDef] {
             let present = Set(mine.map(\.id))
             var pins = mine
             for (index, pin) in known.enumerated() where !present.contains(pin.id) {
-                if rebuilt[pin.id.uuidString] == nil, here[pin.id] == nil {
+                if rebuilt[pin.id] == nil, here[pin.id] == nil {
                     pins.insert(pin, at: min(index, pins.count))
-                } else if shared, rebuilt[pin.id.uuidString] != nil, let copy = here[pin.id] {
+                } else if shared, rebuilt[pin.id] != nil, let copy = here[pin.id] {
                     // Each space showing a shared pin kept a copy in its session.
                     pins.insert(copy, at: min(index, pins.count))
                 }
@@ -177,7 +221,7 @@ enum Pins {
         }
 
         let every = restore(shared, from: saved.shared, shared: true)
-        let sharedIDs = Set(every.map(\.id))
+        let sharedIDs = Set(every.map(\.id)).union(unpinned)
         var own: [UUID: [PinDef]] = [:]
         for space in spaces {
             let mine = (local[space] ?? []).filter { !sharedIDs.contains($0.id) }
