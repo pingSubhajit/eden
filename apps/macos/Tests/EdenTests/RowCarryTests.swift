@@ -675,10 +675,12 @@ final class RowCarryTests: XCTestCase {
             CleanWorld.reset()
         }
         let pages = ["https://a.phone.invalid/", "https://b.phone.invalid/", "https://c.phone.invalid/"]
-        Sync.shared.pretend([DeviceTabs(device: "phone", name: "Phone", kind: .iphone,
-                                        tabs: pages.map { DeviceTabs.Page(url: $0, title: "", space: nil) }, at: 0)], on: true)
+        var phone = DeviceTabs(device: "phone", name: "Phone", kind: .iphone,
+                               tabs: pages.map { DeviceTabs.Page(url: $0, title: "") }, at: Date().timeIntervalSince1970)
+        Sync.shared.pretend([phone], on: true)
+        let drop = PhoneDrop()
         let t = browser.tabs
-        t[4].restore(url: URL(string: "https://five.invalid/")!, title: "five")
+        t[4].restore(url: try XCTUnwrap(URL(string: "https://five.invalid/")), title: "five")
         browser.select(t[4])
         let window = makeWindow(browser)
         try await ready(browser)
@@ -702,9 +704,21 @@ final class RowCarryTests: XCTestCase {
         try await settle()
         XCTAssertNil(t[4].pin, "not pinned here")
         XCTAssertEqual(browser.tabs(in: nil).map(\.id), t.map(\.id), "kept here where it was")
-        let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
-        XCTAssertTrue(phone?.tabs.contains { $0.url == "https://five.invalid/" } == true, "opened there")
+        try drop.check(t[4], in: browser, url: "https://five.invalid/", title: "five")
         XCTAssertEqual(SideBar.lineDrawn, SideBar.lineLaid, "and the line where it is laid out once let go")
+
+        // First the request reaches sync. Only the phone's reply can add
+        // the page, with the tab ID and position it chose.
+        let scope = AppScope(sync: Sync.shared)
+        scope.settled(PhoneDrop.requests.merging(SyncItems.tabs(phone)) { mine, _ in mine })
+        XCTAssertEqual(Sync.shared.elsewhere, [phone])
+        XCTAssertEqual(Sync.shared.pendingOpens["phone"], ["https://five.invalid/"])
+        let opened = DeviceTabs.Page(url: "https://five.invalid/", title: "five", space: browser.spaceID, tabID: UUID())
+        phone.tabs.append(opened)
+        phone.at = Date().timeIntervalSince1970
+        scope.settled(SyncItems.tabs(phone))
+        XCTAssertEqual(Sync.shared.elsewhere, [phone])
+        XCTAssertTrue(Sync.shared.pendingOpens.isEmpty)
     }
 
     /// The column as the owner has it, two devices' groups at the top with
@@ -735,6 +749,7 @@ final class RowCarryTests: XCTestCase {
         t[4].restore(url: try XCTUnwrap(URL(string: "https://five.invalid/")), title: "five")
         browser.select(t[4])
         let window = makeWindow(browser)
+        let drop = PhoneDrop()
         try await ready(browser)
         SideBar.shownGap = nil
         // The phone 0–28 and the pad 30–58, folded; one 60–88, two 90–118;
@@ -745,8 +760,7 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(SideBar.shownGap?.device, "phone")
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
-        XCTAssertTrue(Sync.shared.devicesWithTabs.first { $0.device == "phone" }?.tabs.contains { $0.url == "https://five.invalid/" } == true,
-                      "opened on the phone")
+        try drop.check(t[4], in: browser, url: "https://five.invalid/", title: "five")
         XCTAssertNil(t[4].pin, "and kept here, a tab")
     }
 
@@ -783,6 +797,7 @@ final class RowCarryTests: XCTestCase {
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
         XCTAssertEqual(browser.announcement, "Already open on iPhone")
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
         XCTAssertNil(t[4].pin, "not pinned")
         XCTAssertTrue(browser.listedPins.isEmpty)
     }
@@ -809,6 +824,7 @@ final class RowCarryTests: XCTestCase {
         try await goneOn(t[0], listed: false, from: server, in: browser)
         let away = server.url("/away").absoluteString
         browser.select(t[4])
+        let drop = PhoneDrop()
         try await ready(browser)
         SideBar.shownGap = nil
         // The grid, 34 and 10 under it; then the phone's group 0–28, the
@@ -823,8 +839,7 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(SideBar.shownGap?.device, "phone")
         try await send(.leftMouseUp, at: at(10 + room / 6 + 20, 44 + 14), in: window)
         try await settle()
-        let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
-        XCTAssertTrue(phone?.tabs.contains { $0.url == away } == true, "sent")
+        try drop.check(t[0], in: browser, url: away, title: "Away")
         XCTAssertNotNil(t[0].pin, "still pinned here")
         XCTAssertFalse(t[0].listed, "a square")
         XCTAssertTrue(t[0].wandered, "still gone on")
@@ -837,6 +852,7 @@ final class RowCarryTests: XCTestCase {
         try await carry(from: 74, to: 14, in: window)
         try await settle()
         XCTAssertEqual(browser.announcement, "iPhone has this pin already")
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
         XCTAssertEqual(browser.listedPins.map(\.id), [t[0].id, t[1].id], "where they were")
     }
 
@@ -850,6 +866,7 @@ final class RowCarryTests: XCTestCase {
         try await send(.leftMouseUp, at: point(y: 44, in: window), in: window)
         try await settle()
         XCTAssertNil(browser.announcement)
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
     }
 
     /// Carried up past the other pin, which makes way, and let go on the
@@ -863,6 +880,7 @@ final class RowCarryTests: XCTestCase {
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
         XCTAssertEqual(browser.announcement, "iPhone has this pin already")
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
         XCTAssertEqual(browser.listedPins.map(\.id), [t[0].id, t[1].id], "where they were")
     }
 
@@ -894,6 +912,7 @@ final class RowCarryTests: XCTestCase {
         browser.select(t[1])
         try await until { t[1].committed == home && t[2].committed == away && !t[1].loading && !t[2].loading }
         browser.select(t[4])
+        let drop = PhoneDrop()
         try await ready(browser)
         SideBar.shownGap = nil
         // The phone's group, folded, 0–28; the line 30–48; one 50–78; the
@@ -907,8 +926,7 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(SideBar.shownGap?.device, "phone", "taken on the way")
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
-        let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
-        XCTAssertTrue(phone?.tabs.contains { $0.url == away.absoluteString } == true, "the half picked up, sent")
+        try drop.check(t[2], in: browser, url: away.absoluteString, title: "Away")
         XCTAssertNil(browser.announcement, "nothing turned down")
     }
 
@@ -918,12 +936,12 @@ final class RowCarryTests: XCTestCase {
     /// it stays a row.
     func testARowLetGoOnADeviceStraightFromOverTheSquaresGoesThere() async throws {
         let (browser, window, t, server) = try await aSquareAndARowUnderThePhone(goneOn: true)
+        let drop = PhoneDrop()
         try await carry(from: 88, to: 17, in: window, letGo: false)
         try await settle()
         try await send(.leftMouseUp, at: point(y: 58, in: window), in: window)
         try await settle()
-        let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
-        XCTAssertTrue(phone?.tabs.contains { $0.url == server.url("/away").absoluteString } == true, "sent")
+        try drop.check(t[1], in: browser, url: server.url("/away").absoluteString, title: "Away")
         XCTAssertTrue(t[1].listed, "still a row")
         XCTAssertEqual(browser.squarePins.map(\.id), [t[0].id])
     }
@@ -937,6 +955,7 @@ final class RowCarryTests: XCTestCase {
         try await send(.leftMouseUp, at: point(y: 58, in: window), in: window)
         try await settle()
         XCTAssertEqual(browser.announcement, "iPhone has this pin already")
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
         XCTAssertTrue(t[1].listed, "still a row")
         XCTAssertEqual(browser.squarePins.map(\.id), [t[0].id])
     }
@@ -1046,6 +1065,7 @@ final class RowCarryTests: XCTestCase {
         try await send(.leftMouseUp, at: at(10 + room / 6 + 20, 44 + 14), in: window)
         try await settle()
         XCTAssertEqual(browser.announcement, "Phone has this pin already")
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
         XCTAssertNotNil(t[0].pin)
         XCTAssertFalse(t[0].listed, "still a square")
         let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
@@ -1077,6 +1097,7 @@ final class RowCarryTests: XCTestCase {
         let squares = browser.squarePins.map(\.id)
         XCTAssertEqual(squares, t.map(\.id))
         browser.newTab()
+        let drop = PhoneDrop()
         try await ready(browser)
         SideBar.shownGap = nil
         // Five squares, three in the first row and two in the second, 34
@@ -1099,8 +1120,7 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(browser.squarePins.map(\.id), squares, "back where it was picked up")
         try await send(.leftMouseUp, at: at(x, 96), in: window)
         try await settle()
-        let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
-        XCTAssertTrue(phone?.tabs.contains { $0.url == server.url("/away").absoluteString } == true, "sent")
+        try drop.check(t[0], in: browser, url: server.url("/away").absoluteString, title: "Away")
         XCTAssertEqual(browser.squarePins.map(\.id), squares, "kept where it was")
     }
 
@@ -1134,6 +1154,7 @@ final class RowCarryTests: XCTestCase {
         browser.prefs.pinCommandOpensTab = false
         browser.extendTabSelection(to: t[2], modifiers: [.command])
         XCTAssertEqual(browser.selectedTabIDs, [t[0].id, t[2].id])
+        let drop = PhoneDrop()
         try await ready(browser)
         SideBar.shownGap = nil
         // As above: the first row's three squares 0–34, the second's two
@@ -1157,8 +1178,7 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(browser.squarePins.map(\.id), squares, "all back where they were")
         try await send(.leftMouseUp, at: at(x, 96), in: window)
         try await settle()
-        let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
-        XCTAssertTrue(phone?.tabs.contains { $0.url == server.url("/away").absoluteString } == true, "sent")
+        try drop.check(t[2], in: browser, url: server.url("/away").absoluteString, title: "Away")
         XCTAssertEqual(browser.squarePins.map(\.id), squares, "kept where they were")
     }
 
@@ -1214,6 +1234,7 @@ final class RowCarryTests: XCTestCase {
         t[1].name = "Named home"
         let away = server.url("/away").absoluteString
         browser.select(t[4])
+        let drop = PhoneDrop()
         try await ready(browser)
         SideBar.shownGap = nil
         // The phone's group, folded, 0–28; one 30–58, two 60–88. Two
@@ -1223,8 +1244,7 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(SideBar.shownGap?.device, "phone")
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
-        let sent = Sync.shared.devicesWithTabs.first { $0.device == "phone" }?.tabs.first { $0.url == away }
-        XCTAssertEqual(sent?.title, "Away", "sent, by the page's own title")
+        try drop.check(t[1], in: browser, url: away, title: "Away")
         XCTAssertEqual(browser.listedPins.map(\.id), [t[0].id, t[1].id], "kept where it was")
         XCTAssertTrue(t[1].wandered, "still gone on")
     }
@@ -1286,6 +1306,7 @@ final class RowCarryTests: XCTestCase {
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
         XCTAssertEqual(browser.announcement, "iPhone has this pin already")
+        XCTAssertTrue(PhoneDrop.requests.isEmpty)
         XCTAssertEqual(browser.listedPins.map(\.id), [t[0].id, t[1].id], "where they were")
         let phone = Sync.shared.devicesWithTabs.first { $0.device == "phone" }
         XCTAssertFalse(phone?.tabs.contains { $0.url == home.absoluteString } == true, "nothing sent")
