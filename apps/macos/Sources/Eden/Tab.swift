@@ -473,6 +473,7 @@ final class Tab: ObservableObject, Identifiable {
     private(set) var documentGeneration: UInt64 = 0
 
     func didCommit() {
+        wakingAddress = nil
         documentGeneration &+= 1
         // The frames typed in were the old document's.
         built?.draftFrames.removeAll()
@@ -550,6 +551,8 @@ final class Tab: ObservableObject, Identifiable {
                 if failedAt != nil { failedAt = nil }
                 // A page came, or the tab went elsewhere: no more tries.
                 if dnsRetryMade { dnsRetry.stop() }
+            } else {
+                wakingAddress = nil
             }
         }
     }
@@ -1445,7 +1448,10 @@ final class Tab: ObservableObject, Identifiable {
                     self.loading = self.built?.isLoading ?? false
                     // Stopped, turned into a download or failed before it
                     // drew: nothing is coming to take the picture's place.
-                    if !self.loading, !self.painted { self.uncover() }
+                    if !self.loading {
+                        self.wakingAddress = nil
+                        if !self.painted { self.uncover() }
+                    }
                 }
             },
             web.observe(\.canGoBack, options: [.new]) { [weak self] _, _ in
@@ -1966,7 +1972,7 @@ final class Tab: ObservableObject, Identifiable {
         picture = nil
         cover = nil
         adoptIcon()
-        loadGeneration &+= 1
+        nextLoad()
         // Not before the blocker's list is ready, at launch (Shield.whenReady):
         // a page sent somewhere meanwhile goes there instead.
         let token = loadGeneration
@@ -2379,7 +2385,16 @@ final class Tab: ObservableObject, Identifiable {
         return true
     }
 
+    // A restored address still on its way. Only an incoming repeat send
+    // counts this as open. Other devices see a page once it commits.
+    private(set) var wakingAddress: URL?
+
     private(set) var loadGeneration: UInt64 = 0
+
+    private func nextLoad(waking url: URL? = nil) {
+        loadGeneration &+= 1
+        wakingAddress = url
+    }
 
     /// `web.load`, checked a moment later rather than trusted outright: a
     /// load handed to WebKit right after a process just died, or as the
@@ -2388,7 +2403,7 @@ final class Tab: ObservableObject, Identifiable {
     /// about:blank with nothing left to say so. Still there, or still
     /// answering for a process that's already gone, is asked once more.
     private func loadAndVerify(_ url: URL, state: Any? = nil, waking: Bool = false) {
-        loadGeneration &+= 1
+        nextLoad(waking: waking ? url : nil)
         let token = loadGeneration
         let view = web
         let load: (Tab) -> Void = { [weak view] tab in
@@ -2481,7 +2496,8 @@ final class Tab: ObservableObject, Identifiable {
         // A view with no document behind an address: whatever emptied it, the
         // address is what to show, and reload alone would have nothing to do.
         if hollow, let address {
-            loadGeneration &+= 1
+            // Reattaching an empty view can retry the same wake.
+            nextLoad(waking: wakingAddress)
             loadInTurn(web, token: loadGeneration) { _, view in
                 view.openNow(address)
             }
@@ -2645,7 +2661,7 @@ final class Tab: ObservableObject, Identifiable {
         }
         // A file is read again with the folder it may read (see open).
         // Out of sight, in its turn (LoadTurns).
-        loadGeneration &+= 1
+        nextLoad()
         let again = address.flatMap { hollow || $0.isFileURL ? $0 : nil }
         loadInTurn(web, token: loadGeneration) { _, view in
             if let again {
@@ -2665,7 +2681,7 @@ final class Tab: ObservableObject, Identifiable {
     var arriving = false
 
     func stop() {
-        loadGeneration &+= 1
+        nextLoad()
         arriving = false
         web.stopLoading()
     }
@@ -2698,7 +2714,7 @@ final class Tab: ObservableObject, Identifiable {
             show(behind, stepping: false)
             return
         }
-        loadGeneration &+= 1
+        nextLoad()
         web.goBack()
     }
     func forward() {
@@ -2712,7 +2728,7 @@ final class Tab: ObservableObject, Identifiable {
             steps()
             return
         }
-        loadGeneration &+= 1
+        nextLoad()
         web.goForward()
     }
     /// Every page that way, nearest first, for the list a held Back or
@@ -2726,7 +2742,7 @@ final class Tab: ObservableObject, Identifiable {
     /// Straight to a page several steps away, as one step.
     func go(to item: WKBackForwardListItem) {
         landing.touched()
-        loadGeneration &+= 1
+        nextLoad()
         web.go(to: item)
     }
 
@@ -2842,7 +2858,7 @@ final class Tab: ObservableObject, Identifiable {
     /// `closing`: the tab is closed or put down for good, nothing of its
     /// page wanted any more, and the page is closed at once (see the end).
     private func discard(closing: Bool = false) {
-        loadGeneration &+= 1
+        nextLoad()
         seekingTwin = false
         sent = nil
         popupGesture.clear()

@@ -8298,8 +8298,14 @@ final class Browser: NSObject, ObservableObject {
     /// Every page open in this profile's windows, by History.identity: a
     /// pinned row held as data in a folded folder too (HeldPins.swift), as
     /// its tab, asleep at its page, was.
-    var openHere: Set<String> {
-        var pages = Set(profileTabs.compactMap(\.tab.settledIdentity))
+    var openHere: Set<String> { openPages(includingWaking: false) }
+
+    func openPages(includingWaking: Bool) -> Set<String> {
+        var pages = Set<String>()
+        for (_, _, tab) in profileTabs {
+            if let identity = tab.settledIdentity { pages.insert(identity) }
+            if includingWaking, let url = tab.wakingAddress { pages.insert(History.identity(for: url)) }
+        }
         for window in profileWindows {
             for space in [window.spaceID] + Array(window.parked.keys) { pages.formUnion(window.heldPages(in: space).keys) }
         }
