@@ -8,8 +8,13 @@ import Combine
 
 @main
 struct EdenApp: App {
-    /// The window in front's browser, for the menus (see Windows.swift).
-    @StateObject private var front = Front.shared
+    /// The first window registers its browser with Front. Do that before
+    /// the menus start watching Front, or drawing the window publishes a
+    /// change in the middle of SwiftUI's first update (#117).
+    @StateObject private var front: Front = {
+        _ = SceneSlot.shared
+        return Front.shared
+    }()
     /// Your own keys (Settings › Shortcuts): the menus are drawn again when
     /// one changes, and show it.
     @ObservedObject private var shortcuts = ShortcutStore.shared
