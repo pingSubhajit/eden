@@ -1,0 +1,127 @@
+import {
+  current,
+  domain,
+  essays,
+  names,
+  other,
+  site,
+  type Device,
+  type Session,
+  type Tab,
+} from "./session.ts";
+
+const paths = {
+  back: "M15 5l-7 7 7 7",
+  forward: "M9 5l7 7-7 7",
+  reload: "M19 9a7.5 7.5 0 1 0 .3 5M19 4v5h-5",
+  close: "M6 6l12 12M6 18L18 6",
+  plus: "M4 12h16M12 4v16",
+  controls: "M3 6h10m4 0h4M3 12h4m4 0h10M3 18h12m4 0h2M13 4v4M8 10v4m9 2v4",
+  copy: "M10 14l4-4m-4-2 3-3a4.25 4.25 0 1 1 6 6l-3 3m-2 2-3 3a4.25 4.25 0 1 1-6-6l3-3",
+  phone: "M8 2h8q2 0 2 2v16q0 2-2 2H8q-2 0-2-2V4q0-2 2-2M10 4h4m-3 16h2",
+  mac: "M3 18V5h18v13M1 19h22",
+  home: "M2 11l10-9 10 9m-17-2v12h5v-7h4v7h5V9",
+  folder: "M2 10l4-5h12l4 5v8q0 2-2 2H4q-2 0-2-2ZM2 12h6l2 3h4l2-3h6",
+  pin: "M15 3l6 6m-7-5L8 9l-4 1 10 10 1-4 5-6M9 15l-6 6",
+  tabs: "M5 15H3V3h12v2M9 8h10q2 0 2 2v9q0 2-2 2h-9q-2 0-2-2v-9q0-2 2-2",
+  more: "M5 12h.1M12 12h.1M19 12h.1",
+  search: "M17 10A7 7 0 1 1 3 10a7 7 0 0 1 14 0ZM15 15l6 6",
+  reader: "M5 2h10l4 4v16H5ZM9 9h6m-6 4h6m-6 4h4",
+  send: "M12 15V2m-5 5 5-5 5 5M7 10H4v11h16V10h-3",
+  check: "M3 12l6 6L21 5",
+  history: "M3 4v6h6M3 10a9 9 0 1 1 1 7m8-10v5l4 2",
+  globe:
+    "M22 12A10 10 0 1 1 2 12a10 10 0 0 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20Z",
+  grid: "M3 3h7v7H3ZM14 3h7v7h-7ZM3 14h7v7H3ZM14 14h7v7h-7Z",
+  muted: "M4 5l16 14M9 5q2-1 3-1 6 0 10 8l-3 4M5 8l-3 4q6 10 14 6",
+  sidebar: "M2 4h20v16H2ZM9 4v16",
+  down: "M5 9l7 7 7-7",
+  duplicate: "M4 15V3h12M8 8h13v13H8Z",
+};
+export type Icon = keyof typeof paths;
+export function icon(name: Icon) {
+  return `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name === "more" ? 3.25 : 1.85}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
+}
+export const escape = (s: string) =>
+  s
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+export function mark(key: string) {
+  const name = site(key).icon;
+  if (name === "globe") return icon("globe");
+  if (["journal", "pacific", "garden"].includes(name))
+    return `<svg class="favicon ${name}" viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="5" fill="currentColor"/>${name === "garden" ? '<path fill="#f6e9ba" d="M4 16Q4 5 16 4Q15 16 4 16"/>' : name === "pacific" ? '<circle cx="10" cy="10" r="5" fill="#ffe5af"/>' : '<path d="M3 14L9 5L15 14ZM11 8L13 6L18 14H15" fill="none" stroke="#fffbee" stroke-width="1.45" stroke-linejoin="round"/>'}</svg>`;
+  return `<img draggable="false" alt="" class="favicon ${name}" src="/preview/${name}.${name === "mail" || name === "store" ? "ico" : "png"}"/>`;
+}
+export function button(
+  act: string,
+  label: string,
+  symbol: Icon,
+  disabled = false,
+  attrs = "",
+) {
+  return `<button type="button" data-act="${act}" title="${escape(label)}" aria-label="${escape(label)}" ${disabled ? "disabled" : ""} ${attrs}>${icon(symbol)}</button>`;
+}
+export function option(act: string, label: string, symbol: Icon, attrs = "") {
+  return `<button class="option" data-act="${act}" ${attrs}>${icon(symbol)}<span>${escape(label)}</span></button>`;
+}
+export function tile(key: string) {
+  const title = escape(site(key).title);
+  return `<button type="button" data-act="pin-open" data-key="${escape(key)}" title="${title}" aria-label="${title}">${mark(key)}<span>${title}</span></button>`;
+}
+export function row(key: string, act: string, attrs = "", subtitle = "") {
+  return `<button class="item" data-act="${act}" data-key="${escape(key)}" ${attrs}>${mark(key)}<span>${escape(site(key).title)}${subtitle ? `<small>${escape(subtitle)}</small>` : ""}</span></button>`;
+}
+export function nav(t: Tab) {
+  return (
+    button("back", "Back", "back", !t.index) +
+    button("forward", "Forward", "forward", t.index === t.stack.length - 1) +
+    button("reload", "Reload", "reload", !current(t).key)
+  );
+}
+export function tabMenu(d: Device, t: Tab, s: Session, hidden: boolean) {
+  const page = current(t),
+    pinned = s.pins.find((p) => p.key === (t.pin ?? page.key));
+  return `<div class="menu-head">${mark(page.key)}<span>${escape(site(page.key).title)}</span>${button("dismiss", "Dismiss", "close")}</div>
+ ${t === s.active(d) ? `<div class="menu-nav">${nav(t)}${button("new", "New tab", "plus")}</div>` : ""}
+ ${
+   page.key
+     ? option("send", "Send to " + names[other(d)], other(d)) +
+       (pinned
+         ? option("unpin", "Unpin", "pin")
+         : option("pin", "Pin Tab", "pin")) +
+       (d === "mac" && pinned?.kind !== "row"
+         ? option("row-pin", "Pin Tab as Row", "sidebar")
+         : "") +
+       (d === "mac" && pinned?.kind !== "folder"
+         ? option("file", "Move to Personal Projects", "folder")
+         : "") +
+       option("copy", "Copy Link", "copy") +
+       (essays.includes(page.key)
+         ? option(
+             "reader",
+             page.reader ? "Leave Reading Mode" : "Reading Mode",
+             "reader",
+           ) +
+           (t === s.active(d)
+             ? option("find", "Find on Page", "search") +
+               option(
+                 hidden ? "restore-page" : "hide-page",
+                 hidden ? "Show Hidden Elements" : "Hide Elements…",
+                 "muted",
+               )
+             : "")
+         : "") +
+       option("duplicate", "Duplicate Tab", "duplicate")
+     : ""
+ }
+ ${option("history", "History", "history")}${option("close", t.pin ? "Close Pin" : "Close Tab", "close")}`;
+}
+export function phoneBar(t: Tab) {
+  const key = current(t).key;
+  return `${button("back", "Back", "back", !t.index)}
+ <div class="pill"><button data-act="edit" aria-label="Edit address">${key ? mark(key) : ""}<span>${escape(domain(key)) || "Search or enter address"}</span></button>${key ? button("reload", "Reload", "reload") : ""}</div>
+ ${button("deck", "Tabs", "tabs")}`;
+}

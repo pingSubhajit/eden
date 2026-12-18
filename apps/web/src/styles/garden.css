@@ -8,27 +8,45 @@
   container-type: size;
 }
 .home .garden-slot .demo {
-  --window-width: 0.8;
+  --window-width: 0.82;
   width: calc(100% * var(--window-width));
+  z-index: 0;
 }
-.forest {
+.forest,
+.valley {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   pointer-events: none;
 }
-.showcase:not([data-rendered]) .forest {
+.valley {
+  z-index: -1;
+}
+.forest {
+  z-index: 1;
+}
+.showcase:not([data-rendered]) :is(.forest, .valley) {
   visibility: hidden;
 }
-.showcase:not([data-rendered]) .wallpaper {
-  background: #114430 url("/clearing.webp") center/cover;
+.showcase:not([data-rendered]):not([data-motion="opening"]) .wallpaper {
+  background: #30493d url("/clearing.webp") center/cover;
+}
+/* The still uses the same depth split while the worker starts, or if WebGL
+   is unavailable. Keep its leaves above the windows and out of hit testing. */
+.showcase:not([data-rendered])[data-motion="still"] .wallpaper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/palms.webp") center/cover;
+  pointer-events: none;
+  z-index: 1;
 }
 .garden-control {
   position: absolute;
   top: 14px;
   right: 14px;
-  z-index: 1;
+  z-index: 2;
   width: 36px;
   height: 36px;
   border-radius: 50%;
@@ -49,12 +67,14 @@
 [data-motion="still"] .replay {
   display: inline;
 }
-@media (max-width: 720px) {
+@media (max-width: 820px) {
   .garden-slot {
-    aspect-ratio: 0.94;
+    width: 100%;
+    aspect-ratio: 0.56;
+    max-height: 760px;
   }
   .home .garden-slot .demo {
-    --window-width: 0.92;
+    --window-width: 0.94;
   }
 
   .garden-control {
@@ -74,10 +94,11 @@
   .showcase[data-motion="opening"] .demo {
     pointer-events: none;
   }
-  .showcase:is([data-motion="waiting"], [data-motion="opening"]) .wallpaper {
+  .showcase[data-motion="opening"] .wallpaper,
+  html[data-intro] .showcase[data-motion="waiting"] .wallpaper {
     z-index: 8;
   }
-  .showcase[data-motion="waiting"] .wallpaper {
+  html[data-intro] .showcase[data-motion="waiting"] .wallpaper {
     animation: wait-for-script 4s step-end forwards;
     position: fixed;
     inset: 0;
@@ -88,20 +109,19 @@
   }
   .showcase[data-motion="opening"] .demo {
     max-width: calc(var(--slot-width) * var(--window-width));
-    transform: var(--camera, scale(0.12));
+    transform: scale(0.12);
+    will-change: transform;
   }
   .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper {
     animation-play-state: paused;
   }
   /* This still is the first frame of the mesh, shown only while WebGL starts. */
-  .showcase:is([data-motion="waiting"], [data-motion="opening"]):not(
-      [data-rendered]
-    )
-    .wallpaper::after {
+  html[data-intro] .showcase[data-motion="waiting"] .wallpaper::after,
+  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper::after {
     content: "";
     position: absolute;
     inset: 0;
-    background: #114430 url("/leaves.webp") center/cover;
+    background: #30493d url("/leaves.webp") center/cover;
     pointer-events: none;
     animation: uncover 4s step-end forwards;
   }
@@ -125,15 +145,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .garden-control {
-    display: none;
-  }
-}
-@media (scripting: none) {
-  .showcase[data-motion="waiting"] .wallpaper {
-    position: absolute;
-    border-radius: 20px;
-  }
-  .showcase[data-motion="waiting"]:not([data-rendered]) .wallpaper::after {
     display: none;
   }
 }

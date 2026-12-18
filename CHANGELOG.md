@@ -10,6 +10,13 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The website preview keeps your place in the iPhone tab overview while you use the Mac. Switching devices, typing an address and moving across tab previews no longer flash the page underneath.
+- The iPhone preview sits over the lower-right corner of the Mac. Switching views keeps the jungle in place, and dragging the sidebar no longer rebuilds every tab.
+- The jungle leaves stay in front of both browser previews when you hover, scroll or use the keyboard.
+- The website pairs a resizable Mac sidebar with an iPhone tab deck. Open illustrated pages, share pins and send a tab between the two previews with its reading position. Replay resets the demo.
+
+- The homepage and launch post share a narrower navigation bar. Its blurred background fades in as you scroll.
+
 - Dark tab previews on iPhone match the colour behind the clock. Device stacks pick up fresh previews of the same page.
 - Last closed shows previews from the device that closed each page. Up to twelve per device stay available for ten minutes.
 - Mac and iPhone cap each Continue preview at 100 KB and skip uploads when the same page looks unchanged.
@@ -30,8 +37,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On iPhone, Back and Tabs fold into the address bar as you scroll and slide back out as you scroll up.
 - On iPhone, opening the tab overview from a pinned page in a folder takes you straight to that page inside the folder (#149).
 - The homepage now opens directly at / with just the introduction and interactive browser preview.
-- The homepage follows a river through a 3D jungle framed by curved palm fronds to the browser. The tab tour stops when you take over.
-- The launch post at /announcement introduces Eden and links to the build guide.
+- The homepage follows a misty river past water lilies, flowering trees and a giant willow at sunrise. The tab tour stops when you take over. Returning from another page skips the opening animation.
+- The launch post at /announcement opens with a train crossing a wooded bay at sunrise. Birds glide above a gently rocking sailboat. A larger serif title sets the post apart from the homepage.
 - On iPhone, stack names move into the header as stacks open. Nearby tabs keep their place as the stack closes (#149).
 - On iPhone, the selected tab sits on top of its stack. The other tabs slide out and fold back behind it (#146).
 - On iPhone, swipe quietly through tabs, devices, pinned folders and pages in sidebar order. The grid button jumps to the final page of shortcuts (#146).

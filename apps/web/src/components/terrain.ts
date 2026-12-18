@@ -5,7 +5,18 @@ const { sin, cos, PI } = Math;
 export function forest() {
   let seed = 17;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-  const vertices: number[] = [];
+  // Build directly into the upload buffer to avoid a second full copy on startup.
+  let buffer = new Float32Array(5 * 1024 * 1024);
+  let used = 0;
+  function append(...values: number[]) {
+    if (used + values.length > buffer.length) {
+      const larger = new Float32Array(buffer.length * 2);
+      larger.set(buffer);
+      buffer = larger;
+    }
+    buffer.set(values, used);
+    used += values.length;
+  }
   function triangle(
     a: Point,
     b: Point,
@@ -16,7 +27,7 @@ export function forest() {
     const r = ((color >> 16) * light) / 255,
       g = (((color >> 8) & 255) * light) / 255,
       bv = ((color & 255) * light) / 255;
-    vertices.push(
+    append(
       a[0],
       a[1],
       a[2],
@@ -48,15 +59,8 @@ export function forest() {
     triangle(a, b, c, color, light);
     triangle(a, c, d, color, light);
   }
-  function limb(
-    a: Point,
-    b: Point,
-    r: number,
-    end: number,
-    color: number,
-    trunk = false,
-  ) {
-    const angle = trunk ? 0 : Math.atan2(b[0] - a[0], b[1] - a[1]);
+  function limb(a: Point, b: Point, r: number, end: number, color: number) {
+    const angle = Math.atan2(b[0] - a[0], b[1] - a[1]);
     const ring = (v: Point, size: number, i: number): Point => {
       const t = (i * PI) / 5,
         offset = cos(t) * size;
@@ -89,15 +93,15 @@ export function forest() {
       v = sin(angle),
       bend = random() - 0.5;
     const point = (i: number, side: number): Point => {
-      const t = i / 10;
-      const reach = size * (0.56 * t + 0.44 * t * t);
-      const span = width * Math.pow(sin(PI * t), 0.76) * (1 - 0.27 * t);
+      const t = 0.5 - 0.5 * cos((PI * i) / 10);
+      const reach = size * (0.8 * t + 0.2 * t * t);
+      const span = width * Math.pow(sin(PI * t), 0.51) * (1.12 - 0.12 * t);
       const offset = span * side + bend * t * t * size * 0.5;
       return [
         x + reach * u - offset * v,
         y +
           size * (rise * t + 0.36 * sin(PI * t)) -
-          0.48 * span * Math.abs(side),
+          0.35 * span * Math.abs(side),
         z + reach * v + offset * u,
       ];
     };
@@ -109,54 +113,60 @@ export function forest() {
           point(i + 1, side),
           point(i + 1, 0),
           color,
-          side < 0 ? 0.76 : 1,
+          side < 0 ? 0.85 : 1,
         );
       }
     }
   }
-  const greens = [0x185441, 0x236344, 0x397d49, 0x60913e, 0x195837, 0x31744c];
+  const greens = [0x2b604f, 0x46775e, 0x719664, 0x98ad66, 0x36634a, 0x60895b];
   function plant(base: Point, size: number, count: number) {
     for (let j = 0; j < count; j++)
       leaf(
         base,
         j * 2.4 + random() * 0.7,
         size * (0.6 + random() * 0.55),
-        random() * 1.65 - 0.47,
-        size * 0.23,
+        random() * 1.23 - 0.25,
+        size * 0.31,
         greens[Math.floor(random() * greens.length)],
       );
   }
-  // Each cross section runs from the waterline to the forest floor.
-  // Adjacent sections share vertices, including the edges of the water.
-  function terrain(side: number, z: number): Point[] {
-    const x = shore(side, z);
-    return [
-      [x, waterLevel, z],
-      [x + side * 0.23, -1.92 + 0.08 * sin(z * 3), z],
-      [x + side * 0.83, -1.7 + 0.09 * sin(z * 2.4), z],
-      [x + side * 3, -1.44 + 0.17 * cos(z), z],
-      [x + side * 9, 0.85 + sin(0.6 * z + side), z],
-      [x + side * 38, 8 + 3 * cos(0.55 * z), z],
-    ];
-  }
-  const start = -4,
-    end = 44,
-    step = 0.4;
-  for (const side of [-1, 1]) {
-    let row = terrain(side, start);
-    for (let i = 1; i <= (end - start) / step; i++) {
-      const next = terrain(side, start + i * step);
-      const colors = [0x133e36, 0x22553d, 0x306846, 0x20553b, 0x144733];
-      for (let j = 0; j < colors.length; j++) {
-        const light = 0.98 + 0.035 * sin(i * 0.56 + j + side);
-        triangle(row[j], row[j + 1], next[j], colors[j], light);
-        triangle(next[j], row[j + 1], next[j + 1], colors[j], light * 0.98);
-      }
+  // Shared samples give adjoining faces the same lighting along a curved edge.
+  function surface(
+    cols: number,
+    rows: number,
+    color: number,
+    sample: (u: number, v: number) => [number, number, number, number],
+  ) {
+    const line = (j: number) =>
+      Array.from({ length: cols + 1 }, (_, i) => {
+        const [x, y, z, l] = sample(i / cols, j / rows);
+        return [
+          x,
+          y,
+          z,
+          ((color >> 16) * l) / 255,
+          (((color >> 8) & 255) * l) / 255,
+          ((color & 255) * l) / 255,
+        ];
+      });
+    let row = line(0);
+    for (let j = 1; j <= rows; j++) {
+      const next = line(j);
+      for (let i = 0; i < cols; i++)
+        append(
+          ...row[i],
+          ...next[i],
+          ...row[i + 1],
+          ...row[i + 1],
+          ...next[i],
+          ...next[i + 1],
+        );
       row = next;
     }
   }
-  // Stagger the ledges and leave a notch for the cascade.
-  function rock(
+
+  // The same rounded volumes form the banks, clumps of moss and tree crowns.
+  function mound(
     x: number,
     y: number,
     z: number,
@@ -164,93 +174,79 @@ export function forest() {
     h: number,
     d: number,
     color: number,
+    segments = 10,
   ) {
-    const rim = (i: number, top: boolean): Point => {
-      const a = (i * PI) / 4,
-        rad = top ? 0.68 : 1;
+    surface(segments, Math.ceil(segments / 2), color, (u, v) => {
+      const a = 2 * PI * u,
+        b = PI * (v - 0.5);
+      const radius =
+        cos(b) * (1 + 0.065 * sin(3 * a + z) + 0.035 * sin(5 * a + x));
       return [
-        x + cos(a) * w * rad,
-        y + (top ? h * (0.84 + 0.12 * sin(a + x)) : 0),
-        z + sin(a) * d * rad,
+        x + w * radius * cos(a),
+        y + h * sin(b),
+        z + d * radius * sin(a),
+        0.85 + 0.26 * sin(b) + 0.09 * radius * cos(a),
       ];
-    };
-    for (let i = 0; i < 8; i++) {
-      quad(
-        rim(i, false),
-        rim(i, true),
-        rim(i + 1, true),
-        rim(i + 1, false),
-        color,
-        0.84 + 0.18 * cos(i * 0.79),
-      );
-      triangle(rim(i, true), [x, y + h, z], rim(i + 1, true), color, 1.22);
-    }
+    });
   }
-  // The passes sit at different depths, so their silhouettes change as we turn.
-  for (const [depth, base, tint] of [
-    [108, 25, 0xa6bf92],
-    [79, 14, 0x608e72],
-    [58, 7, 0x457760],
+  const start = -4,
+    end = 44,
+    step = 0.2;
+  for (const side of [-1, 1]) {
+    surface((end - start) / step, 12, 0x68835b, (u, v) => {
+      const z = start + u * (end - start),
+        offset = 3.4 * v * v;
+      const rise =
+        0.73 * (1 - Math.exp(-offset * 2)) + 0.11 * v * sin(z * 2 + side);
+      return [
+        shore(side, z) + side * offset,
+        waterLevel + rise,
+        z,
+        0.59 + 0.49 * sin(v * PI * 0.85),
+      ];
+    });
+    surface((end - start) / step, 5, 0x658165, (u, v) => {
+      const z = start + u * (end - start);
+      const lip = 0.73 * (1 - Math.exp(-3.4 * 2)) + 0.11 * sin(z * 2 + side);
+      return [
+        shore(side, z) + side * (3.4 + 34 * v),
+        waterLevel + lip + v * (5 + 2 * sin(z * 0.27)),
+        z,
+        0.86 + 0.1 * v,
+      ];
+    });
+  }
+  // Rolling passes with rounded shoulders, descending into the valley.
+  for (const [depth, height, color] of [
+    [112, 23, 0xc59d90],
+    [83, 14, 0xa38c83],
+    [62, 8, 0x7d876d],
   ]) {
-    const ridge = (i: number, j: number): Point => {
-      const x = i * 3.1 + sin(i * 0.69 + depth);
-      const h =
-        base *
-        (1 +
-          0.36 * sin(x * 0.082 + depth) +
-          0.21 * cos(x * 0.175 - depth) +
-          0.09 * sin(i * 1.74));
+    surface(240, 7, color, (u, v) => {
+      const x = (u - 0.5) * 360;
+      const summit =
+        height *
+        (0.88 + 0.31 * sin(x * 0.078 + depth) + 0.12 * cos(0.13 * x - depth));
+      const angle = v * PI * 0.55;
       return [
-        x + j * sin(i + depth),
-        h * (1 - j / 3) + j * 0.38 * cos(i * 1.3) - j * 0.4,
-        depth + 4 * cos(i * 0.48) - j * 4.8,
-      ];
-    };
-    for (let i = -59; i < 59; i++) {
-      for (let j = 0; j < 3; j++) {
-        const light =
-          0.97 + 0.09 * sin(i * 0.55 + depth) + 0.03 * sin(i * 1.71);
-        triangle(ridge(i, j), ridge(i + 1, j), ridge(i, j + 1), tint, light);
-        triangle(
-          ridge(i + 1, j),
-          ridge(i + 1, j + 1),
-          ridge(i, j + 1),
-          tint,
-          light * 0.95,
-        );
-      }
-    }
-  }
-  const ledgeHeight = (x: number) =>
-    Math.abs(x - 5.3) < 2.15
-      ? 3.9
-      : 3.6 + 1.31 * cos(x * 0.63) + 0.73 * sin(x * 1.63);
-  for (let i = -16; i < 16; i++) {
-    const x = i * 1.65;
-    rock(
-      x,
-      waterLevel - 0.3,
-      end + 1.68,
-      2.69,
-      ledgeHeight(x) - waterLevel + 0.3,
-      2.15,
-      0x327059,
-    );
-    if (Math.abs(x - 5.3) > 2.1) {
-      rock(x, waterLevel - 0.22, end - 1, 1.99, 2.72 + sin(i), 1.8, 0x2c6650);
-      rock(
         x,
-        waterLevel - 0.25,
-        end - 2.4,
-        1.55,
-        1.1 + 0.56 * cos(i),
-        1.2,
-        0x1d5745,
-      );
-    }
+        -3 + summit * cos(angle),
+        depth - 13 * sin(angle) + 3 * cos(x * 0.062),
+        1.03 - 0.14 * v + 0.055 * sin(0.15 * x),
+      ];
+    });
   }
+  for (let i = -10; i <= 10; i++) {
+    const x = i * 2.45;
+    const h = Math.abs(x - 5.3) < 2.5 ? 6.5 : 6.8 + 1.3 * cos(0.63 * x);
+    mound(x, -2.55, 46.5, 3.6, h, 2.8, 0x73845e, 20);
+    if (Math.abs(x - 5.3) > 3)
+      mound(x, -2.4, 43, 2.6, 2.5 + 0.7 * cos(x), 2, 0x628054);
+  }
+  // Seat the source inside a rounded shelf that overlaps the hills behind it.
+  mound(5.26, 2.72, end + 1.08, 2.85, 1.36, 1.12, 0x73845e, 24);
   // The water clears the lip horizontally and accelerates down to the pool.
-  const fallsStart = vertices.length / 6;
+  const fallsStart = used / 6;
   for (let i = 0; i < 18; i++) {
     const x = 3.81 + i * 0.16;
     const point = (t: number, u: number): Point => [
@@ -266,133 +262,234 @@ export function forest() {
         point(a, 0.165),
         point(b, 0.165 * (1 + 0.28 * b * b)),
         point(b, 0),
-        0xd9f7e6,
+        0xfff2d5,
         1 + 0.09 * sin(i * 2.82),
       );
     }
   }
-  const treesStart = vertices.length / 6;
-  function tree(x: number, z: number, r: number) {
-    let base: Point = [x, -2.5, z];
-    const lean = (random() - 0.5) * (r > 1.8 ? 0.14 : 1);
-    for (let i = 0; i < 5; i++) {
-      const next: Point = [
-        x + lean * i + 0.24 * sin(i * 1.9),
-        i * 2.6 - 0.5,
-        z + 0.32 * sin(i * 2),
+  const treesStart = used / 6;
+  // Sweep a tapering stem along a curved centreline. Rings follow the tangent.
+  function stemPoint(
+    path: (t: number) => Point,
+    t: number,
+    theta: number,
+    span: number,
+  ): Point {
+    const p = path(t),
+      a = path(Math.max(t - 0.01, 0)),
+      b = path(Math.min(t + 0.01, 1));
+    const angle = Math.atan2(b[0] - a[0], b[1] - a[1]);
+    const offset = span * cos(theta);
+    return [
+      p[0] + offset * cos(angle),
+      p[1] - offset * sin(angle),
+      p[2] + span * sin(theta),
+    ];
+  }
+  function stem(
+    path: (t: number) => Point,
+    radius: (t: number) => number,
+    color: number,
+    steps = 15,
+    sides = 10,
+  ) {
+    surface(sides, steps, color, (u, t) => {
+      const theta = 2 * PI * u;
+      return [
+        ...stemPoint(path, t, theta, radius(t)),
+        0.88 + 0.22 * cos(theta + 0.6) + 0.07 * sin(t * PI),
       ];
-      limb(
-        base,
-        next,
-        r * (i ? 1 - 0.115 * (i - 1) : 1.45),
-        r * (1 - 0.115 * i),
-        0x164436,
-        true,
+    });
+  }
+  function crown([x, y, z]: Point, size: number, color: number) {
+    mound(x, y, z, size, size * 0.64, size * 0.92, color, 12);
+    for (let j = 0; j < 5; j++) {
+      const a = (j * 2 * PI) / 5 + z,
+        w = size * (0.47 + 0.12 * cos(4 * a + x));
+      mound(
+        x + 0.69 * size * cos(a),
+        y + size * 0.18 * sin(3 * a),
+        z + 0.62 * size * sin(a),
+        w,
+        w * 0.83,
+        w,
+        color,
+        9,
       );
-      if (i === 2 || i === 3) {
-        const tip: Point = [
-          next[0] - Math.sign(x - shore(-1, z)) * 2.7,
-          next[1] + 1.3,
-          z - 0.7,
+    }
+  }
+  function garland([x, y, z]: Point, length: number, phase: number) {
+    const trail = (t: number): Point => [
+      x + 0.17 * t * sin(5 * t + phase),
+      y - t * length,
+      z + 0.22 * t * cos(4 * t + phase),
+    ];
+    stem(trail, (t) => 0.024 - 0.02 * t, 0x527755, 10, 5);
+    for (let i = 1; i <= 8; i++) {
+      const [a, b, c] = trail(i / 8),
+        w = 0.085 + 0.046 * sin(i * 0.7);
+      mound(
+        a + (i % 2 ? 1 : -1) * w * 0.65,
+        b,
+        c,
+        w,
+        w * 1.42,
+        w * 0.78,
+        i > 5 ? 0xffc59c : 0x96ac68,
+        6,
+      );
+    }
+  }
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 11; i++) {
+      const z = 1 + i * 3.84 + side * 0.73;
+      const x = shore(side, z) + side * (1.9 + 0.56 * sin(z));
+      const r = 0.47 + 0.23 * cos(z * 0.8),
+        height = 8 + 1.9 * sin(z * 0.9);
+      const trunk = (t: number): Point => [
+        x + side * (0.83 * sin(PI * t * 1.65) - 1.56 * t * t),
+        -2.4 + height * t,
+        z + 0.48 * sin(PI * t * 2),
+      ];
+      stem(
+        trunk,
+        (t) => r * (0.29 + 0.76 * (1 - t) + 1.55 * Math.exp(-t * 10)),
+        0x344d40,
+        18,
+        12,
+      );
+      crown(trunk(1), 2.25, i % 4 === 1 ? 0xd89281 : 0x548262);
+      for (const sign of [-1, 1]) {
+        const [a, b, c] = trunk(sign < 0 ? 0.5 : 0.63);
+        const reach = sign * (sign === side ? 3.2 : 2.42 + 0.46 * sin(z));
+        const arm = (t: number): Point => [
+          a + reach * (0.34 * t + 0.66 * t * t),
+          b + 2.15 * t + 0.64 * sin(PI * t),
+          c + 0.65 * t,
         ];
-        limb(next, tip, r * 0.62, 0.13, 0x153e30);
-        plant(tip, 3.4, 9);
-        for (let j = 0; j < 2; j++) {
-          const start: Point = [tip[0] + j * 0.34, tip[1] + 0.35, z - 0.7];
-          const end: Point = [
-            start[0] + 0.14,
-            start[1] - 1.7 - random() * 2.6,
-            start[2],
-          ];
-          limb(start, end, 0.032, 0.012, 0x24523b);
-          for (let k = 1; k < 8; k++)
-            leaf(
-              [
-                start[0] + (0.14 * k) / 8,
-                start[1] + ((end[1] - start[1]) * k) / 8,
-                start[2],
-              ],
-              k * PI,
-              0.28,
-              -1.4,
-              0.13,
-              0x43814b,
+        stem(arm, (t) => r * (0.54 - 0.46 * t), 0x3e5747, 12, 8);
+        crown(arm(1), 1.48, i % 3 === 0 ? 0xe8aa92 : 0x719560);
+        if (sign !== side) {
+          for (let j = 0; j < 3; j++)
+            garland(
+              arm(0.61 + 0.18 * j),
+              1.24 + 0.9 * (1 + sin(z + j * 2)),
+              z + j,
             );
         }
       }
-      base = next;
     }
-    for (let i = 0; i < 5; i++) {
-      const a = (i * 2 * PI) / 5;
-      const foot: Point = [x + cos(a) * r * 1.18, -1.77, z + sin(a) * r * 1.18];
-      limb(foot, [x, -0.45, z], r * 0.49, r * 0.24, 0x123b30);
-      plant(foot, 1.7, 5);
-    }
-  }
-  const flowers: Point[] = [];
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 14; i++) {
-      const z = 1 + i * 2.91 + random();
-      const r = 0.46 + random() * 0.54;
-      const x = shore(side, z) + side * (r * 1.4 + 0.6 + random() * 1.6);
-      tree(x, z, r);
-      const edge = shore(side, z) + side * 0.77;
-      plant([edge, -1.79, z], 1.76, 10);
-      if (i % 3 === 1) flowers.push([edge, -1.83, z]);
-    }
-  }
-  tree(shore(1, 7.8) + 1.38, 7.8, 0.85);
-  tree(shore(-1, 17.7) - 2.64, 17.7, 2.32);
-  for (const [x, , z] of flowers) {
-    limb([x, -1.83, z], [x, -0.31, z], 0.028, 0.017, 0x708434);
-    for (let j = 0; j < 6; j++)
-      leaf(
-        [x, -1.12 + j * 0.15, z],
-        PI * j,
-        0.27,
-        1.14,
-        0.103,
-        j % 2 ? 0xffb538 : 0xf17231,
+    for (let i = 0; i < 44; i++) {
+      const z = 0.96 * i,
+        x = shore(side, z);
+      mound(
+        x + side * 0.99,
+        -1.93,
+        z,
+        1.16,
+        0.55 + 0.23 * sin(z * 2.5),
+        1.21,
+        i % 2 ? 0x759457 : 0x60835b,
+        12,
       );
-  }
-  for (let i = -15; i < 16; i++) {
-    const x = i * 1.65;
-    if (Math.abs(x - 5.3) < 2.1) continue;
-    const ledge = ledgeHeight(x);
-    plant([x, ledge - 0.31, end + 1.68], 1.4 + random() * 1.3, 8);
-    plant([x, waterLevel + 2.24 + sin(i), end - 1], 1.28, 9);
-  }
-  for (let i = 0; i < 18; i++) {
-    rock(
-      3.06 + i * 0.26,
-      waterLevel - 0.08,
-      end - 2.03 + sin(i) * 0.22,
-      0.51,
-      0.25 + random() * 0.42,
-      0.58,
-      0xc1e5d0,
-    );
-  }
-  // Break up the exposed slopes with clusters rooted above the high-water line.
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 23; i++) {
-      const z = 1 + i * 1.25 + random();
-      const edge = shore(side, z);
-      plant(
-        [edge + side * (1.5 + random()), -1.75, z],
-        0.85 + random() * 1.25,
-        8,
-      );
-      if (i % 3 === 0)
-        rock(
-          edge + side * 0.5,
-          waterLevel - 0.16,
-          z,
-          0.73,
-          0.62,
-          0.91,
-          0x275843,
+      if (i % 2 === 0) plant([x + side * 0.95, -1.4, z], 1.27, 6);
+      if (i % 3 === 1) crown([x + side * 2.15, -1.12, z], 1.23, 0x537854);
+      if (i % 5 === 2) {
+        // Water lilies follow the margins rather than the path of the lens.
+        const pad = x - side * 0.78;
+        mound(pad, waterLevel + 0.025, z, 0.55, 0.05, 0.46, 0x779650, 18);
+        mound(
+          pad + side * 0.5,
+          waterLevel + 0.02,
+          z - 0.53,
+          0.32,
+          0.04,
+          0.36,
+          0x678c60,
+          14,
         );
+        for (let j = 0; j < 9; j++) {
+          const a = (j * 2 * PI) / 9;
+          surface(6, 5, j % 2 ? 0xffb5a3 : 0xffeacb, (u, t) => {
+            const curl = 0.055 + 0.25 * t;
+            const spread = 0.13 * sin(PI * t) ** 0.62 * (u * 2 - 1);
+            return [
+              pad + curl * cos(a) - spread * sin(a),
+              waterLevel +
+                0.08 +
+                0.22 * t * t +
+                0.12 * sin(PI * t) +
+                0.1 * t * cos(3 * a),
+              z + curl * sin(a) + spread * cos(a),
+              0.86 + 0.23 * t,
+            ];
+          });
+        }
+        mound(pad, waterLevel + 0.25, z, 0.115, 0.12, 0.115, 0xffc05e, 8);
+      }
+    }
+  }
+  // A willow on the inside of the bend screens the clearing until we round it.
+  const bendX = shore(-1, 17.7) - 2.08;
+  const willow = (t: number): Point => [
+    bendX - 0.78 * sin(t * PI * 2) + 0.7 * t,
+    -2.55 + 10 * t,
+    17.7 + 0.52 * sin(t * PI),
+  ];
+  const willowRadius = (t: number) => 2.42 + 1.16 * Math.exp(-t * 8) - 0.98 * t;
+  stem(willow, willowRadius, 0x324b3c, 30, 24);
+  for (const side of [-1, 1]) {
+    const [x, y, z] = willow(0.44);
+    const fork = (t: number): Point => [
+      x + side * 4.6 * t * t,
+      y + 3.9 * t + 1.46 * sin(PI * t),
+      z - 1.4 * t,
+    ];
+    stem(fork, (t) => 1.15 * (1 - t) + 0.14, 0x344e40, 20, 14);
+    crown(fork(1), 2.65, 0x799b68);
+    for (let i = 0; i < 9; i++)
+      garland(fork(0.51 + i * 0.058), 2.3 + 1.25 * cos(i * 0.83), i);
+  }
+  crown(willow(1), 3.5, 0x618860);
+  for (let i = 0; i < 6; i++) {
+    const a = (i * PI) / 3;
+    const root = (t: number): Point => [
+      bendX + 2.34 * cos(a) * t,
+      -0.15 - 1.76 * Math.sqrt(t),
+      17.7 + 3.2 * sin(a) * t,
+    ];
+    stem(root, (t) => 0.74 - 0.62 * t, 0x385842, 12, 10);
+    crown(root(0.86), 0.93, 0x63834f);
+  }
+  // Tendrils wind around the trunk and spill toward the river.
+  for (let j = 0; j < 3; j++) {
+    const vine = (t: number): Point => {
+      const u = 0.1 + t * 0.52,
+        a = 4.1 + t * 3.6 + j * 0.37;
+      return stemPoint(willow, u, a, willowRadius(u) + 0.018);
+    };
+    stem(vine, (t) => 0.032 - 0.018 * t, 0x719258, 44, 6);
+    for (let i = 1; i < 24; i++) {
+      const [x, y, z] = vine(i / 24);
+      const angle = 4.1 + i * 0.15 + j * 0.37;
+      const size = 0.28 + 0.1 * sin(i * 2.7 + j);
+      if (i % 5 === 0) {
+        mound(x, y, z, 0.094, 0.14, 0.094, 0xffc49b, 16);
+      } else {
+        const side = i % 2 ? 1 : -1;
+        surface(4, 12, i % 3 === 0 ? 0x92ac66 : 0x699755, (u, t) => {
+          const width = (u * 2 - 1) * size * 0.36 * sin(PI * t) ** 0.66;
+          const curl =
+            size * (0.28 * sin(t * PI) + 0.35 * t) - Math.abs(width) * 0.27;
+          const sweep = side * size * t * 0.65 + width;
+          return [
+            x + curl * cos(angle) - sweep * sin(angle),
+            y - size * t + width * side * 0.64,
+            z + curl * sin(angle) + sweep * cos(angle),
+            0.85 + 0.22 * sin(PI * t) - 0.18 * u,
+          ];
+        });
+      }
     }
   }
   // Fronds rooted beside the entrance and the last bend pass close to the lens.
@@ -460,28 +557,54 @@ export function forest() {
   }
   for (const side of [-1, 1]) {
     const entry: Point = [side * 2.74, 1.52, 3.67];
-    limb([side * 4.9, -1.95, 4.34], entry, 0.31, 0.14, 0x143d35);
-    frond(entry, -side, 2.56, 1.34, -0.84, 0x124334);
-    frond([side * 2.65, -1.62, 1.45], -side, 2.13, -0.9, -0.36, 0x0a3c33);
+    stem(
+      (t) => [side * (4.9 - 2.16 * t * t), -1.95 + 3.47 * t, 4.34 - 0.67 * t],
+      (t) => 0.31 - 0.21 * t,
+      0x35473a,
+    );
+    frond(entry, -side, 2.56, 1.34, -0.84, 0x304d41);
+    frond([side * 2.65, -1.62, 1.45], -side, 2.13, -0.9, -0.36, 0x243e36);
     plant([side * 2.65, -1.72, 1.45], 1.98, 9);
     const crown: Point = [side * 3.49, side > 0 ? 1.98 : 2.07, 28.55];
-    limb([side * 4.8, -2.27, 28.64], crown, 0.52, 0.19, 0x174737);
+    stem(
+      (t) => [
+        side * (4.8 - 1.31 * t * t),
+        -2.27 + (crown[1] + 2.27) * t,
+        28.64 - 0.09 * t,
+      ],
+      (t) => 0.46 - 0.32 * t,
+      0x374b3d,
+    );
     frond(
       crown,
       -side,
       side > 0 ? 1.85 : 1.57,
       side > 0 ? 1.22 : 1.05,
       -0.46,
-      0x0b4135,
+      0x243e36,
     );
-    frond(crown, -side, side > 0 ? 2.1 : 2.32, 0.34, 0.01, 0x155940);
-    frond(crown, -side, side > 0 ? 2.71 : 2.65, 0.11, 0.47, 0x29734c);
+    frond(crown, -side, side > 0 ? 2.1 : 2.32, 0.34, 0.01, 0x425f4b);
+    frond(crown, -side, side > 0 ? 2.71 : 2.65, 0.11, 0.47, 0x788351);
     const bank: Point = [side * 3.01, -1.8, 28.48];
-    frond(bank, -side, side > 0 ? 2.56 : 2.87, -0.19, -0.44, 0x0d4235);
-    frond(bank, -side, side > 0 ? 1.77 : 1.87, -0.59, -0.27, 0x155541);
-    limb([side * 3.45, -2.22, 28.6], bank, 0.12, 0.05, 0x164634);
+    frond(bank, -side, side > 0 ? 2.56 : 2.87, 0.02, -0.44, 0x2a423b);
+    frond(
+      bank,
+      -side,
+      side > 0 ? 1.77 : 1.87,
+      side > 0 ? -0.29 : -0.43,
+      -0.27,
+      0x485e42,
+    );
+    limb([side * 3.45, -2.22, 28.6], bank, 0.12, 0.05, 0x324638);
     plant([side * 3.87, -1.67, 28.44], 1.27, 10);
-    frond([side * 3.33, -1.58, 28.55], -side, 1.38, -0.81, -0.29, 0x11503b);
+    frond(
+      [side * 3.33, -1.58, 28.55],
+      -side,
+      side > 0 ? 1.23 : 1.38,
+      side > 0 ? -0.71 : -0.81,
+      -0.29,
+      0x375443,
+    );
   }
   for (const side of [-1, 1]) {
     // Understorey on the outer slopes, beyond the stream-side plants.
@@ -491,11 +614,15 @@ export function forest() {
       plant([x, -1.65, z], 2.7, 6);
     }
     const branch: Point = [side * 3.08, 2.28, 5.9];
-    limb([side * 5.62, -1.88, 6.39], branch, 0.4, 0.09, 0x123d32);
-    frond(branch, -side, 2.96, 1.42, -1.18, 0x205a3b);
-    frond(branch, -side, 2.48, 1.93, -0.38, 0x17462f);
+    stem(
+      (t) => [side * (5.62 - 2.54 * t * t), -1.88 + 4.16 * t, 6.39 - 0.49 * t],
+      (t) => 0.4 - 0.33 * t,
+      0x2d4339,
+    );
+    frond(branch, -side, 2.96, 1.42, -1.18, 0x455e44);
+    frond(branch, -side, 2.48, 1.93, -0.38, 0x394d3b);
   }
-  // A folded blade with a raised midrib, pleats and small splits along its edge.
+  // A folded blade with a raised midrib, pleats and a rippled edge.
   // The stalks meet the banks at the pivots used in the vertex shader.
   function broadLeaf(
     side: number,
@@ -508,7 +635,7 @@ export function forest() {
   ) {
     const slope = tipY - baseY;
     const point = (t: number, lane: number): Point => {
-      const span = width * Math.sin(PI * t) ** 0.69 * (1.18 - 0.38 * t);
+      const span = width * Math.sin(PI * t) ** 0.53 * (1.18 - 0.38 * t);
       const across = lane * span;
       const curve = sin(PI * t);
       return [
@@ -522,8 +649,7 @@ export function forest() {
       ];
     };
     const rim = (i: number, sign: number) => {
-      const notch = i === 23 || i === 32 || i === 39;
-      return point(i / 48, sign * (notch ? 0.54 : 1));
+      return point(i / 48, sign * (1 + 0.026 * sin(i * 0.58 + sign)));
     };
     for (let i = 0; i < 48; i++) {
       const t = i / 48,
@@ -531,7 +657,7 @@ export function forest() {
       for (const sign of [-1, 1]) {
         const a = point(t, 0),
           b = point(u, 0);
-        const light = (sign > 0 ? 0.74 : 1) * (0.985 + 0.018 * sin(i * 1.4));
+        const light = (sign > 0 ? 0.84 : 1) * (0.985 + 0.018 * sin(i * 1.4));
         quad(a, rim(i, sign), rim(i + 1, sign), b, color, light);
         if (i % 4 === 0) {
           const vein = (t: number, lane: number): Point => {
@@ -543,7 +669,7 @@ export function forest() {
             vein(t, 0),
             vein(t + 0.059, sign * 0.87),
             vein(t + 0.004, 0),
-            0x87b678,
+            0xbbc481,
             0.74,
           );
         }
@@ -553,26 +679,26 @@ export function forest() {
         point(u, 0),
         0.015 * (1 - t),
         0.015 * (1 - u),
-        0x87ac65,
+        0xc2b777,
       );
     }
   }
   const entrance: number[] = [];
   for (const side of [-1, 1]) {
-    entrance.push(vertices.length / 6);
+    entrance.push(used / 6);
     const shift = side * 0.12;
     limb(
       [2.8 * side, -2.22, 0.45],
       [2.8 * side, 2.48, 0.45],
       0.26,
       0.12,
-      0x133b2c,
+      0x353f30,
     );
-    broadLeaf(side, -1.81, 0.62 + shift, 3.31, 2.4 + shift, 0.86, 0x367950);
-    broadLeaf(side, 1.96, -0.23 - shift, 3.26, 2.16 - shift, 0.97, 0x205f41);
-    broadLeaf(side, 1.27, 1.66, 3.42, 1.98, 0.86, 0x438046);
-    broadLeaf(side, -1.87, -1.22, 3.62, 1.94, 0.9, 0x104332);
-    broadLeaf(side, 1.44, -0.92 + shift, 2.99, 1.79 + shift, 0.61, 0x1b553c);
+    broadLeaf(side, -1.81, 0.62 + shift, 3.31, 2.4 + shift, 0.86, 0x639366);
+    broadLeaf(side, 1.96, -0.23 - shift, 3.26, 2.16 - shift, 0.97, 0x386b53);
+    broadLeaf(side, 1.27, 1.66, 3.42, 1.98, 0.86, 0x86a260);
+    broadLeaf(side, -1.87, -1.22, 3.62, 1.94, 0.9, 0x2a4d42);
+    broadLeaf(side, 1.44, -0.92 + shift, 2.99, 1.79 + shift, 0.61, 0x3b6553);
     broadLeaf(
       side,
       -1.24,
@@ -580,19 +706,19 @@ export function forest() {
       3.04,
       1.48 - shift,
       0.66,
-      side < 0 ? 0x336f42 : 0x215e49,
+      side < 0 ? 0x55865e : 0x347061,
     );
-    frond([side * 2.8, 0.84, 0.45], -side, 2.33, 0.83 - shift, 0.54, 0x0b3e33);
+    frond([side * 2.8, 0.84, 0.45], -side, 2.33, 0.83 - shift, 0.54, 0x254438);
     frond(
       [side * 2.8, -1.45, 0.45],
       -side,
       2.51,
       -0.76 + shift,
       0.54,
-      0x103b2e,
+      0x2e4134,
     );
   }
-  const waterStart = vertices.length / 6;
+  const waterStart = used / 6;
   // The second attribute on water vertices stores distance from the shore.
   function section(z: number) {
     const a = shore(-1, z),
@@ -605,7 +731,7 @@ export function forest() {
   for (let i = 1; i <= (end - start) / step; i++) {
     const next = section(start + i * step);
     for (let j = 0; j < row.length - 1; j++) {
-      vertices.push(
+      append(
         ...row[j],
         ...row[j + 1],
         ...next[j],
@@ -617,7 +743,7 @@ export function forest() {
     row = next;
   }
   return {
-    data: new Float32Array(vertices),
+    data: buffer.subarray(0, used),
     fallsStart,
     treesStart,
     entrance,

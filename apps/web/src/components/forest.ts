@@ -1,4 +1,5 @@
-import { camera, projectWindow, view, waterLevel } from "./river";
+import { camera, canopyDepth, projectWindow, view, waterLevel } from "./river";
+import { batches, visibleRanges } from "./visibility";
 import { forest } from "./terrain";
 function drawForest(canvas: OffscreenCanvas) {
   const gl = canvas.getContext("webgl2", { alpha: true, antialias: true });
@@ -24,8 +25,7 @@ function drawForest(canvas: OffscreenCanvas) {
     uniform vec3 lens;
     uniform bool mirror;
     uniform highp int material;
-    uniform vec4 windowRect;
-    uniform float windowDepth;
+    uniform float nearPlane;
     out vec3 rgb;
     out vec3 world;
     void main(){
@@ -33,14 +33,6 @@ function drawForest(canvas: OffscreenCanvas) {
         vec2 p=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
         gl_Position=vec4(p,.99999,1.);
         world=vec3(p/lens.xy,1.);
-        rgb=vec3(0.);
-        return;
-      }
-      if(material==3){
-        vec2 corner=vec2(gl_VertexID==1 || gl_VertexID==3 ? 1.:-1.,gl_VertexID>=2 ? 1.:-1.);
-        vec2 xy=windowRect.xy+corner*windowRect.zw;
-        gl_Position=vec4(xy,1.-.14/windowDepth,1.);
-        world=vec3(corner,0.);
         rgb=vec3(0.);
         return;
       }
@@ -66,8 +58,21 @@ function drawForest(canvas: OffscreenCanvas) {
       if(mirror) p.y=2.*${waterLevel}-world.y-eye.y;
       float x=cos(lens.z)*p.x-sin(lens.z)*p.z;
       float z=sin(lens.z)*p.x+cos(lens.z)*p.z;
-      gl_Position=vec4(x*lens.x,p.y*lens.y,z-.14,z);
-      rgb=material==2 ? color : mix(color,vec3(.54,.76,.56),smoothstep(4.,66.,z)*.54);
+      gl_Position=vec4(x*lens.x,p.y*lens.y,z-2.*nearPlane,z);
+      rgb=color;
+      if(material==2) return;
+
+      // Sunlight falls in patches that stay with the trees as the camera passes.
+      vec2 canopy=world.xz-world.y*vec2(.16,1.7);
+      float patchLight=sin(canopy.x*1.9+sin(canopy.y*.9)) + sin(canopy.y*1.4+canopy.x*.69);
+      float light=smoothstep(.1,1.95,patchLight);
+      rgb+=vec3(.17,.118,.058)*light*smoothstep(.12,.46,color.g);
+      // Lower, denser mist over the river. Reflect the same lit points in the water.
+      float low=1.-smoothstep(-2.,5.,world.y);
+      float depth=length(world-eye);
+      float haze=1.-exp(-depth*(.027+.015*low));
+      vec3 air=mix(vec3(.99,.806,.705),vec3(.73,.825,.768),low);
+      rgb=mix(rgb,air,haze*.83);
     }`,
   );
   shader(
@@ -82,26 +87,22 @@ function drawForest(canvas: OffscreenCanvas) {
     uniform vec2 resolution;
     uniform highp int material;
     uniform sampler2D reflection;
-    uniform vec4 windowRect;
-    uniform float radius;
     out vec4 paint;
     void main(){
       if(material==4){
         vec3 ray=normalize(world);
         float h=mirror?-ray.y:ray.y;
-        vec3 sky=mix(vec3(1.,.96,.76),vec3(.48,.79,.755),smoothstep(.06,.66,h));
+        // Use the world direction so the ribbons of cloud follow the horizon.
+        float azimuth=atan(world.x,1.)+lens.z;
+        float cloud=h+.022*sin(azimuth*6.)+.011*sin(azimuth*17.+h*12.);
+        vec3 sky=mix(vec3(1.,.85,.72),vec3(.62,.79,.78),smoothstep(.24,.7,h));
+        sky=mix(sky,vec3(1.,.76,.67),.6*exp(-abs(cloud-.51)*33.));
+        sky=mix(sky,vec3(1.,.94,.82),.64*exp(-abs(cloud-.42)*44.));
         vec3 sun=normalize(vec3(.09,.585,1.));
-        float z=sun.x*sin(lens.z)+sun.z*cos(lens.z);
-        vec2 disk=vec2(sun.x*cos(lens.z)-sun.z*sin(lens.z),sun.y)/z;
-        float d=distance(disk,vec2(world.x,mirror?-world.y:world.y));
-        sky=mix(sky,vec3(1.,.98,.8),.85*exp(-d*6.));
-        paint=vec4(mix(sky,vec3(1.,1.,.9),1.-smoothstep(.073,.077,d)),1.);
-        return;
-      }
-      if(material==3){
-        vec2 q=(abs(world.xy)-1.)*windowRect.zw*resolution*.5+radius;
-        if(length(max(q,0.))>radius)discard;
-        paint=vec4(0.);
+        vec3 direction=vec3(sin(azimuth)*length(ray.xz),h,cos(azimuth)*length(ray.xz));
+        float d=distance(direction,sun);
+        sky=mix(sky,vec3(1.,.855,.638),.94*exp(-d*5.));
+        paint=vec4(mix(sky,vec3(1.,.97,.83),1.-smoothstep(.047,.053,d)),1.);
         return;
       }
       if(world.y<${waterLevel}-.001) discard;
@@ -112,12 +113,14 @@ function drawForest(canvas: OffscreenCanvas) {
         vec2 uv=gl_FragCoord.xy/resolution;
         vec3 reflected=texture(reflection,uv+vec2(.001,.006)*wave).rgb;
         float light=smoothstep(.0,2.4,rgb.x);
-        vec3 water=mix(vec3(.095,.34,.27),vec3(.35,.69,.56),light);
-        water=mix(water,reflected,.38);
+        vec3 water=mix(vec3(.14,.335,.304),vec3(.56,.745,.683),light);
+        water=mix(water,reflected,.55);
+        float glint=exp(-abs(p.x-.09*p.y+.2*wave)*1.3)*light;
+        water=mix(water,vec3(1.,.83,.65),glint*.55);
         float crest=smoothstep(1.21,1.42,wave)*smoothstep(.2,.95,sin(p.x*6.-p.y*2.));
         float foam=1.-smoothstep(.015,.075+.025*wave,rgb.x);
         foam+=1.-smoothstep(.55,1.45+.15*wave,length((p-vec2(5.26,41.9))*vec2(.46,1.)));
-        paint=vec4(water+vec3(.28,.31,.23)*(crest+.45*foam),1.);
+        paint=vec4(water+vec3(.36,.31,.21)*(crest*(.6+glint)+.42*foam),1.);
       }else if(material==1){
         float lane=floor(world.x*10.);
         float flight=sqrt(max(0.,3.75-world.y));
@@ -154,37 +157,33 @@ function drawForest(canvas: OffscreenCanvas) {
     material = uniform("material"),
     seconds = uniform("seconds"),
     resolution = uniform("resolution");
-  const rect = uniform("windowRect"),
-    depth = uniform("windowDepth"),
-    radius = uniform("radius");
+  const nearPlane = uniform("nearPlane");
+  const land = batches(data, 0, fallsStart);
+  const trees = batches(data, treesStart, entrance[0]);
+  const triangles = (first: number, n: number) =>
+    gl.drawArrays(gl.TRIANGLES, first, n);
   const reflection = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, reflection);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  const scene = () => {
-    gl.uniform1i(material, 4);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
-    gl.uniform1i(material, 0);
-    gl.drawArrays(gl.TRIANGLES, 0, fallsStart);
-    gl.drawArrays(gl.TRIANGLES, treesStart, entrance[0] - treesStart);
-    gl.uniform1i(material, 5);
-    gl.drawArrays(gl.TRIANGLES, entrance[0], entrance[1] - entrance[0]);
-    gl.uniform1i(material, 6);
-    gl.drawArrays(gl.TRIANGLES, entrance[1], waterStart - entrance[1]);
-    gl.uniform1i(material, 1);
-    gl.drawArrays(gl.TRIANGLES, fallsStart, treesStart - fallsStart);
-  };
-  return ({
-    time,
-    width,
-    height,
-    dpr,
-    windowWidth,
-    windowHeight,
-    corner,
-  }: Frame) => {
-    const ratio = Math.min(dpr, 1.25, 1480 / width);
+  let previous = 0;
+  let slowFrames = 0;
+  return ({ time, width, height, dpr, windowWidth, refresh }: Frame) => {
+    const settled = time >= 9000;
+    // Only lower the scenery resolution after sustained slow frames. Keep
+    // it stable through the rest of the flight and land at full resolution.
+    if (time <= previous) slowFrames = 0;
+    if (!settled && slowFrames < 4)
+      slowFrames = time - previous > 45 ? slowFrames + 1 : 0;
+    previous = time;
+    const budget = !settled && slowFrames >= 4 ? 540000 : 1600000;
+    const ratio = Math.min(
+      dpr,
+      1.25,
+      1480 / width,
+      Math.sqrt(budget / (width * height)),
+    );
     const w = Math.round(width * ratio),
       h = Math.round(height * ratio);
     if (!w || !h) return;
@@ -193,6 +192,7 @@ function drawForest(canvas: OffscreenCanvas) {
       ((time < 4900 || time >= 9000) &&
         (canvas.width !== w || canvas.height !== h))
     ) {
+      refresh = true;
       canvas.width = w;
       canvas.height = h;
       gl.texImage2D(
@@ -210,60 +210,83 @@ function drawForest(canvas: OffscreenCanvas) {
     const pose = camera(time),
       win = projectWindow(pose, width / height);
     // A short, wide viewport must not make the distant window wider than the bend.
-    const limit = Math.min(1, (height * 1.35) / windowWidth);
+    const limit = windowWidth ? Math.min(1, (height * 1.35) / windowWidth) : 1;
     win.scale *=
       limit + (1 - limit) * Math.min(1, Math.max(0, (pose.z - 16) / 8));
     gl.uniform3f(eye, pose.x, pose.y, pose.z);
     gl.uniform3f(lens, (view * height) / width, view, pose.yaw);
     gl.uniform1f(seconds, time / 1000);
     gl.uniform2f(resolution, canvas.width, canvas.height);
-    // Reflect the same terrain and trees across the water at half resolution.
-    gl.viewport(0, 0, canvas.width >> 1, canvas.height >> 1);
-    gl.uniform1i(mirror, 1);
-    gl.clearColor(0.78, 0.9, 0.72, 1);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    scene();
-    gl.copyTexSubImage2D(
-      gl.TEXTURE_2D,
-      0,
-      0,
-      0,
-      0,
-      0,
-      canvas.width >> 1,
-      canvas.height >> 1,
-    );
-    gl.viewport(0, 0, canvas.width, canvas.height);
-    gl.uniform1i(mirror, 0);
+    const renderBoth = !settled || refresh;
+    const aspect = width / height;
+    const draw = (near: number, far: number, reflecting: boolean) => {
+      gl.uniform1i(mirror, +reflecting);
+      gl.uniform1f(nearPlane, near);
+      gl.clearDepth(1 - near / far);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.uniform1i(material, 0);
+      visibleRanges(trees, pose, aspect, near, far, reflecting, triangles);
+      visibleRanges(land, pose, aspect, near, far, reflecting, triangles);
+      // The entrance leaves bend out of their original bounds, but never
+      // reach beyond the first few metres of the river.
+      if (pose.z < 7 && near < 7) {
+        gl.uniform1i(material, 5);
+        triangles(entrance[0], entrance[1] - entrance[0]);
+        gl.uniform1i(material, 6);
+        triangles(entrance[1], waterStart - entrance[1]);
+      }
+      if (far === Infinity) {
+        gl.uniform1i(material, 1);
+        triangles(fallsStart, treesStart - fallsStart);
+        gl.uniform1i(material, 4);
+        triangles(0, 3);
+      }
+      if (!reflecting && (!settled || far === Infinity)) {
+        gl.uniform1i(material, 2);
+        triangles(waterStart, count - waterStart);
+      }
+    };
     gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    scene();
-    gl.uniform1i(material, 2);
-    gl.drawArrays(gl.TRIANGLES, waterStart, count - waterStart);
-    // Leave the live window visible only where nothing closer blocks it.
-    gl.uniform1i(material, 3);
-    gl.uniform4f(
-      rect,
-      win.x * 2,
-      -win.y * 2,
-      (win.scale * windowWidth) / width,
-      (win.scale * windowHeight) / height,
-    );
-    gl.uniform1f(depth, win.depth);
-    gl.uniform1f(radius, (corner * win.scale * canvas.width) / width);
-    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    return { image: canvas.transferToImageBitmap(), win, time };
+    // Once the viewpoint is fixed the wave shader can reuse the reflection.
+    if (renderBoth) {
+      gl.viewport(0, 0, canvas.width >> 1, canvas.height >> 1);
+      // Only the lower half can reflect in the river. Leave room for ripples.
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0, 0, canvas.width >> 1, Math.ceil(canvas.height * 0.26));
+      draw(0.07, Infinity, true);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.copyTexSubImage2D(
+        gl.TEXTURE_2D,
+        0,
+        0,
+        0,
+        0,
+        0,
+        canvas.width >> 1,
+        canvas.height >> 1,
+      );
+    }
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    // Both passes share a lens, independent of the shape of each device.
+    const plane = canopyDepth(win.depth);
+    draw(plane, Infinity, false);
+    const image = canvas.transferToImageBitmap();
+    let leaves: ImageBitmap | undefined;
+    if (renderBoth) {
+      draw(0.07, plane, false);
+      leaves = canvas.transferToImageBitmap();
+    }
+    return { image, leaves, win, time };
   };
 }
 
 type Frame = {
   time: number;
+  refresh: boolean;
   width: number;
   height: number;
   dpr: number;
   windowWidth: number;
-  windowHeight: number;
-  corner: number;
 };
 const surface = new OffscreenCanvas(1, 1);
 const render = drawForest(surface);
@@ -272,7 +295,10 @@ surface.addEventListener("webglcontextlost", () =>
 );
 self.onmessage = ({ data }: MessageEvent<Frame>) => {
   const frame = render?.(data);
-  if (frame) self.postMessage(frame, { transfer: [frame.image] });
+  if (frame)
+    self.postMessage(frame, {
+      transfer: frame.leaves ? [frame.image, frame.leaves] : [frame.image],
+    });
   else self.postMessage("unavailable");
 };
 self.postMessage(render ? "ready" : "unavailable");

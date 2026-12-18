@@ -27,19 +27,6 @@ a:hover {
   width: min(88%, 1340px);
   margin: auto;
 }
-header {
-  position: absolute;
-  inset: 0 0 auto;
-  height: 98px;
-  z-index: 2;
-  font-size: 15px;
-  font-weight: 550;
-}
-header nav {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-}
 .mark {
   display: inline-block;
   width: 0.88em;
@@ -57,7 +44,6 @@ header nav {
 .brand .mark {
   font-size: 0.86em;
 }
-h1,
 h2 {
   font-family: var(--serif);
   letter-spacing: -0.059em;
@@ -65,8 +51,23 @@ h2 {
   line-height: 1;
 }
 h1 {
-  font-size: clamp(64px, 7.6vw, 142px);
+  font: 550 17px/1.45 var(--sans);
+  letter-spacing: -0.03em;
+  margin-bottom: 10px;
   text-wrap: balance;
+}
+h1 + p {
+  font: 400 15px/1.58 var(--sans);
+  letter-spacing: -0.015em;
+  max-width: 400px;
+  margin-inline: auto;
+  text-wrap: balance;
+}
+@media (max-width: 720px) {
+  h1 + p {
+    font-size: 14px;
+    max-width: 38ch;
+  }
 }
 .cta {
   display: inline-flex;
@@ -88,7 +89,6 @@ h2 {
   font-size: clamp(46px, 5vw, 96px);
 }
 dialog p {
-  font-size: 18px;
   line-height: 1.6;
   opacity: 0.82;
   max-width: 54ch;
@@ -122,26 +122,16 @@ dialog > .mark {
 }
 dialog h2 {
   margin: 27px 0 10px;
-  font-size: 50px;
+  font: 550 clamp(25px, 2.3vw, 34px)/1.14 var(--sans);
+  letter-spacing: -0.042em;
 }
 dialog p {
   margin-bottom: 20px;
-  font-size: 16px;
+  font-size: 15px;
 }
 @media (max-width: 680px) {
-  header {
-    height: 78px;
-    font-size: 14px;
-  }
   .brand {
     font-size: 24px;
-  }
-}
-@media (max-width: 390px) {
-  header nav {
-    position: static;
-    transform: none;
-    gap: 12px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

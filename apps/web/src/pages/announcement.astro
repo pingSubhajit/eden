@@ -2,7 +2,9 @@
 import "@fontsource-variable/newsreader/index.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "../styles/site.css";
+import Navbar from "../components/Navbar.astro";
 import Crossing from "../components/Crossing.astro";
+import Controls from "../components/preview/Controls.astro";
 import Scene from "../components/Scene.astro";
 
 const repo = "https://github.com/pingSubhajit/eden";
@@ -23,14 +25,7 @@ const description =
     <link rel="icon" href="/logomark.svg" />
   </head>
   <body>
-    <header class="frame flex items-center justify-between">
-      <a class="brand flex items-center" href="/">
-        Eden
-      </a>
-      <a href="/" class="flex items-center gap-2">
-        Explore Eden <span aria-hidden="true">↗</span>
-      </a>
-    </header>
+    <Navbar repo={repo} />
     <main>
       <article>
         <div class="cover">
@@ -75,8 +70,9 @@ const description =
 
         <figure>
           <Scene />
+          <Controls />
           <figcaption>
-            Try switching between the three places in the sidebar.
+            Send a tab between the two previews, or open the iPhone group in the Mac sidebar.
           </figcaption>
         </figure>
 
@@ -137,35 +133,31 @@ const description =
   </body>
 </html>
 <style>
-  header,
   .cover {
-    color: #162f3d;
-    font-family: system-ui, sans-serif;
-  }
-  header .brand {
-    font:
-      500 32px/1 Georgia,
-      serif;
-  }
-  .cover {
+    color: #303f3b;
     position: relative;
     isolation: isolate;
     height: max(540px, 45vw);
-    padding: max(144px, 10.7vw) 4% 0;
+    padding: max(153px, 13vw) 4% 0;
     text-align: center;
-    background: linear-gradient(#c8dfea, #e0edf0 36%, #fff1d9 75%);
+    background:
+      radial-gradient(ellipse at 53% 64%, #fff1c7 0%, transparent 48%),
+      linear-gradient(172deg, #b7cbc6, #d2dcd1 29%, #f3c8b5 56%, #ffe6c2 74%, #ddac92);
   }
-  h1 {
-    font:
-      400 clamp(68px, 8.5vw, 180px)/1 "Times New Roman",
-      serif;
-    letter-spacing: -0.066em;
+  .cover h1,
+  .cover p {
+    position: relative;
+    text-shadow: 0 1px 18px #fff1da80;
+  }
+  .cover h1 {
+    font: 450 clamp(44px, 4.6vw, 76px)/1.08 var(--serif);
+    letter-spacing: -0.05em;
+    margin-bottom: 12px;
   }
   .cover p {
-    font-size: clamp(18px, 1.52vw, 32px);
-    text-wrap: balance;
-    margin-top: 18px;
-    line-height: 1.4;
+    font-size: clamp(16px, 1.3vw, 20px);
+    max-width: 90%;
+    line-height: 1.45;
   }
   .column {
     width: min(87%, 670px);
@@ -231,16 +223,11 @@ const description =
   @media (max-width: 680px) {
     .cover {
       height: 560px;
-      padding-top: 120px;
+      padding-top: 166px;
       overflow: hidden;
     }
-
-    h1 {
-      font-size: clamp(54px, 16.8vw, 86px);
-    }
-    .cover p {
-      max-width: 26ch;
-      margin: 14px auto 0;
+    .cover h1 {
+      font-size: clamp(32px, 9.6vw, 44px);
     }
     .byline,
     figcaption {

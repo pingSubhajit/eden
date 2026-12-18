@@ -1,0 +1,439 @@
+.handset {
+  aspect-ratio: 0.465;
+  border-radius: clamp(22px, 3vw, 48px);
+  background: #0c0d0e;
+  box-shadow:
+    0 18px 40px #131c2540,
+    0 0 0 1px #323332,
+    0 0 0 2px #97948c,
+    0 0 0 3px #474540;
+}
+.handset .screen {
+  --u: 0.25cqw;
+  position: absolute;
+  inset: 2.25cqw;
+  border-radius: calc(clamp(22px, 3vw, 48px) - 2.25cqw);
+  overflow: hidden;
+  background: #fff;
+  font-size: 4cqw;
+}
+.handset:before,
+.handset:after {
+  content: "";
+  position: absolute;
+  right: -1.5%;
+  width: 1%;
+  height: 12%;
+  top: 30%;
+  background: #494949;
+  border-radius: 0 2px 2px 0;
+}
+.handset:before {
+  left: -1.5%;
+  top: 24%;
+  height: 7%;
+  box-shadow: 0 19cqw 0 #494949;
+  border-radius: 2px 0 0 2px;
+}
+.handset .status {
+  height: 14cqw;
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-inline: 11% 8%;
+  z-index: 6;
+  font-weight: 630;
+  letter-spacing: -0.03em;
+  background: linear-gradient(#fffdf8, #fffdf8e8 80%, transparent);
+  pointer-events: none;
+}
+.handset .status svg {
+  width: 17cqw;
+}
+.handset .island {
+  position: absolute;
+  top: 2.3cqw;
+  left: 50%;
+  translate: -50%;
+  width: 28cqw;
+  height: 8cqw;
+  border-radius: 8cqw;
+  background: #070707;
+  z-index: 7;
+}
+.handset .island:after {
+  content: "";
+  position: absolute;
+  right: 2cqw;
+  top: 2.1cqw;
+  width: 3.8cqw;
+  height: 3.8cqw;
+  border-radius: 50%;
+  background: radial-gradient(circle at 60% 40%, #162037, #0b0b0d 65%);
+}
+.handset .phone-bar,
+.deck-bottom,
+.deck-top {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 2cqw;
+  inset: auto 3.5cqw 5.5cqw;
+  height: 13cqw;
+  z-index: 2;
+  touch-action: none;
+}
+.handset .phone-bar:before,
+.deck-bottom:before {
+  content: "";
+  position: absolute;
+  inset: -7cqw -4cqw -6cqw;
+  pointer-events: none;
+  background: linear-gradient(transparent, #fffdf8ec 68%);
+  z-index: -1;
+}
+.handset :is(.phone-bar, .deck-bottom, .deck-top) > * {
+  height: 100%;
+  border-radius: 15cqw;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffffbf;
+  backdrop-filter: blur(12px) saturate(135%);
+  box-shadow:
+    inset 0 0 0 1px #fffc,
+    0 1px 9px #26262918;
+}
+.handset :is(.phone-bar, .deck-bottom, .deck-top) > button {
+  min-width: 13cqw;
+  font-weight: 600;
+}
+.handset .phone-bar > button {
+  transition:
+    opacity 0.25s,
+    transform 0.25s;
+}
+.handset .phone-bar > button:disabled {
+  color: #aaa;
+  opacity: 1;
+}
+.handset .pill {
+  flex: 1;
+  min-width: 0;
+  padding-inline: 1.2cqw;
+  position: relative;
+  gap: 0.4cqw;
+}
+.handset .pill button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 100%;
+  min-width: 0;
+  gap: 1.3cqw;
+  white-space: nowrap;
+  letter-spacing: -0.03em;
+  font-size: 3.75cqw;
+  font-weight: 450;
+}
+.handset .pill button:first-child {
+  flex: 1;
+}
+.handset .pill button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.handset .pill button:last-child:not(:first-child) {
+  position: absolute;
+  right: 1.5cqw;
+  width: 7cqw;
+}
+.handset .pill button:first-child:not(:last-child) {
+  padding-inline: 3cqw 7cqw;
+}
+.handset .pill :is(.favicon, .glyph) {
+  width: 4cqw;
+  height: 4cqw;
+}
+.handset .phone-bar {
+  transition: transform 0.22s ease;
+}
+.handset .pill {
+  transition: transform 0.22s ease;
+}
+.handset .pill button + button {
+  transition: opacity 0.16s;
+}
+.handset.folded .phone-bar:not(:has(:focus-visible)) {
+  transform: translateY(5.7cqw);
+}
+.handset.folded .phone-bar:not(:has(:focus-visible)) .pill {
+  transform: scale(0.78);
+}
+.handset.folded .phone-bar:not(:has(:focus-visible)) .pill button + button {
+  opacity: 0;
+  pointer-events: none;
+}
+.handset.folded .phone-bar:not(:has(:focus-visible)) > button {
+  opacity: 0;
+  transform: scale(0.5);
+  pointer-events: none;
+}
+.handset .layer {
+  padding-top: 16cqw;
+  background: #f5f6f65c;
+  backdrop-filter: blur(4px);
+}
+.handset .editor,
+.handset .popup {
+  bottom: 6cqw;
+  inset-inline: 3.6cqw;
+  border: none;
+  border-radius: 6cqw;
+  max-height: 86%;
+  padding: 1.5cqw;
+}
+.handset .editor {
+  flex-direction: column-reverse;
+  padding: 1em;
+  max-height: 86%;
+  background: #fff;
+}
+.handset .offers:not(:empty) {
+  border-top: 0;
+  border-bottom: 1px solid #0001;
+  margin: 0;
+  padding: 0 0 0.4em;
+}
+.handset .menu-head {
+  padding: 2cqw 3cqw;
+}
+.handset .layer[data-kind="deck"] {
+  background: #f3f3f3;
+  backdrop-filter: none;
+}
+.handset .deck-top {
+  top: 16cqw;
+  bottom: auto;
+  height: 10cqw;
+}
+.handset .deck-top button {
+  min-width: 10cqw;
+}
+.handset .deck-top .option {
+  width: auto;
+  padding: 0 3cqw;
+  gap: 1cqw;
+  margin-right: auto;
+  font-size: 3.5cqw;
+}
+.handset .deck-top [aria-pressed="true"] {
+  background: #dfdfdf;
+}
+.handset .deck-bottom label {
+  flex: 1;
+  gap: 1.2cqw;
+  padding: 0 2cqw;
+  font-size: 3.5cqw;
+}
+.handset .deck-bottom button:last-child {
+  padding-inline: 3.1cqw;
+}
+.handset .rail {
+  position: absolute;
+  inset: 31cqw 0 25cqw;
+  display: flex;
+  gap: 3cqw;
+  align-items: stretch;
+  overflow: auto;
+  scrollbar-width: none;
+  scroll-snap-type: x mandatory;
+  padding-inline: 11cqw;
+  touch-action: pan-x;
+  overscroll-behavior: contain;
+}
+.handset .rail .empty {
+  margin: auto;
+  color: #666;
+}
+.handset .deck-card {
+  width: 72cqw;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  background: #fffdf8;
+  border-radius: 5cqw;
+  overflow: hidden;
+  box-shadow: 0 2px 8px #0002;
+  scroll-snap-align: center;
+  touch-action: pan-x;
+}
+.handset .card-head,
+.handset .card-foot {
+  display: flex;
+  align-items: center;
+  padding: 1.2cqw 2.4cqw;
+  gap: 1cqw;
+  font-size: 3.3cqw;
+}
+.handset .card-head span {
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.handset .deck-card :is(.card-head, .card-foot) button {
+  padding: 1.6cqw;
+}
+.handset .card-face {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  container-type: inline-size;
+}
+.handset .card-face > [data-thumb] {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: #253e36;
+}
+.handset .card-logo {
+  display: grid;
+  place-items: center;
+  gap: 0.9em;
+  margin: 40% 0;
+}
+.handset .card-logo .favicon {
+  width: 3em;
+  height: 3em;
+}
+.handset .card-foot {
+  justify-content: space-between;
+  color: #737373;
+}
+.handset .rail.show-pins {
+  padding: 5cqw;
+  touch-action: pan-y;
+}
+.handset .receipt {
+  max-width: none;
+  inset: 16cqw 3cqw auto;
+  font-size: 3.7cqw;
+  padding: 0.85em;
+}
+.handset .receipt span {
+  flex: 1;
+}
+.devices .pin-list {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8em 0.45em;
+  width: 100%;
+  margin-bottom: 1em;
+  align-content: center;
+}
+.devices .pin-list button {
+  display: grid;
+  justify-items: center;
+  gap: 0.42em;
+  min-width: 0;
+  background: #eee;
+  border-radius: 0.65em;
+  padding: 0.65em 0.2em;
+  font-size: 0.8em;
+}
+.devices .pin-list span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.devices .pin-list .favicon {
+  width: 1.8em;
+  height: 1.8em;
+}
+.devices .start {
+  font-size: 4cqw;
+  padding: 6cqw 5cqw;
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  justify-content: space-between;
+  background: white;
+  color: #1d1d1d;
+}
+.devices .start > .mark {
+  margin: 2em auto 3em;
+  font-size: 1.8em;
+}
+.devices .start h4 {
+  font: 500 1.42em var(--serif);
+  margin: 1em 0 0.6em;
+}
+.devices .continue {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  padding: 1em;
+  background: #f1f1f1;
+  border-radius: 1em;
+  width: 100%;
+}
+.devices .continue span {
+  flex: 1;
+}
+.devices .start button:hover {
+  background: #e8e8e8;
+}
+.scene .start {
+  font-size: max(1.75cqw, 11px);
+  padding: 2em max(1em, 17%);
+}
+.scene .start > .mark {
+  margin: 0.5em auto 1em;
+}
+@media (max-width: 820px) {
+  .handset {
+    border-radius: clamp(25px, 8.7vw, 45px);
+  }
+  .handset .screen {
+    border-radius: calc(clamp(25px, 8.7vw, 45px) - 2.25cqw);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .devices * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.handset .editor .start {
+  font-size: 3.85cqw;
+  padding: 0 0 1em;
+}
+.handset .editor .start > .mark {
+  display: none;
+}
+.handset .editor .search-line {
+  padding: 2.6cqw 2cqw;
+}
+.handset .editor .search-line input {
+  font-size: 4cqw;
+}
+.handset .layer[data-kind="deck"] .pin-list {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4cqw 2cqw;
+}
+.handset .layer[data-kind="deck"] .pin-list button {
+  background: white;
+  box-shadow: 0 3px 8px #0001;
+  padding-block: 1em;
+}
+.handset .layer[data-kind="deck"] .pin-list button .favicon {
+  width: 6cqw;
+  height: 6cqw;
+}

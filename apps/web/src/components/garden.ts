@@ -1,15 +1,13 @@
-// Only the first visit and an explicit replay get to drive the preview.
+// Internal navigation starts in the clearing. Replay is always explicit.
 function gardenTour(stage: HTMLElement) {
   const control = stage.querySelector<HTMLButtonElement>(".garden-control");
   const preview = stage.querySelector<HTMLElement>(".demo");
   const slot = stage.querySelector<HTMLElement>(".garden-slot");
-  const tabs = [...stage.querySelectorAll<HTMLButtonElement>(".demo .place")];
-  if (!control || !preview || !slot || !tabs.length) return;
+  if (!control || !preview || !slot) return;
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let visible = false;
   let timer: number | undefined;
-  let current = 0;
   const frame = () => {
     // Start at the viewport edges, then animate the insets back to the slot.
     const rect = slot.getBoundingClientRect();
@@ -23,47 +21,52 @@ function gardenTour(stage: HTMLElement) {
   };
   const canvas = stage.querySelector<HTMLCanvasElement>(".forest");
   const screen = canvas?.getContext("bitmaprenderer");
-  const scene = preview.querySelector<HTMLElement>(".scene");
-  if (!canvas || !scene) return;
+  const valley = stage
+    .querySelector<HTMLCanvasElement>(".valley")
+    ?.getContext("bitmaprenderer");
+  if (!canvas) return;
   let worker: Worker | undefined;
   let ready = false;
   let raf = 0;
   let timeline: Animation | undefined;
   let lastFrame = 0;
-  let settledAt = 0;
-  let finalFrame = false;
+  let settledAt = performance.now();
+  let refresh = true;
   let startup: number | undefined;
   const opening = () => stage.dataset.motion === "opening";
   const awake = () =>
     visible && !document.hidden && stage.dataset.motion !== "still";
   const requestFrame = () => {
-    if (!raf && worker) raf = requestAnimationFrame(render);
+    if (!raf && worker && ready) raf = requestAnimationFrame(render);
   };
   // The tour and the live window use the same clock. Keep the last frame
   // when the garden leaves the viewport or the user pauses the water.
   const render = (now: number) => {
     raf = 0;
     if (!worker || !ready) return;
-    if (!opening() && finalFrame && !awake()) return;
-    if (!opening() && finalFrame && now - lastFrame < 55) {
+    if (!refresh && !opening() && !awake()) return;
+    if (!refresh && !opening() && now - lastFrame < 55) {
       requestFrame();
       return;
     }
+    // Only a settled frame may reuse the foreground. A last tick can
+    // already be at the CSS animation's end before animationend fires.
     const time = opening()
-      ? Number(timeline?.currentTime ?? 0)
-      : 9000 + now - settledAt;
+      ? Math.min(8999, Number(timeline?.currentTime ?? 0))
+      : 9000 + Math.max(0, now - settledAt);
     if (!canvas.clientWidth || !canvas.clientHeight) return;
     lastFrame = now;
     ready = false;
     worker.postMessage({
       time,
+      refresh,
       width: canvas.clientWidth,
       height: canvas.clientHeight,
       dpr: devicePixelRatio,
-      windowWidth: preview.offsetWidth,
-      windowHeight: preview.offsetHeight,
-      corner: parseFloat(getComputedStyle(scene).borderTopLeftRadius),
+      windowWidth: opening() ? preview.offsetWidth : 0,
     });
+    // Clear on dispatch, so a resize during this frame queues another one.
+    refresh = false;
   };
   const unavailable = () => {
     window.clearTimeout(startup);
@@ -74,7 +77,7 @@ function gardenTour(stage: HTMLElement) {
     stop();
   };
   const startCamera = () => {
-    if (!screen || !window.Worker || !window.OffscreenCanvas) {
+    if (!screen || !valley || !window.Worker || !window.OffscreenCanvas) {
       unavailable();
       return;
     }
@@ -95,19 +98,21 @@ function gardenTour(stage: HTMLElement) {
         }
         ready = true;
         if (data !== "ready") {
-          const { win, image, time } = data;
+          const { win, image, leaves, time } = data;
           const fromOpening = time < 9000;
-          if (opening() !== fromOpening) image.close();
-          else {
+          if (opening() !== fromOpening) {
+            image.close();
+            leaves?.close();
+          } else {
             window.clearTimeout(startup);
-            screen.transferFromImageBitmap(image);
-            preview.style.setProperty(
-              "--camera",
-              `translate(${win.x * 100}cqw,${win.y * 100}cqh) scale(${win.scale})`,
-            );
+            valley.transferFromImageBitmap(image);
+            if (leaves) screen.transferFromImageBitmap(leaves);
+            // Keep the per-frame transform local to the preview. An inherited
+            // property would also invalidate the two browsers' contents.
+            if (fromOpening)
+              preview.style.transform = `translate(${win.x * 100}cqw,${win.y * 100}cqh) scale(${win.scale})`;
             if (!stage.hasAttribute("data-rendered"))
               stage.setAttribute("data-rendered", "");
-            finalFrame = !opening();
           }
         }
         requestFrame();
@@ -120,7 +125,7 @@ function gardenTour(stage: HTMLElement) {
     stage.dataset.motion = "opening";
     frame();
     stage.removeAttribute("data-rendered");
-    finalFrame = false;
+    refresh = true;
     control.setAttribute("aria-label", "Stop animation");
     timeline = preview.parentElement
       ?.getAnimations()
@@ -135,8 +140,9 @@ function gardenTour(stage: HTMLElement) {
   };
   const settle = () => {
     if (opening()) {
+      preview.style.removeProperty("transform");
       timeline = undefined;
-      finalFrame = false;
+      refresh = true;
       settledAt = performance.now();
       requestFrame();
     }
@@ -157,8 +163,7 @@ function gardenTour(stage: HTMLElement) {
     window.clearTimeout(timer);
     if (stage.dataset.motion !== "tour" || !visible || document.hidden) return;
     timer = window.setTimeout(() => {
-      current = (current + 1) % tabs.length;
-      tabs[current].click();
+      stage.dispatchEvent(new Event("preview-next"));
       schedule();
     }, 3900);
   }
@@ -169,15 +174,17 @@ function gardenTour(stage: HTMLElement) {
   }
 
   control.hidden = false;
-  const navigation = performance.getEntriesByType("navigation")[0] as
-    PerformanceNavigationTiming | undefined;
-  const reload =
-    navigation?.type === "reload" && !location.hash && !reduced.matches;
-  if (reload) window.scrollTo({ top: 0, behavior: "instant" });
-  if (reduced.matches || location.hash || (!reload && scrollY > 0)) {
+  const intro = document.documentElement.dataset.intro;
+  if (intro === "reload" && !reduced.matches)
+    window.scrollTo({ top: 0, behavior: "instant" });
+  if (!intro || reduced.matches || scrollY > 0) {
     stop();
     startCamera();
   } else open();
+  // A cached document can otherwise resume an unfinished opening on Back.
+  window.addEventListener("pagehide", () => {
+    if (opening()) stop();
+  });
   reduced.addEventListener("change", stop);
   document.addEventListener("visibilitychange", update);
   new IntersectionObserver(([entry]) => {
@@ -186,12 +193,13 @@ function gardenTour(stage: HTMLElement) {
   }).observe(stage);
   const fitOpening = () => {
     if (opening()) frame();
-    finalFrame = false;
+    refresh = true;
     requestFrame();
   };
   document.fonts.ready.then(fitOpening);
   window.addEventListener("resize", fitOpening);
-  new ResizeObserver(fitOpening).observe(document.body);
+  const resize = new ResizeObserver(fitOpening);
+  resize.observe(slot);
   stage.addEventListener("animationend", (event) => {
     if (
       event.target !== preview.parentElement ||
@@ -217,7 +225,7 @@ function gardenTour(stage: HTMLElement) {
     )
       stop();
   });
-  for (const type of ["pointerdown", "focusin", "keydown", "click"]) {
+  for (const type of ["pointerdown", "focusin", "keydown", "click", "wheel"]) {
     stage.addEventListener(
       type,
       (event) => {
@@ -245,12 +253,7 @@ function gardenTour(stage: HTMLElement) {
       stop();
       return;
     }
-    if (preview.classList.contains("reading"))
-      stage.querySelector<HTMLButtonElement>("[data-side]")?.click();
-    if (stage.querySelector(".overlay:not([hidden])"))
-      stage.querySelector<HTMLButtonElement>("[data-banner]")?.click();
-    current = 0;
-    tabs[current].click();
+    stage.dispatchEvent(new Event("preview-reset"));
     open();
   };
 }

@@ -59,8 +59,13 @@ export function camera(ms: number) {
 
 const windowDistance = 3.6;
 
-// The window faces the viewer. Its projected rectangle is shared by the
-// depth buffer and the interactive DOM element behind the canvas.
+// The first point of water in the final frame is 3.12 m from the eye.
+// Keep it behind both previews, with the framing fronds in front.
+export function canopyDepth(depth: number) {
+  return depth - windowDistance - waterLevel * view - 0.05;
+}
+
+// The two devices share a plane facing the viewer.
 export function projectWindow(eye: ReturnType<typeof camera>, aspect: number) {
   const distance = windowDistance;
   const dz = finish + distance - eye.z;

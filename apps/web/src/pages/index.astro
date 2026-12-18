@@ -2,6 +2,7 @@
 import "@fontsource-variable/newsreader/index.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "../styles/site.css";
+import Navbar from "../components/Navbar.astro";
 import "../styles/home.css";
 import Tour from "../components/Tour.astro";
 const repo = "https://github.com/pingSubhajit/eden";
@@ -18,31 +19,28 @@ const repo = "https://github.com/pingSubhajit/eden";
       content="A free WebKit browser for Mac, iPhone and iPad. Your tabs follow you through iCloud, with no Eden account or telemetry."
     />
     <script is:inline>
-      // Refresh starts the journey at the top. Leave history navigation and anchors alone.
-      if (performance.getEntriesByType("navigation")[0]?.type === "reload" &&
-          !location.hash && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        history.scrollRestoration = "manual"
+      // Decide before paint so returning visitors never see the full-screen leaves.
+      const navigationType = performance.getEntriesByType("navigation")[0]?.type;
+      const internal = document.referrer.startsWith(location.origin + "/");
+      const reload = navigationType === "reload";
+      const skipIntro = location.hash || navigationType === "back_forward" ||
+        (!reload && internal) || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!skipIntro) document.documentElement.dataset.intro = reload ? "reload" : "play";
+      if (!skipIntro && reload) {
+        history.scrollRestoration = "manual";
         window.addEventListener("pageshow", () => {
           // Scroll restoration runs after pageshow, before the next paint.
           requestAnimationFrame(() => {
-            window.scrollTo({ top: 0, behavior: "instant" })
-            history.scrollRestoration = "auto"
-          })
-        }, {once:true})
+            window.scrollTo({ top: 0, behavior: "instant" });
+            history.scrollRestoration = "auto";
+          });
+        }, { once: true });
       }
     </script>
     <link rel="icon" href="/logomark.svg" />
   </head>
   <body id="top" class="home">
-    <header class="frame flex items-center justify-between">
-      <a class="brand flex items-center" href="#top">
-        <i class="mark"></i>Eden
-      </a>
-      <nav aria-label="Main">
-        <a href="/announcement">Launch post</a>
-      </nav>
-      <button class="cta" data-get>Get Eden</button>
-    </header>
+    <Navbar repo={repo} />
     <main>
       <section class="overview">
         <a href="/announcement" class="release">
@@ -74,26 +72,5 @@ const repo = "https://github.com/pingSubhajit/eden";
       </section>
       <Tour />
     </main>
-    <dialog aria-labelledby="get-title">
-      <form method="dialog">
-        <button aria-label="Close">×</button>
-      </form>
-      <i class="mark"></i>
-      <h2 id="get-title">Get Eden</h2>
-      <p>
-        Eden is free. There’s no public download yet. You can build it from
-        source with Xcode 27.
-      </p>
-      <p>Requires macOS 14 or later, or iOS or iPadOS 27 or later.</p>
-      <a class="cta" href={repo + "#building-it"}>
-        Open the build guide ↗
-      </a>
-    </dialog>
-    <script>
-      const dialog = document.querySelector("dialog");
-      document
-        .querySelector("[data-get]")
-        ?.addEventListener("click", () => dialog?.showModal());
-    </script>
   </body>
 </html>

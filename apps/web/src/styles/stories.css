@@ -1,0 +1,191 @@
+.devices .story {
+  position: absolute;
+  inset: 0;
+  container-type: inline-size;
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-width: none;
+  outline-offset: -3px;
+  background: #fffdf8;
+  color: #233931;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.handset .story {
+  padding: 14cqw 0 22cqw;
+}
+.devices .story:has(.field-notes),
+.devices .card-face:has(.field-notes) {
+  background: #f7f4e9;
+}
+.devices .story:has(.start) {
+  background: white;
+}
+/* Dragging the Mac sidebar changes the article width a pixel at a time.
+   Scale continuously between the narrow and wide layouts. */
+.devices .masthead,
+.devices .issue {
+  display: flex;
+  align-items: center;
+  gap: 0.42em;
+  margin: auto;
+  width: 90%;
+  height: min(82px, clamp(8cqw, 43px, 15cqw));
+  font: 600 min(30px, clamp(2.8cqw, 15px, 5.3cqw))/1 var(--serif);
+  letter-spacing: -0.055em;
+}
+.devices .masthead svg {
+  width: 1.22em;
+}
+.devices .masthead span,
+.devices .location,
+.devices .issue {
+  font: 550 min(14px, clamp(1.38cqw, 8px, 3.05cqw))/1.4 var(--sans);
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: #5f7168;
+}
+.devices :is(.masthead, .issue) span {
+  margin-left: auto;
+}
+.devices .illustration {
+  display: block;
+  width: 90%;
+  height: clamp(31cqw, 155px, 47cqw);
+  margin: auto;
+  border-radius: 0.45cqw;
+  overflow: hidden;
+}
+.devices .essay,
+.devices .botanical h3 {
+  width: clamp(69%, 54% + 90px, 87%);
+  max-width: 710px;
+  margin: clamp(4cqw, 20px, 7.5cqw) auto 6cqw;
+}
+/* Leave room for the handset even with the sidebar pulled all the way out. */
+.devices[data-view="both"] .scene:not(:fullscreen) :is(.essay, .botanical h3) {
+  width: 69%;
+  margin-right: 19%;
+}
+.devices .essay h3,
+.devices .botanical h3 {
+  font: 450 min(58px, clamp(5.5cqw, 31px, 10.8cqw))/1.1 var(--serif);
+  letter-spacing: -0.045em;
+  margin-block: clamp(1.35cqw, 9px, 3.6cqw) clamp(1.65cqw, 9px, 3.6cqw);
+  text-wrap: balance;
+}
+.devices .essay p {
+  font: 400 min(23px, clamp(2.42cqw, 14px, 5.35cqw))/1.48 var(--serif);
+  letter-spacing: -0.012em;
+  color: #3c4942;
+  margin: 0 0 1em;
+  text-align: left;
+}
+.devices .essay > button {
+  font: 500 min(17px, clamp(1.65cqw, 10px, 4cqw))/1.35 var(--sans);
+  border-top: 1px solid #0002;
+  padding: 1.2em 0;
+  width: 100%;
+}
+.devices .essay > button:hover {
+  text-decoration: underline;
+}
+.devices .field-notes > svg {
+  display: block;
+  width: 100%;
+  max-height: 34cqw;
+  background: #dbdfd4;
+  object-fit: cover;
+}
+.devices .botanical > svg {
+  width: 54%;
+  margin: auto;
+  background: #b7c499;
+}
+.devices .botanical h3 {
+  margin-block: 3cqw;
+}
+.devices .botanical .issue {
+  border-bottom: 1px solid;
+}
+.devices .collection > div:first-child {
+  display: flex;
+  gap: 0.6em;
+  align-items: center;
+  padding: clamp(1em, 4cqw, 2em);
+  font-size: clamp(2cqw, 12px, 4cqw);
+  border-bottom: 1px solid #0001;
+}
+.devices .collection a {
+  margin-left: auto;
+  font-size: 0.84em;
+}
+.devices .collection button {
+  display: flex;
+  gap: 1em;
+  align-items: center;
+}
+.devices .collection button svg:first-child {
+  width: 29%;
+  height: clamp(9cqw, 50px, 18cqw);
+  border-radius: 0.5em;
+}
+.devices .collection button .glyph {
+  margin-left: auto;
+}
+.devices .story > a {
+  display: block;
+  padding: 0.8em 1em;
+  font: 500 13px var(--sans);
+  text-align: center;
+  color: #366da1;
+}
+.devices iframe {
+  display: block;
+  border: 0;
+  width: 100%;
+  height: calc(100% - 40px);
+  background: white;
+}
+.handset .issue {
+  height: 14cqw;
+  color: #263a34;
+  width: 88%;
+}
+.handset .field-notes > svg {
+  max-height: none;
+}
+.handset .field-notes .essay h3,
+.handset .botanical h3 {
+  font:
+    400 11.5cqw/1.02 Georgia,
+    serif;
+  letter-spacing: -0.045em;
+}
+.handset .botanical h3 {
+  margin: 6cqw auto;
+}
+.handset .botanical > svg {
+  width: 87%;
+}
+.handset .field-notes .essay p {
+  font:
+    400 4.9cqw/1.55 Georgia,
+    serif;
+  color: #203e3c;
+}
+.devices
+  .reader
+  :is(.illustration, .issue, .masthead, .field-notes > svg, .location) {
+  display: none;
+}
+.devices .reader .essay {
+  width: 83%;
+}
+.devices[data-view="both"] .scene:not(:fullscreen) .reader .essay {
+  margin-inline: 7% auto;
+  width: 73%;
+}
+.devices .reader .essay p {
+  font-size: min(27px, clamp(3cqw, 16px, 5.65cqw));
+}

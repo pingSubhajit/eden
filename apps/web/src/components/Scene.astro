@@ -1,303 +1,93 @@
 ---
-import { places } from "./places";
+import Stories from "./preview/Stories.astro";
+import "../styles/preview.css";
+import "../styles/phone.css";
+import "../styles/stories.css";
 ---
 
-<div class="scene">
-  <div class="sidebar">
-    <div class="toolbar flex items-center">
-      <i></i>
-      <i></i>
-      <i></i>
-      <svg
-        viewBox="0 0 100 20"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.6"
-      >
-        <rect x="1" y="3" width="18" height="14" rx="3" />
-        <path d="M7 3v14M46 4l-6 6 6 6M65 4l6 6-6 6M94 5a6 6 0 1 0 1 8M94 1v5h-5" />
-      </svg>
+<div class="devices" data-view="both">
+  <Stories />
+  <section class="scene" data-device="mac" aria-label="Eden on Mac">
+    <div class="sidebar">
+      <div class="toolbar">
+        <div class="lights">
+          <button data-act="close" aria-label="Close current tab"></button>
+          <button data-act="hide" aria-label="Hide sidebar"></button>
+          <button data-act="maximize" aria-label="Expand Mac"></button>
+        </div>
+        <div class="helm"></div>
+      </div>
+      <div class="field"></div>
+      <div class="column-scroll"></div>
+      <div class="foot"></div>
+      <div
+        class="splitter"
+        tabindex="0"
+        role="separator"
+        aria-label="Resize sidebar"
+        aria-orientation="vertical"
+      ></div>
     </div>
-    <div class="field flex items-center gap-2">
+    <button
+      class="restore-column"
+      data-act="show"
+      aria-label="Show sidebar"
+      title="Show sidebar"
+    >
       <svg
         viewBox="0 0 24 24"
-        width="16"
-        stroke="currentColor"
         fill="none"
-        stroke-width="1.6"
+        stroke="currentColor"
+        stroke-width="2"
       >
-        <rect x="5" y="10" width="14" height="11" rx="3" />
-        <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+        <path d="M2 4h20v16H2ZM9 4v16" />
       </svg>
-      elsewhere.travel
+    </button>
+    <div class="picture">
+      <div class="story" role="region" tabindex="0"></div>
+      <div class="overlay" hidden>
+        <strong>Letters from Elsewhere</strong>A new travel story every Sunday.
+      </div>
     </div>
-    <div class="pinrow flex gap-2" aria-hidden="true">
-      <span>
-        <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2">
-          <rect x="2" y="5" width="20" height="14" rx="2" />
-          <path d="m2 6 10 8 10-8" />
-        </svg>
-      </span>
-      <span>17</span>
-      <span>♫</span>
-      <span>W</span>
-    </div>
-    <div class="new">＋　New Tab</div>
-    <div class="flex items-center gap-2 font-semibold">
-      <svg width="19" viewBox="0 0 20 20" fill="#7897af">
-        <path d="M1 5q0-2 2-2h5l2 2h7q2 0 2 2v9H1Z" />
-      </svg>
-      Travel journal<span class="ml-auto">⌄</span>
-    </div>
-    {places.map(([place], i) => (
-      <button class="place" aria-pressed={i === 0}>
-        <span>△</span>
-        {place}
-      </button>
-    ))}
-    <div class="device">From iPhone</div>
-    <div>Walking trails in Italy</div>
-  </div>
-  <div class="picture">
-    {places.map(([name, country, id], i) => (
-      <div class="story" hidden={i !== 0}>
-        <img
-          src={`/${id}.jpg`}
-          alt=""
-          loading={i === 0 ? "eager" : "lazy"}
-        />
-        <div class="journal flex items-center">
-          <svg
-            viewBox="0 0 38 24"
-            width="1.6em"
+    <div class="layer" hidden></div>
+    <div class="receipt" role="status" hidden></div>
+  </section>
+  <section class="handset" data-device="phone" aria-label="Eden on iPhone">
+    <div class="screen">
+      <div class="status" aria-hidden="true">
+        <span>9:41</span>
+        <svg viewBox="0 0 68 14" fill="currentColor">
+          <path d="M1 12V9H4V12ZM6 12V7H9V12ZM11 12V4H14V12ZM16 12V1H19V12Z" />
+          <path
+            d="M24 5Q32-2 40 5M27 8Q32 3.5 37 8M30 11Q32 9 34 11"
             fill="none"
             stroke="currentColor"
-            stroke-width="2"
-          >
-            <path d="M2 21 15 3l13 18ZM19 9l5-6 12 18H22" />
-          </svg>
-          Elsewhere<span class="ml-auto">Journal　　 Places　　 About</span>
-        </div>
-        <div class="caption">
-          <small>{country}</small>
-          {name}
-        </div>
+            stroke-width="2.3"
+          />
+          <rect
+            x="45"
+            y="1"
+            width="20"
+            height="11.6"
+            rx="3.4"
+            fill="none"
+            stroke="currentColor"
+            opacity=".5"
+          />
+          <rect x="46.6" y="2.6" width="16.8" height="8.4" rx="2" />
+          <path d="M66 5q3 2 0 4" />
+        </svg>
       </div>
-    ))}
-  </div>
+      <div class="island" aria-hidden="true"></div>
+      <div class="story" tabindex="0" role="region"></div>
+      <div class="phone-bar"></div>
+      <div class="layer" hidden></div>
+      <div class="receipt" role="status" hidden></div>
+    </div>
+  </section>
 </div>
 <script>
-  document.querySelectorAll(".scene").forEach((scene) => {
-    const tabs = scene.querySelectorAll(".place");
-    const stories = scene.querySelectorAll<HTMLElement>(".story");
-    tabs.forEach((tab, i) => {
-      tab.addEventListener("click", () => {
-        tabs.forEach((other, j) => {
-          other.setAttribute("aria-pressed", String(i === j));
-          stories[j].hidden = i !== j;
-        });
-      });
-    });
-  });
+  import { mount } from "./preview/browser";
+  for (const root of document.querySelectorAll<HTMLElement>(".devices"))
+    mount(root);
 </script>
-<style>
-  .scene {
-    display: flex;
-    container-type: inline-size;
-    background: #f5f5f2e8;
-    color: #242826;
-    border-radius: 22px;
-    overflow: hidden;
-    box-shadow:
-      0 35px 75px #1d211f38,
-      0 2px 6px #0002,
-      inset 0 1px 2px white;
-    aspect-ratio: 1.68;
-    backdrop-filter: blur(28px);
-    padding: 7px 7px 7px 0;
-    text-align: left;
-  }
-  .sidebar {
-    width: 22%;
-    padding: 1.35cqw 1.2cqw;
-    font:
-      500 1.32cqw/1.35 -apple-system,
-      BlinkMacSystemFont,
-      sans-serif;
-  }
-  .toolbar {
-    gap: 0.65cqw;
-    padding: 0 0.4cqw;
-  }
-  .toolbar i {
-    width: 1.12cqw;
-    aspect-ratio: 1;
-    background: #ff6059;
-    border-radius: 100%;
-  }
-  .toolbar i:nth-child(2) {
-    background: #ffbc32;
-  }
-  .toolbar i:nth-child(3) {
-    background: #29c841;
-  }
-  .toolbar svg {
-    width: 9.4cqw;
-    margin-left: auto;
-    color: #555;
-  }
-  .field,
-  .pinrow span,
-  .place[aria-pressed="true"] {
-    background: white;
-    border-radius: 0.8cqw;
-    box-shadow: 0 1px 3px #0001;
-  }
-  .field {
-    padding: 0.94cqw;
-    margin: 1.9cqw 0 1.2cqw;
-    font-size: 1.22cqw;
-  }
-  .pinrow span {
-    flex: 1;
-    display: grid;
-    place-items: center;
-    height: 4cqw;
-    font: bold 1.7cqw Georgia;
-    color: #222;
-  }
-  .pinrow span:nth-child(2) {
-    color: #c14433;
-    font-family: inherit;
-  }
-  .pinrow span:nth-child(3) {
-    color: #f43b59;
-    font-size: 2.3cqw;
-  }
-  .pinrow svg {
-    background: #37a5f3;
-    width: 2cqw;
-    padding: 0.22cqw;
-    border-radius: 0.45cqw;
-  }
-  .new,
-  .device {
-    margin: 2cqw 0;
-    color: #606260;
-  }
-  .place {
-    display: flex;
-    width: 100%;
-    align-items: center;
-    gap: 0.9cqw;
-    padding: 0.87cqw;
-    margin: 0.42cqw 0;
-  }
-  .place:hover {
-    background: #ffffff77;
-  }
-  .place span {
-    background: #244238;
-    color: white;
-    border-radius: 0.4cqw;
-    width: 1.8cqw;
-    text-align: center;
-  }
-  .picture {
-    flex: 1;
-    position: relative;
-    overflow: hidden;
-    border-radius: 16px;
-    color: white;
-    background: #2a4141;
-  }
-  .story,
-  .story img,
-  .story:after {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-  }
-  .story:after {
-    content: "";
-    background: linear-gradient(#0a1c2380, #12242833 45%, #0001);
-  }
-  .journal,
-  .caption {
-    position: absolute;
-    z-index: 1;
-  }
-  .journal {
-    inset: 6% 5% auto;
-    gap: 0.6cqw;
-    font-size: 2cqw;
-    font-weight: 600;
-    letter-spacing: -0.045em;
-  }
-  .journal span {
-    font-size: 1.21cqw;
-    letter-spacing: 0;
-    font-weight: 500;
-  }
-  .caption {
-    inset: 43% 0 auto;
-    text-align: center;
-    transform: translateY(-50%);
-    font: 400 7cqw/1 var(--serif);
-    letter-spacing: -0.055em;
-    text-shadow: 0 1px 15px #0003;
-  }
-  .caption small {
-    display: block;
-    font: 500 1.4cqw var(--sans);
-    letter-spacing: 0.05em;
-    margin-bottom: 1.6cqw;
-  }
-  @media (max-width: 680px) {
-    .scene {
-      aspect-ratio: 1.1;
-      padding: 4px 4px 4px 0;
-      border-radius: 14px;
-    }
-    .sidebar {
-      width: 33%;
-      font-size: 2.35cqw;
-      padding: 2cqw 1cqw;
-    }
-    .field {
-      font-size: 2cqw;
-    }
-    .toolbar i {
-      width: 2cqw;
-    }
-    .toolbar svg {
-      width: 15cqw;
-    }
-    .place {
-      min-height: 32px;
-    }
-    .place span {
-      width: 3cqw;
-    }
-    .new {
-      margin: 4cqw 0;
-    }
-    .picture {
-      border-radius: 10px;
-    }
-    .journal {
-      font-size: 3.6cqw;
-    }
-    .journal span {
-      display: none;
-    }
-    .caption {
-      font-size: 8.5cqw;
-    }
-    .caption small {
-      font-size: 2.8cqw;
-    }
-  }
-</style>
