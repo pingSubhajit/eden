@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, Stop, Back and Forward now cancel page loads still waiting for saved sign-ins at launch.
 - On iPhone, the status bar and address bar follow the page colour when Dark websites is on.
 - On iPhone, switches and controls use the same light and dark greys as on Mac.
 - The iPhone tab deck slides sideways when you switch between regular and private tabs.

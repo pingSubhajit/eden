@@ -1935,6 +1935,8 @@ final class Tab: ObservableObject, Identifiable {
             trail = []
             ahead = []
             icon = nil
+            // Back is available even while the new page waits for sign-ins.
+            steps()
         }
         // Judged by the page it shows, not by how it was made: a tab an
         // extension's page opened with window.open is built from that
@@ -1971,16 +1973,27 @@ final class Tab: ObservableObject, Identifiable {
         whenExternalReady(for: url, token: token) { tab in
             Shield.shared.whenReady { [weak tab] in
                 guard let tab, tab.loadGeneration == token else { return }
-                // Out of sight, in its turn (LoadTurns).
-                let view = tab.web
-                view.inTurn { [weak tab, weak view] in
-                    guard let tab, let view, tab.loadGeneration == token, tab.built === view else { return false }
-                    view.open(url)
-                    // Back, from a page that came out of one of Eden's own, goes there.
-                    tab.steps()
-                    return true
+                tab.loadInTurn(tab.web, token: token) { _, view in
+                    view.openNow(url)
                 }
             }
+        }
+    }
+
+    // Stop or another navigation can come during either wait. Check the
+    // request again at the last step, just before handing it to WebKit.
+    private func loadInTurn(_ view: PageView, token: UInt64, _ load: @escaping (Tab, PageView) -> Void) {
+        view.inTurn { [weak self, weak view] in
+            guard let self, let view, self.loadGeneration == token, self.built === view else { return false }
+            self.whenRestored(view, token: token, load)
+            return true
+        }
+    }
+
+    private func whenRestored(_ view: PageView, token: UInt64, _ load: @escaping (Tab, PageView) -> Void) {
+        SessionCookies.shared.whenRestored(view.configuration.websiteDataStore) { [weak self, weak view] in
+            guard let self, let view, self.loadGeneration == token, self.built === view else { return }
+            load(self, view)
         }
     }
 
@@ -2412,43 +2425,43 @@ final class Tab: ObservableObject, Identifiable {
             }
             return
         }
-        // Out of sight, in its turn (LoadTurns): the check after it too,
-        // timed from when it was asked for.
-        view.inTurn { [weak self, weak view] in
-            guard let self, let view, self.loadGeneration == token, self.built === view else { return false }
+        loadInTurn(view, token: token) { tab, view in
             // A tab that slept has its own history to go back to — the page, its
             // back list and its scroll position, in one. Anything else starts
             // from the address. A file does too: its history comes back without
             // the folder it may read, and showed nothing.
             if let state, !url.isFileURL {
-                // Signed in as it was: its site's session back first (open does
-                // the same).
-                SessionCookies.shared.whenRestored(view.configuration.websiteDataStore) { [weak view] in
-                    view?.interactionState = state
-                }
+                view.interactionState = state
             } else {
-                view.open(url)
+                view.openNow(url)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak view] in
-                // A page that has said why it isn't there (recoverFromCrash gave
-                // up, or it never arrived) isn't asked for again behind that.
-                guard let self, let view, self.loadGeneration == token, self.built === view, self.failure == nil else { return }
-                guard self.built?.url?.absoluteString != "about:blank" else {
-                    view.open(url)
-                    return
-                }
-                view.evaluateJavaScript("document.readyState") { [weak self, weak view] _, error in
-                    MainActor.assumeIsolated {
-                        guard let self, let view, self.loadGeneration == token, self.built === view, self.failure == nil,
-                              let error = error as NSError? else { return }
-                        guard error.domain == WKErrorDomain,
-                              error.code == WKError.webContentProcessTerminated.rawValue
-                        else { return }
-                        view.open(url)
-                    }
+            tab.verifyLoad(url, view: view, token: token)
+        }
+    }
+
+    // Count from when WebKit was asked, after the session came back.
+    private func verifyLoad(_ url: URL, view: PageView, token: UInt64) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak view] in
+            guard let self, let view, self.loadGeneration == token, self.built === view, self.failure == nil else { return }
+            if view.url?.absoluteString == "about:blank" {
+                self.retryLoad(url, view: view, token: token)
+                return
+            }
+            view.evaluateJavaScript("document.readyState") { [weak self, weak view] _, error in
+                MainActor.assumeIsolated {
+                    guard let self, let view, let error = error as NSError?,
+                          error.domain == WKErrorDomain,
+                          error.code == WKError.webContentProcessTerminated.rawValue else { return }
+                    self.retryLoad(url, view: view, token: token)
                 }
             }
-            return true
+        }
+    }
+
+    private func retryLoad(_ url: URL, view: PageView, token: UInt64) {
+        whenRestored(view, token: token) { tab, view in
+            // A page that already said why it failed isn't asked for again.
+            if tab.failure == nil { view.openNow(url) }
         }
     }
 
@@ -2469,11 +2482,8 @@ final class Tab: ObservableObject, Identifiable {
         // address is what to show, and reload alone would have nothing to do.
         if hollow, let address {
             loadGeneration &+= 1
-            let token = loadGeneration, view = web
-            view.inTurn { [weak self, weak view] in
-                guard let self, let view, self.loadGeneration == token, self.built === view else { return false }
-                view.open(address)
-                return true
+            loadInTurn(web, token: loadGeneration) { _, view in
+                view.openNow(address)
             }
             return
         }
@@ -2636,17 +2646,15 @@ final class Tab: ObservableObject, Identifiable {
         // A file is read again with the folder it may read (see open).
         // Out of sight, in its turn (LoadTurns).
         loadGeneration &+= 1
-        let token = loadGeneration, view = web, again = address.flatMap { hollow || $0.isFileURL ? $0 : nil }
-        view.inTurn { [weak self, weak view] in
-            guard let self, let view, self.loadGeneration == token, self.built === view else { return false }
+        let again = address.flatMap { hollow || $0.isFileURL ? $0 : nil }
+        loadInTurn(web, token: loadGeneration) { _, view in
             if let again {
-                view.open(again)
+                view.openNow(again)
             } else if fromOrigin {
                 view.reloadFromOrigin()
             } else {
                 view.reload()
             }
-            return true
         }
     }
     /// A peek's new document on its way, from the start of its load until
@@ -4436,7 +4444,7 @@ extension WKWebView {
         }
     }
 
-    private func openNow(_ url: URL) {
+    fileprivate func openNow(_ url: URL) {
         if url.isFileURL {
             // Its folder, for the pictures and styles beside it — unless the
             // folder is the home folder, the disk or a volume, where the
