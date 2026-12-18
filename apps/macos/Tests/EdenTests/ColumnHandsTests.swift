@@ -371,6 +371,7 @@ final class ColumnHandsTests: XCTestCase {
         t[3].restore(url: try XCTUnwrap(URL(string: "https://a.phone.invalid/")), title: "four")
         t[4].restore(url: try XCTUnwrap(URL(string: "https://five.invalid/")), title: "five")
         pick([t[3], t[4]], in: browser)
+        let drop = PhoneDrop()
         let window = makeWindow(browser)
         try await ready(browser)
         SideBar.shownGap = nil
@@ -382,7 +383,7 @@ final class ColumnHandsTests: XCTestCase {
         try await send(.leftMouseUp, at: point(y: 14, in: window), in: window)
         try await settle()
         let phone = try XCTUnwrap(Sync.shared.devicesWithTabs.first { $0.device == "phone" })
-        XCTAssertTrue(phone.tabs.contains { $0.url == "https://five.invalid/" }, "the other sent")
+        try drop.check(t[4], in: browser, url: "https://five.invalid/", title: "five")
         XCTAssertEqual(phone.tabs.filter { $0.url == "https://a.phone.invalid/" }.count, 1, "never twice")
         XCTAssertEqual(browser.announcement, "Already open on Phone")
         XCTAssertEqual(browser.tabs.map(\.id), t.map(\.id), "both kept here")

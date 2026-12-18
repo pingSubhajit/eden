@@ -800,7 +800,7 @@ final class Sync: ObservableObject {
 /// The settings that sync, and every device's open tabs: only this Mac's
 /// own are this Mac's to change or delete.
 @MainActor
-private final class AppScope: SyncScope {
+final class AppScope: SyncScope {
     let name = "app"
     var isReady: Bool { true }
     private unowned let sync: Sync
