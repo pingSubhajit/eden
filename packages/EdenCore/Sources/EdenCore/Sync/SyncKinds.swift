@@ -155,7 +155,7 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
 
     /// The pages closed in the last few minutes, the oldest gone: what a
     /// device keeps to send, at most `limit`.
-    public static func recent(_ closed: [Closed], now: Double, limit: Int = 10) -> [Closed] {
+    public static func recent(_ closed: [Closed], now: Double, limit: Int = 12) -> [Closed] {
         Array(closed.filter { now - $0.at < closedLife }.suffix(limit))
     }
 }
@@ -170,6 +170,7 @@ public enum Elsewhere {
         public let deviceName: String
         public let kind: DeviceTabs.Kind
         public let page: DeviceTabs.Page
+        public fileprivate(set) var closedAt: Double?
 
         public init(device: DeviceTabs, page: DeviceTabs.Page) {
             self.init(device: device.device, deviceName: device.name, kind: device.kind, page: page)
@@ -204,7 +205,9 @@ public enum Elsewhere {
         }
         return all.sorted { $0.1.at > $1.1.at }.compactMap { device, closed -> Offer? in
             guard let url = URL(string: closed.url), seen.insert(History.identity(for: url)).inserted else { return nil }
-            return Offer(device: device, page: DeviceTabs.Page(url: closed.url, title: closed.title, space: closed.space))
+            var offer = Offer(device: device, page: DeviceTabs.Page(url: closed.url, title: closed.title, space: closed.space))
+            offer.closedAt = closed.at
+            return offer
         }
         .prefix(limit).map { $0 }
     }

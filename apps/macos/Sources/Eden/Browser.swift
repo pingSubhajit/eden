@@ -5719,6 +5719,14 @@ final class Browser: NSObject, ObservableObject {
                             keepsake: tab.keepsake.map(Keepsake.init), name: tab.name))
         ghosts[ghosts.count - 1].space = spaceID
         ghosts[ghosts.count - 1].pinned = tabs.prefix(index).reduce(0) { $0 + ($1.pin != nil ? 1 : 0) }
+        // WebKit closes the view immediately. Use the picture taken while
+        // it was visible, never a snapshot requested during teardown.
+        if profileID == Profile.personalID, !isPopup, !tab.bench, tab.restAddress == url,
+           Continuity.page(url) != nil, Sync.shared.on, let ghost = ghosts.last {
+            let page = DeviceTabs.Closed(url: url.absoluteString, title: ghost.title, space: ghost.space,
+                                         at: ghost.at.timeIntervalSince1970)
+            Sync.shared.keepClosed(page, tab: tab)
+        }
         // Your other devices offer it for a few minutes (Sync).
         NotificationCenter.default.post(name: Sync.tabsChanged, object: nil)
         // Twelve steps back, a Clear counting as one: its tabs come back

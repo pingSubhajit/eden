@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 // Sync between your devices through iCloud: Eden on your Macs, iPhone and
@@ -105,6 +106,31 @@ public final class CloudSync: SyncTransportDelegate {
     /// Only pending edits can be requested by the sender. Looking up one
     /// changed tab must not hash every saved visit on the device.
     private var names: [String: String]?
+    private let pictures = ContinueAssets()
+    private let closedPictures = ClosedAssets()
+
+    public func keepClosed(_ page: DeviceTabs.Closed, store: UUID?, image: CGImage?) {
+        guard connected, replica.fetched, let account = replica.account, transport is CloudKitTransport else { return }
+        closedPictures.keep(page, device: device, account: account, store: store, image: image)
+    }
+
+    public func shareClosed(_ pages: [DeviceTabs.Closed]?) {
+        guard connected, replica.fetched, let account = replica.account, transport is CloudKitTransport else { return }
+        closedPictures.publish(pages ?? [], device: device, account: account)
+    }
+
+    public func shareFront(_ page: DeviceTabs.Page?, force: Bool = false,
+                           snapshot: @escaping @MainActor () async -> CGImage?) {
+        guard connected, replica.fetched, let account = replica.account, transport is CloudKitTransport else { return }
+        let key = page.flatMap { ContinuePicture(device: device, page: $0) }
+        pictures.schedule(key, device: device, account: account, force: force, snapshot: snapshot)
+    }
+
+    public func picture(for key: ContinuePicture) async -> Data? {
+        guard connected, replica.fetched, let account = replica.account, transport is CloudKitTransport else { return nil }
+        return await pictures.read(key, account: account)
+    }
+
     private var connected = false
     private var connecting = false
     private var stopped = false
@@ -255,6 +281,8 @@ public final class CloudSync: SyncTransportDelegate {
     @discardableResult
     public func stop(forgetting: Bool) -> Bool {
         stopped = true
+        pictures.reset()
+        closedPictures.reset()
         connected = false
         captureSoon?.cancel()
         transport.stop()
@@ -480,6 +508,8 @@ public final class CloudSync: SyncTransportDelegate {
     /// about the server forgotten).
     private func restart(rejoining: Bool) {
         transport.stop()
+        pictures.reset()
+        closedPictures.reset()
         connected = false
         if rejoining {
             replica.rejoin()
@@ -558,6 +588,8 @@ public final class CloudSync: SyncTransportDelegate {
     private func halt() {
         guard !halted else { return }
         halted = true
+        pictures.reset()
+        closedPictures.reset()
         connected = false
         captureSoon?.cancel()
         transport.stop()
