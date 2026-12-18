@@ -1,0 +1,90 @@
+---
+import Stories from "./preview/Stories.astro";
+import "../styles/preview.css";
+import "../styles/phone.css";
+import "../styles/stories.css";
+---
+
+<div class="devices" data-view="both">
+  <Stories />
+  <section class="scene" data-device="mac" aria-label="Eden on Mac">
+    <div class="sidebar">
+      <div class="toolbar">
+        <div class="lights">
+          <button data-act="close" aria-label="Close current tab"></button>
+          <button data-act="hide" aria-label="Hide sidebar"></button>
+          <button data-act="maximize" aria-label="Expand Mac"></button>
+        </div>
+        <div class="helm"></div>
+      </div>
+      <div class="field"></div>
+      <div class="column-scroll"></div>
+      <div class="foot"></div>
+      <div
+        class="splitter"
+        tabindex="0"
+        role="separator"
+        aria-label="Resize sidebar"
+        aria-orientation="vertical"
+      ></div>
+    </div>
+    <button
+      class="restore-column"
+      data-act="show"
+      aria-label="Show sidebar"
+      title="Show sidebar"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+      >
+        <path d="M2 4h20v16H2ZM9 4v16" />
+      </svg>
+    </button>
+    <div class="picture">
+      <div class="story" role="region" tabindex="0"></div>
+    </div>
+    <div class="layer" hidden></div>
+    <div class="receipt" role="status" hidden></div>
+  </section>
+  <section class="handset" data-device="phone" aria-label="Eden on iPhone">
+    <div class="screen">
+      <div class="status" aria-hidden="true">
+        <span>9:41</span>
+        <svg viewBox="0 0 68 14" fill="currentColor">
+          <path d="M1 12V9H4V12ZM6 12V7H9V12ZM11 12V4H14V12ZM16 12V1H19V12Z" />
+          <path
+            d="M24 5Q32-2 40 5M27 8Q32 3.5 37 8M30 11Q32 9 34 11"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.3"
+          />
+          <rect
+            x="45"
+            y="1"
+            width="20"
+            height="11.6"
+            rx="3.4"
+            fill="none"
+            stroke="currentColor"
+            opacity=".5"
+          />
+          <rect x="46.6" y="2.6" width="16.8" height="8.4" rx="2" />
+          <path d="M66 5q3 2 0 4" />
+        </svg>
+      </div>
+      <div class="island" aria-hidden="true"></div>
+      <div class="story" tabindex="0" role="region"></div>
+      <div class="phone-bar"></div>
+      <div class="layer" hidden></div>
+      <div class="receipt" role="status" hidden></div>
+    </div>
+  </section>
+</div>
+<script>
+  import { mount } from "./preview/browser";
+  for (const root of document.querySelectorAll<HTMLElement>(".devices"))
+    mount(root);
+</script>

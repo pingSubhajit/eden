@@ -1,0 +1,43 @@
+---
+import Controls from "./preview/Controls.astro";
+import Scene from "./Scene.astro";
+import Garden from "./Garden.astro";
+import "../styles/garden.css";
+---
+
+<!-- Start the camera worker while the browser preview module loads. -->
+<script>
+  import "./garden";
+</script>
+
+<div class="tour">
+  <section
+    class="showcase"
+    data-motion="waiting"
+    aria-label="Interactive browser preview"
+  >
+    <div class="garden-slot">
+      <div class="wallpaper">
+        <Garden>
+          <button class="garden-control" hidden aria-label="Stop animation">
+            <svg
+              viewBox="0 0 24 24"
+              width="17"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path class="stop" d="M8 5v14M16 5v14" stroke-width="4" />
+              <path class="replay" d="M4 4v7h7M4 11a8 8 0 1 1 1 6" />
+            </svg>
+          </button>
+          <div class="demo">
+            <Scene />
+          </div>
+        </Garden>
+      </div>
+    </div>
+    <Controls />
+  </section>
+</div>

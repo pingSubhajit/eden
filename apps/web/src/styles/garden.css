@@ -1,0 +1,142 @@
+.garden-slot {
+  position: relative;
+  aspect-ratio: 1.576;
+}
+.garden-slot .wallpaper {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+}
+.home .garden-slot .demo {
+  --window-width: 0.82;
+  width: calc(100% * var(--window-width));
+  z-index: 0;
+}
+.forest,
+.valley {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.valley {
+  z-index: -1;
+}
+.forest {
+  z-index: 1;
+}
+.showcase:not([data-rendered]) :is(.forest, .valley) {
+  visibility: hidden;
+}
+.showcase:not([data-rendered]):not([data-motion="opening"]) .wallpaper {
+  background: #30493d url("/clearing.webp") center/cover;
+}
+/* The still uses the same depth split while the worker starts, or if WebGL
+   is unavailable. Keep its leaves above the windows and out of hit testing. */
+.showcase:not([data-rendered])[data-motion="still"] .wallpaper::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: url("/palms.webp") center/cover;
+  pointer-events: none;
+  z-index: 1;
+}
+.garden-control {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 2;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: #fff;
+  background: #072c25a6;
+  backdrop-filter: blur(8px);
+}
+.garden-control:hover {
+  background: #052c26e0;
+}
+.garden-control svg {
+  margin: auto;
+}
+.garden-control .replay,
+[data-motion="still"] .stop {
+  display: none;
+}
+[data-motion="still"] .replay {
+  display: inline;
+}
+@media (max-width: 820px) {
+  .garden-slot {
+    width: 100%;
+    aspect-ratio: 0.56;
+    max-height: 760px;
+  }
+  .home .garden-slot .demo {
+    --window-width: 0.94;
+  }
+
+  .garden-control {
+    top: 6px;
+    right: 8px;
+    width: 30px;
+    height: 30px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* Bind the lock to the shot so stop, completion and renderer failure all release it. */
+  html:has(.showcase[data-motion="opening"]) {
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: pinch-zoom;
+  }
+  .showcase[data-motion="opening"] .demo {
+    pointer-events: none;
+  }
+  .showcase[data-motion="opening"] .wallpaper {
+    z-index: 8;
+    background-color: transparent;
+    animation: frame-garden 4.1s cubic-bezier(0.52, 0.06, 0.21, 1) 4.9s both;
+  }
+  .showcase[data-motion="opening"] .demo {
+    max-width: calc(var(--slot-width) * var(--window-width));
+    transform: scale(0.12);
+    will-change: transform;
+  }
+  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper {
+    animation-play-state: paused;
+  }
+  /* A fixed poster leaves its colour behind the bars in iOS WebKit. Start
+     outside the positioned slot so the poster can fill the viewport. */
+  html[data-intro] .showcase[data-motion="waiting"]::before {
+    z-index: 8;
+  }
+  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper::after {
+    pointer-events: none;
+  }
+  html[data-intro] .showcase[data-motion="waiting"]::before,
+  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: #30493d url("/leaves.webp") center/cover;
+    animation: uncover 4s step-end forwards;
+  }
+  @keyframes uncover {
+    to {
+      visibility: hidden;
+    }
+  }
+  @keyframes frame-garden {
+    from {
+      inset: var(--screen);
+      border-radius: 0;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .garden-control {
+    display: none;
+  }
+}

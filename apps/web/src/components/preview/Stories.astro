@@ -1,0 +1,152 @@
+---
+import TravelArt from "../TravelArt.astro";
+import { places } from "../places";
+import { essays, site } from "./session";
+
+const trees = Array.from({ length: 58 }, (_, i) => {
+  const x = i * 6;
+  const h =
+    (1 - x / 355) *
+    (36 + 30 * Math.sin(i * 1.74) ** 2 + 16 * Math.cos(i * 0.55));
+  return { x, h };
+});
+---
+
+<!-- These two illustrations also appear in Eden’s iPhone test pages. -->
+<svg width="0" height="0" class="art-library" aria-hidden="true">
+  <defs>
+    <g id="journal-bank">
+      <path d="M0 99Q110 127 178 155T355 188H0Z" />
+      {trees.map(({ x, h }) => (
+        <path
+          transform={`translate(${x} ${106 + 82 * Math.sin((x / 355) * 1.45)}) scale(${h / 60})`}
+          d="M-13 2L-6-14L-10-13L-4-29L-7-27L0-60L7-27L4-29L10-13L6-14L13 2Z"
+        />
+      ))}
+    </g>
+    <g id="journal-water">
+      {Array.from({ length: 28 }, (_, i) => (
+        <ellipse
+          cx={(i * 157) % 800}
+          cy={191 + i * 3.1}
+          rx={9 + (i % 5) * 8}
+          ry=".9"
+          fill="#fff9df"
+          opacity=".45"
+        />
+      ))}
+    </g>
+    {places.map(({ view }) => (
+      <TravelArt view={view} />
+    ))}
+  </defs>
+</svg>
+{places.map(({ title, view, country, name, paragraphs }, i) => (
+  <template data-story={view}>
+    <div class="journal">
+      <div class="masthead">
+        <svg viewBox="0 0 30 20" aria-hidden="true">
+          <path
+            d="M1 18L12 2L23 18ZM16 8L20 3L29 18H23"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linejoin="round"
+          />
+        </svg>
+        Elsewhere <span>Field notes &nbsp; / &nbsp; 0{i + 1}</span>
+      </div>
+      <svg class="illustration" aria-hidden="true">
+        <use href={`#art-${view}`} width="100%" height="100%" />
+      </svg>
+      <div class="essay">
+        <div class="location">
+          {name}, {country}
+        </div>
+        <h3>{title}</h3>
+        {paragraphs.map((text) => (
+          <p>{text}</p>
+        ))}
+        <button data-act="visit" data-key={essays[i + 1]}>
+          Read next &nbsp;·&nbsp; {site(essays[i + 1]).title} →
+        </button>
+      </div>
+    </div>
+  </template>
+))}
+<template data-story="pacific">
+  <div class="field-notes">
+    <div class="issue">
+      Field notes <span>Nº 12</span>
+    </div>
+    <svg
+      viewBox="0 0 400 312"
+      preserveAspectRatio="xMidYMid slice"
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <path fill="#dbdfd4" d="M0 0h400v312H0z" />
+      <circle fill="#ee9959" cx="263" cy="93" r="52" />
+      <path fill="#9bb4a9" d="M0 145l100-61 73 38 51-12 40 37 136-35v200H0z" />
+      <path fill="#598887" d="M0 178l57-38 133 16 44 17 166-28v167H0z" />
+      <path fill="#f7e6ba" d="M0 170h300Q66 184 260 204T91 260L0 300z" />
+      <path fill="#356767" d="M0 172h254Q40 186 234 207T90 257L0 285z" />
+      <path
+        fill="#163e3e"
+        d="M400 105l-88 60 15 49-133 35-93 63h299zM0 84l42 51 111 39-153 40z"
+      />
+    </svg>
+    <div class="essay">
+      <div class="location">Travel &nbsp; / &nbsp; The Pacific</div>
+      <h3>A day on the coast</h3>
+      <p>
+        The first ferry leaves before the town wakes. From the upper deck you
+        can see the headland rise slowly out of the morning mist.
+      </p>
+      <p>
+        By noon the rocks are warm enough to sit on. The path follows a line of
+        twisted pines down to a small, quiet bay.
+      </p>
+      <p>
+        We had packed two oranges and a loaf of bread. We ate them on the steps
+        of the old lifeboat house, our feet just above the water.
+      </p>
+      <p>
+        The tide turned around three. A line of wet sand appeared, wide enough
+        to walk all the way back to the harbour.
+      </p>
+      <button data-act="visit" data-key="garden">
+        Read next &nbsp;·&nbsp; The winter garden →
+      </button>
+    </div>
+  </div>
+</template>
+<template data-story="garden">
+  <div class="field-notes botanical">
+    <div class="issue">Botanical journal</div>
+    <h3>The winter garden</h3>
+    <svg viewBox="0 0 340 320">
+      <circle fill="#ffdea0" cx="170" cy="158" r="112" />
+      <g stroke="#264836" fill="#497055" transform="rotate(16 170 150)">
+        <path d="M180 340Q125 116 182 16" fill="none" stroke-width="4" />
+        <path d="M157 133Q75 134 60 45Q138 60 157 133M155 198Q74 200 29 121Q115 120 155 198M160 255Q97 272 49 222Q121 202 160 255M157 154Q218 59 252 71Q229 150 157 154M157 215Q195 139 277 136Q236 212 157 215M173 298Q210 199 309 221Q251 303 173 298" />
+      </g>
+    </svg>
+    <div class="essay">
+      <p>
+        Even in the quiet months there are signs of new growth under the old
+        leaves. Take a closer look at the shady side of the garden.
+      </p>
+      <p>
+        The first shoots grow against the stone wall. After a clear day it holds
+        the warmth of the sun well into the evening.
+      </p>
+      <p>
+        Lift a handful of leaves and you’ll find pale stems curled beneath them.
+        Put the leaves back. A few more weeks of shelter will do them good.
+      </p>
+      <button data-act="visit" data-key="lake">
+        Read next &nbsp;·&nbsp; Before the boats go out →
+      </button>
+    </div>
+  </div>
+</template>

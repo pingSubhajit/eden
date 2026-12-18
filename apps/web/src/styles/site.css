@@ -1,0 +1,149 @@
+@import "tailwindcss";
+:root {
+  --sans: "DM Sans Variable", sans-serif;
+  --serif: "Newsreader Variable", Georgia, serif;
+  --ink: #20221f;
+  --paper: #f6f7f3;
+  scroll-behavior: smooth;
+}
+body {
+  font-family: var(--sans);
+  color: var(--ink);
+  background: var(--paper);
+  letter-spacing: -0.025em;
+}
+button {
+  cursor: pointer;
+}
+:focus-visible {
+  outline: 3px solid #387cf5;
+  outline-offset: 4px;
+}
+a:hover {
+  text-decoration: underline;
+  text-underline-offset: 5px;
+}
+.link-arrow {
+  display: inline-block;
+  margin-inline-start: 0.1em;
+  vertical-align: -0.23em;
+}
+.frame {
+  width: min(88%, 1340px);
+  margin: auto;
+}
+.mark {
+  display: inline-block;
+  width: 0.88em;
+  height: 1em;
+  background: currentColor;
+  mask: url(/logomark.svg) center/contain no-repeat;
+}
+.brand {
+  font-size: 32px;
+  letter-spacing: -0.065em;
+  gap: 0.28em;
+  line-height: 1;
+  font-weight: 570;
+}
+.brand .mark {
+  font-size: 0.86em;
+}
+h2 {
+  font-family: var(--serif);
+  letter-spacing: -0.059em;
+  font-weight: 400;
+  line-height: 1;
+}
+h1 {
+  font: 550 17px/1.45 var(--sans);
+  letter-spacing: -0.03em;
+  margin-bottom: 10px;
+  text-wrap: balance;
+}
+h1 + p {
+  font: 400 15px/1.58 var(--sans);
+  letter-spacing: -0.015em;
+  max-width: 400px;
+  margin-inline: auto;
+  text-wrap: balance;
+}
+@media (max-width: 720px) {
+  h1 + p {
+    font-size: 14px;
+    max-width: 38ch;
+  }
+}
+.cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-radius: 99px;
+  background: var(--ink);
+  color: var(--paper);
+  padding: 15px 26px;
+  box-shadow: 0 3px 6px #0001;
+  transition: transform 0.2s;
+}
+.cta:hover {
+  transform: translateY(-2px);
+  text-decoration: none;
+}
+h2 {
+  font-size: clamp(46px, 5vw, 96px);
+}
+dialog p {
+  line-height: 1.6;
+  opacity: 0.82;
+  max-width: 54ch;
+}
+footer {
+  border-top: 1px solid;
+  padding: 35px 0 110px;
+}
+dialog {
+  background: #fff;
+  color: #20221f;
+  box-shadow:
+    0 6px 28px #0002,
+    0 1px 4px #0001;
+  margin: auto;
+  border-radius: 24px;
+  padding: 38px;
+  width: min(92%, 475px);
+}
+dialog::backdrop {
+  background: #12201c77;
+  backdrop-filter: blur(7px);
+}
+dialog form {
+  float: right;
+  font-size: 30px;
+  line-height: 1;
+}
+dialog > .mark {
+  font-size: 34px;
+}
+dialog h2 {
+  margin: 27px 0 10px;
+  font: 550 clamp(25px, 2.3vw, 34px)/1.14 var(--sans);
+  letter-spacing: -0.042em;
+}
+dialog p {
+  margin-bottom: 20px;
+  font-size: 15px;
+}
+@media (max-width: 680px) {
+  .brand {
+    font-size: 24px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+  * {
+    transition: none !important;
+  }
+}

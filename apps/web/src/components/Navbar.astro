@@ -1,0 +1,167 @@
+---
+import { linkArrow } from "./linkArrow";
+interface Props {
+  repo: string;
+}
+const { repo } = Astro.props;
+const home = Astro.url.pathname === "/";
+---
+
+<header>
+  <a
+    class="brand flex items-center"
+    href={home ? "#top" : "/"}
+    aria-label="Eden home"
+  >
+    <i class="mark"></i>Eden
+  </a>
+  <nav aria-label="Main">
+    <a href="/announcement" aria-current={home ? undefined : "page"}>
+      Launch post
+    </a>
+    <a href={repo}>GitHub</a>
+    <button data-get aria-haspopup="dialog">
+      Get Eden
+    </button>
+  </nav>
+</header>
+<dialog aria-labelledby="get-title">
+  <form method="dialog">
+    <button aria-label="Close">×</button>
+  </form>
+  <i class="mark"></i>
+  <h2 id="get-title">Get Eden</h2>
+  <p>
+    Eden is free. There’s no public download yet. You can build it from source
+    with Xcode 27.
+  </p>
+  <p>Requires macOS 14 or later, or iOS or iPadOS 27 or later.</p>
+  <a class="cta" href={repo + "#building-it"}>
+    <span>Open the build guide<Fragment set:html={linkArrow} /></span>
+  </a>
+</dialog>
+<script>
+  const bar = document.querySelector("header");
+  if (bar) {
+    const updateGlass = () => {
+      const opacity = Math.min(1, Math.max(0, window.scrollY / 96));
+      bar.style.setProperty("--glass", String(opacity));
+    };
+    updateGlass();
+    window.addEventListener("scroll", updateGlass, { passive: true });
+    window.addEventListener("pageshow", updateGlass);
+  }
+
+  const dialog = document.querySelector("dialog");
+  document
+    .querySelector("[data-get]")
+    ?.addEventListener("click", () => dialog?.showModal());
+</script>
+
+<style>
+  header {
+    position: fixed;
+    z-index: 4;
+    top: 16px;
+    inset-inline: 0;
+    margin-inline: auto;
+    width: min(940px, calc(100% - 40px));
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 9px 8px 18px;
+    border: 1px solid transparent;
+    border-radius: 28px;
+    color: #151916;
+    font: 500 13px/1.5 var(--sans);
+    letter-spacing: -0.015em;
+    white-space: nowrap;
+  }
+  header::before {
+    content: "";
+    position: absolute;
+    inset: -1px;
+    z-index: -1;
+    pointer-events: none;
+    opacity: var(--glass, 0);
+    border-radius: inherit;
+    border: 1px solid #27342b10;
+    background: rgb(255 255 253 / 42%);
+    backdrop-filter: blur(26px) saturate(125%);
+    box-shadow:
+      0 3px 14px #142c210d,
+      inset 0 1px #ffffff78;
+  }
+  .brand {
+    font-size: 17px;
+    font-weight: 650;
+    letter-spacing: -0.045em;
+    gap: 7px;
+  }
+  .brand .mark {
+    font-size: 21px;
+  }
+  nav {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  nav a {
+    padding: 7px 11px;
+    color: #242b26;
+  }
+  .brand:hover {
+    text-decoration: none;
+  }
+  nav a:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  nav a:hover,
+  nav a[aria-current] {
+    color: #101111;
+  }
+  nav button {
+    margin-left: 5px;
+    padding: 7px 16px;
+    border-radius: 20px;
+    background: #101111;
+    color: white;
+  }
+  nav button:hover {
+    background: #313233;
+  }
+  @media (max-width: 520px) {
+    header {
+      top: 10px;
+      width: calc(100% - 20px);
+      padding: 6px 6px 6px 12px;
+      font-size: 12px;
+    }
+    .brand {
+      font-size: 15px;
+      gap: 4px;
+    }
+    .brand .mark {
+      font-size: 17px;
+    }
+    nav {
+      gap: 0;
+    }
+    nav a {
+      padding-inline: 7px;
+    }
+    nav button {
+      padding-inline: 12px;
+    }
+  }
+  @media (max-width: 355px) {
+    nav a {
+      padding-inline: 5px;
+    }
+    nav button {
+      margin-left: 2px;
+      padding-inline: 9px;
+    }
+  }
+</style>

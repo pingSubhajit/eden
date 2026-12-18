@@ -1,0 +1,77 @@
+---
+import { linkArrow } from "../components/linkArrow";
+import "@fontsource-variable/newsreader/index.css";
+import "@fontsource-variable/dm-sans/index.css";
+import "../styles/site.css";
+import Navbar from "../components/Navbar.astro";
+import "../styles/home.css";
+import Tour from "../components/Tour.astro";
+const repo = "https://github.com/pingSubhajit/eden";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Eden Browser — A quieter way to browse</title>
+    <meta
+      name="description"
+      content="A free WebKit browser for Mac, iPhone and iPad. Your tabs follow you through iCloud, with no Eden account or telemetry."
+    />
+    <script is:inline>
+      // Decide before paint so returning visitors never see the full-screen leaves.
+      const navigationType = performance.getEntriesByType("navigation")[0]?.type;
+      const internal = document.referrer.startsWith(location.origin + "/");
+      const reload = navigationType === "reload";
+      const skipIntro = location.hash || navigationType === "back_forward" ||
+        (!reload && internal) || matchMedia("(prefers-reduced-motion: reduce)").matches;
+      if (!skipIntro) document.documentElement.dataset.intro = reload ? "reload" : "play";
+      if (!skipIntro && reload) {
+        history.scrollRestoration = "manual";
+        window.addEventListener("pageshow", () => {
+          // Scroll restoration runs after pageshow, before the next paint.
+          requestAnimationFrame(() => {
+            window.scrollTo({ top: 0, behavior: "instant" });
+            history.scrollRestoration = "auto";
+          });
+        }, { once: true });
+      }
+    </script>
+    <link rel="icon" href="/logomark.svg" />
+  </head>
+  <body id="top" class="home">
+    <Navbar repo={repo} />
+    <main>
+      <section class="overview">
+        <a href="/announcement" class="release">
+          Introducing Eden <span aria-hidden="true">→</span>
+        </a>
+        <h1>A lightweight browser for Mac, iPhone and iPad.</h1>
+        <p>
+          Keep your tabs in sync through your own iCloud. Eden runs on WebKit
+          and takes up about 12 MB on Mac.
+        </p>
+        <div class="links">
+          <a href={repo + "#building-it"} class="cta">
+            <svg
+              width="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+            >
+              <path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" />
+            </svg>
+            Build from source
+          </a>
+          <a class="secondary" href={repo}>
+            <span>GitHub<Fragment set:html={linkArrow} /></span>
+          </a>
+        </div>
+        <small>Free and open source · macOS 14+ · iOS and iPadOS 27+</small>
+      </section>
+      <Tour />
+    </main>
+  </body>
+</html>
