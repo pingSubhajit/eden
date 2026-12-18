@@ -9,6 +9,29 @@ import UIKit
 /// something holds it.
 @MainActor
 struct BarTests {
+    @Test func changingThePageAppearanceKeepsTheToolbarBlur() throws {
+        guard !UIAccessibility.isReduceTransparencyEnabled else { return }
+        let stage = try #require(CardPictures.shared.stageInWindow())
+        let host = PageHost()
+        host.frame = stage.bounds
+        host.overrideUserInterfaceStyle = .dark
+        host.edges(bottom: 80)
+        stage.addSubview(host)
+        defer { host.removeFromSuperview() }
+        host.layoutIfNeeded()
+        let blur = try #require(host.subviews.compactMap { $0 as? LayeredBlur }.first)
+        let original = blur.animators
+        try #require(!original.isEmpty)
+
+        // A white page on a dark phone, then back to a dark page.
+        for light in [true, false] {
+            host.lightness(light)
+            host.layoutIfNeeded()
+            #expect(blur.traitCollection.userInterfaceStyle == (light ? .light : .dark))
+            #expect(blur.animators.elementsEqual(original, by: { $0 === $1 }))
+        }
+    }
+
     @Test func buttonsFoldIntoThePillWithoutDriftingOutward() {
         for name: CGFloat in [60, 150, 400] {
             var last: CGFloat = 0
