@@ -86,6 +86,10 @@ final class Tab: NSObject, Identifiable {
     /// header, its banner), read from the page itself and again as it
     /// scrolls: what goes behind the clock.
     private var edge: UIColor?
+    private var viewportCoversScreen = false
+    /// A page that asks for the whole screen lays out its own controls
+    /// with WebKit's safe area. Reading mode has its own layout.
+    var drawsUnderClock: Bool { viewportCoversScreen && !isReading && failure == nil }
     /// The colour the page names for itself (its theme-color), for when
     /// nothing at its top says.
     private var themeColor: UIColor?
@@ -659,15 +663,16 @@ final class Tab: NSObject, Identifiable {
     /// What goes behind the clock: what is at the top of the page, else the
     /// colour it names for itself, else the one it is painted. Nothing for
     /// a page that never arrived, drawn on the app's own ground.
-    var behindClock: UIColor? {
+    private var clockColour: UIColor? {
         guard failure == nil else { return nil }
         if darkened { return edge ?? .black }
         return edge ?? Tab.opaque(themeColor) ?? Tab.opaque(ground)
     }
 
-    /// Whether dark writing reads on what is behind the clock: the status
-    /// bar's own, there. Its colours are resolved already.
-    var clockIsLight: Bool? { Tab.isLight(behindClock) }
+    /// Keep the page itself visible in both the live tab and its picture.
+    /// Its edge still tells us which colour to use for the clock.
+    var behindClock: UIColor? { drawsUnderClock ? nil : clockColour }
+    var clockIsLight: Bool? { Tab.isLight(clockColour) }
 
     /// `colour` as a solid one, or nil for one too clear to stand behind the
     /// clock.
@@ -711,11 +716,13 @@ final class Tab: NSObject, Identifiable {
         built.evaluateJavaScript(script, in: nil, in: Self.world) { [weak self, weak built] result in
             guard let self, let built, self.built === built, self.generation == page,
                   let sample = (try? result.get()) as? [String: Any],
-                  let darkened = sample["darkened"] as? Bool else { return }
+                  let darkened = sample["darkened"] as? Bool,
+                  let cover = sample["cover"] as? Bool else { return }
             let css = sample["colour"] as? String
             let colour = css.flatMap { Self.colour(css: $0, darkened: darkened) }
             if colour != self.edge { self.edge = colour }
             if darkened != self.darkened { self.darkened = darkened }
+            if cover != self.viewportCoversScreen { self.viewportCoversScreen = cover }
         }
     }
 
@@ -772,13 +779,15 @@ final class Tab: NSObject, Identifiable {
       const darkened = !!globalThis.edenDarkSheet &&
         document.adoptedStyleSheets.includes(globalThis.edenDarkSheet) &&
         getComputedStyle(root).filter.includes('invert(');
+      const viewport = document.head?.querySelector('meta[name="viewport" i]')?.content || '';
+      const cover = /(?:^|[,;\\s])viewport-fit\\s*=\\s*cover(?=$|[,;\\s])/i.test(viewport);
       var w = window.innerWidth, picks = [6, w / 2, w - 6], seen = {}, left = null;
       for (var i = 0; i < picks.length; i++) {
         var c = bg(document.elementFromPoint(picks[i], 1));
         if (i === 0) left = c;
-        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return { colour: c, darkened }; }
+        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return { colour: c, darkened, cover }; }
       }
-      return { colour: left || bg(document.body) || bg(document.documentElement), darkened };
+      return { colour: left || bg(document.body) || bg(document.documentElement), darkened, cover };
     })
     """
 
@@ -1014,6 +1023,7 @@ extension Tab: WKNavigationDelegate {
         // Its own colour at its top, not the last page's: read as it draws.
         edge = nil
         darkened = false
+        viewportCoversScreen = false
         readEdge(force: true)
         browser?.pageChanged(in: self)
     }

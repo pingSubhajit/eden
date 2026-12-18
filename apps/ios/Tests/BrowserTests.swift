@@ -179,6 +179,28 @@ struct BrowserTests {
         #expect(values["lockPrivate"] == true)
     }
 
+    @Test func onlyPagesAskingForCoverDrawUnderTheClock() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+
+        for fit in ["cover", "contain", "covering", "cover", "auto"] {
+            view.loadHTMLString("""
+                <meta name="viewport" content="width=device-width, viewport-fit = \(fit)">
+                <title>\(fit)</title><style>body { margin: 0; background: #123 }</style>
+                """, baseURL: a)
+            for _ in 0..<300 where view.isLoading || view.title != fit || tab.clockIsLight != false {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(view.title == fit)
+            #expect(tab.drawsUnderClock == (fit == "cover"))
+            #expect((tab.behindClock == nil) == (fit == "cover"))
+            #expect(tab.clockIsLight == false)
+        }
+    }
+
     @Test func pullToRefreshFollowsTheAppliedPageFilter() async throws {
         let browser = browser()
         let tab = browser.newTab(private: true)
@@ -243,7 +265,7 @@ struct BrowserTests {
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
         let paragraph = String(repeating: "We walked along the shore and found a boat. ", count: 12)
         view.loadHTMLString("""
-            <meta name="viewport" content="width=device-width">
+            <meta name="viewport" content="width=device-width, viewport-fit=cover">
             <title>The lake</title>
             <style>body { margin: 0 } main { min-height: 100vh; background: #111; color: white }</style>
             <main><article><h1>The lake</h1><p>\(paragraph)</p><p>\(paragraph)</p></article></main>
@@ -255,6 +277,7 @@ struct BrowserTests {
         let filter = "getComputedStyle(document.documentElement).filter"
         let original = await tab.ask(filter) as? String
         #expect(original == "none")
+        #expect(tab.drawsUnderClock)
 
         _ = await tab.ask("document.querySelector('main').style.cssText = 'background:white;color:black'")
         tab.applyPageStyle()
@@ -264,6 +287,7 @@ struct BrowserTests {
         try #require(result == .read)
         let article = await tab.ask(filter) as? String
         #expect(article == "none")
+        #expect(!tab.drawsUnderClock)
         tab.applyPageStyle()
         let reapplied = await tab.ask(filter) as? String
         #expect(reapplied == "none")
