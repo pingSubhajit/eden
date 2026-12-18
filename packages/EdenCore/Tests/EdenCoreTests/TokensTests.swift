@@ -1,5 +1,6 @@
 import CoreGraphics
 import EdenCore
+import Foundation
 import Testing
 
 /// The springs a hand-driven motion is moved on (Tokens.Spring): where they
@@ -70,6 +71,41 @@ struct TokensTests {
         #expect(Tokens.Palette.ink.white(dark: false) == 0.09)
         #expect(Tokens.Palette.ink.white(dark: true) == 0.93)
         #expect(Tokens.Palette.unsafe.rgb(dark: true).green == 0.75)
+    }
+
+    @Test(arguments: [false, true])
+    func increasedContrastOnlyMovesTheQuieterGreys(_ dark: Bool) {
+        typealias Palette = Tokens.Palette
+        let quiet = [Palette.muted, Palette.off, Palette.faint]
+        let usual: [CGFloat] = dark ? [0.58, 0.44, 0.32] : [0.55, 0.58, 0.83]
+        #expect(quiet.map { $0.white(dark: dark) } == usual)
+        let ink = Palette.ink.white(dark: dark)
+        var distance: CGFloat = 0
+        for tone in quiet {
+            let stronger = tone.white(dark: dark, increasedContrast: true)
+            #expect(abs(stronger - ink) > distance)
+            #expect(abs(stronger - ink) < abs(tone.white(dark: dark) - ink))
+            distance = abs(stronger - ink)
+        }
+        for tone in [Palette.ink, Palette.ground, Palette.deck, Palette.wash, Palette.pinLive,
+                     Palette.hover, Palette.hairline, Palette.backdrop] {
+            #expect(tone.white(dark: dark, increasedContrast: true) == tone.white(dark: dark))
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func increasedContrastIsReadableOnTheDeckAndTiles(_ dark: Bool) {
+        typealias Palette = Tokens.Palette
+        func luminance(_ tone: Tokens.Tone) -> CGFloat {
+            let white = tone.white(dark: dark, increasedContrast: true)
+            return white <= 0.04045 ? white / 12.92 : pow((white + 0.055) / 1.055, 2.4)
+        }
+        for ground in [Palette.ground, Palette.deck, Palette.wash, Palette.pinLive] {
+            for tone in [Palette.muted, Palette.off, Palette.faint] {
+                let a = luminance(ground), b = luminance(tone)
+                #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5)
+            }
+        }
     }
 
     /// The page menu's cards run parallel to its edge, inside its padding.

@@ -28,6 +28,41 @@ struct DesignTests {
         #expect(abs(white - Tokens.Palette.ink.dark) < 0.001)
     }
 
+    @Test(arguments: [UIUserInterfaceStyle.light, .dark])
+    func greysFollowContrast(_ style: UIUserInterfaceStyle) {
+        let greys = [(Palette.muted, Tokens.Palette.muted), (Palette.faint, Tokens.Palette.faint),
+                     (Palette.off, Tokens.Palette.off), (Palette.deck, Tokens.Palette.deck)]
+        for (colour, tone) in greys {
+            let grey = UIColor(colour)
+            for contrast in [UIAccessibilityContrast.normal, .high, .normal] {
+                let traits = UITraitCollection {
+                    $0.userInterfaceStyle = style
+                    $0.accessibilityContrast = contrast
+                }
+                let expected = tone.white(dark: style == .dark, increasedContrast: contrast == .high)
+                var white: CGFloat = 0
+                var alpha: CGFloat = 0
+                let read = grey.resolvedColor(with: traits).getWhite(&white, alpha: &alpha)
+                #expect(read)
+                #expect(abs(white - expected) < 0.001)
+            }
+        }
+    }
+
+    /// A layer keeps the colour it was given until the view redraws it.
+    @Test func aLoadingRingFollowsContrastWithoutBeingRecreated() throws {
+        let view = LoadingRing.RingView()
+        let ring = try #require(view.layer.sublayers?.first as? CAShapeLayer)
+        view.traitOverrides.userInterfaceStyle = .light
+        for contrast in [UIAccessibilityContrast.normal, .high, .normal] {
+            view.traitOverrides.accessibilityContrast = contrast
+            view.updateTraitsIfNeeded()
+            view.layoutIfNeeded()
+            let white = Tokens.Palette.muted.white(dark: false, increasedContrast: contrast == .high)
+            #expect(ring.strokeColor == UIColor(white: white, alpha: 1).cgColor)
+        }
+    }
+
     /// SwiftUI resolves colours on its own rendering thread as well as the
     /// main one; a grey resolved off the main thread must not stop the app.
     @Test func greysResolveOffTheMainThread() async {

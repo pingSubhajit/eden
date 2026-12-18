@@ -21,14 +21,21 @@ extension Tokens {
     public struct Tone: Equatable, Sendable {
         public let light: CGFloat
         public let dark: CGFloat
+        private let increasedLight, increasedDark: CGFloat
 
-        public init(light: CGFloat, dark: CGFloat) {
+        public init(light: CGFloat, dark: CGFloat, increasedContrast: (light: CGFloat, dark: CGFloat)? = nil) {
             self.light = light
             self.dark = dark
+            increasedLight = increasedContrast?.light ?? light
+            increasedDark = increasedContrast?.dark ?? dark
         }
 
-        /// The white level in a window that is dark, or light.
-        public func white(dark isDark: Bool) -> CGFloat { isDark ? dark : light }
+        /// Only the quieter text and symbols move towards ink with Increase
+        /// Contrast. The ground they sit on stays put.
+        public func white(dark isDark: Bool, increasedContrast: Bool = false) -> CGFloat {
+            if increasedContrast { return isDark ? increasedDark : increasedLight }
+            return isDark ? dark : light
+        }
     }
 
     /// A colour that isn't grey, for a light window and a dark one.
@@ -63,11 +70,11 @@ extension Tokens {
         /// Text and symbols on chrome.
         public static let ink = Tone(light: 0.09, dark: 0.93)
         /// Secondary text and symbols at rest.
-        public static let muted = Tone(light: 0.55, dark: 0.58)
+        public static let muted = Tone(light: 0.55, dark: 0.58, increasedContrast: (0.28, 0.78))
         /// Quieter still: an address under its title, a card's edge.
-        public static let faint = Tone(light: 0.83, dark: 0.32)
+        public static let faint = Tone(light: 0.83, dark: 0.32, increasedContrast: (0.40, 0.62))
         /// A choice that can't be made now, on glass: still readable, plainly off.
-        public static let off = Tone(light: 0.58, dark: 0.44)
+        public static let off = Tone(light: 0.58, dark: 0.44, increasedContrast: (0.34, 0.70))
         /// Separators.
         public static let hairline = Tone(light: 0.91, dark: 0.20)
         /// A filled row or tile at rest: the live tab, a pin, a stand-in.

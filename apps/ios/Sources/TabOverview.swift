@@ -2092,7 +2092,9 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         // and a dark one on the dark.
         picture.layer.borderWidth = 0.5
         restyle()
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (card: CardView, _) in card.restyle() }
+        registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (card: CardView, _) in
+            card.restyle()
+        }
         standIn.backgroundColor = .systemBackground
         standIn.layer.addSublayer(wash)
         bigIcon.contentMode = .scaleAspectFit

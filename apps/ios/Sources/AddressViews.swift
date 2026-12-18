@@ -399,7 +399,7 @@ struct LoadingRing: UIViewRepresentable {
             layer.addSublayer(ring)
             // Its grey is a layer's, which doesn't follow the appearance by
             // itself.
-            registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: RingView, _) in
+            registerForTraitChanges(UITraitCollection.systemTraitsAffectingColorAppearance) { (view: RingView, _) in
                 view.setNeedsLayout()
             }
             // The system takes a layer's animations away while the app is
