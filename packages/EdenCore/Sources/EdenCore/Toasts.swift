@@ -1,18 +1,8 @@
 import SwiftUI
 
-// One kind of passing message for every window of both apps, after Dia's: a
-// glass capsule that drops in at the top centre with a little bounce, says
-// one thing — what was just done, an offer to undo it, or what went wrong —
-// and slips back up a moment later. What is done is told by a check that
-// draws itself in once the capsule has landed. One at a time: said again,
-// the same toast says it again where it stands; a passing note never cuts
-// an offer short, though the outcome of something done since does. Read out
-// by VoiceOver, every one.
-//
-// Measured from Dia 1.57 frame by frame: it drops from 28 points above,
-// scaled to 94%, and overshoots by 5 before it settles, about half a second
-// after it begins; the check follows a quarter of a second in; it rests a
-// second and a bit, then goes up, shrinks, fades and blurs in 150 ms.
+// A glass capsule drops in from the top centre of the window. It shows
+// one message at a time and can offer an action, such as Undo. Repeated
+// messages update in place. VoiceOver reads each message as it appears.
 
 /// A passing message (Toasts).
 public struct Toast: Identifiable {
@@ -139,8 +129,8 @@ public final class Toasts: ObservableObject {
         return one.action == nil && other.action == nil && one.text == other.text && one.look == other.look
     }
 
-    /// How long it stays: Dia's two seconds for a few words, longer as there
-    /// are more to read, and an offer long enough to be taken up.
+    /// Two seconds for a few words, longer for more text. An action gets
+    /// five seconds so there's time to take it.
     static func lifetime(_ toast: Toast) -> Double {
         if toast.action != nil { return 5 }
         let reading = 1.0 + Double(toast.text.count) / 20
@@ -176,7 +166,8 @@ public struct ToastHost: View {
     }
 }
 
-/// Dia's motion: in from above, a little bounce, and up and out quickly.
+/// The capsule drops 28 points and settles with a small bounce. On the
+/// way out it slips back up, shrinks, blurs and fades in 150 ms.
 private struct ToastMotion: ViewModifier {
     var y: CGFloat = 0
     var scale: CGFloat = 1
@@ -250,8 +241,8 @@ private struct ToastCapsule: View {
         }
     }
 
-    /// Dia's 13 points, medium, on the Mac; the text size the person chose on
-    /// iPhone and iPad.
+    /// On the Mac, 13 points in medium weight. On iPhone and iPad, the
+    /// text scales with the person's chosen size.
     static var font: Font {
         #if os(iOS)
         .subheadline.weight(.medium)
@@ -279,9 +270,8 @@ private struct ToastGlass: ViewModifier {
 
 // MARK: - the check
 
-/// Dia's check, drawn in once the capsule has landed: a dot that grows into
-/// a disc, a small burst around it, and the check cut out of it. Drawn
-/// again whenever the same thing is said again.
+/// As the capsule settles, a dot grows into a disc, rays flash around it
+/// and a check appears inside. The animation repeats with the message.
 private struct ToastCheck: View {
     let said: Int
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -348,10 +338,9 @@ private struct ToastCheck: View {
                     .rotationEffect(.degrees(Double(ray) * 45))
                     .opacity(phase.rays)
             }
-            // Solid, as Dia's: the glass would wash a tint of the text grey.
-            // The check is cut out of its shape, so the glass shows through
-            // it. Carved out with a blend mode instead, it never showed in a
-            // window: the glass drew the disc whole.
+            // The glass washes a tint out to grey, so the disc is solid.
+            // Cut the check out of the shape itself. With a blend mode
+            // the glass drew the disc whole in a live window.
             CheckedDisc(check: phase.check)
                 .fill(scheme == .dark ? Color.white : Color.black)
                 .frame(width: 14, height: 14)
@@ -363,8 +352,8 @@ private struct ToastCheck: View {
 }
 
 /// The disc with as much of the check cut out of it as has been drawn
-/// (`check`, 0 to 1). Dia's proportions, on a 14-point disc: a check 7 by
-/// 5.5 in its middle, stroked 1.7 wide.
+/// (`check`, 0 to 1). On a 14-point disc the centred check measures
+/// 7 by 5.5 points with a 1.7-point stroke.
 private struct CheckedDisc: Shape {
     var check: CGFloat
 

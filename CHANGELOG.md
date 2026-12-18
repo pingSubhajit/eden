@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The shared toast comments describe how messages appear, how long they stay and how they leave.
 - Mac sidebar drag tests check the outgoing request and wait for the other device to confirm a sent tab.
 - On Mac, sending the same page twice no longer creates a second tab while the first one wakes.
 - On Mac, Stop, Back and Forward now cancel page loads still waiting for saved sign-ins at launch.
