@@ -61,8 +61,9 @@ public final class SessionCookies: NSObject {
         var generation = 0
         /// A write waiting for the cookies to settle.
         var settling: Task<Void, Never>?
-        /// A write under way, until its file is on the disk.
+        /// The last write in line, and how many are still to finish.
         var writing: Task<Void, Never>?
+        var writes = 0
         /// What its file holds, as far as this run knows; nil when it
         /// doesn't, and the next look writes whatever it finds. A jar that
         /// reads the same writes nothing.
@@ -503,8 +504,6 @@ public final class SessionCookies: NSObject {
         for one in all {
             one.settling?.cancel()
             one.settling = nil
-            one.retrying?.cancel()
-            one.retrying = nil
             write(one)
         }
         for one in all { await one.writing?.value }
@@ -517,10 +516,10 @@ public final class SessionCookies: NSObject {
     }
 
     /// A write a moment from now, once the store's cookies have settled.
-    /// Not while they are being put back, nor while a write that failed
-    /// waits to be tried again, which reads them afresh then.
+    /// A retry will read them afresh, unless a flush is already under
+    /// way and may have read the jar before this change.
     private func changed(_ one: Kept) {
-        guard one.restored, one.retrying == nil else { return }
+        guard one.restored, one.retrying == nil || one.writing != nil else { return }
         one.settling?.cancel()
         one.settling = Task { [weak self] in
             try? await Task.sleep(for: Self.settle)
@@ -540,7 +539,14 @@ public final class SessionCookies: NSObject {
     private func write(_ one: Kept) {
         let generation = one.generation
         let before = one.writing
-        let task = Task { [weak self] in
+        one.writes += 1
+        one.writing = Task { [weak self] in
+            // A flush awaiting this task must see it finished, even if it
+            // was dropped. Only the last write can clear the queue.
+            defer {
+                one.writes -= 1
+                if one.writes == 0 { one.writing = nil }
+            }
             await before?.value
             let restores = one.restores
             let all = await one.store.httpCookieStore.allCookies()
@@ -548,32 +554,29 @@ public final class SessionCookies: NSObject {
                   !one.siteClearing else { return }
             if self.restarted(one) { return self.restoreAgain(one) }
             let session = Self.keeping(all)
-            // The file holds the jar as it is, cleared sites and all.
-            guard session != one.written else {
-                one.unkept = []
-                return
-            }
-            let wrote = await self.save(session, as: one.name)
-            guard one.generation == generation else { return }
-            if wrote {
+            if session != one.written {
+                let wrote = await self.save(session, as: one.name)
+                guard one.generation == generation else { return }
+                guard wrote else { return self.retry(one) }
                 one.written = session
-                one.unkept = []
                 one.clearing = false
-                one.failures = 0
-            } else {
-                self.retry(one)
             }
-        }
-        one.writing = task
-        Task { [weak one] in
-            await task.value
-            if one?.writing == task { one?.writing = nil }
+            // A previous write may have failed after this one was queued.
+            // Retire its retry only once the file matches the jar.
+            one.unkept = []
+            one.failures = 0
+            one.retrying?.cancel()
+            one.retrying = nil
         }
     }
 
     /// One more read and write of `one` once its writes have failed for a
     /// while, replacing any try already waiting.
     private func retry(_ one: Kept) {
+        // The retry reads the jar afresh. A change reported during the
+        // failed write mustn't race it and defeat the backoff.
+        one.settling?.cancel()
+        one.settling = nil
         one.failures += 1
         let delay = Backoff.delay(after: one.failures)
         one.retrying?.cancel()
