@@ -228,8 +228,11 @@ final class PinFolderColumnTests: XCTestCase {
         Pins.readGroups()
         XCTAssertEqual(kept(), [nil, nil], "read in part")
 
+        // Reading a damaged file queues a repair. Let it land before
+        // removing the file, or it can reappear during the next read.
+        Disk.drain()
         keep()
-        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.removeItem(at: file)
         Pins.readGroups()
         XCTAssertEqual(kept(), [nil, nil], "gone, once written")
         Pins.write()
