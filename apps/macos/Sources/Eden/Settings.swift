@@ -44,56 +44,7 @@ struct SettingsPanel: View {
     @State private var arcBefore: Preferences.ArcSetup? = SettingsPanel.arcBefore
     @MainActor static var arcBefore: Preferences.ArcSetup?
 
-    enum Page: String, CaseIterable, Identifiable {
-        case general, appearance, tabs, browsing, spaces, passwords, privacy, ai, extensions, keyboard, about
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .general: return "General"
-            case .appearance: return "Appearance"
-            case .tabs: return "Tabs"
-            case .browsing: return "Browsing"
-            case .spaces: return "Spaces & Pins"
-            case .passwords: return "Passwords"
-            case .privacy: return "Privacy"
-            case .ai: return "AI"
-            case .extensions: return "Extensions"
-            case .keyboard: return "Keyboard & Mouse"
-            case .about: return "About"
-            }
-        }
-        var icon: String {
-            switch self {
-            case .general: return "gearshape"
-            case .appearance: return "paintbrush"
-            case .tabs: return "square.on.square"
-            case .browsing: return "globe"
-            case .spaces: return "square.stack"
-            case .passwords: return "key"
-            case .privacy: return "hand.raised"
-            case .ai: return "sparkles"
-            case .extensions: return "puzzlepiece.extension"
-            case .keyboard: return "keyboard"
-            case .about: return "info.circle"
-            }
-        }
-        /// A section by its name in an address or in the settings file,
-        /// the old names included: Downloads is in General now, Shortcuts
-        /// is Keyboard & Mouse.
-        static func named(_ name: String) -> Page? {
-            switch name.lowercased() {
-            case "downloads": return .general
-            case "shortcuts", "mouse": return .keyboard
-            default: return Page(rawValue: name.lowercased())
-            }
-        }
-        /// The rail's three blocks: the browser, your data and tools, About.
-        static var blocks: [[Page]] {
-            [[.general, .appearance, .tabs, .browsing, .spaces],
-             [.passwords, .privacy] + (AI.shipped ? [.ai] : []) + [.extensions, .keyboard],
-             [.about]]
-        }
-    }
+    typealias Page = SettingsPage
 
     private static let rail: CGFloat = 196
     private static let column: CGFloat = 600
@@ -1547,5 +1498,14 @@ private struct SettingsScrollKept: ViewModifier {
         content.scrollKept(goingTo ? nil : key.flatMap { browser.settingsScrolls[$0] }) { offset in
             if let key { browser.settingsScrolls[key] = offset }
         }
+    }
+}
+
+extension SettingsPage {
+    /// The rail's three blocks: the browser, your data and tools, About.
+    static var blocks: [[SettingsPage]] {
+        [[.general, .appearance, .tabs, .browsing, .spaces],
+         [.passwords, .privacy] + (AI.shipped ? [.ai] : []) + [.extensions, .keyboard],
+         [.about]]
     }
 }

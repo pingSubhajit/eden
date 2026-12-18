@@ -15,6 +15,9 @@ struct EdenApp: App {
 
     init() {
         EdenApp.startFreshIfAsked()
+        // The native thumb stays white even when the track turns light
+        // in Dark Mode. Draw it in the same contrast as the Mac switch.
+        UISwitch.appearance().thumbTintColor = UIColor(Tokens.Palette.ground)
         let settings = Settings()
         Shield.shared.enabled = settings.blocks
         Shield.shared.compile()
@@ -68,6 +71,7 @@ struct EdenApp: App {
             // Going to the background, the app may not come back: what was
             // asked to be written is written, and synced.
             if now == .background {
+                browser.protectPrivateTabs()
                 SessionWrite().start(.shared)
                 browser.flush()
             }
@@ -75,6 +79,7 @@ struct EdenApp: App {
             // In front, the phone is unlocked: whatever waited on it is read.
             if now == .active {
                 SessionCookies.shared.protectedData(open: UIApplication.shared.isProtectedDataAvailable)
+                browser.expireInactiveTabs()
                 browser.active?.resumeSessionChecks()
             }
         }
@@ -241,6 +246,23 @@ struct RootView: View {
 
     var body: some View {
         Group {
+            if browser.privateLocked {
+                PrivateLock(browser: browser)
+            } else {
+                pages
+            }
+        }
+        .tint(Palette.ink)
+        .preferredColorScheme(browser.settings.phone.theme.scheme)
+        .onOpenURL { url in
+            if let page = Continuity.page(url) { browser.openExternal(page) }
+        }
+        .onContinueUserActivity(Activity.web, perform: take)
+        .onContinueUserActivity(Activity.browsing, perform: take)
+    }
+
+    private var pages: some View {
+        Group {
             if width == .regular {
                 PadBrowser(browser: browser)
                     .overlay(alignment: .top) { ToastHost(browser.toasts, top: 8) }
@@ -254,8 +276,6 @@ struct RootView: View {
         }, set: { if !$0 { welcomed = true } })) {
             Welcome(browser: browser) { welcomed = true }
         }
-        .onContinueUserActivity(Activity.web, perform: take)
-        .onContinueUserActivity(Activity.browsing, perform: take)
         .background { HandoffOffer(browser: browser) }
     }
 
@@ -265,6 +285,10 @@ struct RootView: View {
     /// as far down as it was read, as an article if it was, and said.
     private func take(_ activity: NSUserActivity) {
         guard let url = Activity.web(activity.webpageURL) else { return }
+        if activity.activityType == Activity.web, browser.settings.phone.externalSpace != nil {
+            browser.openExternal(url)
+            return
+        }
         let empty = browser.active.flatMap { $0.isPrivate || $0.url != nil ? nil : $0 }
         browser.open(Continuity.offer(url, title: activity.title, info: activity.userInfo), in: empty)
     }

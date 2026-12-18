@@ -66,11 +66,7 @@ struct HistorySheet: View {
             }
             .confirmationDialog("Clear all history?", isPresented: $asking, titleVisibility: .visible) {
                 Button("Clear History", role: .destructive) {
-                    browser.history.forget()
-                    SiteIcons.shared.forgetAll()
-                    CardPictures.shared.forgetAll()
-                    // A write cut short holds the same rows (Disk.sweep).
-                    Disk.sweep()
+                    browser.clearHistory(since: nil)
                     reread()
                 }
             } message: {
@@ -81,102 +77,5 @@ struct HistorySheet: View {
 
     private func reread() {
         traces = browser.history.everything(matching: query)
-    }
-}
-
-/// What can be chosen: the engine, the blocker, Handoff and sync.
-struct SettingsSheet: View {
-    @State private var showingWelcome = false
-    @Bindable var settings: Settings
-    let browser: Browser
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Search With", selection: $settings.engine) {
-                        // Custom only as the Mac set it, with its address.
-                        ForEach(Engine.allCases.filter { $0 != .custom || settings.engine == .custom }) { engine in
-                            Text(engine.title).tag(engine)
-                        }
-                    }
-                    .accessibilityIdentifier("engine")
-                } footer: {
-                    Text("Where words that aren't an address go.")
-                }
-                Section {
-                    Toggle("Block Ads and Trackers", isOn: $settings.blocks)
-                        .accessibilityIdentifier("blocks")
-                        .onChange(of: settings.blocks) { _, _ in browser.applyBlocking() }
-                    if let trouble = Shield.shared.trouble {
-                        Text(trouble).font(.footnote).foregroundStyle(.red)
-                    }
-                } footer: {
-                    Text("Stopped before they load, as on the Mac.")
-                }
-                Section {
-                    Toggle("Spaces", isOn: $settings.usesSpaces)
-                        .accessibilityIdentifier("uses-spaces")
-                        .onChange(of: settings.usesSpaces) { _, on in
-                            if !on { browser.leaveSpaces() }
-                            browser.pinsChanged()
-                        }
-                } header: {
-                    Text("Spaces")
-                } footer: {
-                    Text("Spaces keep separate sets of tabs, each signed in where Personal is or on its own; pins every space shows appear in each.")
-                }
-                Section {
-                    Toggle("Dark websites", isOn: $settings.darkPages)
-                        .accessibilityIdentifier("dark-pages")
-                        .onChange(of: settings.darkPages) {
-                            for tab in browser.tabs where tab.isBuilt { tab.applyPageStyle() }
-                        }
-                } footer: {
-                    Text("Turn light pages dark. Sites with their own dark background keep it.")
-                }
-                Section {
-                    Toggle("Read Sites' Markdown Copies", isOn: $settings.readsTwins)
-                        .accessibilityIdentifier("reads-twins")
-                } header: {
-                    Text("Reading Mode")
-                } footer: {
-                    Text("Many sites publish each page as Markdown too: the article as its writer gave it. Reading mode asks for that copy first, from the same site, and works the article out from the page when there is none.")
-                }
-                Section {
-                    Toggle("Hand Off Pages to Your Other Devices", isOn: $settings.handsOff)
-                        .accessibilityIdentifier("handoff")
-                } footer: {
-                    Text("With Handoff, the address and title of the page in front go to the devices signed in to your Apple Account, through Apple. Never a private tab. A page handed over from another device opens here whether this is on or not.")
-                }
-                if let sync = browser.sync {
-                    Section {
-                        Toggle("Sync with iCloud", isOn: Binding(get: { settings.syncs },
-                                                                set: { $0 ? sync.turnOn() : sync.turnOff() }))
-                            .accessibilityIdentifier("sync")
-                        // Off, nothing to say — unless it stopped with
-                        // something to say (data deleted from iCloud).
-                        if settings.syncs || sync.hasProblem {
-                            Text(sync.summary).font(.footnote).foregroundStyle(.secondary)
-                                .accessibilityIdentifier("sync-status")
-                        }
-                    } footer: {
-                        Text("Your open tabs, pins, history, search engine and blocker, on your Macs, iPhone and iPad signed in to the same Apple Account, through your own private iCloud database. Never a private tab, a password or a cookie.")
-                    }
-                }
-                Section("About") {
-                    Button("Welcome to Eden") { showingWelcome = true }
-                        .accessibilityIdentifier("show-welcome")
-                    LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
-                }
-            }
-            .fullScreenCover(isPresented: $showingWelcome) {
-                Welcome(browser: browser) { showingWelcome = false }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
     }
 }

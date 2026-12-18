@@ -230,7 +230,7 @@ struct PhoneBrowser: View {
     /// to hide, the page menu up, or the page on its way into the tabs or
     /// out, the bar turning into theirs piece for piece.
     private var holdsBar: Bool {
-        typing.editing || browser.picking != nil || menuShown || director.shown
+        !browser.settings.phone.collapseBar || typing.editing || browser.picking != nil || menuShown || director.shown
     }
 
     /// The page is under the veil: typing over a page, or over a start page
@@ -338,7 +338,7 @@ struct PhoneBrowser: View {
         // Typing, as tall as the suggestions over the field: the page isn't
         // told then.
         .frame(height: typing.editing ? nil : Metrics.foot(safe: 0), alignment: .bottom)
-        .tint(.primary)
+        .tint(Palette.ink)
         // The pill becomes the field, and the field the pill, on the
         // keyboard's curve and in its time, so the two travel as one.
         .animation(Motion.keyboard(duration: keyboardTime), value: typing.editing)

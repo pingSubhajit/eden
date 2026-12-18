@@ -220,9 +220,12 @@ final class EdenUITests: XCTestCase {
     /// A switch in Settings turned on.
     private func turnOn(_ identifier: String) {
         openMenu("Settings")
+        all("settings-spaces").firstMatch.tap()
         let toggle = app.switches[identifier]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-        if toggle.value as? String != "1" { toggle.switches.firstMatch.tap() }
+        if toggle.value as? String != "1" {
+            toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        }
         expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: toggle)
         waitForExpectations(timeout: 5)
         app.buttons["Done"].firstMatch.tap()
@@ -653,6 +656,29 @@ final class EdenUITests: XCTestCase {
         fresh.tap()
         XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5), "the field up for the new tab")
         app.buttons["cancel"].tap()
+    }
+
+    func testSwitchBetweenPopulatedRooms() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        try open("page-one.html", showing: "PAGE-ONE")
+        newPrivateTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        showTabs()
+
+        let cards = all("tab-card")
+        func checkRoom(_ title: String) {
+            XCTAssertTrue(cards.firstMatch.wait(for: \.label, toEqual: title, timeout: 5))
+            XCTAssertEqual(cards.count, 1)
+            XCTAssertTrue(cards.firstMatch.isHittable)
+            XCTAssertEqual(cards.firstMatch.frame.midX, app.frame.midX, accuracy: 8)
+        }
+        checkRoom("Page Two")
+        app.buttons["room-tabs"].tap()
+        checkRoom("Page One")
+        app.buttons["room-private"].tap()
+        checkRoom("Page Two")
+        cards.firstMatch.tap()
+        expectPage("PAGE-TWO")
     }
 
     /// The deck's More menu: a page thrown away comes back from Recently
@@ -1285,6 +1311,7 @@ final class EdenUITests: XCTestCase {
         shot("blocked")
 
         openMenu("Settings")
+        all("settings-privacy").firstMatch.tap()
         let blocks = app.switches["blocks"]
         XCTAssertTrue(blocks.waitForExistence(timeout: 5))
         blocks.switches.firstMatch.exists ? blocks.switches.firstMatch.tap() : blocks.tap()
@@ -1853,10 +1880,199 @@ final class EdenUITests: XCTestCase {
     func testSettingsOffersTheEngineBlockerAndHandoff() {
         openMenu("Settings")
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.switches["blocks"].exists)
-        XCTAssertTrue(app.switches["handoff"].exists)
-        XCTAssertEqual(app.switches["blocks"].value as? String, "1", "blocking is on unless turned off")
-        XCTAssertEqual(app.switches["handoff"].value as? String, "0", "Handoff is off unless turned on")
         shot("settings")
+        all("settings-general").firstMatch.tap()
+        XCTAssertTrue(app.switches["handoff"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.switches["handoff"].value as? String, "0")
+        shot("General")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        all("settings-privacy").firstMatch.tap()
+        XCTAssertTrue(app.switches["blocks"].waitForExistence(timeout: 4))
+        XCTAssertEqual(app.switches["blocks"].value as? String, "1")
+        shot("Privacy")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        all("settings-browsing").firstMatch.tap()
+        XCTAssertTrue(all("setting-engine").firstMatch.waitForExistence(timeout: 4))
+        shot("Browsing")
+        all("setting-engine").firstMatch.tap()
+        XCTAssertTrue(app.buttons["DuckDuckGo"].waitForExistence(timeout: 4))
+        app.buttons["DuckDuckGo"].tap()
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(labelled("DuckDuckGo").waitForExistence(timeout: 4))
+    }
+
+    func testLockedPrivateTabsCoverThePageOnReturn() throws {
+        openMenu("Settings")
+        all("settings-tabs").firstMatch.tap()
+        let toggle = app.switches["lock"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        XCTAssertEqual(toggle.value as? String, "1")
+        shot("Tabs")
+        app.buttons["Done"].firstMatch.tap()
+        newPrivateTab()
+        XCTAssertTrue(all("private-note").firstMatch.waitForExistence(timeout: 5))
+        try open("page-one.html", showing: "PAGE-ONE")
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5))
+        app.activate()
+        XCTAssertTrue(app.buttons["Unlock"].waitForExistence(timeout: 6))
+        XCTAssertFalse(app.webViews.staticTexts["PAGE-ONE"].exists)
+        shot("Private lock")
+        app.buttons["Close All Private Tabs"].tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.webViews.staticTexts["PAGE-ONE"].exists)
+    }
+
+    func testDarkWebsitesMatchesTheStatusBarToThePage() throws {
+        try XCTSkipUnless(overview, "The phone shows the page behind the clock")
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"front":0,"tabs":[
+          {"title":"Tall","url":"\(try fixture("tall.html"))#top"}]}]
+        """
+        app.launch()
+        try open("tall.html", showing: "TOP-TEXT")
+
+        func toggleDarkPages() {
+            openMenu("Settings")
+            all("settings-appearance").firstMatch.tap()
+            let toggle = app.switches["darkPages"]
+            XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+            toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+            app.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(app.buttons["address"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+
+        // Compare the clock band, page and blur under the toolbar.
+        // Average each strip to allow for text on the white fixture.
+        func check(dark: Bool) {
+            let matches = NSPredicate { _, _ in
+                guard let image = XCUIScreen.main.screenshot().image.cgImage,
+                      let canvas = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                             bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0),
+                      let pixel = canvas.data?.assumingMemoryBound(to: UInt8.self) else { return false }
+                canvas.interpolationQuality = .high
+                let height = CGFloat(image.height)
+                return [0.02, 0.12, 0.97].allSatisfy { y in
+                    let rect = CGRect(x: 0, y: height * y, width: CGFloat(image.width), height: height * 0.02)
+                    guard let strip = image.cropping(to: rect) else { return false }
+                    canvas.draw(strip, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+                    return dark ? pixel[0] < 65 : pixel[0] > 150
+                }
+            }
+            expectation(for: matches, evaluatedWith: app)
+            waitForExpectations(timeout: 5)
+        }
+
+        func cardLightness(_ card: XCUIElement) throws -> UInt8 {
+            let screen = XCUIScreen.main.screenshot().image
+            let frame = card.frame
+            // Below the card's title, where the clock sits on the live page.
+            let area = CGRect(x: frame.midX - 40, y: frame.minY + 40, width: 80, height: 10)
+            let pixels = area.applying(CGAffineTransform(scaleX: screen.scale, y: screen.scale))
+            let sample = try XCTUnwrap(screen.cgImage?.cropping(to: pixels))
+            let grey = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                               bytesPerRow: 1, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+            grey.interpolationQuality = .high
+            grey.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            return try XCTUnwrap(grey.data?.assumingMemoryBound(to: UInt8.self).pointee)
+        }
+
+        // Warm the MacBook stack with the light copy first. Its URL differs
+        // by a fragment, but it should still follow a newer local capture.
+        showTabs()
+        let mac = labelled("MacBook")
+        XCTAssertTrue(mac.waitForExistence(timeout: 5))
+        frontCard(behind: 0).swipeLeft(velocity: .slow)
+        XCTAssertEqual(mac.frame.midX, app.frame.midX, accuracy: 8)
+        XCTAssertGreaterThan(try cardLightness(mac), 150)
+        hideTabs()
+        toggleDarkPages()
+        check(dark: true)
+        shot("Dark website")
+        showTabs()
+        let card = frontCard(behind: 0)
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Dark tab preview")
+        XCTAssertLessThan(try cardLightness(card), 65)
+        card.swipeLeft(velocity: .slow)
+        XCTAssertEqual(mac.frame.midX, app.frame.midX, accuracy: 8)
+        shot("Dark device stack")
+        XCTAssertLessThan(try cardLightness(mac), 65)
+        mac.tap()
+        let preview = all("remote-preview").firstMatch
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertLessThan(try cardLightness(preview), 65)
+        shot("Dark device tab")
+        hideTabs()
+        app.webViews.firstMatch.swipeUp()
+        let tucked = app.buttons["address-tucked"]
+        XCTAssertTrue(tucked.waitForExistence(timeout: 5))
+        check(dark: true)
+        tucked.tap()
+        toggleDarkPages()
+        check(dark: false)
+        shot("Restored website")
+    }
+
+    func testSettingsAppearanceAndDataControls() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        openMenu("Settings")
+        all("settings-appearance").firstMatch.tap()
+        let picker = all("theme").firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 4))
+        picker.tap()
+        app.buttons["Dark"].firstMatch.tap()
+        XCTAssertTrue(app.switches["darkPages"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(all("settings-privacy").firstMatch.waitForExistence(timeout: 4))
+        shot("Dark Settings")
+        all("settings-privacy").firstMatch.tap()
+        let data = all("setting-data").firstMatch
+        XCTAssertTrue(data.waitForExistence(timeout: 4))
+        shot("Dark Privacy")
+        data.tap()
+        XCTAssertTrue(app.navigationBars["Website data"].waitForExistence(timeout: 4))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        all("setting-history").firstMatch.tap()
+        XCTAssertTrue(app.buttons["Last hour"].waitForExistence(timeout: 4))
+        app.buttons["Last hour"].tap()
+        let erase = app.buttons["Clear Last hour"]
+        XCTAssertTrue(erase.waitForExistence(timeout: 4))
+        // The compact confirmation is a popover. Tapping outside cancels.
+        let outside = app.otherElements["PopoverDismissRegion"]
+        if outside.exists {
+            outside.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85)).tap()
+        } else {
+            app.buttons["Cancel"].firstMatch.tap()
+        }
+        XCTAssertTrue(erase.waitForNonExistence(timeout: 4))
+        app.buttons["Done"].firstMatch.tap()
+        openMenu("History")
+        XCTAssertTrue(all("history-row").firstMatch.waitForExistence(timeout: 5))
+    }
+
+    func testSearchChangesTheSameSettingAsAppearance() {
+        openMenu("Settings")
+        let field = app.textFields["settings-search"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("reload")
+        let toggle = app.switches["reload"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        shot("Setting search")
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        app.buttons["Clear search"].tap()
+        all("settings-appearance").firstMatch.tap()
+        XCTAssertTrue(app.switches["collapse"].waitForExistence(timeout: 4))
+        XCTAssertEqual(toggle.value as? String, "0")
+        shot("Appearance")
+        app.buttons["Done"].firstMatch.tap()
+        openMenu("Settings")
+        all("settings-appearance").firstMatch.tap()
+        XCTAssertTrue(toggle.waitForExistence(timeout: 4))
+        XCTAssertEqual(toggle.value as? String, "0")
     }
 }

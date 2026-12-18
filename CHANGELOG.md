@@ -10,6 +10,12 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, the status bar and address bar follow the page colour when Dark websites is on.
+- On iPhone, switches and controls use the same light and dark greys as on Mac.
+- The iPhone tab deck slides sideways when you switch between regular and private tabs.
+- On iPhone, search Settings or browse seven sections with the same names and icons as on Mac.
+- Choose how pages look, where new tabs and downloads go, how long tabs stay open and how private tabs lock or close.
+- Manage search engines, optional suggestions, site shortcuts, pins, spaces, permissions, site data and tab preview sync from Settings.
 - The Mac test for a missing tab group file waits for the previous repair to finish before deleting the file (#199).
 - On Mac, pins that sync before their space now appear when it arrives. Pinned rows stay rows if Eden has to rebuild its pins file (#130).
 - When you quit Eden or switch apps, Eden no longer counts saved session cookies as waiting to be written (#135, #170, #173).

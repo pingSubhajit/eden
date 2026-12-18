@@ -83,6 +83,119 @@ struct BrowserTests {
                        sessionFile: session)
     }
 
+    @Test func settingsSearchUsesTheSameRowsAndAllWords() {
+        let rows = SettingGroup.all.flatMap(\.rows).map(\.id)
+        #expect(Set(rows) == Set(PhoneSetting.allCases))
+        #expect(rows.count == PhoneSetting.allCases.count)
+        #expect(SettingGroup.groups(on: nil, matching: "private Face").flatMap(\.rows).map(\.id) == [.lock])
+        #expect(SettingGroup.groups(on: nil, matching: "reload").flatMap(\.rows).map(\.id) == [.reload])
+        #expect(SettingGroup.groups(on: .tabs, matching: "camera").isEmpty)
+    }
+
+    @Test func olderSettingsStillKeepPrivateChoices() throws {
+        let old = Data(#"{"lockPrivate":true,"sharePictures":false,"theme":"Retired"}"#.utf8)
+        let choices = try JSONDecoder().decode(PhonePreferences.self, from: old)
+        #expect(choices.lockPrivate && !choices.sharePictures)
+        #expect(choices.theme == .system && !choices.suggestions)
+    }
+
+    @Test func phoneChoicesStayLocalAcrossLaunches() {
+        let defaults = freshDefaults()
+        let settings = Settings(store: defaults)
+        let original = settings.syncItems
+        settings.phone.collapseBar = false
+        settings.phone.lockPrivate = true
+        settings.phone.theme = .dark
+        settings.phone.hiddenSites.insert("example.org")
+        settings.phone.sharePictures = false
+        #expect(Settings(store: defaults).phone == settings.phone)
+        #expect(settings.syncItems == original)
+    }
+
+    @Test func onlyPlainWordsCanBeSuggestedAfterOptIn() {
+        let browser = browser()
+        let typing = Typing()
+        typing.start(over: browser.active)
+        typing.text = "fern care"
+        #expect(typing.query(in: browser) == nil)
+        browser.settings.phone.suggestions = true
+        #expect(typing.query(in: browser)?.words == "fern care")
+        typing.text = "https://secret.example/document"
+        #expect(typing.query(in: browser) == nil)
+        typing.text = "fern care"
+        _ = browser.newTab(private: true)
+        #expect(typing.query(in: browser) == nil)
+    }
+
+    @Test func newTabPositionAlsoAppliesToTheDraftAndAgingKeepsTheSelectedPage() {
+        let browser = browser()
+        let first = browser.newTab(url: a)
+        let second = browser.newTab(url: b)
+        browser.select(first)
+        browser.settings.phone.placement = .next
+        let draft = browser.newTab()
+        #expect(browser.go(c.absoluteString, in: draft))
+        #expect(browser.tabs.map(\.id) == [first.id, draft.id, second.id])
+        let later = Date().addingTimeInterval(3 * 86400)
+        browser.expireInactiveTabs(now: later)
+        #expect(browser.tabs.count == 3)
+        browser.settings.phone.lifetime = .day
+        browser.expireInactiveTabs(now: later)
+        #expect(browser.tabs.map(\.id) == [draft.id])
+    }
+
+    @Test func lockAndCloseOnExitHandlePrivateDraftsAndPages() {
+        let browser = browser()
+        let ordinary = browser.newTab(url: a)
+        let secret = browser.newTab(url: b, private: true)
+        browser.settings.phone.lockPrivate = true
+        browser.protectPrivateTabs()
+        #expect(browser.privateLocked && browser.active === secret)
+        browser.privateLocked = false
+        browser.settings.phone.closePrivate = true
+        _ = browser.newTab(private: true)
+        browser.protectPrivateTabs()
+        #expect(browser.active === ordinary)
+        #expect(browser.privateTabs.isEmpty && browser.draft == nil)
+        #expect(browser.recentlyClosed.isEmpty)
+    }
+
+    @Test func rangedClearRemovesRecentClosuresAndVisitsOnly() {
+        let browser = browser()
+        let old = Date().addingTimeInterval(-86400)
+        browser.history.take(a, title: "Old", count: 1, last: old)
+        browser.history.record(b, title: "New")
+        browser.close(browser.newTab(url: b))
+        browser.clearHistory(since: Date().addingTimeInterval(-60))
+        #expect(browser.history.everything().map(\.url) == [a])
+        #expect(browser.recentlyClosed.isEmpty && browser.closedHere[browser.spaceID]?.isEmpty == true)
+    }
+
+    @Test func externalLinksUseTheChosenSpaceAndForgetADeletedTarget() {
+        let browser = browser()
+        browser.settings.usesSpaces = true
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        browser.settings.phone.externalSpace = work.id
+        browser.enter(Space.firstID)
+        browser.openExternal(a)
+        #expect(browser.active?.owner == .space(work.id))
+        browser.deleteSpace(work.id)
+        #expect(browser.settings.phone.externalSpace == nil)
+        browser.openExternal(b)
+        #expect(browser.active?.owner == .space(Space.firstID))
+    }
+
+    @Test func downloadLocationCannotEscapeDownloads() throws {
+        let downloads = Downloads(folder: folder, privateFolder: folder.appendingPathComponent("private"))
+        #expect(!Downloads.validFolder("../elsewhere"))
+        #expect(!Downloads.validFolder(".hidden"))
+        let place = try downloads.destination("Reading")
+        let file = place.appendingPathComponent("paper.pdf")
+        try Data("paper".utf8).write(to: file)
+        downloads.refresh()
+        #expect(downloads.ordinaryItems.contains { $0.file == file })
+    }
+
     @Test func siteSearchIsExplicitAndKeepsTheQueryWhenRemoved() throws {
         let b = browser()
         let typing = Typing()
@@ -117,6 +230,37 @@ struct BrowserTests {
     private let a = URL(string: "https://a.example/")!
     private let b = URL(string: "https://b.example/")!
     private let c = URL(string: "https://c.example/")!
+
+    @Test func switchingFromADraftDatesBothRealPages() {
+        let browser = browser()
+        let first = browser.newTab(url: a)
+        let second = browser.newTab(url: b)
+        browser.settings.phone.lifetime = .day
+        first.lastUsed = .distantPast
+        second.lastUsed = .distantPast
+        let before = Date()
+        _ = browser.newTab()
+        browser.select(first)
+        #expect(first.lastUsed >= before)
+        #expect(second.lastUsed >= before)
+        browser.expireInactiveTabs()
+        #expect(browser.tabs.count == 2)
+    }
+
+    @Test func desktopChoiceFollowsTheDefaultTextSizeUntilOverridden() {
+        let browser = browser()
+        let tab = browser.newTab(url: a)
+        let host = "a.example"
+        tab.setOptions(SiteOptions(desktop: true), for: host)
+        browser.settings.phone.textSize = 150
+        #expect(tab.textSize(for: host) == 150)
+        tab.setOptions(SiteOptions(percent: 100, desktop: true), for: host)
+        #expect(tab.textSize(for: host) == 100)
+        tab.setOptions(SiteOptions(desktop: true), for: host)
+        browser.settings.phone.textSize = 125
+        #expect(tab.textSize(for: host) == 125)
+        #expect(tab.options(for: host).desktop == true)
+    }
 
     @Test func siteOptionsStayOnTheirHostAndPrivateChangesStayInTheirTab() {
         let defaults = freshDefaults()
@@ -154,6 +298,15 @@ struct BrowserTests {
         tab.setOptions(SiteOptions(percent: 150), for: "a.example")
         let adjusted = await tab.ask(script) as? String
         #expect(adjusted == "150%")
+        let filter = "getComputedStyle(document.documentElement).filter"
+        browser.settings.phone.darkPages = true
+        tab.applyPageStyle()
+        let dark = await tab.ask(filter) as? String
+        #expect(dark?.contains("invert") == true)
+        browser.settings.phone.darkPages = false
+        tab.applyPageStyle()
+        let restored = await tab.ask(filter) as? String
+        #expect(restored == "none")
         // The bar has the next address but WebKit still shows the old page.
         tab.restore(url: b, title: "B")
         #expect(!tab.canChangeMode)
@@ -167,16 +320,60 @@ struct BrowserTests {
 
     @Test func darkWebsitesKeepsOtherPhoneChoices() throws {
         let defaults = freshDefaults()
-        #expect(Settings(store: defaults).darkPages == false)
+        #expect(Settings(store: defaults).phone.darkPages == false)
         let saved = Data(#"{"darkPages":true,"lockPrivate":true}"#.utf8)
         defaults.set(saved, forKey: "phone.options")
         let settings = Settings(store: defaults)
-        #expect(settings.darkPages)
-        settings.darkPages = false
-        #expect(Settings(store: defaults).darkPages == false)
+        #expect(settings.phone.darkPages)
+        settings.phone.darkPages = false
+        #expect(Settings(store: defaults).phone.darkPages == false)
         let data = try #require(defaults.data(forKey: "phone.options"))
-        let values = try JSONDecoder().decode([String: Bool].self, from: data)
-        #expect(values["lockPrivate"] == true)
+        let values = try JSONDecoder().decode(PhonePreferences.self, from: data)
+        #expect(values.lockPrivate)
+    }
+
+    @Test func theClockFollowsTheAppliedFilterAcrossNavigations() async throws {
+        let browser = browser()
+        browser.settings.phone.darkPages = true
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+
+        func show(_ title: String, background: String, header: String) async throws {
+            view.loadHTMLString("""
+                <meta name="viewport" content="width=device-width">
+                <meta name="theme-color" content="white">
+                <title>\(title)</title>
+                <style>body { margin: 0; background: \(background) }
+                header { background: \(header); height: 80px }</style>
+                <header>Top</header>
+                """, baseURL: a)
+            for _ in 0..<300 where view.isLoading || view.title != title {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(view.title == title)
+        }
+
+        // A light blue header stays blue after CSS inverts the page
+        // and rotates its hue. The page's theme colour is still white.
+        try await show("Light", background: "white", header: "rgb(200, 220, 240)")
+        let filter = "getComputedStyle(document.documentElement).filter"
+        let applied = await tab.ask(filter) as? String
+        #expect(applied?.contains("invert") == true)
+        #expect(tab.isLight == false)
+        #expect(tab.clockIsLight == false)
+        let tint = try #require(tab.behindClock)
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, alpha: CGFloat = 0
+        #expect(tint.getRed(&r, green: &g, blue: &b, alpha: &alpha))
+        #expect(abs(r * 255 - 20.64) < 1 && abs(g * 255 - 40.64) < 1 && abs(b * 255 - 60.64) < 1)
+
+        // The preference stays on, but the next page needs no filter.
+        try await show("Dark", background: "#111", header: "#234")
+        let native = await tab.ask(filter) as? String
+        #expect(native == "none")
+        #expect(tab.behindClock == Tab.colour(css: "rgb(34, 51, 68)"))
+        #expect(tab.clockIsLight == false)
     }
 
     @Test func onlyPagesAskingForCoverDrawUnderTheClock() async throws {
@@ -288,7 +485,7 @@ struct BrowserTests {
         }
         try #require(tab.drawsUnderClock)
         for enabled in [false, true, false] {
-            browser.settings.darkPages = enabled
+            browser.settings.phone.darkPages = enabled
             tab.applyPageStyle()
             let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
             #expect(filter?.contains("invert") == enabled)
@@ -331,7 +528,7 @@ struct BrowserTests {
         try await show("Light", background: "white")
         try await expectShade(1)
         for enabled in [true, false, true] {
-            browser.settings.darkPages = enabled
+            browser.settings.phone.darkPages = enabled
             tab.applyPageStyle()
             let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
             #expect(filter?.contains("invert") == enabled)
@@ -354,7 +551,7 @@ struct BrowserTests {
 
     @Test func darkWebsitesLeavesFullPageBackgroundsAndTheReaderAlone() async throws {
         let browser = browser()
-        browser.settings.darkPages = true
+        browser.settings.phone.darkPages = true
         let tab = browser.newTab(private: true)
         tab.restore(url: a, title: "A")
         let view = tab.webView

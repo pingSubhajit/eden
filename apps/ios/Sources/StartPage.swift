@@ -376,7 +376,7 @@ private struct ClosedDeck: View {
                         Image(systemName: "chevron.left").frame(width: 44, height: 44)
                     }
                     .glassEffect(.regular, in: .circle)
-                    .tint(.primary)
+                    .tint(Palette.ink)
                     .accessibilityLabel("Back")
                     .accessibilityIdentifier("last-closed-back")
                     Text("Last closed").font(.headline)
@@ -414,7 +414,9 @@ private struct ReturnCard: View {
         return .init(color: .black.opacity(0.64 * t * t * (3 - 2 * t)), location: CGFloat(t))
     }
 
-    private var key: ContinuePicture? { ContinuePicture(offer: offer) }
+    private var key: ContinuePicture? {
+        browser.settings.phone.sharePictures ? ContinuePicture(offer: offer) : nil
+    }
 
     private var image: UIImage? {
         if let loaded, loaded.0 == key { return loaded.1 }

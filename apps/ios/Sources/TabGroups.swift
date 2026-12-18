@@ -123,7 +123,7 @@ struct RemoteCover: View {
                     }
                     if !compact, let progress = page.scroll, progress > 0 {
                         let fraction = min(1, progress)
-                        ProgressView(value: fraction).tint(.primary)
+                        ProgressView(value: fraction).tint(Palette.ink)
                         Text("\(Int(fraction * 100))% read").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)

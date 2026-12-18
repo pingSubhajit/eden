@@ -2,31 +2,16 @@ import EdenCore
 import Foundation
 import Observation
 
-/// The few things Eden for iPhone and iPad lets you choose, kept under the
-/// same keys as the Mac's: the engine words go to, whether the blocker runs,
-/// whether the page in front is offered to your other devices, and whether
-/// Eden syncs through iCloud. The engine and the blocker sync with the
-/// Mac's (Syncing), as the Mac's own settings items.
+/// Syncable settings keep the Mac's keys. Preferences specific to this
+/// phone never enter the sync item list.
 @Observable
 final class Settings {
+    var phone: PhonePreferences {
+        didSet { store.set(try? JSONEncoder().encode(phone), forKey: "phone.options") }
+    }
+
     var sites: [String: SiteOptions] {
         didSet { store.set(try? JSONEncoder().encode(sites), forKey: "siteOptions") }
-    }
-
-    /// Keep the other choices saved by builds with more phone settings.
-    var darkPages: Bool {
-        didSet {
-            guard var options = Self.phoneOptions(in: store) else { return }
-            options["darkPages"] = darkPages
-            if let data = try? JSONSerialization.data(withJSONObject: options) {
-                store.set(data, forKey: Keys.phone)
-            }
-        }
-    }
-
-    private static func phoneOptions(in store: UserDefaults) -> [String: Any]? {
-        guard let data = store.data(forKey: Keys.phone) else { return [:] }
-        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
 
     /// Where words typed in the address field are searched.
@@ -37,8 +22,7 @@ final class Settings {
         }
     }
 
-    /// The address of the Mac's custom engine, with %s where the words go:
-    /// chosen there, used here when the engine is Custom.
+    /// The custom search address, with %s where the words go.
     var customEngine: String {
         didSet {
             store.set(customEngine, forKey: Keys.customEngine)
@@ -93,7 +77,6 @@ final class Settings {
     @ObservationIgnored private let store: UserDefaults
 
     enum Keys {
-        static let phone = "phone.options"
         static let engine = "search.engine"
         static let customEngine = "search.custom"
         static let blocks = "shield"
@@ -110,7 +93,9 @@ final class Settings {
 
     init(store: UserDefaults = Store.settings) {
         self.store = store
-        darkPages = Self.phoneOptions(in: store)?["darkPages"] as? Bool ?? false
+        phone = store.data(forKey: "phone.options").flatMap {
+            try? JSONDecoder().decode(PhonePreferences.self, from: $0)
+        } ?? PhonePreferences()
         sites = store.data(forKey: "siteOptions").flatMap {
             try? JSONDecoder().decode([String: SiteOptions].self, from: $0)
         } ?? [:]

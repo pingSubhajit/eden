@@ -410,6 +410,24 @@ public final class History: ObservableObject {
         if first { save() } else { owed = true }
     }
 
+    /// Include the implicit homepage entries the suggestion engine credits
+    /// on each visit. The history list deliberately leaves those out.
+    public func forget(since cutoff: Date) {
+        if loading != nil { duringLoad.append { $0.forget(since: cutoff) } }
+        let removed = visits.values.filter { $0.last >= cutoff }
+        guard !removed.isEmpty else { return }
+        let now = Date().timeIntervalSince1970
+        for visit in removed {
+            erased[History.syncKey(visit.key)] = now
+            if let url = URL(string: visit.url) { History.forgotten?(url) }
+            if let old = pageText.removeValue(forKey: visit.key) { credit(old, by: -old.weight) }
+        }
+        keepErased()
+        visits = visits.filter { $0.value.last < cutoff }
+        visitedHosts = Set(pageText.values.lazy.map(\.host).filter { !$0.isEmpty })
+        save()
+    }
+
     public func forget() {
         if loading != nil { duringLoad.append { $0.forget() } }
         let now = Date().timeIntervalSince1970

@@ -82,11 +82,11 @@ struct AddressPill: View {
         }
         // Keep the button separate from the address for VoiceOver.
         .overlay(alignment: .trailing) {
-            if let tab, tab.url != nil, f < 0.5 {
+            if let tab, showsReload(tab), f < 0.5 {
                 reloadButton(tab, shown: 1 - f * 2)
                     .modifier(SlideMotion(slide: switchControl ? slide : nil, control: true))
             }
-            if switchControl, let target = slide.target, target.url != nil, f < 0.5 {
+            if switchControl, let target = slide.target, showsReload(target), f < 0.5 {
                 reloadButton(target, shown: 1 - f * 2)
                     .modifier(SlideMotion(slide: slide, incoming: true, control: true))
                     .allowsHitTesting(false)
@@ -124,9 +124,14 @@ struct AddressPill: View {
         return said.joined(separator: ", ")
     }
 
+    private func showsReload(_ tab: Tab?) -> Bool {
+        guard let tab, tab.url != nil else { return false }
+        return tab.isLoading || tab.browser?.settings.phone.showReload != false
+    }
+
     /// Keep Reload anchored. Only the site and its mark travel together.
     private func face(_ tab: Tab?, fold f: CGFloat, motion: SlideMotion) -> some View {
-        let reload: CGFloat = tab?.url == nil ? 0 : max(0, 1 - f * 2)
+        let reload: CGFloat = showsReload(tab) ? max(0, 1 - f * 2) : 0
         let edge = Metrics.pillEdge - (Metrics.pillEdge - Metrics.pillEdgeFolded) * f
         // Keep the moving text inside the space before Reload. Give the
         // leading end the same room unless the address needs it.
@@ -526,6 +531,9 @@ struct SuggestionCard: View {
         .glassEffect(.regular, in: shape)
         // As rows come and go with each letter.
         .animation(Motion.settle, value: offers.map(\.id))
+        .task(id: typing.query(in: browser)) {
+            await typing.suggest(typing.query(in: browser), in: browser)
+        }
         // Capped as the bar's text is, on iPhone and iPad alike.
         .chromeText()
     }
@@ -546,7 +554,7 @@ struct SuggestionCard: View {
 
     private var rows: some View {
         VStack(spacing: 0) {
-            if let site = typing.suggestedSite {
+            if let site = typing.suggestedSite, !browser.settings.phone.hiddenSites.contains(site.host) {
                 Button {
                     typing.scope(to: site)
                 } label: {
@@ -657,6 +665,7 @@ struct SuggestionCard: View {
     private func secondary(_ offer: Suggestion) -> String? {
         switch offer.kind {
         case .search: return "Search \(offer.title)"
+        case .suggested: return nil
         default: return offer.title.isEmpty ? nil : offer.key
         }
     }

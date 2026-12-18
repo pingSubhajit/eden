@@ -107,9 +107,49 @@ final class Typing {
         }
     }
 
+    struct Query: Equatable {
+        let words: String
+        let engine: Engine
+        let tab: UUID?
+    }
+
+    private static let session = EngineSuggest.session()
+    private var result: (Query, [String])?
+
+    func query(in browser: Browser) -> Query? {
+        guard editing, site == nil, browser.settings.phone.suggestions, !browser.privateLocked,
+              browser.active?.isPrivate != true, browser.settings.engine != .custom,
+              EngineSuggest.sendable(text) else { return nil }
+        return Query(words: text, engine: browser.settings.engine, tab: browser.activeID)
+    }
+
+    func suggest(_ request: Query?, in browser: Browser) async {
+        result = nil
+        guard let request, let url = EngineSuggest.url(for: request.words, engine: request.engine) else { return }
+        do {
+            try await Task.sleep(for: EngineSuggest.pause)
+            guard request == query(in: browser) else { return }
+            let (data, response) = try await Self.session.data(from: url)
+            guard !Task.isCancelled, request == query(in: browser),
+                  (response as? HTTPURLResponse)?.statusCode == 200 else { return }
+            result = (request, EngineSuggest.parse(data, asked: request.words))
+        } catch {
+            // Local matches stay available offline and when the question changes.
+        }
+    }
+
     func offers(in browser: Browser) -> [Suggestion] {
         if let site { return siteOffer(site).map { [$0] } ?? [] }
-        return Suggestions.offers(for: text, in: browser)
+        var rows = Suggestions.offers(for: text, in: browser)
+        guard let result, result.0 == query(in: browser) else { return rows }
+        var seen = Set(rows.map { $0.key.lowercased() })
+        let more = result.1.compactMap { words -> Suggestion? in
+            guard seen.insert(words.lowercased()).inserted,
+                  let url = Engine.url(for: words, template: browser.settings.searchTemplate) else { return nil }
+            return Suggestion(key: words, title: words, url: url, kind: .suggested)
+        }
+        rows.insert(contentsOf: more.prefix(3), at: min(2, rows.count))
+        return Array(rows.prefix(8))
     }
 
     /// Scoped text is always a query, even when it looks like an address.

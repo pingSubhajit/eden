@@ -55,6 +55,7 @@ final class Tab: NSObject, Identifiable {
         didSet { if group == nil { putAway = false } }
     }
     var putAway = false
+    @ObservationIgnored var lastUsed = Date()
     var mediaMuted: Bool?
     var displayTitle: String { nickname ?? title }
     private(set) var progress = 0.0
@@ -237,6 +238,7 @@ final class Tab: NSObject, Identifiable {
         view.uiDelegate = self
         view.accessibilityIdentifier = "page"
         if !isPrivate { view.addGestureRecognizer(PageUse()) }
+        PageSwipe.install(on: view, tab: self)
         // A link held: its page, in a preview (LinkPreview).
         view.addGestureRecognizer(LinkHold { [weak self] point in self?.held(at: point) })
         let refresh = UIRefreshControl()
@@ -698,17 +700,17 @@ final class Tab: NSObject, Identifiable {
         }
     }
 
-    /// A change in Settings needs a fresh reading even if the page hasn't
-    /// moved. Apply the filter and read its result in the same document.
+    /// Apply the sheet and read its result in one trip to the document.
+    /// A settings change can happen without any scroll or navigation.
     func applyPageStyle() {
-        guard let browser, isBuilt else { return }
-        readEdge(force: true, darkPages: !isReading && browser.settings.darkPages)
+        guard isBuilt else { return }
+        readEdge(force: true, applying: pageStyleScript)
     }
 
     /// The colour at the top of the page, asked of the page: `force` at
     /// once, otherwise no more often than Tokens.Motion.edgeRead, as it
     /// scrolls.
-    private func readEdge(force: Bool, darkPages: Bool? = nil) {
+    private func readEdge(force: Bool, applying style: String? = nil) {
         guard let built, url != nil, failure == nil else {
             if edge != nil { edge = nil }
             return
@@ -732,8 +734,7 @@ final class Tab: NSObject, Identifiable {
         // Follow the picture until it passes the clock, even as its corners
         // start to move away from the very edge of the screen.
         let clockY = max(1, built.scrollView.verticalScrollIndicatorInsets.top / 2)
-        let filter = darkPages?.description ?? "undefined"
-        let script = Self.edgeScript + "(\(filter), \(clockY), \(Tokens.Motion.edgeRead * 1000))"
+        let script = (style ?? "") + Self.edgeScript + "(\(clockY), \(Tokens.Motion.edgeRead * 1000))"
         built.evaluateJavaScript(script, in: nil, in: Self.world) { [weak self, weak built] result in
             guard let self, let built, self.built === built, self.generation == page,
                   let sample = (try? result.get()) as? [String: Any],
@@ -754,7 +755,7 @@ final class Tab: NSObject, Identifiable {
     /// two that agree win, else the left's, else the body's. Any colour as
     /// rgb(), a canvas turning whatever CSS gives (oklch, a name) into one.
     private static let edgeScript = """
-    (function(darkPages, clockY, wait){
+    (function(clockY, wait){
       var pen = null;
       function rgb(c){ if (!c || /^rgba?\\(/.test(c)) return c;
         pen = pen || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -765,41 +766,9 @@ final class Tab: NSObject, Identifiable {
         var m = c && c.match(/rgba?\\(([^)]+)\\)/);
         if (m) { var p = m[1].split(','); if (p.length < 4 || parseFloat(p[3]) > 0.5) return c; }
         e = e.parentElement; } return null; }
-      // A scroll only reads. On a settings change or a fresh load,
-      // judge the page without our filter, leaving its other sheets alone.
-      const root = document.documentElement;
-      if (darkPages !== undefined && root && document.body) {
-        const previous = globalThis.edenDarkSheet;
-        if (previous) {
-          document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== previous);
-          delete globalThis.edenDarkSheet;
-        }
-        if (darkPages && getComputedStyle(root).filter === 'none') {
-          // Some pages paint a full-screen container and leave the body clear.
-          const w = innerWidth, h = innerHeight;
-          let surface = document.elementFromPoint(w / 2, h / 2);
-          while (surface && surface !== document.body && surface !== root) {
-            const box = surface.getBoundingClientRect();
-            if (box.width >= w * 0.9 && box.height >= h * 0.9) break;
-            surface = surface.parentElement;
-          }
-          const channels = bg(surface || document.body)?.match(/[0-9.]+/g);
-          const light = channels
-            ? 0.213 * channels[0] + 0.715 * channels[1] + 0.072 * channels[2] > 155
-            : !getComputedStyle(root).colorScheme.includes('dark');
-          if (light) {
-            const sheet = new CSSStyleSheet();
-            const filter = 'filter: invert(1) hue-rotate(180deg) !important';
-            sheet.replaceSync(':root { background-color: white; ' + filter + ' }' +
-                              'img, video, canvas, iframe { ' + filter + ' }');
-            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
-            globalThis.edenDarkSheet = sheet;
-          }
-        }
-      }
-      const darkened = !!globalThis.edenDarkSheet &&
-        document.adoptedStyleSheets.includes(globalThis.edenDarkSheet) &&
-        getComputedStyle(root).filter.includes('invert(');
+      const style = globalThis.edenPageStyle;
+      const darkened = !!style?.darkened && document.adoptedStyleSheets.includes(style.sheet) &&
+        getComputedStyle(document.documentElement).filter.includes('invert(');
       const viewport = document.head?.querySelector('meta[name="viewport" i]')?.content || '';
       const cover = /(?:^|[,;\\s])viewport-fit\\s*=\\s*cover(?=$|[,;\\s])/i.test(viewport);
       let picture = null;
@@ -985,7 +954,7 @@ extension Tab: WKNavigationDelegate {
         // The main frame heading somewhere: the blocker on or off for that site.
         if navigationAction.targetFrame?.isMainFrame ?? true {
             if navigationAction.targetFrame?.isMainFrame == true, let host = url.host()?.lowercased(),
-               let desktop = options(for: host).desktop {
+               let desktop = options(for: host).desktop ?? (browser?.settings.phone.desktop == true ? true : nil) {
                 preferences.preferredContentMode = desktop ? .desktop : .mobile
             }
             submitting = (navigationAction.request.httpMethod ?? "GET").uppercased() != "GET"
@@ -1112,7 +1081,6 @@ extension Tab: WKNavigationDelegate {
         settled(webView)
         guard let url = webView.url else { return }
         self.url = url
-        applyTextSize()
         applyPageStyle()
         finishedPage(url, title: webView.title ?? "")
         guard !peeking else { return }
@@ -1165,6 +1133,19 @@ extension Tab: WKNavigationDelegate {
 }
 
 extension Tab: WKUIDelegate {
+    func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
+                 initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
+        guard !peeking, let browser, browser.active === self else { return .deny }
+        let choice = browser.settings.phone
+        switch type {
+        case .camera: return choice.camera == .block ? .deny : .prompt
+        case .microphone: return choice.microphone == .block ? .deny : .prompt
+        case .cameraAndMicrophone:
+            return choice.camera == .block || choice.microphone == .block ? .deny : .prompt
+        @unknown default: return .deny
+        }
+    }
+
     /// A page opening a window — a link with target=_blank, or window.open —
     /// gets a tab of its own, beside this one, with WebKit's configuration
     /// so it keeps its opener (a sign-in pop-up reports back that way).
