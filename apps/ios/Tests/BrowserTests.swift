@@ -165,6 +165,110 @@ struct BrowserTests {
         #expect(unchanged == "150%")
     }
 
+    @Test func darkWebsitesKeepsOtherPhoneChoices() throws {
+        let defaults = freshDefaults()
+        #expect(Settings(store: defaults).darkPages == false)
+        let saved = Data(#"{"darkPages":true,"lockPrivate":true}"#.utf8)
+        defaults.set(saved, forKey: "phone.options")
+        let settings = Settings(store: defaults)
+        #expect(settings.darkPages)
+        settings.darkPages = false
+        #expect(Settings(store: defaults).darkPages == false)
+        let data = try #require(defaults.data(forKey: "phone.options"))
+        let values = try JSONDecoder().decode([String: Bool].self, from: data)
+        #expect(values["lockPrivate"] == true)
+    }
+
+    @Test func pullToRefreshFollowsTheAppliedPageFilter() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+
+        func show(_ title: String, background: String) async throws {
+            view.loadHTMLString("""
+                <title>\(title)</title>
+                <style>body { background: \(background); height: 300vh }</style>
+                """, baseURL: a)
+            for _ in 0..<300 where view.isLoading || view.title != title {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(view.title == title)
+        }
+
+        func expectShade(_ value: CGFloat) async throws {
+            func matches() -> Bool {
+                var white: CGFloat = 0, alpha: CGFloat = 0
+                guard let colour = view.underPageBackgroundColor,
+                      colour.getWhite(&white, alpha: &alpha) else { return false }
+                return abs(white - value) < 0.01 && alpha == 1
+            }
+            for _ in 0..<200 where !matches() {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            #expect(matches(), "Expected \(value), got \(String(describing: view.underPageBackgroundColor))")
+        }
+
+        try await show("Light", background: "white")
+        try await expectShade(1)
+        for enabled in [true, false, true] {
+            browser.settings.darkPages = enabled
+            tab.applyPageStyle()
+            let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
+            #expect(filter?.contains("invert") == enabled)
+            try await expectShade(enabled ? 0 : 1)
+            #expect(tab.clockIsLight == !enabled)
+            #expect(tab.isLight == !enabled)
+        }
+        _ = await tab.ask("document.adoptedStyleSheets = []")
+        view.scrollView.contentOffset.y = 20
+        try await expectShade(1)
+        tab.applyPageStyle()
+        try await expectShade(0)
+        try await show("Own dark background", background: "#333")
+        try await expectShade(0.2)
+        let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
+        #expect(filter == "none")
+        try await show("Light again", background: "white")
+        try await expectShade(0)
+    }
+
+    @Test func darkWebsitesLeavesFullPageBackgroundsAndTheReaderAlone() async throws {
+        let browser = browser()
+        browser.settings.darkPages = true
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+        let paragraph = String(repeating: "We walked along the shore and found a boat. ", count: 12)
+        view.loadHTMLString("""
+            <meta name="viewport" content="width=device-width">
+            <title>The lake</title>
+            <style>body { margin: 0 } main { min-height: 100vh; background: #111; color: white }</style>
+            <main><article><h1>The lake</h1><p>\(paragraph)</p><p>\(paragraph)</p></article></main>
+            """, baseURL: a)
+        for _ in 0..<300 where view.isLoading || view.title != "The lake" {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(view.title == "The lake")
+        let filter = "getComputedStyle(document.documentElement).filter"
+        let original = await tab.ask(filter) as? String
+        #expect(original == "none")
+
+        _ = await tab.ask("document.querySelector('main').style.cssText = 'background:white;color:black'")
+        tab.applyPageStyle()
+        let light = await tab.ask(filter) as? String
+        #expect(light?.contains("invert") == true)
+        let result = await tab.toggleReading(twins: false)
+        try #require(result == .read)
+        let article = await tab.ask(filter) as? String
+        #expect(article == "none")
+        tab.applyPageStyle()
+        let reapplied = await tab.ask(filter) as? String
+        #expect(reapplied == "none")
+    }
+
     @Test func explicitTabShortcutsOverrideTheDeckButSearchStaysInItsRoom() {
         let browser = browser()
         browser.openLocation(.newTab, privateRoom: true)

@@ -128,6 +128,15 @@ struct SettingsSheet: View {
                     Text("Spaces keep separate sets of tabs, each signed in where Personal is or on its own; pins every space shows appear in each.")
                 }
                 Section {
+                    Toggle("Dark websites", isOn: $settings.darkPages)
+                        .accessibilityIdentifier("dark-pages")
+                        .onChange(of: settings.darkPages) {
+                            for tab in browser.tabs where tab.isBuilt { tab.applyPageStyle() }
+                        }
+                } footer: {
+                    Text("Turn light pages dark. Sites with their own dark background keep it.")
+                }
+                Section {
                     Toggle("Read Sites' Markdown Copies", isOn: $settings.readsTwins)
                         .accessibilityIdentifier("reads-twins")
                 } header: {

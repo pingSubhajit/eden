@@ -13,6 +13,22 @@ final class Settings {
         didSet { store.set(try? JSONEncoder().encode(sites), forKey: "siteOptions") }
     }
 
+    /// Keep the other choices saved by builds with more phone settings.
+    var darkPages: Bool {
+        didSet {
+            guard var options = Self.phoneOptions(in: store) else { return }
+            options["darkPages"] = darkPages
+            if let data = try? JSONSerialization.data(withJSONObject: options) {
+                store.set(data, forKey: Keys.phone)
+            }
+        }
+    }
+
+    private static func phoneOptions(in store: UserDefaults) -> [String: Any]? {
+        guard let data = store.data(forKey: Keys.phone) else { return [:] }
+        return try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+    }
+
     /// Where words typed in the address field are searched.
     var engine: Engine {
         didSet {
@@ -77,6 +93,7 @@ final class Settings {
     @ObservationIgnored private let store: UserDefaults
 
     enum Keys {
+        static let phone = "phone.options"
         static let engine = "search.engine"
         static let customEngine = "search.custom"
         static let blocks = "shield"
@@ -93,6 +110,7 @@ final class Settings {
 
     init(store: UserDefaults = Store.settings) {
         self.store = store
+        darkPages = Self.phoneOptions(in: store)?["darkPages"] as? Bool ?? false
         sites = store.data(forKey: "siteOptions").flatMap {
             try? JSONDecoder().decode([String: SiteOptions].self, from: $0)
         } ?? [:]

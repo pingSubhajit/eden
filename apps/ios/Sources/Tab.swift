@@ -73,7 +73,15 @@ final class Tab: NSObject, Identifiable {
     private(set) var isReading = false
     /// Whether the page is light, by the colour it is painted, so the bar
     /// over its foot reads on it; nil until it has said.
-    var isLight: Bool? { Tab.isLight(ground) }
+    var isLight: Bool? { darkened ? false : Tab.isLight(ground) }
+    /// The page filter stops at the edge of the document. Match the
+    /// space revealed by a pull, then hand its colour back to WebKit.
+    private var darkened = false {
+        didSet {
+            guard darkened != oldValue else { return }
+            built?.underPageBackgroundColor = darkened ? .black : nil
+        }
+    }
     /// What is at the very top of the page as it shows now (its bar, its
     /// header, its banner), read from the page itself and again as it
     /// scrolls: what goes behind the clock.
@@ -561,9 +569,9 @@ final class Tab: NSObject, Identifiable {
         }
         if outcome == .read {
             isReading = true
-            // The article in place of the page, with no new page to say so:
-            // its own colour behind the clock.
-            readEdge(force: true)
+            // Reading mode replaces the page in place. Drop the site's
+            // filter so the article can follow the system appearance.
+            applyPageStyle()
         }
         return outcome
     }
@@ -653,6 +661,7 @@ final class Tab: NSObject, Identifiable {
     /// a page that never arrived, drawn on the app's own ground.
     var behindClock: UIColor? {
         guard failure == nil else { return nil }
+        if darkened { return edge ?? .black }
         return edge ?? Tab.opaque(themeColor) ?? Tab.opaque(ground)
     }
 
@@ -667,10 +676,17 @@ final class Tab: NSObject, Identifiable {
         return colour.withAlphaComponent(1)
     }
 
+    /// A change in Settings needs a fresh reading even if the page hasn't
+    /// moved. Apply the filter and read its result in the same document.
+    func applyPageStyle() {
+        guard let browser, isBuilt else { return }
+        readEdge(force: true, darkPages: !isReading && browser.settings.darkPages)
+    }
+
     /// The colour at the top of the page, asked of the page: `force` at
     /// once, otherwise no more often than Tokens.Motion.edgeRead, as it
     /// scrolls.
-    private func readEdge(force: Bool) {
+    private func readEdge(force: Bool, darkPages: Bool? = nil) {
         guard let built, url != nil, failure == nil else {
             if edge != nil { edge = nil }
             return
@@ -691,28 +707,26 @@ final class Tab: NSObject, Identifiable {
         }
         edgeReadAt = now
         let page = generation
-        Task { @MainActor [weak self, weak built] in
-            guard let built else { return }
-            let css: String?
-            do {
-                css = try await built.evaluateJavaScript(Tab.edgeScript, contentWorld: Tab.world) as? String
-            } catch {
-                return
-            }
-            // Only for the page it was asked of. No colour found is an
-            // answer too: the colour named or painted then.
-            guard let self, self.generation == page else { return }
-            let colour = css.flatMap(Tab.colour(css:))
+        let script = darkPages.map { Self.edgeScript + "(\($0))" } ?? Self.sampleEdge
+        built.evaluateJavaScript(script, in: nil, in: Self.world) { [weak self, weak built] result in
+            guard let self, let built, self.built === built, self.generation == page,
+                  let sample = (try? result.get()) as? [String: Any],
+                  let darkened = sample["darkened"] as? Bool else { return }
+            let css = sample["colour"] as? String
+            let colour = css.flatMap { Self.colour(css: $0, darkened: darkened) }
             if colour != self.edge { self.edge = colour }
+            if darkened != self.darkened { self.darkened = darkened }
         }
     }
+
+    private static let sampleEdge = edgeScript + "()"
 
     /// The first element under the top of the page with a colour of its
     /// own, from the left where logos don't sit, the middle and the right:
     /// two that agree win, else the left's, else the body's. Any colour as
     /// rgb(), a canvas turning whatever CSS gives (oklch, a name) into one.
     private static let edgeScript = """
-    (function(){
+    (function(darkPages){
       var pen = null;
       function rgb(c){ if (!c || /^rgba?\\(/.test(c)) return c;
         pen = pen || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
@@ -723,26 +737,66 @@ final class Tab: NSObject, Identifiable {
         var m = c && c.match(/rgba?\\(([^)]+)\\)/);
         if (m) { var p = m[1].split(','); if (p.length < 4 || parseFloat(p[3]) > 0.5) return c; }
         e = e.parentElement; } return null; }
+      // A scroll only reads. On a settings change or a fresh load,
+      // judge the page without our filter, leaving its other sheets alone.
+      const root = document.documentElement;
+      if (darkPages !== undefined && root && document.body) {
+        const previous = globalThis.edenDarkSheet;
+        if (previous) {
+          document.adoptedStyleSheets = document.adoptedStyleSheets.filter(s => s !== previous);
+          delete globalThis.edenDarkSheet;
+        }
+        if (darkPages && getComputedStyle(root).filter === 'none') {
+          // Some pages paint a full-screen container and leave the body clear.
+          const w = innerWidth, h = innerHeight;
+          let surface = document.elementFromPoint(w / 2, h / 2);
+          while (surface && surface !== document.body && surface !== root) {
+            const box = surface.getBoundingClientRect();
+            if (box.width >= w * 0.9 && box.height >= h * 0.9) break;
+            surface = surface.parentElement;
+          }
+          const channels = bg(surface || document.body)?.match(/[0-9.]+/g);
+          const light = channels
+            ? 0.213 * channels[0] + 0.715 * channels[1] + 0.072 * channels[2] > 155
+            : !getComputedStyle(root).colorScheme.includes('dark');
+          if (light) {
+            const sheet = new CSSStyleSheet();
+            const filter = 'filter: invert(1) hue-rotate(180deg) !important';
+            sheet.replaceSync(':root { background-color: white; ' + filter + ' }' +
+                              'img, video, canvas, iframe { ' + filter + ' }');
+            document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+            globalThis.edenDarkSheet = sheet;
+          }
+        }
+      }
+      const darkened = !!globalThis.edenDarkSheet &&
+        document.adoptedStyleSheets.includes(globalThis.edenDarkSheet) &&
+        getComputedStyle(root).filter.includes('invert(');
       var w = window.innerWidth, picks = [6, w / 2, w - 6], seen = {}, left = null;
       for (var i = 0; i < picks.length; i++) {
         var c = bg(document.elementFromPoint(picks[i], 1));
         if (i === 0) left = c;
-        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return c; }
+        if (c) { seen[c] = (seen[c] || 0) + 1; if (seen[c] > 1) return { colour: c, darkened }; }
       }
-      return left || bg(document.body) || bg(document.documentElement);
-    })()
+      return { colour: left || bg(document.body) || bg(document.documentElement), darkened };
+    })
     """
 
     /// "rgb(1, 2, 3)" or "rgba(1, 2, 3, 0.9)" as a colour; nil for one too
     /// clear to stand behind the clock.
-    static func colour(css: String) -> UIColor? {
+    static func colour(css: String, darkened: Bool = false) -> UIColor? {
         guard let open = css.firstIndex(of: "("), let close = css.lastIndex(of: ")") else { return nil }
         let pieces = css[css.index(after: open)..<close].split(separator: ",")
         let parts = pieces.compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
         // Every part a number, or no colour: one that didn't read would move
         // the others along.
         guard parts.count == pieces.count, parts.count >= 3, (parts.count > 3 ? parts[3] : 1) > 0.5 else { return nil }
-        return UIColor(red: parts[0] / 255, green: parts[1] / 255, blue: parts[2] / 255, alpha: 1)
+        // The CSS colour is read before the filter. Inversion followed
+        // by a half turn of hue shifts all three channels by the same amount.
+        let light = 0.213 * parts[0] + 0.715 * parts[1] + 0.072 * parts[2]
+        let offset = darkened ? 255 - 2 * light : 0
+        func channel(_ n: Double) -> CGFloat { min(255, max(0, n + offset)) / 255 }
+        return UIColor(red: channel(parts[0]), green: channel(parts[1]), blue: channel(parts[2]), alpha: 1)
     }
 
     /// Whether `color`, resolved already, is light enough that dark writing
@@ -959,6 +1013,7 @@ extension Tab: WKNavigationDelegate {
         readStep = 0
         // Its own colour at its top, not the last page's: read as it draws.
         edge = nil
+        darkened = false
         readEdge(force: true)
         browser?.pageChanged(in: self)
     }
@@ -966,10 +1021,10 @@ extension Tab: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         SessionCookies.shared.loaded(webView.configuration.websiteDataStore)
         settled(webView)
-        readEdge(force: true)
         guard let url = webView.url else { return }
         self.url = url
         applyTextSize()
+        applyPageStyle()
         finishedPage(url, title: webView.title ?? "")
         guard !peeking else { return }
         browser?.tabChanged(self)
