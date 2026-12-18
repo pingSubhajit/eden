@@ -875,6 +875,7 @@ final class ProfileScope: SyncScope {
         // are read takes the fingerprint away (Sync.foldersLost).
         Pins.load()
         let spaces = Spaces.read(profile: profile.id)
+        Pins.recover(agreed, in: spaces.map(\.id), profile: profile.id)
         folderStep = PinFolderSync(agreed: agreed, kept: Store.settings.string(forKey: Sync.foldersKey(profile.id)),
                                    localSpaces: spaces.map(\.id))
         tookIn = false

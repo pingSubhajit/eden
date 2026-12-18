@@ -99,26 +99,95 @@ enum Pins {
     static func load() {
         guard !loaded else { return }
         loaded = true
-        defer { readGroups() }
-        if let data = try? Data(contentsOf: file), let saved = try? PinsFile.decode(data) {
-            bySpace = saved.bySpace
-            sharedBy = saved.sharedByProfile
-            return
+        readPins()
+        readGroups()
+    }
+
+    static func readPins() {
+        if let data = try? Data(contentsOf: file) {
+            if let saved = try? PinsFile.decode(data) {
+                bySpace = saved.bySpace
+                sharedBy = saved.sharedByProfile
+                return
+            }
+            Store.quarantine(file)
         }
         // Made again from the sessions, the pins have their ids but not
         // which folder each row was in: the folders are not known to be in
         // step until they are taken in again (Sync.foldersLost), so no row
         // is taken out of its folder everywhere for it.
         Sync.foldersLost()
-        for space in Spaces.read() {
+        bySpace = [:]
+        sharedBy = [:]
+        let spaces = Spaces.read()
+        for space in spaces {
             let defs = Session.read(space: space.id).tabs.compactMap { entry -> PinDef? in
                 guard let letter = entry.pin else { return nil }
                 return PinDef(id: entry.pinID ?? UUID(), letter: letter, home: entry.home ?? entry.url,
-                              title: entry.title, name: entry.name)
+                              title: entry.title, name: entry.name, listed: entry.listed)
             }
             if !defs.isEmpty { bySpace[space.id] = defs }
         }
+        // A folded row may have no tab, and an older session may not
+        // say which pins were rows. Remember what the sessions did have
+        // so a real unpin or change to a square before sync still counts.
+        // The rebuilt file can outlive this launch before sync runs.
+        for (profile, list) in Dictionary(grouping: spaces, by: \.profileID) {
+            let pins = list.flatMap { bySpace[$0.id] ?? [] }
+            // A shared pin may have an older copy in another session.
+            let rows = Dictionary(pins.map { ($0.id.uuidString, $0.listed == true) }, uniquingKeysWith: { $0 && $1 })
+            Store.settings.set(rows, forKey: rebuiltKey(profile))
+        }
         save()
+    }
+
+    private static func rebuiltKey(_ profile: UUID) -> String { "sync.rebuiltPins." + profile.uuidString }
+
+    /// Fill gaps in the sessions once, before sync compares them with
+    /// what this profile last held. A readable pins file needs no repair.
+    static func recover(_ agreed: [String: String], in spaces: [UUID], profile: UUID) {
+        let key = rebuiltKey(profile)
+        guard let rebuilt = Store.settings.dictionary(forKey: key) as? [String: Bool] else { return }
+        let ids = Set(spaces)
+        let local = bySpace.filter { ids.contains($0.key) }
+        let shared = sharedBy[profile] ?? []
+        let saved = SyncItems.applyPins(agreed, spaces: spaces, local: local, localShared: shared, keepsOwnTitles: true)
+        guard !saved.bySpace.isEmpty || !saved.shared.isEmpty else {
+            Store.settings.removeObject(forKey: key)
+            return
+        }
+        let here = Dictionary((shared + spaces.flatMap { local[$0] ?? [] }).map { ($0.id, $0) },
+                              uniquingKeysWith: { first, _ in first })
+        let knownPins = saved.shared + saved.bySpace.values.flatMap { $0 }
+        let rows = Set(knownPins.filter { $0.listed == true && rebuilt[$0.id.uuidString] == false }.map(\.id))
+
+        func restore(_ mine: [PinDef], from known: [PinDef], shared: Bool = false) -> [PinDef] {
+            let present = Set(mine.map(\.id))
+            var pins = mine
+            for (index, pin) in known.enumerated() where !present.contains(pin.id) {
+                if rebuilt[pin.id.uuidString] == nil, here[pin.id] == nil {
+                    pins.insert(pin, at: min(index, pins.count))
+                } else if shared, rebuilt[pin.id.uuidString] != nil, let copy = here[pin.id] {
+                    // Each space showing a shared pin kept a copy in its session.
+                    pins.insert(copy, at: min(index, pins.count))
+                }
+            }
+            for i in pins.indices where rows.contains(pins[i].id) { pins[i].listed = true }
+            return pins
+        }
+
+        let every = restore(shared, from: saved.shared, shared: true)
+        let sharedIDs = Set(every.map(\.id))
+        var own: [UUID: [PinDef]] = [:]
+        for space in spaces {
+            let mine = (local[space] ?? []).filter { !sharedIDs.contains($0.id) }
+            own[space] = restore(mine, from: saved.bySpace[space] ?? [])
+        }
+        let mark = Disk.mark()
+        adopt(own, in: spaces, shared: every, profile: profile)
+        // Retry a failed write even if the pins in memory already match.
+        save()
+        if Disk.drain(since: mark) { Store.settings.removeObject(forKey: key) }
     }
 
     /// A window's pins for a space, as they now are: kept, written, and

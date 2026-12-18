@@ -29,6 +29,7 @@ final class PinSyncTests: XCTestCase {
 
     override func tearDown() async throws {
         sync.stop(forgetting: true)
+        Session.erase(space: home.id)
         for space in Spaces.read(profile: profile.id) { Pins.forget(space.id) }
         Pins.forgetShared(of: profile.id)
         Spaces.write([], profile: profile.id)
@@ -69,6 +70,93 @@ final class PinSyncTests: XCTestCase {
         for key in items.keys {
             XCTAssertEqual(server.records[full(key)]?.entry.d, "mac", key)
             XCTAssertNil(server.value(full(key)), key)
+        }
+    }
+
+    func testMissingPinsFileKeepsRows() async throws {
+        try await rebuild(corrupt: false)
+    }
+
+    func testUnreadablePinsFileKeepsRows() async throws {
+        try await rebuild(corrupt: true)
+    }
+
+    private func rebuild(corrupt: Bool) async throws {
+        func pin(_ letter: String, listed: Bool? = true) -> PinDef {
+            PinDef(id: UUID(), letter: letter, home: "https://\(letter).example/", title: letter, listed: listed)
+        }
+        let square = pin("S", listed: nil), row = pin("R"), older = pin("O"), shared = pin("A")
+        let unpinned = pin("U"), changed = pin("C")
+        let folder = PinFolder(name: "Work")
+        var folded = pin("F")
+        folded.group = folder.id
+        let rows = [square, row, folded, older]
+        var items = SyncItems.pins(bySpace: [home.id: rows + [unpinned, changed]], shared: [shared], base: [:])
+        items.merge(SyncItems.pinFolders([home.id: [folder]])) { first, _ in first }
+        await receive(items)
+        XCTAssertEqual(Pins.defs(home.id), rows + [unpinned, changed])
+
+        // Only one session remembers that the shared pin was a row.
+        // The folded row has no tab at all.
+        let second = Space(id: UUID(), name: "Second", colour: 0, profile: profile.id)
+        Spaces.write([home, second], profile: profile.id)
+        let copy = Session.Entry(url: shared.home, title: shared.title, pin: shared.letter, pinID: shared.id, listed: true)
+        Session.write(now: true, space: second.id, .init(tabs: [copy], active: 0))
+        defer { Session.erase(space: second.id) }
+        let tabs = [shared, square, row, older, unpinned, changed].map {
+            Session.Entry(url: $0.home, title: $0.title, pin: $0.letter, pinID: $0.id,
+                          listed: $0.id == older.id || $0.id == shared.id ? nil : $0.listed)
+        }
+        Session.write(now: true, space: home.id, .init(tabs: tabs, active: 0))
+        Disk.drain()
+        let file = Store.file("pins.json")
+        let before = try Data(contentsOf: file)
+        let settings = Store.settings.dictionaryRepresentation().filter {
+            $0.key.hasPrefix("sync.folders.") || $0.key.hasPrefix("sync.rebuiltPins.")
+        }
+        defer {
+            Disk.drain()
+            try? before.write(to: file, options: .atomic)
+            Pins.readPins()
+            for key in Store.settings.dictionaryRepresentation().keys
+                where key.hasPrefix("sync.folders.") || key.hasPrefix("sync.rebuiltPins.") {
+                Store.settings.removeObject(forKey: key)
+            }
+            for (key, value) in settings { Store.settings.set(value, forKey: key) }
+        }
+        if corrupt { try Data("{bad".utf8).write(to: file) }
+        else { try FileManager.default.removeItem(at: file) }
+        Pins.readPins()
+        Disk.drain()
+        Pins.readPins() // Another launch before sync gets a turn.
+        XCTAssertEqual(Pins.def(row.id)?.listed, true)
+        XCTAssertNil(Pins.def(square.id)?.listed)
+
+        // Edits made after the rebuild but before the next pass count.
+        var madeSquare = changed
+        madeSquare.listed = nil
+        let mine = Pins.defs(home.id).filter { $0.id != unpinned.id && $0.id != changed.id }
+        Pins.adopt([home.id: mine + [madeSquare]], in: [home.id], shared: [], profile: profile.id)
+        await sync.refresh()
+        await sync.refresh()
+        XCTAssertEqual(Pins.defs(home.id), rows + [madeSquare])
+        XCTAssertTrue(Pins.defs(second.id).isEmpty)
+        XCTAssertEqual(Pins.shared(profile.id), [shared])
+        let restored = SyncItems.pins(bySpace: [home.id: rows + [madeSquare]], shared: [shared], base: items)
+        for key in items.keys {
+            let text = SyncItems.isPinFolderItem(key) ? items[key] : restored[key]
+            XCTAssertEqual(server.value(full(key)), text, key)
+        }
+
+        // A deliberate change to a square, rename and unpin still travel.
+        var edited = row
+        edited.listed = nil
+        edited.name = "Changed"
+        Pins.adopt([home.id: [square, edited, folded]], in: [home.id], shared: [], profile: profile.id)
+        await sync.refresh()
+        let expected = SyncItems.pins(bySpace: [home.id: [square, edited, folded]], shared: [], base: items)
+        for key in items.keys where !SyncItems.isPinFolderItem(key) {
+            XCTAssertEqual(server.value(full(key)), expected[key], key)
         }
     }
 }
