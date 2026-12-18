@@ -11,6 +11,13 @@
   user-select: text;
   -webkit-user-select: text;
 }
+/* A swipe over the preview scrolls the homepage. A tap or keyboard
+   focus lets the reader scroll the article until they leave it. */
+@media (pointer: coarse) {
+  .devices :is(.handset, .scene:not(:fullscreen)) .story:not(:focus-within) {
+    overflow: hidden;
+  }
+}
 .handset .story {
   padding: 14cqw 0 22cqw;
 }

@@ -85,6 +85,13 @@
   z-index: 2;
   touch-action: none;
 }
+@media (pointer: coarse) {
+  /* Keep horizontal tab swipes. Give vertical swipes to the page until
+     the visitor taps into the phone. */
+  .handset:not(:focus-within) .phone-bar {
+    touch-action: pan-y pinch-zoom;
+  }
+}
 .handset .phone-bar:before,
 .deck-bottom:before {
   content: "";
