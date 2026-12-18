@@ -1,26 +1,24 @@
-import { places } from "../places.ts";
+import { articles, chapters, journal } from "../articles.ts";
 
 export type Device = "mac" | "phone";
 export const other = (device: Device) => (device === "mac" ? "phone" : "mac");
 export const names = { mac: "Mac", phone: "iPhone" };
-export const tour = places.map((place) => place.view);
-export const essays = [...tour, "pacific", "garden"];
+export const essays: readonly string[] = articles.map((article) => article.key);
 export const tiles = ["mail", "calendar", "video", "code", "chat", "store"];
 type Site = { title: string; url: string; icon: string; keywords?: string };
 const catalog = new Map<string, Site>();
-for (const place of places) {
-  catalog.set(place.view, {
-    title: place.title,
-    keywords: place.name + " " + place.country,
-    icon: "journal",
-    url:
-      "https://elsewhere.travel/" +
-      place.name.toLowerCase().replaceAll(" ", "-"),
+for (const article of articles) {
+  catalog.set(article.key, {
+    title: article.title,
+    keywords: article.section,
+    icon:
+      article.key === "garden" || article.key === "commute"
+        ? article.key
+        : "journal",
+    url: journal + article.slug,
   });
 }
 for (const [key, title, url] of [
-  ["pacific", "A day on the coast", "fieldnotes.example/pacific"],
-  ["garden", "The winter garden", "botanical.example/winter"],
   ["mail", "Gmail", "mail.google.com"],
   ["calendar", "Calendar", "calendar.google.com"],
   ["video", "YouTube", "www.youtube.com"],
@@ -107,7 +105,7 @@ export class Session {
   groups: Group[] = [
     {
       id: 1,
-      name: "Personal Projects",
+      name: "Worth keeping",
       kept: true,
       open: false,
       position: 0,
@@ -119,9 +117,36 @@ export class Session {
   history: string[] = [];
   private serial = 0;
   constructor() {
-    for (const key of tour) this.create("mac", key);
-    this.select("mac", this.windows.mac.tabs[0].id);
-    this.create("phone", "pacific");
+    this.create("mac", "people");
+    chapters.forEach(({ name, colour, keys }, i) => {
+      const id = this.nextGroup++;
+      this.groups.push({
+        id,
+        name: `${i + 1}. ${name}`,
+        colour,
+        open: i === 0,
+        position: i + 1,
+        kept: false,
+      });
+      for (const key of keys) this.create("mac", key, false).group = id;
+    });
+    this.create("phone", "commute");
+  }
+  // Turning a page in the book should leave the chapter tabs in place.
+  // On the phone the book travels in one tab, with Back to retrace it.
+  read(d: Device, key: string) {
+    if (d === "phone") {
+      this.visit(d, key);
+      return;
+    }
+    const open = this.windows.mac.tabs.find((t) => current(t).key === key);
+    if (open) {
+      current(open).scroll = 0;
+      this.select(d, open.id);
+    } else if (this.pins.some((p) => p.key === key)) {
+      this.openPin(d, key);
+      this.visit(d, key);
+    } else this.create(d, key);
   }
   active(d: Device) {
     const w = this.windows[d];

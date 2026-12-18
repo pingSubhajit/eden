@@ -49,7 +49,7 @@
 .devices .favicon.journal {
   color: #355a50;
 }
-.devices .favicon.pacific {
+.devices .favicon.commute {
   color: #c17542;
 }
 .devices .favicon.garden {
@@ -842,13 +842,11 @@
   :is(
     .masthead,
     .illustration,
-    .issue,
-    .field-notes > svg,
     .essay > p,
     .essay > h3,
-    .botanical > h3,
+    .essay > h4,
     .location,
-    .essay > button
+    .page-turn
   ):hover {
   cursor: crosshair;
   outline: 2px solid #378cdf;

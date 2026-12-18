@@ -3,6 +3,7 @@ import { linkArrow } from "../components/linkArrow";
 import "@fontsource-variable/newsreader/index.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "../styles/site.css";
+import LandscapeDefs from "../components/LandscapeDefs.astro";
 import Navbar from "../components/Navbar.astro";
 import "../styles/home.css";
 import Tour from "../components/Tour.astro";
@@ -41,16 +42,17 @@ const repo = "https://github.com/pingSubhajit/eden";
     <link rel="icon" href="/logomark.svg" />
   </head>
   <body id="top" class="home">
+    <LandscapeDefs />
     <Navbar repo={repo} />
     <main>
       <section class="overview">
         <a href="/announcement" class="release">
           Introducing Eden <span aria-hidden="true">→</span>
         </a>
-        <h1>A lightweight browser for Mac, iPhone and iPad.</h1>
+        <h1>A browser made for people, by people</h1>
         <p>
-          Keep your tabs in sync through your own iCloud. Eden runs on WebKit
-          and takes up about 12 MB on Mac.
+          Eden is a small browser for Mac, iPhone and iPad. Your tabs follow
+          you through your own iCloud, and nothing comes back to us.
         </p>
         <div class="links">
           <a href={repo + "#building-it"} class="cta">

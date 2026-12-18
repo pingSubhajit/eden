@@ -1,4 +1,5 @@
 import { linkArrow } from "../linkArrow.ts";
+import { type ArticleKey } from "../articles.ts";
 import {
   current,
   domain,
@@ -186,45 +187,71 @@ export function deck(
 }
 
 // No sign-ins or third-party requests when a tile is selected. These local
-// collections lead into the same set of pages as the address field.
-const collections: Record<string, [string, string[]]> = {
+// collections lead into the same guide as the address field.
+const collections: Record<string, [string, [string, ArticleKey][]]> = {
   mail: [
     "Inbox",
     [
-      "Postcard from the Dolomites",
-      "A note from the lighthouse",
-      "A weekend in Bavaria",
+      ["A note from the people behind Eden", "people"],
+      ["The link you sent yourself", "carry"],
+      ["Before you sign up for anything", "privacy"],
     ],
   ],
   calendar: [
-    "Travel calendar",
-    ["12 May · Boat rental", "18 May · Meet the ferry", "22 May · Forest walk"],
+    "This week",
+    [
+      ["Mon · Read on the train", "carry"],
+      ["Wed · Tidy the tab column", "column"],
+      ["Sat · Nothing planned", "people"],
+    ],
   ],
   video: [
     "Watch later",
-    ["Rowing on Lago di Braies", "Sunset on Skye", "Rain in the pines"],
-  ],
-  code: ["Eden / Reading list", ["italy.md", "scotland.md", "germany.md"]],
-  chat: [
-    "Trip notes",
     [
-      "Plan a quiet morning in Italy",
-      "How to reach the lighthouse",
-      "Find a walk near Hintersee",
+      ["A slow tour of the column", "column"],
+      ["Moving a tab to your iPhone", "carry"],
+      ["Hiding a cookie banner for good", "blocker"],
+    ],
+  ],
+  code: [
+    "Eden / Reading list",
+    [
+      ["why-eden.md", "people"],
+      ["sync.md", "sync"],
+      ["privacy.md", "privacy"],
+    ],
+  ],
+  chat: [
+    "Questions",
+    [
+      ["Where do my tabs go when I close them?", "history"],
+      ["What leaves my Mac?", "privacy"],
+      ["How do I hide a banner?", "blocker"],
     ],
   ],
   store: [
-    "Saved for the trip",
-    ["The lakes of northern Italy", "An island guide", "A field guide to firs"],
+    "Saved for later",
+    [
+      ["A notebook for the train", "carry"],
+      ["A reading lamp", "reader"],
+      ["Earplugs for loud pages", "blocker"],
+    ],
   ],
   drive: [
     "Flourish Planner",
-    ["Day one · The lake", "Day two · The island", "Day three · The forest"],
+    [
+      ["Monday · Pick up on the phone", "carry"],
+      ["Tuesday · Fold the old groups", "groups"],
+      ["Wednesday · Read the privacy notes", "privacy"],
+    ],
   ],
 };
+export function artwork(key: ArticleKey, className = "") {
+  return `<svg class="${className}" aria-hidden="true"><use href="#art-${key}" width="100%" height="100%"/></svg>`;
+}
 export function collection(key: string) {
   const [title, items] = collections[key];
   return `<div class="collection"><div>${mark(key)}${site(key).title}<a href="${site(key).url}" target="_blank" rel="noopener noreferrer">Open site${linkArrow}</a></div>
  <div class="essay"><div class="location">Eden preview</div><h3>${title}</h3>
- ${items.map((item, i) => `<button data-act="visit" data-key="${essays[i]}"><svg aria-hidden="true"><use href="#art-${essays[i]}"/></svg><span>${item}<small>${site(essays[i]).title}</small></span>${icon("forward")}</button>`).join("")}</div></div>`;
+ ${items.map(([item, target]) => `<button data-act="visit" data-key="${target}">${artwork(target)}<span>${item}<small>${site(target).title}</small></span>${icon("forward")}</button>`).join("")}</div></div>`;
 }

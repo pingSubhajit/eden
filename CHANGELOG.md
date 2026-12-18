@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The homepage reads “A browser made for people, by people”. The tabs in its preview open an illustrated field guide to Eden in five chapters.
 - The homepage jungle moves into place more smoothly as the browser windows come into view (#198).
 - The shared toast comments describe how messages appear, how long they stay and how they leave.
 - Mac sidebar drag tests check the outgoing request and wait for the other device to confirm a sent tab.

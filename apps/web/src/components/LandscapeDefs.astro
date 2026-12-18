@@ -1,0 +1,141 @@
+<!-- The launch cover and the field guide share a single set of SVG definitions. -->
+<svg width="0" height="0" class="art-library" aria-hidden="true">
+  <defs>
+    <filter id="haze" x="-10%" width="120%" y="-30%" height="160%">
+      <feTurbulence
+        type="fractalNoise"
+        baseFrequency=".005 .019"
+        numOctaves="3"
+        result="wind"
+      />
+      <feDisplacementMap
+        in="SourceGraphic"
+        in2="wind"
+        scale="48"
+        xChannelSelector="R"
+        yChannelSelector="G"
+      />
+      <feGaussianBlur stdDeviation="5" />
+    </filter>
+    <radialGradient id="halo">
+      <stop stop-color="#fffbd1" stop-opacity=".95" />
+      <stop offset=".45" stop-color="#ffce92" stop-opacity=".62" />
+      <stop offset="1" stop-color="#ffb481" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#b7b9ab" />
+      <stop offset=".35" stop-color="#f2d8ba" />
+      <stop offset="1" stop-color="#9ab4a8" />
+    </linearGradient>
+    <linearGradient id="stone" x2="0" y2="1">
+      <stop stop-color="#766c5d" />
+      <stop offset="1" stop-color="#b2967b" />
+    </linearGradient>
+    <linearGradient id="bluff" x2="0" y2="1">
+      <stop stop-color="#a78f75" />
+      <stop offset="1" stop-color="#e3b99e" />
+    </linearGradient>
+    <linearGradient id="wood" x2="0" y2="1">
+      <stop stop-color="#858564" />
+      <stop offset="1" stop-color="#414e42" />
+    </linearGradient>
+    <g id="bough">
+      <path
+        fill="currentColor"
+        d="M-39 0Q-48-9-33-12Q-34-24-18-22C-8-35 11-30 15-21Q30-26 33-14Q51-10 40-1Q29 5 15 2Q7 11-8 3Q-18 9-26 2Z"
+      />
+      <path
+        fill="#f7cd87"
+        opacity=".23"
+        d="M-38-10Q-34-15-31-13Q-32-25-18-22Q-7-36 13-22L2-23Q-5-16-12-19L-18-14Q-33-16-38-10"
+      />
+    </g>
+    <g id="tree">
+      <path
+        fill="none"
+        stroke="currentColor"
+        stroke-width="3.3"
+        d="M0 5Q-15-35 8-87M-5-29Q-14-55-32-60M-4-37Q12-42 24-68M-1-60L-17-77"
+      />
+      <use href="#bough" transform="translate(-23 -57) scale(.61 .68)" />
+      <use href="#bough" transform="translate(23 -66) scale(.64 .74)" />
+      <use href="#bough" transform="translate(-11 -74) scale(.53 .57)" />
+      <use href="#bough" transform="translate(4 -86) scale(.75 .67)" />
+    </g>
+    <filter id="mist">
+      <feGaussianBlur stdDeviation="4" />
+    </filter>
+    <g id="arch">
+      <path fill="#504e43" d="M0 0H84V160H75V51C75 8 13 8 13 51V160H0Z" />
+      <path fill="url(#stone)" d="M0 0H84V160H72V50C72 7 7 7 7 50V160H0Z" />
+      <path
+        fill="none"
+        stroke="#ffc785"
+        stroke-opacity=".45"
+        d="M4 150V50C4 3 75 3 75 50V150"
+      />
+    </g>
+    <g id="carriage">
+      <path fill="#a9523a" d="M0 0h70v16H0Z" />
+      <path fill="#383e36" d="M-1 0Q0-3 3-3H67Q71-3 71 0ZM-2 14H72V17H-2Z" />
+      {Array.from({ length: 9 }, (_, i) => (
+        <rect
+          x={4 + i * 7}
+          y="3"
+          width="4.5"
+          height="6"
+          rx=".7"
+          fill="#ffe39b"
+        />
+      ))}
+      <path d="M0 11h70" stroke="#f8ca9c" />
+    </g>
+    <filter id="paper">
+      <feTurbulence
+        type="fractalNoise"
+        baseFrequency=".72"
+        numOctaves="3"
+        stitchTiles="stitch"
+      />
+    </filter>
+    <pattern id="grain" patternUnits="userSpaceOnUse" width="160" height="160">
+      <rect width="160" height="160" filter="url(#paper)" />
+    </pattern>
+    <g id="engine">
+      <circle fill="url(#halo)" cx="-65" cy="8" r="20" />
+      <use href="#carriage" />
+      <use href="#carriage" x="73" />
+      <use href="#carriage" x="146" />
+      <path
+        fill="#343b34"
+        d="M-3 16H-72l5-5V3h6l-1-8h-2v-3h11v3h-2v8h17V-5h-3v-2h22v2h-2V6h18Z"
+      />
+      <circle fill="#fff3b7" cx="-66" cy="7" r="2.3" />
+      <path fill="#f7ddae" d="M-35-3h5v6h-5Zm7 0h4v6h-4Z" />
+      {[-58, -46, -34, -12].map((x) => (
+        <circle cx={x} cy="14" r="4" fill="#1f313c" />
+      ))}
+    </g>
+    <g id="sail">
+      <path stroke="#75685b" stroke-width="1.6" d="M0 0V-58" />
+      <path fill="#fff9df" d="M-3-53Q-8-27-28-8L-3-6ZM3-43L17-8H3Z" />
+      <path fill="#67584a" d="M-32-4Q-5-1 26-5L18 2H-21Z" />
+    </g>
+    <g id="clouds">
+      <g filter="url(#haze)" opacity=".51">
+        <path
+          fill="#f6baa6"
+          d="M-40 3Q249 91 676 44T1680 96Q1147 47 766 95T-40 66ZM-90 230Q311 132 680 196Q295 166-80 302ZM770 346Q1087 278 1700 246L1700 285Q1139 304 770 346Z"
+        />
+        <path
+          fill="#fff1d9"
+          d="M-30 94Q378 149 830 88T1680 45Q1234 41 799 134T-30 109ZM-40 316Q138 224 511 265Q147 265-40 364ZM721 229Q1134 134 1650 161L1650 191Q1246 161 721 229Z"
+        />
+        <path
+          fill="#a3c5c5"
+          d="M-50 155C194 230 435 79 989 147Q786 127 299 201T-50 155ZM845 265Q1237 178 1650 207L1650 240Q1333 196 845 265Z"
+        />
+      </g>
+    </g>
+  </defs>
+</svg>
