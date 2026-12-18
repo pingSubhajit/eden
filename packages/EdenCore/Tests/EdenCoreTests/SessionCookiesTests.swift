@@ -36,6 +36,17 @@ final class SessionCookiesTests: XCTestCase {
         await store.httpCookieStore.allCookies().map(\.name).sorted()
     }
 
+    /// WebKit can report a change after the operation returns, even after
+    /// a flush. When checking what the flush leaves pending, let the store
+    /// report each change before asking for the flush.
+    private func change(_ jar: WKHTTPCookieStore, _ edit: () async -> Void) async {
+        let observer = CookieChange()
+        jar.add(observer)
+        defer { jar.remove(observer) }
+        await edit()
+        await fulfillment(of: [observer.reported], timeout: 5)
+    }
+
     func testASessionCookieComesBackInTheNextRunAndALastingOneIsLeftToWebKit() async throws {
         let before = WKWebsiteDataStore.nonPersistent()
         let first = keeper()
@@ -140,11 +151,26 @@ final class SessionCookiesTests: XCTestCase {
 
     func testAFlushWaitsForTheWriteAlreadyUnderWay() async throws {
         let store = WKWebsiteDataStore.nonPersistent()
-        let keeper = keeper()
+        let writing = expectation(description: "the first write asked for its key")
+        let gate = Gate()
+        gate.close()
+        let lock = Lock(key: key)
+        let keeper = SessionCookies(folder: folder, key: {
+            if let key = lock.key { return key }
+            writing.fulfill()
+            gate.pass()
+            return nil
+        })
         keeper.keep(store, as: "space", restoring: true)
-        await store.httpCookieStore.setCookie(cookie("wide"))
-        // Past the settling, the write begun: a flush now still waits for it.
-        try await Task.sleep(for: .milliseconds(520))
+        let jar = store.httpCookieStore
+        await change(jar) { await jar.setCookie(cookie("wide")) }
+        await fulfillment(of: [writing], timeout: 5)
+        XCTAssertTrue(keeper.unwritten)
+
+        // Queue the flush before the first write reports its failure.
+        // Only the second write has a key and can finish the job.
+        lock.open()
+        Task { gate.open() }
         await keeper.flush()
         XCTAssertFalse(keeper.unwritten)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("space.sealed").path))
@@ -317,16 +343,31 @@ final class SessionCookiesTests: XCTestCase {
         await first.flush()
 
         let after = WKWebsiteDataStore.nonPersistent()
+        let ended = expectation(description: "the first process ended")
+        let gate = Gate()
         var asked = 0
-        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in
+        let keeper = SessionCookies(folder: folder, key: { [key] in gate.pass(); return key }, networkProcess: { _ in
             asked += 1
-            // Asked once they are in: it has ended, and they with it.
-            if asked == 2 { after.httpCookieStore.delete(wide, completionHandler: nil) }
+            // Hold the next read of the file until the old jar is empty.
+            // Otherwise the retry can still see the cookie about to go.
+            if asked == 2 {
+                gate.close()
+                ended.fulfill()
+            }
             return asked >= 2 ? 200 : 100
         })
         keeper.keep(after, as: "space", restoring: true)
         let back = expectation(description: "back")
-        keeper.whenRestored(after) { back.fulfill() }
+        var went = false
+        keeper.whenRestored(after) { went = true; back.fulfill() }
+        await fulfillment(of: [ended], timeout: 5)
+        let firstJar = await names(after)
+        XCTAssertEqual(firstJar, ["wide"])
+        await after.httpCookieStore.deleteCookie(wide)
+        let empty = await names(after)
+        XCTAssertEqual(empty, [])
+        XCTAssertFalse(went, "the page still waits for the replacement process")
+        gate.open()
         await fulfillment(of: [back], timeout: 5)
         let names = await names(after)
         XCTAssertEqual(names, ["wide"])
@@ -336,17 +377,28 @@ final class SessionCookiesTests: XCTestCase {
     func testAFailedWriteIsTriedAgainByItself() async throws {
         try Data().write(to: folder)
         let store = WKWebsiteDataStore.nonPersistent()
-        let keeper = keeper()
+        var onRead: (() -> Void)?
+        let keeper = SessionCookies(folder: folder, key: { [key] in key }, networkProcess: { _ in
+            onRead?()
+            return 100
+        })
         keeper.keep(store, as: "space", restoring: true)
-        await store.httpCookieStore.setCookie(cookie("wide"))
+        let jar = store.httpCookieStore
+        await change(jar) { await jar.setCookie(cookie("wide")) }
+
+        // WebKit reports a change just after the flush read the jar.
+        // Its settling timer mustn't beat the retry to the disk.
+        onRead = { keeper.cookiesDidChange(in: jar) }
+        let start = ContinuousClock.now
         await keeper.flush()
+        onRead = nil
+        XCTAssertTrue(keeper.unwritten, "a try waits")
         try FileManager.default.removeItem(at: folder)
         let file = folder.appendingPathComponent("space.sealed")
-        let until = Date.now + 8
-        while !FileManager.default.fileExists(atPath: file.path), Date.now < until {
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        let saved = NSPredicate { _, _ in FileManager.default.fileExists(atPath: file.path) }
+        await fulfillment(of: [XCTNSPredicateExpectation(predicate: saved, object: nil)], timeout: 8)
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "written by the try five seconds on")
+        XCTAssertGreaterThanOrEqual(start.duration(to: .now), SessionCookies.Backoff.delay(after: 1))
     }
 
     /// The same process all along: a page goes at once.
@@ -406,7 +458,8 @@ final class SessionCookiesTests: XCTestCase {
         let store = WKWebsiteDataStore.nonPersistent()
         let keeper = keeper()
         keeper.keep(store, as: "space", restoring: true)
-        await store.httpCookieStore.setCookie(cookie("wide"))
+        let jar = store.httpCookieStore
+        await change(jar) { await jar.setCookie(cookie("wide")) }
         await keeper.flush()
         XCTAssertTrue(keeper.unwritten, "a try waits")
 
@@ -414,6 +467,47 @@ final class SessionCookiesTests: XCTestCase {
         await keeper.flush()
         XCTAssertFalse(keeper.unwritten)
         XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("space.sealed").path))
+        let after = await putBack()
+        XCTAssertEqual(after, ["wide@.youtube.example/"])
+    }
+
+    /// A flush retries a failed write. A cookie set after it read the jar
+    /// needs its own write, even though the retry is still pending.
+    func testAChangeDuringARetryGetsItsOwnWrite() async throws {
+        let lock = Lock(key: key)
+        let gate = Gate()
+        gate.close()
+        let saving = expectation(description: "the flush is saving the first cookie")
+        let again = expectation(description: "the change started another write")
+        let file = folder.appendingPathComponent("space.sealed")
+        let keeper = SessionCookies(folder: folder, key: {
+            guard let key = lock.key else { return nil }
+            if FileManager.default.fileExists(atPath: file.path) {
+                again.fulfill()
+            } else {
+                saving.fulfill()
+                gate.pass()
+            }
+            return key
+        })
+        let store = WKWebsiteDataStore.nonPersistent()
+        keeper.keep(store, as: "space", restoring: true)
+        let jar = store.httpCookieStore
+        await change(jar) { await jar.setCookie(cookie("wide")) }
+        await keeper.flush()
+        XCTAssertTrue(keeper.unwritten)
+
+        lock.open()
+        let flush = Task { await keeper.flush() }
+        await fulfillment(of: [saving], timeout: 5)
+        await change(jar) { await jar.setCookie(cookie("later")) }
+        gate.open()
+        await flush.value
+        await fulfillment(of: [again], timeout: 5)
+        await keeper.flush()
+        let after = await putBack()
+        XCTAssertEqual(after, ["later@.youtube.example/", "wide@.youtube.example/"])
+        XCTAssertFalse(keeper.unwritten)
     }
 
     /// Signed out of the last of them: a file that couldn't be removed
@@ -422,12 +516,13 @@ final class SessionCookiesTests: XCTestCase {
         let store = WKWebsiteDataStore.nonPersistent()
         let keeper = keeper()
         keeper.keep(store, as: "space", restoring: true)
-        await store.httpCookieStore.setCookie(cookie("wide"))
+        let jar = store.httpCookieStore
+        await change(jar) { await jar.setCookie(cookie("wide")) }
         await keeper.flush()
         let file = folder.appendingPathComponent("space.sealed")
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
 
-        for gone in await store.httpCookieStore.allCookies() { await store.httpCookieStore.deleteCookie(gone) }
+        for gone in await jar.allCookies() { await change(jar) { await jar.deleteCookie(gone) } }
         // A folder nothing can be removed from.
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
@@ -494,24 +589,24 @@ final class SessionCookiesTests: XCTestCase {
         let store = WKWebsiteDataStore.nonPersistent()
         let keeper = keeper()
         keeper.keep(store, as: "space", restoring: true)
-        await store.httpCookieStore.setCookie(made("sid", domain: ".site.test"))
-        await store.httpCookieStore.setCookie(made("auth", domain: "accounts.site.test"))
-        await store.httpCookieStore.setCookie(made("other", domain: ".elsewhere.test"))
+        let jar = store.httpCookieStore
+        await change(jar) { await jar.setCookie(made("sid", domain: ".site.test")) }
+        await change(jar) { await jar.setCookie(made("auth", domain: "accounts.site.test")) }
+        await change(jar) { await jar.setCookie(made("other", domain: ".elsewhere.test")) }
         await keeper.flush()
 
         var during: [String] = []
         await keeper.clearing(store, matching: { $0.hasSuffix("site.test") }) {
             await keeper.flush()
             during = await putBack()
-            for cookie in await store.httpCookieStore.allCookies() where cookie.domain.hasSuffix("site.test") {
-                await store.httpCookieStore.deleteCookie(cookie)
+            for cookie in await jar.allCookies() where cookie.domain.hasSuffix("site.test") {
+                await change(jar) { await jar.deleteCookie(cookie) }
             }
         }
         XCTAssertEqual(during, ["other@.elsewhere.test/"], "gone from the file before WebKit is done")
         await keeper.flush()
         let after = await putBack()
         XCTAssertEqual(after, ["other@.elsewhere.test/"])
-        try await Task.sleep(for: .milliseconds(50))
         XCTAssertFalse(keeper.unwritten, "nothing left waiting to be tried again")
     }
 
@@ -717,6 +812,12 @@ final class SessionCookiesTests: XCTestCase {
         await keeper().clearing(.nonPersistent(), matching: { _ in true }) { cleared = true }
         XCTAssertTrue(cleared)
     }
+}
+
+private final class CookieChange: NSObject, WKHTTPCookieStoreObserver {
+    let reported = XCTestExpectation(description: "WebKit reported the cookie change")
+
+    func cookiesDidChange(in cookieStore: WKHTTPCookieStore) { reported.fulfill() }
 }
 
 /// A network process whose pid a test changes, as WebKit's starting over.
