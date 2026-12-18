@@ -1,5 +1,6 @@
 import EdenCore
 import Foundation
+import Observation
 import Testing
 import WebKit
 @testable import Eden
@@ -819,18 +820,26 @@ struct BrowserTests {
         }
     }
 
-    @Test func closingAPrivateDataDownloadDeletesTheFile() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func closingAPrivateDataDownloadDeletesTheFile() async throws {
         let b = browser()
         let page = b.newTab(private: true)
-        #expect(b.go("data:application/octet-stream;base64,SGVsbG8=", in: page))
+        try #require(b.go("data:application/octet-stream;base64,SGVsbG8=", in: page))
         _ = page.webView
-        for _ in 0..<300 {
-            if b.downloads.privateItems.first?.file != nil { break }
-            try await Task.sleep(for: .milliseconds(50))
+
+        // WebKit can take several seconds to hand over even a small file.
+        // Follow this tab's download through both registration and completion.
+        let states = Observations {
+            b.downloads.privateItems.first { $0.privateTab == page.id }?.state
         }
-        let file = try #require(b.downloads.privateItems.first?.file)
+        let result = await states.compactMap { $0 }.first { @Sendable state in state != .going }
+        guard case .done(let file) = result else {
+            Issue.record("The private download did not finish.")
+            return
+        }
         #expect(try Data(contentsOf: file) == Data("Hello".utf8))
         b.closeAll(private: true)
+        #expect(page.browser == nil)
         #expect(b.downloads.privateItems.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
