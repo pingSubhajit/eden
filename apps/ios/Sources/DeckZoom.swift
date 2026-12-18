@@ -86,9 +86,8 @@ final class DeckDirector {
     @ObservationIgnored private(set) var picture: UIImage? {
         didSet { told.picture = picture }
     }
-    /// The colour behind the clock over the hero's page, which its picture
-    /// doesn't have: it goes into the card with the page, gone a quarter of
-    /// the way.
+    /// The live colour behind the clock can change since the last picture.
+    /// Blend it into the card over the first quarter of the zoom.
     @ObservationIgnored private(set) var band: UIColor? {
         didSet { told.band = band }
     }
