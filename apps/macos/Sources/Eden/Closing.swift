@@ -110,7 +110,7 @@ extension Browser {
     /// load with the front space's sign-ins on the way to another space.
     func openSent(_ page: DeviceTabs.Page) {
         guard let url = Continuity.page(URL(string: page.url)),
-              !openHere.contains(History.identity(for: url)) else { return }
+              !openPages(includingWaking: true).contains(History.identity(for: url)) else { return }
         let space = page.space.flatMap { id in
             prefs.usesSpaces && spaces.contains(where: { $0.id == id }) ? id : nil
         } ?? spaceID

@@ -336,6 +336,55 @@ final class TabActionsTests: XCTestCase {
         XCTAssertEqual(browser.activeID, active)
     }
 
+    func testRepeatSendWhileRestoredTabWakesBeforeItsFirstCommit() throws {
+        let browser = makeBrowser()
+        let page = DeviceTabs.Page(url: "https://five.example/article", title: "Five")
+        browser.openSent(page)
+        let received = try XCTUnwrap(browser.tabs.last)
+        let before = browser.tabs.map(\.id)
+        let active = browser.activeID
+
+        // No window yet. WebKit hasn't committed the first page, so it
+        // can't be offered to another device as a page we've reached.
+        XCTAssertTrue(received.wake())
+        XCTAssertNil(received.settledIdentity)
+        XCTAssertNil(Sync.page(of: received, in: browser.spaceID))
+        XCTAssertFalse(browser.openHere.contains(page.url))
+        browser.openSent(DeviceTabs.Page(url: page.url + "#part", title: "Five"))
+        XCTAssertEqual(browser.tabs.map(\.id), before)
+        XCTAssertEqual(browser.activeID, active)
+
+        received.stop()
+        browser.openSent(page)
+        XCTAssertEqual(browser.tabs.dropLast().map(\.id), before, "Stop lets a later send through")
+    }
+
+    func testRepeatSendIgnoresAPrivateTabWakingAtTheSameAddress() throws {
+        let browser = makeBrowser()
+        let page = DeviceTabs.Page(url: "https://five.example/", title: "Five")
+        let tab = Tab(shy: true)
+        browser.prepare(tab)
+        tab.restore(url: try XCTUnwrap(URL(string: page.url)), title: page.title)
+        browser.insert(tab, at: browser.tabs.count)
+        XCTAssertTrue(tab.wake())
+        let count = browser.tabs.count
+        browser.openSent(page)
+        XCTAssertEqual(browser.tabs.count, count + 1)
+        XCTAssertEqual(browser.tabs.last?.shy, false)
+    }
+
+    func testFailedWakeDoesNotBlockANewSend() throws {
+        let browser = makeBrowser()
+        let page = DeviceTabs.Page(url: "https://failed.example/", title: "Failed")
+        browser.openSent(page)
+        let received = try XCTUnwrap(browser.tabs.last)
+        let count = browser.tabs.count
+        XCTAssertTrue(received.wake())
+        received.failedToArrive("Offline", at: URL(string: page.url))
+        browser.openSent(page)
+        XCTAssertEqual(browser.tabs.count, count + 1)
+    }
+
     func testSentTabStartsInItsOwnSpaceWithItsOwnSignIns() throws {
         let browser = makeBrowser()
         let prefs = browser.prefs
