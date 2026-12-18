@@ -52,24 +52,24 @@ struct PageView: UIViewRepresentable {
         // own fold rather than through this view, which isn't drawn again
         // as the page scrolls.
         tuck?.foldMoved = { [weak host] fold, animated in host?.folded(fold, animated: animated) }
-        // The page told what lies over it — the status bar above, the bar
-        // and the home indicator below — so it starts clear of the one and
-        // ends clear of the other, scrolling on under both, and what it
-        // keeps fixed at its top or bottom is kept out from under them.
-        // Every page the same way, whatever covered it before: the insets
-        // are these alone, never the system's guess beside them.
+        // A top inset here also takes that space away from CSS. Give it
+        // back to pages that use viewport-fit=cover, keeping the scroll
+        // indicator clear of the clock either way.
         let scroll = page.scrollView
         scroll.contentInsetAdjustmentBehavior = .never
-        let obscured = UIEdgeInsets(top: top, left: 0, bottom: covered, right: 0)
+        let pageTop = tab.drawsUnderClock ? 0 : top
+        if scroll.verticalScrollIndicatorInsets.top != top {
+            scroll.verticalScrollIndicatorInsets.top = top
+        }
+        let obscured = UIEdgeInsets(top: pageTop, left: 0, bottom: covered, right: 0)
         guard page.obscuredContentInsets != obscured else { return }
-        // A page at its top stays at its top, now further down.
+        // Keep a page at the top when the viewport becomes known.
         let atTop = scroll.contentOffset.y <= -scroll.contentInset.top
         page.obscuredContentInsets = obscured
-        scroll.contentInset.top = top
+        scroll.contentInset.top = pageTop
         scroll.contentInset.bottom = covered
-        scroll.verticalScrollIndicatorInsets.top = top
         scroll.verticalScrollIndicatorInsets.bottom = covered
-        if atTop { scroll.contentOffset.y = -top }
+        if atTop { scroll.contentOffset.y = -pageTop }
     }
 }
 
@@ -78,8 +78,7 @@ struct PageView: UIViewRepresentable {
 /// there stays legible on any page while the page under the bar is still
 /// the page. As tall as the bar covers, lower as the bar folds, and drawn
 /// in the page's own lightness, so a white page in dark mode isn't darkened
-/// under the bar. The status bar has the page's own colour behind it
-/// instead (ClockBand).
+/// under the bar. ClockBand handles the status bar.
 final class PageHost: UIView {
     private let blur = LayeredBlur()
     private var blurHeight: NSLayoutConstraint?
@@ -117,8 +116,8 @@ final class PageHost: UIView {
             page.topAnchor.constraint(equalTo: topAnchor),
             page.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-        // The blur under the bar is Eden's own, and the page's own colour
-        // runs up behind the clock: none of the system's edges.
+        // Eden handles both edges. The system blur would reach controls
+        // just below the status bar.
         page.scrollView.topEdgeEffect.isHidden = true
         page.scrollView.bottomEdgeEffect.isHidden = true
     }

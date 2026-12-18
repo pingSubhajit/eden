@@ -142,8 +142,6 @@ struct TabContent: View {
                 // Up under the status bar, the page told how much of it lies
                 // there (pageTop).
                 .ignoresSafeArea(edges: .top)
-                // Behind the clock, the colour at the page's top, so its own
-                // bar or header reads as running up to the screen's edge.
                 .overlay(alignment: .top) { ClockBand(tab: tab) }
         } else {
             StartPage(browser: browser, tab: tab, searching: searching, openDeck: openDeck)
@@ -152,16 +150,26 @@ struct TabContent: View {
     }
 }
 
-/// Behind the status bar: the colour at the top of the page (Tab.behindClock),
-/// solid, as tall as the status bar, easing from one colour to the next as
-/// the page scrolls or changes. Nothing over a page that never arrived, nor
-/// where nothing lies over the page's top (the iPad).
+/// On an edge-to-edge page, keep the clock legible over moving pictures
+/// without hiding them. Other pages extend their top colour to the edge.
 struct ClockBand: View {
     let tab: Tab
     @Environment(\.pageTop) private var top
 
     var body: some View {
-        if top > 0, let colour = tab.behindClock {
+        if top > 0, tab.drawsUnderClock {
+            let light = tab.clockIsLight ?? true
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .environment(\.colorScheme, light ? .light : .dark)
+                .overlay((light ? Color.white : Color.black).opacity(0.25))
+                .mask(LinearGradient(colors: [.black.opacity(0.8), .black, .black, .clear],
+                                     startPoint: .top, endPoint: .bottom))
+                .frame(height: top)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        } else if top > 0, let colour = tab.behindClock {
             Color(uiColor: colour)
                 .frame(height: top)
                 .frame(maxWidth: .infinity)
