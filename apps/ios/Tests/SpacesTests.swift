@@ -129,9 +129,9 @@ struct SpacesTests {
         let personalFront = try #require(browser.active)
         let work = browser.addSpace(named: "Work", sharesSignIns: true)
         #expect(browser.spaceID == work.id)
-        #expect(browser.spaceTabs.count == 1, "a new space starts with an empty tab")
+        #expect(browser.spaceTabs.isEmpty, "a new space has no cards")
         browser.go(c.absoluteString, in: browser.active)
-        browser.newTab(private: true)
+        browser.newTab(url: a, private: true)
 
         browser.enter(Space.firstID)
         #expect(browser.active === personalFront, "back to the tab left in front")
@@ -168,7 +168,7 @@ struct SpacesTests {
     @Test func aPageAnsweringInASpaceOutOfSightIsWrittenInItsOwn() throws {
         let browser = launch()
         let work = browser.addSpace(named: "Work", sharesSignIns: true)
-        let worker = try #require(browser.active)
+        let worker = browser.newTab(url: a)
         browser.enter(Space.firstID)
         // The page arrives somewhere while Personal is in front.
         worker.restore(url: c, title: "C")
@@ -181,7 +181,7 @@ struct SpacesTests {
     @Test func aPopUpFromASpaceOutOfSightWaitsThere() throws {
         let browser = launch()
         let work = browser.addSpace(named: "Work", sharesSignIns: true)
-        let opener = try #require(browser.active)
+        let opener = browser.newTab(url: a)
         browser.enter(Space.firstID)
         let personal = browser.active
         let popUp = try #require(browser.adopt(configuration: Tab.configuration(private: false),

@@ -92,6 +92,16 @@ final class Tab: NSObject, Identifiable {
     /// Kept on disk too for the next launch, never a private tab's
     /// (CardPictures).
     private(set) var snapshot: UIImage?
+    @ObservationIgnored private var snapshotURL: URL?
+    @ObservationIgnored private var snapshotTicket: PagePictures.Ticket?
+
+    @MainActor func closingPicture(for address: URL) -> UIImage? {
+        guard !isPrivate, !peeking, failure == nil, url == address else { return nil }
+        if snapshotURL == address, snapshotTicket == PagePictures.shared.ticket(), let snapshot { return snapshot }
+        guard !isLoading, built?.url == address, let image = now() else { return nil }
+        CardPictures.shared.keep(image, for: address, store: storeID, ticket: PagePictures.shared.ticket())
+        return image
+    }
     @ObservationIgnored private var pictureRevision = 0
 
     /// Who the tab tells about pages it loads and windows it opens.
@@ -252,6 +262,7 @@ final class Tab: NSObject, Identifiable {
         putAway = false
         failure = nil
         self.url = url
+        browser?.admitDestination(self)
         if let built {
             Shield.shared.tune(configuration.userContentController, for: url.host())
             // Not before the blocker's list is ready, at launch
@@ -274,6 +285,7 @@ final class Tab: NSObject, Identifiable {
         self.url = url
         self.title = title
         pending = url
+        browser?.admitDestination(self)
     }
 
     /// A pop-up's address, to show until its page says where it is: WebKit
@@ -384,6 +396,20 @@ final class Tab: NSObject, Identifiable {
         return try? await built.callAsyncJavaScript(body, arguments: arguments, in: nil, contentWorld: Tab.world)
     }
 
+    /// Only the visible document. Never wake a sleeping tab for another device.
+    func continuePicture(for address: String) async -> CGImage? {
+        guard !isPrivate, !peeking, failure == nil, !isLoading, let built, built.window != nil,
+              url?.absoluteString == address, built.url == url else { return nil }
+        let document = generation
+        let config = WKSnapshotConfiguration()
+        config.snapshotWidth = 360
+        config.afterScreenUpdates = false
+        guard let image = try? await built.takeSnapshot(configuration: config),
+              generation == document, built === self.built, built.url?.absoluteString == address,
+              browser?.active === self, let cg = image.cgImage else { return nil }
+        return cg
+    }
+
     /// The page as it shows now: kept small as its card (`snapshot`), and
     /// handed back as drawn, for the page to shrink into that card. Nil with
     /// no page on screen.
@@ -457,6 +483,8 @@ final class Tab: NSObject, Identifiable {
         guard pictureRevision == revision, generation == document, self.url == url, built != nil,
               !peeking, failure == nil, PagePictures.shared.ticket() == ticket else { return }
         snapshot = picture
+        snapshotURL = url
+        snapshotTicket = ticket
         if !isPrivate {
             CardPictures.shared.keep(picture, for: url, store: storeID, ticket: ticket)
         }
@@ -547,6 +575,8 @@ final class Tab: NSObject, Identifiable {
 
     /// The page and everything it keeps let go, as the tab closes.
     func close() {
+        // A draft can be replaced without ever passing through Browser.close.
+        if isPrivate { browser?.downloads.forget(privateTab: id) }
         // Nothing it is still asked does anything to the browser.
         browser = nil
         watching.forEach { $0.invalidate() }
@@ -879,7 +909,10 @@ extension Tab: WKNavigationDelegate {
         let page = emptyPopup ? nil : previous ?? (keepsBlankPage ? URL(string: "about:blank") : nil)
         failure = nil
         url = page
-        if page == nil { title = "" }
+        if page == nil {
+            title = ""
+            if opener == nil { browser?.returnToStart(self) }
+        }
         browser?.tabChanged(self)
         // A private file belongs to the page that opened the empty window.
         // Closing the window would otherwise discard the download with it.

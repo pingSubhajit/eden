@@ -1,5 +1,6 @@
 import EdenCore
 import AppKit
+import WebKit
 import Combine
 import IOKit
 import SwiftUI
@@ -151,6 +152,44 @@ final class Sync: ObservableObject {
     }
 
     private var cloud: CloudSync?
+    private var refreshPicture = false
+
+    private var frontPicture: (tab: UUID, space: UUID?, url: String, ticket: PagePictures.Ticket, image: CGImage)?
+
+    func keepClosed(_ page: DeviceTabs.Closed, tab: Tab) {
+        var image: CGImage?
+        if let front = frontPicture, front.tab == tab.id, front.space == page.space,
+           front.url == page.url, front.ticket == PagePictures.shared.ticket() {
+            image = front.image
+            frontPicture = nil
+        }
+        // Background tabs also have a hover picture in their own store.
+        cloud?.keepClosed(page, store: tab.store.identifier, image: image)
+    }
+
+    fileprivate func shareFront(_ page: DeviceTabs.Page?, closed: [DeviceTabs.Closed]?) {
+        cloud?.shareClosed(closed)
+        let force = refreshPicture
+        refreshPicture = false
+        cloud?.shareFront(page, force: force) { [weak self] in
+            let ticket = PagePictures.shared.ticket()
+            guard let page, let browser = Browsers.front, browser.profileID == Profile.personalID,
+                  !browser.isPopup, let tab = browser.active, tab.id == page.tabID,
+                  !tab.shy, !tab.bench, !tab.loading, browser.spaceID == page.space,
+                  let view = tab.built, view.window != nil, view.url?.absoluteString == page.url,
+                  tab.restAddress?.absoluteString == page.url else { return nil }
+            let config = WKSnapshotConfiguration()
+            config.snapshotWidth = 400
+            config.afterScreenUpdates = false
+            guard let image = try? await view.takeSnapshot(configuration: config),
+                  browser.active === tab, view === tab.built, !tab.loading,
+                  view.url?.absoluteString == page.url, browser.spaceID == page.space,
+                  let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+                  ticket == PagePictures.shared.ticket() else { return nil }
+            self?.frontPicture = (tab.id, page.space, page.url, ticket, cg)
+            return cg
+        }
+    }
     private lazy var appScope = AppScope(sync: self)
     private var profileScopes: [UUID: ProfileScope] = [:]
     private var bag: Set<AnyCancellable> = []
@@ -243,6 +282,7 @@ final class Sync: ObservableObject {
         NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)
             .sink { [weak self] _ in
                 Sync.seen = Sync.minute(Date().timeIntervalSince1970)
+                self?.refreshPicture = true
                 self?.checkAfterLeaving()
                 self?.cloud?.localChange()
             }.store(in: &bag)
@@ -288,6 +328,7 @@ final class Sync: ObservableObject {
     }
 
     private func end() {
+        frontPicture = nil
         handoffChecks?.cancel()
         handoffChecks = nil
         bag.removeAll()
@@ -772,7 +813,9 @@ private final class AppScope: SyncScope {
 
     func snapshot(agreed: [String: String]) -> [String: String] {
         var items = SyncSettings.items(Shared.prefs)
-        items.merge(SyncItems.tabs(Sync.openTabs(device: sync.device, agreed: agreed[own]))) { mine, _ in mine }
+        let tabs = Sync.openTabs(device: sync.device, agreed: agreed[own])
+        sync.shareFront(tabs.frontPage, closed: tabs.closed)
+        items.merge(SyncItems.tabs(tabs)) { mine, _ in mine }
         items.merge(sync.asks) { mine, _ in mine }
         // What other devices asked of this Mac and it hasn't done yet.
         items.merge(SyncItems.standingAsks(agreed, of: sync.device, answered: sync.answered,

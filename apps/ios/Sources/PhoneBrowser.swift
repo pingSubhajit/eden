@@ -10,6 +10,7 @@ import WebKit
 /// it, a hold opens the page menu. Reading on down the page folds the bar to
 /// the site's name; looking back up, or a tap on it, brings it back.
 struct PhoneBrowser: View {
+    @State private var startTarget: StartTarget?
     let browser: Browser
     @State private var typing = Typing()
     @FocusState private var focused: Bool
@@ -56,9 +57,16 @@ struct PhoneBrowser: View {
             (device.frontPage ?? device.tabs.first).flatMap { RemotePicture($0, browser: browser) }
         }
         ZStack {
-            TabContent(browser: browser, tab: tab)
-                // Under the veil while typing: VoiceOver stays with the field.
-                .accessibilityHidden(veiled)
+            TabContent(browser: browser, tab: tab, searching: typing.searching) { target in
+                guard showTabs(tab) else { return }
+                typing.cancel()
+                startTarget = target
+                director.arrive()
+            }
+                // Wait for the deck to leave before exposing the buttons
+                // beneath it to touches or VoiceOver.
+                .allowsHitTesting(!director.shown)
+                .accessibilityHidden(veiled || director.shown)
                 .environment(\.pageCovered, covered)
                 .environment(\.footNow, footInset)
                 .environment(\.pageTop, top)
@@ -110,7 +118,7 @@ struct PhoneBrowser: View {
             if director.shown {
                 DeckFade(director: director) {
                     TabOverview(browser: browser, showingPrivate: $showingPrivate, director: director, query: tabQuery,
-                                newTab: newTabFromDeck) {
+                                target: startTarget, newTab: newTabFromDeck) {
                         leaveTabs(to: $0, velocity: $1)
                     }
                 }
@@ -228,7 +236,7 @@ struct PhoneBrowser: View {
     /// The page is under the veil: typing over a page, or over a start page
     /// once something is typed.
     private var veiled: Bool {
-        typing.editing && (browser.active?.url != nil || !typing.text.isEmpty)
+        typing.editing && (browser.active?.url != nil || typing.searching)
     }
 
     /// Any word of the keyboard coming, changing or going: made once, not
@@ -281,7 +289,7 @@ struct PhoneBrowser: View {
                 let offers = typing.offers(in: browser)
                 VStack(spacing: Metrics.barGap) {
                     if !offers.isEmpty {
-                        SuggestionCard(browser: browser, offers: offers) {
+                        SuggestionCard(browser: browser, typing: typing, offers: offers) {
                             typing.filling($0) != nil
                         } pick: {
                             typing.pick($0, in: browser)
@@ -456,7 +464,7 @@ struct PhoneBrowser: View {
         Feel.tick.play()
         let group = director.groupID.flatMap { browser.members(of: $0).first?.group }
         let tab = browser.newTab(private: showingPrivate)
-        if let group, !showingPrivate { browser.assign(group, to: [tab]) }
+        if let group, !showingPrivate { tab.group = group }
         leaveTabs(to: nil)
         typing.start(over: tab)
     }
@@ -557,6 +565,7 @@ struct PhoneBrowser: View {
         guard !director.shown, !walk.walking else { return false }
         menuShown = false
         tuck.untuck()
+        startTarget = nil
         showingPrivate = tab?.isPrivate ?? false
         tabQuery = ""
         let room = showingPrivate ? browser.privateTabs : browser.spaceTabs
@@ -588,7 +597,7 @@ struct PhoneBrowser: View {
     /// Typing: the field over the keyboard, grown from the one at rest.
     private var editorRow: some View {
         HStack(spacing: Metrics.barGap) {
-            AddressEditor(text: $typing.text, selection: $typing.selection, focus: $focused, height: Metrics.bar) {
+            AddressEditor(typing: typing, focus: $focused, height: Metrics.bar) {
                 typing.submit(in: browser)
             }
             .glassEffect(.regular, in: .capsule)

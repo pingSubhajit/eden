@@ -44,7 +44,8 @@ final class Walk {
     /// The tabs walked through from `tab`: its room, as the deck shows it,
     /// pins left out, and where it is in it. Nil for a pin's own page.
     private static func row(of tab: Tab, in browser: Browser) -> (tabs: [Tab], index: Int)? {
-        let tabs = tab.isPrivate ? browser.privateTabs : browser.looseTabs
+        var tabs = tab.isPrivate ? browser.privateTabs : browser.looseTabs
+        if tab === browser.draft { tabs.append(tab) }
         return tabs.firstIndex(where: { $0.id == tab.id }).map { (tabs, $0) }
     }
 
@@ -298,7 +299,7 @@ private struct WalkNeighbour: View {
             }
             .frame(width: size.width, height: size.height)
         } else {
-            StartPage(browser: browser, tab: tab, private: isPrivate)
+            StartPage(browser: browser, tab: tab, private: isPrivate, openDeck: { _ in })
                 .safeAreaPadding(.top, top)
                 // A private tab's start page is dark, as TabContent draws it.
                 .environment(\.colorScheme, isPrivate ? .dark : scheme)

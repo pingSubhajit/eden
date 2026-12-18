@@ -183,7 +183,7 @@ struct WalkTests {
         var opened: Tab?
         walk.end(speed: 0, width: width) { opened = $0 }
         try await settled(walk)
-        #expect(browser.tabs.count == 4)
+        #expect(browser.tabs.count == 3)
         #expect(opened != nil && opened?.id == browser.activeID)
         #expect(opened?.url == nil)
     }
@@ -211,7 +211,7 @@ struct WalkTests {
         browser.select(tabs[1])
         walkOn.abandon()
         #expect(walkOn.phase == .idle && !walkOn.walking)
-        #expect(browser.tabs.contains { $0 === empty })
+        #expect(!browser.tabs.contains { $0 === empty })
     }
 }
 
