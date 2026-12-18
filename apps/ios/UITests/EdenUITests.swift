@@ -800,7 +800,10 @@ final class EdenUITests: XCTestCase {
         app.buttons["Done"].firstMatch.tap()
 
         // The private tab closed: its file is gone, the other kept.
-        openMenu("Close Tab")
+        showMenu()
+        let close = app.alerts["page-menu"].buttons["close-tab"]
+        XCTAssertTrue(close.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        close.tap()
         openMenu("Downloads")
         XCTAssertTrue(app.navigationBars["Downloads"].waitForExistence(timeout: 5))
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: all("download-row"))
