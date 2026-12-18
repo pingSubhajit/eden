@@ -94,10 +94,18 @@
   .showcase[data-motion="opening"] .demo {
     pointer-events: none;
   }
+  /* Move the pause button back into its corner as the shot settles. */
+  .showcase[data-motion="opening"] {
+    --arrival: 4.1s cubic-bezier(0.52, 0.06, 0.21, 1) 4.9s both;
+  }
+  .showcase[data-motion="opening"] .garden-control {
+    animation: clear-clock var(--arrival);
+    animation-play-state: inherit;
+  }
   .showcase[data-motion="opening"] .wallpaper {
     z-index: 8;
     background-color: transparent;
-    animation: frame-garden 4.1s cubic-bezier(0.52, 0.06, 0.21, 1) 4.9s both;
+    animation: frame-garden var(--arrival);
   }
   .showcase[data-motion="opening"] .demo {
     max-width: calc(var(--slot-width) * var(--window-width));
@@ -111,6 +119,7 @@
      outside the positioned slot so the poster can fill the viewport. */
   html[data-intro] .showcase[data-motion="waiting"]::before {
     z-index: 8;
+    min-height: 100vh;
   }
   .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper::after {
     pointer-events: none;
@@ -126,6 +135,12 @@
   @keyframes uncover {
     to {
       visibility: hidden;
+    }
+  }
+  @keyframes clear-clock {
+    from {
+      translate: calc(-1 * env(safe-area-inset-right, 0px))
+        env(safe-area-inset-top, 0px);
     }
   }
   @keyframes frame-garden {

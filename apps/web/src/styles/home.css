@@ -3,7 +3,8 @@
   --paper: white;
   --muted: #686a6c;
   --wash: #f5f5f5;
-  --gutter: clamp(20px, 3.2vw, 62px);
+  --side: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --gutter: max(var(--side), clamp(20px, 3.2vw, 62px));
   font: 400 14px/1.55 var(--sans);
   letter-spacing: -0.015em;
 }
@@ -18,7 +19,7 @@
   margin-inline: auto;
 }
 .home main {
-  padding-top: 64px;
+  padding-top: calc(64px + env(safe-area-inset-top, 0px));
 }
 .overview .cta,
 .home .secondary,
@@ -98,7 +99,7 @@
 }
 @media (max-width: 720px) {
   .home main {
-    padding-top: 56px;
+    padding-top: calc(56px + env(safe-area-inset-top, 0px));
   }
   .overview {
     padding: 60px 19px 58px;

@@ -14,9 +14,12 @@ function gardenTour(stage: HTMLElement) {
     // Keep the window at its final layout width while the jungle shrinks.
     stage.style.setProperty("--slot-width", `${rect.width}px`);
     const right = rect.right - document.documentElement.clientWidth;
+    // innerHeight stops above the iPhone toolbar. Use the full viewport
+    // for the opening inset so the canvas can draw under the glass.
+    const bottom = `calc(${rect.bottom - 1}px - 100vh)`;
     stage.style.setProperty(
       "--screen",
-      `${-rect.top - 1}px ${Math.floor(right)}px ${rect.bottom - innerHeight - 1}px ${Math.floor(-rect.left)}px`,
+      `${-rect.top - 1}px ${Math.floor(right)}px ${bottom} ${Math.floor(-rect.left)}px`,
     );
   };
   const canvas = stage.querySelector<HTMLCanvasElement>(".forest");

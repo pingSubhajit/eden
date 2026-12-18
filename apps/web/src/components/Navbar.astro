@@ -64,6 +64,8 @@ const home = Astro.url.pathname === "/";
     z-index: 4;
     top: 16px;
     inset-inline: 0;
+    margin-top: env(safe-area-inset-top, 0px);
+    max-width: calc(100% - 2 * var(--side, 0px));
     margin-inline: auto;
     width: min(940px, calc(100% - 40px));
     display: flex;
