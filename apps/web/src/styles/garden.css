@@ -94,17 +94,9 @@
   .showcase[data-motion="opening"] .demo {
     pointer-events: none;
   }
-  .showcase[data-motion="opening"] .wallpaper,
-  html[data-intro] .showcase[data-motion="waiting"] .wallpaper {
-    z-index: 8;
-  }
-  html[data-intro] .showcase[data-motion="waiting"] .wallpaper {
-    animation: wait-for-script 4s step-end forwards;
-    position: fixed;
-    inset: 0;
-    border-radius: 0;
-  }
   .showcase[data-motion="opening"] .wallpaper {
+    z-index: 8;
+    background-color: transparent;
     animation: frame-garden 4.1s cubic-bezier(0.52, 0.06, 0.21, 1) 4.9s both;
   }
   .showcase[data-motion="opening"] .demo {
@@ -115,25 +107,25 @@
   .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper {
     animation-play-state: paused;
   }
-  /* This still is the first frame of the mesh, shown only while WebGL starts. */
-  html[data-intro] .showcase[data-motion="waiting"] .wallpaper::after,
+  /* A fixed poster leaves its colour behind the bars in iOS WebKit. Start
+     outside the positioned slot so the poster can fill the viewport. */
+  html[data-intro] .showcase[data-motion="waiting"]::before {
+    z-index: 8;
+  }
+  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper::after {
+    pointer-events: none;
+  }
+  html[data-intro] .showcase[data-motion="waiting"]::before,
   .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper::after {
     content: "";
     position: absolute;
     inset: 0;
     background: #30493d url("/leaves.webp") center/cover;
-    pointer-events: none;
     animation: uncover 4s step-end forwards;
   }
   @keyframes uncover {
     to {
       visibility: hidden;
-    }
-  }
-  @keyframes wait-for-script {
-    to {
-      position: absolute;
-      z-index: 0;
     }
   }
   @keyframes frame-garden {

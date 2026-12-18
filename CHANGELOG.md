@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The homepage intro no longer leaves a green strip behind the iPhone address bar or pull to refresh (#184).
 - Website links now draw their arrows inline so they stay visible on Mac and iPhone, including during local development.
 - The website dev server now accepts requests through the preview tunnel.
 - Mac sidebar groups in the website preview open and close without flashing. Drag tabs, pins and whole groups to reorder them or move them across the divider.
