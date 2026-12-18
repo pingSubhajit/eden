@@ -1,3 +1,4 @@
+import { linkArrow } from "../linkArrow.ts";
 import {
   blendArtwork,
   resizeOffers,
@@ -215,7 +216,8 @@ export function mount(root: HTMLElement) {
     else if (key.startsWith("https://")) {
       // Keep links outside our origin isolated. The host can forbid embedding.
       const link = document.createElement("a");
-      link.textContent = "Open " + domain(key) + " in a new window ↗";
+      link.textContent = "Open " + domain(key) + " in a new window";
+      link.insertAdjacentHTML("beforeend", linkArrow);
       link.href = key;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -309,7 +311,7 @@ export function mount(root: HTMLElement) {
           : "") +
         suggestions(s, d, q === original ? "" : q, isNew) +
         (q && !url
-          ? `<a class="item" href="https://www.google.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener noreferrer">${icon("search")}Search the web ↗</a>`
+          ? `<a class="item" href="https://www.google.com/search?q=${encodeURIComponent(q)}" target="_blank" rel="noopener noreferrer">${icon("search")}<span>Search the web${linkArrow}</span></a>`
           : "");
       for (const b of offers.querySelectorAll("button")) b.type = "button";
       offers.scrollTop = 0;

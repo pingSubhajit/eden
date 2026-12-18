@@ -1,3 +1,4 @@
+import { linkArrow } from "../linkArrow.ts";
 import {
   current,
   domain,
@@ -223,7 +224,7 @@ const collections: Record<string, [string, string[]]> = {
 };
 export function collection(key: string) {
   const [title, items] = collections[key];
-  return `<div class="collection"><div>${mark(key)}${site(key).title}<a href="${site(key).url}" target="_blank" rel="noopener noreferrer">Open site ↗</a></div>
+  return `<div class="collection"><div>${mark(key)}${site(key).title}<a href="${site(key).url}" target="_blank" rel="noopener noreferrer">Open site${linkArrow}</a></div>
  <div class="essay"><div class="location">Eden preview</div><h3>${title}</h3>
  ${items.map((item, i) => `<button data-act="visit" data-key="${essays[i]}"><svg aria-hidden="true"><use href="#art-${essays[i]}"/></svg><span>${item}<small>${site(essays[i]).title}</small></span>${icon("forward")}</button>`).join("")}</div></div>`;
 }

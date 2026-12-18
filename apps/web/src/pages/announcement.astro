@@ -1,4 +1,5 @@
 ---
+import { linkArrow } from "../components/linkArrow";
 import "@fontsource-variable/newsreader/index.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "../styles/site.css";
@@ -128,7 +129,7 @@ const description =
       <a class="brand flex items-center" href="/">
         <i class="mark"></i>Eden
       </a>
-      <a href="/">Explore Eden ↗</a>
+      <a href="/">Explore Eden<Fragment set:html={linkArrow} /></a>
     </footer>
   </body>
 </html>

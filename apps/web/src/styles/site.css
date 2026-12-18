@@ -23,6 +23,11 @@ a:hover {
   text-decoration: underline;
   text-underline-offset: 5px;
 }
+.link-arrow {
+  display: inline-block;
+  margin-inline-start: 0.1em;
+  vertical-align: -0.23em;
+}
 .frame {
   width: min(88%, 1340px);
   margin: auto;
