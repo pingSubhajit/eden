@@ -3,31 +3,35 @@ function gardenTour(stage: HTMLElement) {
   const control = stage.querySelector<HTMLButtonElement>(".garden-control");
   const preview = stage.querySelector<HTMLElement>(".demo");
   const slot = stage.querySelector<HTMLElement>(".garden-slot");
-  if (!control || !preview || !slot) return;
+  const canvas = stage.querySelector<HTMLCanvasElement>(".forest");
+  if (!control || !preview || !slot || !canvas) return;
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let visible = false;
   let timer: number | undefined;
-  const frame = () => {
-    // Start at the viewport edges, then animate the insets back to the slot.
+  let fullWidth = 0;
+  let fullHeight = 0;
+  let windowWidth = 0;
+  const fitCamera = () => {
+    // Measure layout only at launch and on resize. The full-size scene
+    // travels to the slot without resizing the two browsers inside it.
     const rect = slot.getBoundingClientRect();
-    // Keep the window at its final layout width while the jungle shrinks.
-    stage.style.setProperty("--slot-width", `${rect.width}px`);
-    const right = rect.right - document.documentElement.clientWidth;
-    // innerHeight stops above the iPhone toolbar. Use the full viewport
-    // for the opening inset so the canvas can draw under the glass.
-    const bottom = `calc(${rect.bottom - 1}px - 100vh)`;
-    stage.style.setProperty(
-      "--screen",
-      `${-rect.top - 1}px ${Math.floor(right)}px ${bottom} ${Math.floor(-rect.left)}px`,
-    );
+    const style = slot.style;
+    style.setProperty("--slot-width", `${rect.width}px`);
+    style.setProperty("--slot-x", `${rect.left}px`);
+    style.setProperty("--slot-y", `${rect.top + 1}px`);
+    fullWidth = canvas.clientWidth;
+    fullHeight = canvas.clientHeight;
+    windowWidth = preview.offsetWidth;
+    if (!fullWidth || !fullHeight) return;
+    style.setProperty("--slot-right", `${fullWidth - rect.right}px`);
+    style.setProperty("--scale-x", String(rect.width / fullWidth));
+    style.setProperty("--scale-y", String(rect.height / fullHeight));
   };
-  const canvas = stage.querySelector<HTMLCanvasElement>(".forest");
-  const screen = canvas?.getContext("bitmaprenderer");
+  const screen = canvas.getContext("bitmaprenderer");
   const valley = stage
     .querySelector<HTMLCanvasElement>(".valley")
     ?.getContext("bitmaprenderer");
-  if (!canvas) return;
   let worker: Worker | undefined;
   let ready = false;
   let raf = 0;
@@ -55,11 +59,12 @@ function gardenTour(stage: HTMLElement) {
     const time = opening()
       ? Math.min(8999, Number(timeline?.currentTime ?? 0))
       : 9000 + Math.max(0, now - settledAt);
-    // The animated inset only changes in flight. After landing, use the
-    // last measurement so a tab change or drag never forces a layout here.
-    if (refresh || opening()) {
-      width = canvas.clientWidth;
-      height = canvas.clientHeight;
+    // The lens follows the visible rectangle, including its transform.
+    // After landing, a tab change or drag never needs a measurement here.
+    if (opening() || refresh) {
+      const bounds = canvas.getBoundingClientRect();
+      width = bounds.width;
+      height = bounds.height;
     }
     if (!width || !height) return;
     // One frame in flight. A busy worker naturally skips a display tick
@@ -73,7 +78,7 @@ function gardenTour(stage: HTMLElement) {
       width,
       height,
       dpr: devicePixelRatio,
-      windowWidth: opening() ? preview.offsetWidth : 0,
+      windowWidth: opening() ? windowWidth : 0,
     });
     // Clear on dispatch, so a resize during this frame queues another one.
     refresh = false;
@@ -121,10 +126,15 @@ function gardenTour(stage: HTMLElement) {
           } else {
             valley.transferFromImageBitmap(image);
             if (leaves) screen.transferFromImageBitmap(leaves);
-            // Keep the per-frame transform local to the preview. An inherited
-            // property would also invalidate the two browsers' contents.
-            if (fromOpening)
-              preview.style.transform = `translate(${win.x * 100}cqw,${win.y * 100}cqh) scale(${win.scale})`;
+            // Project in the same frame as the leaves. Cancel the outer
+            // scale on each axis so only the camera enlarges the devices.
+            if (fromOpening) {
+              const x = win.x * fullWidth;
+              const y = win.y * fullHeight;
+              const sx = (win.scale * fullWidth) / width;
+              const sy = (win.scale * fullHeight) / height;
+              preview.style.transform = `translate(${x}px,${y}px) scale(${sx},${sy})`;
+            }
             if (!stage.hasAttribute("data-rendered"))
               stage.setAttribute("data-rendered", "");
           }
@@ -137,8 +147,8 @@ function gardenTour(stage: HTMLElement) {
   };
   const open = () => {
     stage.dataset.motion = "opening";
-    frame();
     stage.removeAttribute("data-rendered");
+    fitCamera();
     refresh = true;
     control.setAttribute("aria-label", "Stop animation");
     timeline = preview.parentElement
@@ -206,7 +216,7 @@ function gardenTour(stage: HTMLElement) {
     update();
   }).observe(canvas);
   const fitOpening = () => {
-    if (opening()) frame();
+    if (opening()) fitCamera();
     refresh = true;
     requestFrame();
   };

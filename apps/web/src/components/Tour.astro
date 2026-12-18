@@ -17,21 +17,21 @@ import "../styles/garden.css";
     aria-label="Interactive browser preview"
   >
     <div class="garden-slot">
+      <button class="garden-control" hidden aria-label="Stop animation">
+        <svg
+          viewBox="0 0 24 24"
+          width="17"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          aria-hidden="true"
+        >
+          <path class="stop" d="M8 5v14M16 5v14" stroke-width="4" />
+          <path class="replay" d="M4 4v7h7M4 11a8 8 0 1 1 1 6" />
+        </svg>
+      </button>
       <div class="wallpaper">
         <Garden>
-          <button class="garden-control" hidden aria-label="Stop animation">
-            <svg
-              viewBox="0 0 24 24"
-              width="17"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              aria-hidden="true"
-            >
-              <path class="stop" d="M8 5v14M16 5v14" stroke-width="4" />
-              <path class="replay" d="M4 4v7h7M4 11a8 8 0 1 1 1 6" />
-            </svg>
-          </button>
           <div class="demo">
             <Scene />
           </div>

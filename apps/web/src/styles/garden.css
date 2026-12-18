@@ -5,7 +5,6 @@
 .garden-slot .wallpaper {
   position: absolute;
   inset: 0;
-  container-type: size;
 }
 .home .garden-slot .demo {
   --window-width: 0.82;
@@ -100,8 +99,8 @@
     --arrival: 4.1s cubic-bezier(0.52, 0.06, 0.21, 1) 4.9s both;
   }
   .showcase[data-motion="opening"] .garden-control {
+    z-index: 9;
     animation: clear-clock var(--arrival);
-    animation-play-state: inherit;
   }
   /* The poster covers this canvas while the renderer starts. Keep
      its leaf colour available for clock contrast from the first frame. */
@@ -111,6 +110,12 @@
   }
   .showcase[data-motion="opening"] .wallpaper {
     z-index: 8;
+    /* Keep the layout still. 100vh reaches under the phone toolbar. */
+    inset: calc(-1 * var(--slot-y)) auto auto calc(-1 * var(--slot-x));
+    width: 100vw;
+    height: calc(100vh + 2px);
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+    transform-origin: top left;
     background-color: transparent;
     animation: frame-garden var(--arrival);
   }
@@ -119,7 +124,8 @@
     transform: scale(0.12);
     will-change: transform;
   }
-  .showcase[data-motion="opening"]:not([data-rendered]) .wallpaper {
+  .showcase[data-motion="opening"]:not([data-rendered])
+    :is(.wallpaper, .garden-control) {
     animation-play-state: paused;
   }
   /* A fixed poster leaves its colour behind the bars in iOS WebKit. Start
@@ -146,14 +152,23 @@
   }
   @keyframes clear-clock {
     from {
-      translate: calc(-1 * env(safe-area-inset-right, 0px))
-        env(safe-area-inset-top, 0px);
+      translate: calc(var(--slot-right) - env(safe-area-inset-right, 0px))
+        calc(env(safe-area-inset-top, 0px) - var(--slot-y));
+    }
+    to {
+      translate: 0 0;
     }
   }
   @keyframes frame-garden {
     from {
-      inset: var(--screen);
+      transform: translate(0, 0) scale(1, 1);
       border-radius: 0;
+    }
+    to {
+      transform: translate(var(--slot-x), var(--slot-y))
+        scale(var(--scale-x), var(--scale-y));
+      border-radius: calc(var(--garden-radius) / var(--scale-x)) /
+        calc(var(--garden-radius) / var(--scale-y));
     }
   }
 }
