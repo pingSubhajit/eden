@@ -6,6 +6,9 @@ import {
   Session,
   current,
   address,
+  essays,
+  site,
+  matches,
 } from "../src/components/preview/session.ts";
 
 test("selecting a Mac tab keeps the sidebar rows and phone cards intact", () => {
@@ -28,6 +31,7 @@ test("send behind, pick up in front and resume in both directions without duplic
     mac = s.active("mac"),
     phone = s.active("phone");
   Object.assign(current(mac), { scroll: 0.62, reader: true });
+  const count = s.windows.mac.tabs.length;
   const sent = s.transfer("mac", mac.id, false);
   assert.equal(s.active("phone"), phone);
   assert.deepEqual(current(sent), current(mac));
@@ -37,7 +41,7 @@ test("send behind, pick up in front and resume in both directions without duplic
   assert.equal(current(mac).scroll, 0.62);
   assert.equal(s.transfer("phone", sent.id, true), mac);
   assert.equal(current(mac).scroll, 0.95);
-  assert.equal(s.windows.mac.tabs.length, 3);
+  assert.equal(s.windows.mac.tabs.length, count);
   s.close("phone", sent.id);
   assert.equal(s.active("phone"), phone);
   assert.equal(s.transfer("phone", sent.id, true), undefined);
@@ -46,13 +50,13 @@ test("pins sync and close independently on each device", () => {
   const s = new Session(),
     tab = s.active("mac");
   s.pin("mac", tab.id, "tile");
-  s.openPin("phone", "lake");
+  s.openPin("phone", "people");
   s.visit("phone", "garden");
-  assert.equal(current(tab).key, "lake");
+  assert.equal(current(tab).key, "people");
   s.close("phone", s.active("phone").id);
-  s.openPin("phone", "lake");
-  assert.equal(current(s.active("phone")).key, "lake");
-  s.unpin("lake");
+  s.openPin("phone", "people");
+  assert.equal(current(s.active("phone")).key, "people");
+  s.unpin("people");
   assert.equal(tab.pin, undefined);
   assert.equal(s.active("phone").pin, undefined);
 });
@@ -60,12 +64,12 @@ test("independent tab history, close, undo, and replacing a blank tab", () => {
   const s = new Session(),
     t = s.active("phone");
   current(t).scroll = 0.4;
-  s.visit("phone", "forest");
+  s.visit("phone", "carry");
   s.move("phone", -1);
   assert.equal(current(t).scroll, 0.4);
-  s.visit("phone", "lake");
+  s.visit("phone", "sync");
   s.move("phone", 1);
-  assert.equal(current(t).key, "lake");
+  assert.equal(current(t).key, "sync");
   s.close("phone", t.id);
   assert.equal(current(s.active("phone")).key, "");
   s.reopen("phone");
@@ -85,7 +89,7 @@ test("only web addresses reach the page frame", () => {
     "file:///tmp/example.org",
   ])
     assert.equal(address(input), undefined);
-  assert.equal(address("elsewhere.travel/lago-di-braies"), "lake");
+  assert.equal(address("eden.example/journal/why-we-built-eden"), "people");
   assert.equal(address("example.org/path"), "https://example.org/path");
 });
 test("reordering tiles changes both pin lists without dropping a page", () => {
@@ -115,4 +119,43 @@ test("opening a sent pin uses one tile, and removing the pin keeps both tabs", (
   s.unpin("mail");
   assert.equal(current(sent).key, "mail");
   assert.equal(s.active("mac").pin, undefined);
+});
+
+test("reading in order uses the existing Mac tabs and opens the pinned afterword", () => {
+  const s = new Session();
+  const original = s.windows.mac.tabs.map((t) => current(t).key);
+  assert.deepEqual(original, essays.slice(0, -1));
+  for (const key of essays) {
+    assert.equal(address(site(key).url), key);
+    s.read("mac", key);
+    assert.equal(current(s.active("mac")).key, key);
+    current(s.active("mac")).scroll = 1;
+  }
+  assert.equal(s.active("mac").pin, "garden");
+  s.read("mac", "people");
+  assert.equal(current(s.active("mac")).scroll, 0);
+  assert.deepEqual(
+    s.windows.mac.tabs.map((t) => current(t).key),
+    essays,
+  );
+  assert.deepEqual(
+    essays.filter((k) => matches(k, "reading")),
+    ["reader", "blocker", "history"],
+  );
+});
+
+test("a closed page is reachable and phone page turns keep Back working", () => {
+  const s = new Session();
+  const closed = s.windows.mac.tabs[1];
+  s.close("mac", closed.id);
+  s.read("mac", current(closed).key);
+  assert.equal(current(s.active("mac")).key, "column");
+  const phone = s.active("phone");
+  current(phone).scroll = 0.6;
+  s.read("phone", "sync");
+  assert.equal(current(phone).key, "sync");
+  s.move("phone", -1);
+  assert.equal(current(phone).key, "commute");
+  assert.equal(current(phone).scroll, 0.6);
+  assert.equal(s.windows.phone.tabs.length, 1);
 });

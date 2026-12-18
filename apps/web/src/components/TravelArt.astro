@@ -1,153 +1,102 @@
 ---
-import type { places } from "./places";
-interface Props {
-  view: (typeof places)[number]["view"];
+import { landscape } from "./grove";
+const { random, grove } = landscape(73);
+const slope = (x: number) => 316 + x * .38 + Math.sin(x / 53) * 19;
+const crest = (x: number) => -29 + .00185 * x * x + Math.sin(x / 18) * 4;
+// The roots and the silhouette follow the same contour, even where the bank dips.
+function edge(start: number, end: number, ground: (x: number) => number) {
+  return Array.from({ length: 41 }, (_, i) => {
+    const x = start + (end - start) * i / 40;
+    return `${Math.round(x)} ${Math.round(ground(x))}`;
+  }).join(" ");
 }
-const { view } = Astro.props;
-const coast = view === "coast";
-const lake = view === "lake";
-const sky = lake ? "#b0cfd0" : coast ? "#edada0" : "#a8bec1";
-const water = lake ? "#71a69c" : coast ? "#7a93ae" : "#799798";
-const sun = lake ? 545 : coast ? 313 : 385;
 ---
 
-<symbol
-  id={`art-${view}`}
-  viewBox="0 0 800 280"
-  preserveAspectRatio="xMidYMid slice"
-  aria-hidden="true"
->
-  <defs>
-    <linearGradient id={view} x2="0" y2="1">
-      <stop stop-color={sky} />
-      <stop offset=".57" stop-color="#ffebcf" />
-      <stop offset=".63" stop-color="#f9dbb7" />
-      <stop offset=".635" stop-color="#e3d9bd" />
-      <stop offset="1" stop-color={water} />
-    </linearGradient>
-  </defs>
-  <rect width="800" height="280" fill={`url(#${view})`} />
-  <circle cx={sun} cy="102" r="43" fill="#fff3cf" opacity=".26" />
-  <circle cx={sun} cy="102" r="33" fill="#fff9df" />
-  <path
-    fill="#fffbec"
-    opacity=".55"
-    d="M0 51Q63 46 134 60T346 70Q194 78 106 65T0 62ZM425 104Q553 98 654 72T800 52V60Q752 60 659 80T425 104"
-  />
-  {coast ? (
-    <>
-      <path fill="#ad9192" d="M0 128Q74 129 149 157T338 178H0Z" />
-      <path
-        fill="#676578"
-        d="M800 73L685 106L603 119L511 147L450 155L438 178H800Z"
-      />
-      <path
-        fill="#9a826c"
-        d="M800 69Q718 92 650 104T513 138L450 155Q554 150 621 134T800 126Z"
-      />
-      <path
-        fill="#fff7db"
-        d="M548 131L553 83H565L570 126ZM565 114H590V123L565 128Z"
-      />
-      <path
-        fill="#543f48"
-        d="M551 85V76L559 71L567 76V85ZM562 115L571 107H587L595 115Z"
-      />
-      <path fill="#ffe596" d="M554 78H564V82H554Z" />
-      <path
-        fill="#484454"
-        d="M800 118Q706 120 613 155L590 161L591 184L565 196L495 211H800Z"
-      />
-      <path fill="#4c555e" d="M0 135L112 157L139 184L207 204H0Z" />
-    </>
-  ) : (
-    <>
-      <path
-        fill="#c6b8a9"
-        d="M0 62Q82 43 157 96T304 112Q373 66 432 116T620 99T800 54V180H0Z"
-      />
-      {lake ? (
-        <>
-          <path
-            fill="#899fa0"
-            d="M0 38L86 79Q123 96 165 77L224 42Q241 33 262 56L320 101L344 92Q361 84 380 103L482 178H0Z"
-          />
-          <path
-            fill="#f6e9d7"
-            d="M165 77L224 42Q241 33 262 56L302 87L259 65L258 73L234 54L204 77L210 65Z"
-          />
-        </>
-      ) : (
-        <path fill="#829e98" d="M0 54Q118 121 190 101T329 116T555 180H0Z" />
-      )}
-      <path fill="#708d8b" d="M800 62Q750 57 657 121T427 179H800Z" />
-      <g fill="#416760">
-        <use href="#journal-bank" />
-        <use
-          href="#journal-bank"
-          transform={
-            lake
-              ? "translate(800 33) scale(-.76 .8)"
-              : "translate(800 -22) scale(-1.08 1.15)"
-          }
-        />
-      </g>
-      <g fill="#416760" opacity=".25">
-        <use
-          href="#journal-bank"
-          transform="translate(0 273) scale(1 -.45)"
-        />
-        <use
-          href="#journal-bank"
-          transform={
-            lake
-              ? "translate(800 249) scale(-.76 -.35)"
-              : "translate(800 289) scale(-1.08 -.5)"
-          }
-        />
-      </g>
-    </>
-  )}
-  <use href="#journal-water" />
-  {Array.from({ length: 12 }, (_, i) => (
-    <ellipse
-      cx={sun + Math.sin(i * 4) * 12}
-      cy={181 + 6 * i}
-      rx={26 - i * 1.6}
-      ry="1.1"
-      fill="#fff3ce"
-      opacity=".72"
-    />
+<!-- A few stretches of the same river, seen at different times of day.
+     The trees and ripples are drawn once for all the pages and thumbnails. -->
+<g id="guide-ridge">
+  <path fill="currentColor" d="M-100 34Q110 9 214 116C330 98 316 172 480 192Q580 186 710 300H-100ZM910 300C1026 261 1070 157 1195 172S1437 0 1700 84V300Z" />
+</g>
+<g id="guide-shore" fill="currentColor">
+  <path d="M-50 56Q87 36 243 156C409 158 392 212 520 234Q565 232 672 303L-50 327ZM1009 308C1120 236 1150 260 1260 192S1410 172 1650 36V338Z" />
+  <path opacity=".32" d="M0 325L669 303L451 334L570 328L200 370H0ZM1010 308L1600 334V397L1130 337L1240 344Z" />
+</g>
+<g id="guide-bank">
+  <path fill="currentColor" d={`M${edge(-80, 630, slope)}L711 597H-80Z`} />
+  {grove(35, -60, 620, slope, 107).map((t) => <use href="#tree" transform={t} />)}
+</g>
+<g id="guide-isle" fill="currentColor">
+  <path d={`M-210 53L${edge(-171, 171, crest)}L220 53Z`} />
+  {grove(27, -166, 166, crest, 42).map((t) => <use href="#tree" transform={t} />)}
+  <path opacity=".32" d="M-210 53H220L48 66L144 69L-46 81L0 65Z" />
+</g>
+<g id="guide-glints">
+  {Array.from({ length: 89 }, () => (
+    <ellipse cx={Math.round(1600 * random())} cy={Math.round(300 + random() * 260)}
+      rx={Math.round(10 + random() * 63)} ry={.5 + random()} fill="#fff6d8" opacity={random() * .58} />
   ))}
-  {lake ? (
-    <g transform="translate(411 220)">
-      <ellipse rx="43" ry="2" cy="5" fill="#325550" opacity=".36" />
-      <path fill="#aa5033" d="M-38-6Q0 0 38-6L28 3H-27Z" />
-      <path stroke="#ffdfaa" fill="none" stroke-width="2" d="M-38-6Q0 0 38-6" />
-      <circle cx="5" cy="-18" r="3.3" fill="#44382b" />
-      <path fill="#344747" d="M0-4L2-15H8L12-4Z" />
-      <path stroke="#805238" stroke-width="2" d="M9-10L-18 7" />
+</g>
+<g id="guide-gulls" fill="#635c50">
+  {[[0, 0, 1], [59, -24, .7], [86, 16, .54], [-41, 29, .43]].map(([x,y,s]) => (
+    <path transform={`translate(${x} ${y}) scale(${s})`} d="M-20-7Q-4-5 0 1Q6-9 21-11Q4-3 0 6Q-5-1-20-7Z" />
+  ))}
+</g>
+<g id="guide-dinghy">
+  <ellipse cy="6" rx="66" ry="3" fill="#6f6355" opacity=".42" />
+  <path fill="#844c36" d="M-58-14Q0-4 58-14L42 2H-38Z" />
+  <path fill="none" stroke="#f7daac" stroke-width="3" d="M-58-14Q0-4 58-14" />
+  <path fill="#866b50" opacity=".5" d="M-45 6H42L4 11L34 14L-34 15Z" />
+</g>
+<g id="guide-jetty">
+  <path d="M-500-6H0V6H-500Z" fill="#594b40" />
+  <path d="M-500-6H0" stroke="#f8d19d" stroke-width="3" />
+  {Array.from({ length: 7 }, (_, i) => (
+    <g transform={`translate(${-12 - i * 72} 0)`}>
+      <path fill="#554b3f" d="M-6-23H6V49H-6ZM-35 6H-27L0 32V41Z" />
+      <path fill="#685342" opacity=".38" d="M-5 49H7L14 60L5 61L8 92Z" />
     </g>
-  ) : (
-    !coast && (
-      <g transform="translate(547 190)">
-        <path fill="#965638" d="M-28 0V-25L-12-38H24V0Z" />
-        <path
-          fill="#343f3a"
-          d="M-34-21L-14-41H18L34-21H0L-14-35L-26-21ZM-19 0V-16H-9V0ZM-68-2H42V2H-68Z"
-        />
-        <path fill="#ffe1a7" d="M5-16H11V-8H5ZM15-16H21V-8H15Z" />
-        <path fill="#624b36" opacity=".28" d="M-28 4H24V24L-12 33L-28 23Z" />
-      </g>
-    )
-  )}
-  <g
-    fill="none"
-    stroke="#394d4b"
-    stroke-width="1.6"
-    stroke-linecap="round"
-    transform={coast ? "translate(387 78)" : "translate(455 57)"}
-  >
-    <path d="M-11-4Q-4-4 0 1Q4-4 11-4M18-12Q23-12 26-9Q29-13 34-13M-27 9Q-23 9-21 12Q-18 9-14 9" />
-  </g>
-</symbol>
+  ))}
+</g>
+<g id="guide-lamp">
+  <path fill="#453f35" d="M-3 0V-76L-12-80L-16-110L0-125L16-110L12-80L3-76V0Z" />
+  <path fill="#fff8cc" d="M-11-106H11L8-85H-8Z" />
+  <circle cy="-96" r="42" fill="url(#halo)" />
+</g>
+<g id="guide-bench" fill="#3b4235">
+  <path d="M-87 0V-71H-79V-66H79V-71H87V0H77V-27H-77V0ZM-79-48V-37H79V-48Z" fill-rule="evenodd" />
+  <path d="M-91-36H91M-90-65H90" stroke="#f2c586" stroke-width="3" />
+</g>
+<g id="guide-house">
+  <path fill="#b5754e" d="M-72 0V-69L-33-109H79V0Z" />
+  <path fill="#f6d6a0" d="M-72 0V-69L-33-109L6-69V0Z" />
+  <path fill="#51433a" d="M-87-64L-37-120H55L98-64H0L-34-102L-70-64ZM-47 0V-51H-20V0ZM32-100V-140H48V-100Z" />
+  <path fill="#ffec9e" d="M18-45H37V-20H18ZM48-45H67V-20H48Z" />
+  <circle cx="43" cy="-30" r="54" fill="url(#halo)" opacity=".42" />
+</g>
+<g id="guide-light">
+  <path fill="#f5dec0" d="M-36 0L-21-165H21L36 0Z" />
+  <path fill="#c39e82" d="M5-160H21L36 0H10Z" />
+  <path fill="#ac5038" d="M-24-135H24L27-105H-27ZM-30-77H30L33-47H-33Z" />
+  <path fill="#4c483d" d="M-34-162V-171H-23V-201H-32L0-223L32-201H23V-171H34V-162ZM-9 0V-27H9V0Z" />
+  <path fill="#fff9bb" d="M-17-195H17V-174H-17Z" />
+  <circle cy="-185" r="75" fill="url(#halo)" />
+</g>
+<g id="guide-kingfisher">
+  <path fill="#534735" d="M-5-8L-12 11H-2L0-8M7-9L5 12H15L11-9" />
+  <path fill="#79442d" d="M-65 29Q-44 4-30-38C-17-114 53-88 39-54Q27-45 26-25Q7 18-32-7Z" />
+  <path fill="#fff2d5" d="M35-52Q11-47 1-57Q22-33 6-7Q30-24 29-43Z" />
+  <path fill="#1d5261" d="M-9-56Q9-28-33-5L-85 35L-40-23Z" />
+  <path fill="#5594a0" d="M-9-56Q-4-40-38-22L-72 14Q-39-39-9-56" />
+  <path fill="#ac4927" d="M27-70L92-47L28-56Z" />
+  <circle cx="15" cy="-70" r="5" fill="#252e24" />
+  <circle cx="16" cy="-71" r="1.6" fill="#fff5c8" />
+</g>
+<g id="guide-lilies">
+  {Array.from({ length: 20 }, (_, i) => (
+    <g transform={`translate(${Math.round(random() * 420)} ${Math.round(random() * 75)}) scale(${.4 + random()})`}>
+      <ellipse rx="45" ry="7" fill="#334e43" opacity=".45" cy="6" />
+      <path fill="#758556" d="M-45 0C-44-13 53-9 43 2Q30 10 9 7L-1 1L-8 7Q-43 8-45 0" />
+      {i % 4 === 0 && <path fill="#f8c3af" d="M0 0Q-16-2-24-23L-8-14L0-34L9-14L23-24Q18-1 0 0" />}
+    </g>
+  ))}
+</g>

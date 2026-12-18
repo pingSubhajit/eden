@@ -3,6 +3,7 @@ import { linkArrow } from "../components/linkArrow";
 import "@fontsource-variable/newsreader/index.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "../styles/site.css";
+import LandscapeDefs from "../components/LandscapeDefs.astro";
 import Navbar from "../components/Navbar.astro";
 import Crossing from "../components/Crossing.astro";
 import Controls from "../components/preview/Controls.astro";
@@ -26,6 +27,7 @@ const description =
     <link rel="icon" href="/logomark.svg" />
   </head>
   <body>
+    <LandscapeDefs />
     <Navbar repo={repo} />
     <main>
       <article>

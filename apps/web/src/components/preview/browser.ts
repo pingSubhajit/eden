@@ -14,7 +14,6 @@ import {
   names,
   other,
   site,
-  tour,
   type Device,
   type Entry,
   type Tab,
@@ -73,7 +72,7 @@ export function mount(root: HTMLElement) {
   let mode: "tabs" | "remote" | "pins" = "tabs";
   const painted = new Map<Device, Entry>();
   const parts =
-    ".masthead,.illustration,.issue,.field-notes>svg,.essay>p,.essay>h3,.botanical>h3,.location,.essay>button";
+    ".masthead,.illustration,.essay>p,.essay>h3,.essay>h4,.location,.page-turn";
   const hidden = {
     mac: new Map<string, Set<number>>(),
     phone: new Map<string, Set<number>>(),
@@ -422,7 +421,7 @@ export function mount(root: HTMLElement) {
       const q = input.value.toLowerCase();
       if (q)
         for (const line of el.querySelectorAll<HTMLElement>(
-          ".essay p,h3,.location",
+          ".essay p,h3,.essay h4,.location",
         )) {
           if (!line.getClientRects().length) continue;
           const text = line.textContent ?? "";
@@ -638,6 +637,12 @@ export function mount(root: HTMLElement) {
         return;
       case "library":
         library(d);
+        return;
+      case "read":
+        s.read(d, key);
+        dismiss(d);
+        draw();
+        paper(d).focus({ preventScroll: true });
         return;
       case "history":
         history(d);
@@ -1164,10 +1169,9 @@ export function mount(root: HTMLElement) {
     const d = root.dataset.view === "phone" ? "phone" : "mac";
     const tabs = s.windows[d].tabs;
     if (d === "phone") {
-      const choices = ["pacific", "garden", ...tour];
       s.visit(
         d,
-        choices[(choices.indexOf(focused(d).key) + 1) % choices.length],
+        essays[(essays.indexOf(focused(d).key) + 1) % essays.length],
       );
     } else s.select(d, tabs[(tabs.indexOf(s.active(d)) + 1) % tabs.length].id);
     draw();

@@ -21,39 +21,34 @@
 .handset .story {
   padding: 14cqw 0 22cqw;
 }
-.devices .story:has(.field-notes),
-.devices .card-face:has(.field-notes) {
-  background: #f7f4e9;
-}
 .devices .story:has(.start) {
   background: white;
 }
 /* Dragging the Mac sidebar changes the article width a pixel at a time.
    Scale continuously between the narrow and wide layouts. */
-.devices .masthead,
-.devices .issue {
+.devices .masthead {
   display: flex;
   align-items: center;
   gap: 0.42em;
   margin: auto;
   width: 90%;
   height: min(82px, clamp(8cqw, 43px, 15cqw));
-  font: 600 min(30px, clamp(2.8cqw, 15px, 5.3cqw))/1 var(--serif);
+  font: 600 min(30px, clamp(2.8cqw, 15px, 5.3cqw)) / 1 var(--serif);
   letter-spacing: -0.055em;
 }
 .devices .masthead svg {
-  width: 1.22em;
+  width: 1em;
 }
 .devices .masthead span,
-.devices .location,
-.devices .issue {
-  font: 550 min(14px, clamp(1.38cqw, 8px, 3.05cqw))/1.4 var(--sans);
+.devices .location {
+  font: 550 min(14px, clamp(1.38cqw, 8px, 3.05cqw)) / 1.4 var(--sans);
   letter-spacing: 0.13em;
   text-transform: uppercase;
   color: #5f7168;
 }
-.devices :is(.masthead, .issue) span {
+.devices .masthead span {
   margin-left: auto;
+  font-variant-numeric: tabular-nums;
 }
 .devices .illustration {
   display: block;
@@ -63,33 +58,31 @@
   border-radius: 0.45cqw;
   overflow: hidden;
 }
-.devices .essay,
-.devices .botanical h3 {
+.devices .essay {
   width: clamp(69%, 54% + 90px, 87%);
   max-width: 710px;
   margin: clamp(4cqw, 20px, 7.5cqw) auto 6cqw;
 }
 /* Leave room for the handset even with the sidebar pulled all the way out. */
-.devices[data-view="both"] .scene:not(:fullscreen) :is(.essay, .botanical h3) {
+.devices[data-view="both"] .scene:not(:fullscreen) .essay {
   width: 69%;
   margin-right: 19%;
 }
-.devices .essay h3,
-.devices .botanical h3 {
-  font: 450 min(58px, clamp(5.5cqw, 31px, 10.8cqw))/1.1 var(--serif);
+.devices .essay h3 {
+  font: 450 min(58px, clamp(5.5cqw, 31px, 10.8cqw)) / 1.1 var(--serif);
   letter-spacing: -0.045em;
   margin-block: clamp(1.35cqw, 9px, 3.6cqw) clamp(1.65cqw, 9px, 3.6cqw);
   text-wrap: balance;
 }
 .devices .essay p {
-  font: 400 min(23px, clamp(2.42cqw, 14px, 5.35cqw))/1.48 var(--serif);
+  font: 400 min(23px, clamp(2.42cqw, 14px, 5.35cqw)) / 1.48 var(--serif);
   letter-spacing: -0.012em;
   color: #3c4942;
   margin: 0 0 1em;
   text-align: left;
 }
 .devices .essay > button {
-  font: 500 min(17px, clamp(1.65cqw, 10px, 4cqw))/1.35 var(--sans);
+  font: 500 min(17px, clamp(1.65cqw, 10px, 4cqw)) / 1.35 var(--sans);
   border-top: 1px solid #0002;
   padding: 1.2em 0;
   width: 100%;
@@ -97,23 +90,41 @@
 .devices .essay > button:hover {
   text-decoration: underline;
 }
-.devices .field-notes > svg {
+.devices .essay .opening {
+  font-size: min(29px, clamp(2.95cqw, 17px, 6cqw));
+  color: #263d32;
+  line-height: 1.36;
+}
+.devices .essay h4 {
+  font: 560 min(33px, clamp(3.4cqw, 19px, 7cqw)) / 1.13 var(--serif);
+  margin: 1.4em 0 0.48em;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+}
+.devices .page-turn {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1em;
+  border-top: 1px solid #23393138;
+  font: 550 min(17px, clamp(1.68cqw, 11px, 3.9cqw)) / 1.3 var(--sans);
+}
+.devices .page-turn button {
+  padding-block: 1.25em;
+  text-wrap: balance;
+}
+.devices .page-turn small {
   display: block;
-  width: 100%;
-  max-height: 34cqw;
-  background: #dbdfd4;
-  object-fit: cover;
+  font-size: 0.84em;
+  color: #5f7168;
+  margin-block: 0.26em;
 }
-.devices .botanical > svg {
-  width: 54%;
-  margin: auto;
-  background: #b7c499;
+.devices .page-turn .next-page {
+  grid-column: 2;
+  text-align: right;
 }
-.devices .botanical h3 {
-  margin-block: 3cqw;
-}
-.devices .botanical .issue {
-  border-bottom: 1px solid;
+.devices .page-turn button:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 .devices .collection > div:first-child {
   display: flex;
@@ -154,36 +165,7 @@
   height: calc(100% - 40px);
   background: white;
 }
-.handset .issue {
-  height: 14cqw;
-  color: #263a34;
-  width: 88%;
-}
-.handset .field-notes > svg {
-  max-height: none;
-}
-.handset .field-notes .essay h3,
-.handset .botanical h3 {
-  font:
-    400 11.5cqw/1.02 Georgia,
-    serif;
-  letter-spacing: -0.045em;
-}
-.handset .botanical h3 {
-  margin: 6cqw auto;
-}
-.handset .botanical > svg {
-  width: 87%;
-}
-.handset .field-notes .essay p {
-  font:
-    400 4.9cqw/1.55 Georgia,
-    serif;
-  color: #203e3c;
-}
-.devices
-  .reader
-  :is(.illustration, .issue, .masthead, .field-notes > svg, .location) {
+.devices .reader :is(.illustration, .masthead, .location) {
   display: none;
 }
 .devices .reader .essay {
