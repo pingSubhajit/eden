@@ -10,7 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
-- On iPhone, changing between a light page and a dark toolbar no longer restarts the blur animation (#132).
+- On iPhone, opening a light page in dark mode keeps the toolbar blur steady so taps no longer wait for its animation in UI tests (#132).
 - On iPhone, the homepage animation stays sharp behind the clock, even when you replay it after scrolling (#194).
 - On iPhone, pages that request the full screen can draw behind the clock. Other pages keep their usual spacing (#190).
 - On touchscreens, swipe over the preview to scroll the homepage. Tap an article to scroll inside it (#191).

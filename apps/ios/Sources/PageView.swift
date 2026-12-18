@@ -177,7 +177,7 @@ final class PageHost: UIView {
 /// as it is.
 final class LayeredBlur: UIView {
     private var layers: [(view: UIVisualEffectView, mask: GradientView)] = []
-    private var animators: [UIViewPropertyAnimator] = []
+    private(set) var animators: [UIViewPropertyAnimator] = []
 
     init() {
         super.init(frame: .zero)
