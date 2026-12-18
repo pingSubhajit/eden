@@ -18,9 +18,6 @@ private final class FolderDevice: SyncScope {
     var applies = 0
     var fingerprintWrites = 0
     var whileApplying: (() -> Void)?
-    /// Pins wait on their space, as the iPhone's do: the Mac speaks for a
-    /// pin before its space, which is no matter of the folders'.
-    var pinsWaitOnSpace = true
 
     let transport: SimulatedTransport
     let store: TestStore
@@ -28,7 +25,6 @@ private final class FolderDevice: SyncScope {
     let clock = Clock()
     private var step = PinFolderSync(agreed: [:], kept: nil)
     private var tookIn = false
-    private var agreedSpaces: Set<String> = []
     private var lastAgreed: [String: String] = [:]
 
     init(_ id: String, server: SimulatedServer, spaces: [Space], folder: URL) {
@@ -48,19 +44,16 @@ private final class FolderDevice: SyncScope {
     }
 
     func snapshot(agreed: [String: String]) -> [String: String] {
-        step = PinFolderSync(agreed: agreed, kept: kept)
+        step = PinFolderSync(agreed: agreed, kept: kept, localSpaces: spaces.map(\.id))
         tookIn = false
         lastAgreed = agreed
-        agreedSpaces = Set(agreed.keys.compactMap { $0.hasPrefix("space:") ? String($0.dropFirst(6)) : nil })
         return step.snapshot(held, agreed: agreed)
     }
 
     func owns(_ key: String, _ text: String) -> Bool {
         if SyncItems.isPinFolderItem(key) { return step.owns(key, text) }
-        if pinsWaitOnSpace, key.hasPrefix("pin:") || key.hasPrefix("order:pins:") {
-            let parts = key.split(separator: ":").map(String.init)
-            let space = key.hasPrefix("pin:") ? parts[1] : parts[2]
-            guard agreedSpaces.contains(space) else { return false }
+        if key.hasPrefix("pin:") || key.hasPrefix("order:pins:") || key.hasPrefix("title:pin:") {
+            return step.ownsPin(key, text)
         }
         return SyncItems.understood(key, text)
     }

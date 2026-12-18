@@ -20,7 +20,11 @@ let package = Package(
         ),
         .testTarget(
             name: "EdenTests",
-            dependencies: ["Eden", .product(name: "EdenCore", package: "EdenCore")],
+            dependencies: [
+                "Eden",
+                .product(name: "EdenCore", package: "EdenCore"),
+                .product(name: "EdenCoreTesting", package: "EdenCore"),
+            ],
             path: "Tests/EdenTests",
             swiftSettings: [.swiftLanguageMode(.v5)]
         )

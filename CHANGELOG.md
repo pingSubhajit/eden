@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, pins that sync before their space now appear when it arrives. Pinned rows stay rows if Eden has to rebuild its pins file (#130).
 - When you quit Eden or switch apps, Eden no longer counts saved session cookies as waiting to be written (#135, #170, #173).
 - On iPhone, opening a light page in dark mode keeps the toolbar blur steady so taps no longer wait for its animation in UI tests (#132).
 - On iPhone, the homepage animation stays sharp behind the clock, even when you replay it after scrolling (#194).

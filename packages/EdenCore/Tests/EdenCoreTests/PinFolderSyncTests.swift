@@ -218,6 +218,21 @@ final class PinFolderSyncTests: XCTestCase {
 
     // MARK: - in step
 
+    func testPinOwnershipNeedsAReadableSpaceUnlessShared() {
+        let own = SyncItems.pins(bySpace: [space: [square("A")]], shared: [], base: [:])
+        let shared = SyncItems.pins(bySpace: [:], shared: [row("B")], base: [:])
+        var agreed = own.merging(shared) { mine, _ in mine }
+        agreed[SyncItems.spaceKey(space)] = "{broken"
+        let waiting = PinFolderSync(agreed: agreed, kept: nil)
+        let local = PinFolderSync(agreed: agreed, kept: nil, localSpaces: [space])
+        for (key, text) in own {
+            XCTAssertFalse(waiting.ownsPin(key, text), key)
+            XCTAssertTrue(local.ownsPin(key, text), key)
+        }
+        for (key, text) in shared { XCTAssertTrue(waiting.ownsPin(key, text), key) }
+        XCTAssertFalse(waiting.ownsPin(SyncItems.pinTitle(UUID()), "\"Early\""))
+    }
+
     /// A device's folders are in step while what is agreed is what it last
     /// took in: then it sends its own and speaks for them.
     func testInStepADeviceSpeaksForItsFolders() {
