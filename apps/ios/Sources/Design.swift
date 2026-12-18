@@ -51,7 +51,9 @@ extension UIColor {
     /// A token's grey, for the appearance it is drawn in.
     nonisolated convenience init(_ tone: Tokens.Tone) {
         self.init { @Sendable traits in
-            UIColor(white: tone.white(dark: traits.userInterfaceStyle == .dark), alpha: 1)
+            let white = tone.white(dark: traits.userInterfaceStyle == .dark,
+                                   increasedContrast: traits.accessibilityContrast == .high)
+            return UIColor(white: white, alpha: 1)
         }
     }
 
