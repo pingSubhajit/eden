@@ -41,10 +41,14 @@ final class Walk {
 
     var walking: Bool { phase != .idle }
 
-    /// The tabs walked through from `tab`: its room, as the deck shows it,
-    /// pins left out, and where it is in it. Nil for a pin's own page.
+    /// A group occupies one place in the main deck even when its members
+    /// are scattered through the saved list. Walk only the open pages at
+    /// this level. A closed member stays asleep until explicitly picked.
     private static func row(of tab: Tab, in browser: Browser) -> (tabs: [Tab], index: Int)? {
-        var tabs = tab.isPrivate ? browser.privateTabs : browser.looseTabs
+        let group = tab.group?.id
+        var tabs = tab.isPrivate ? browser.privateTabs : browser.looseTabs.filter {
+            !$0.putAway && $0.group?.id == group
+        }
         if tab === browser.draft { tabs.append(tab) }
         return tabs.firstIndex(where: { $0.id == tab.id }).map { (tabs, $0) }
     }
@@ -122,16 +126,20 @@ final class Walk {
                 // Only where the walk began is still in front, and what it
                 // walked to still open: something else (another device, a
                 // page opening a window) may have had its say meanwhile.
-                if let browser = self.browser, browser.activeID == self.from?.id {
+                if let browser = self.browser, let from = self.from, browser.active === from,
+                   let (row, index) = Self.row(of: from, in: browser) {
                     if let there {
-                        if browser.tabs.contains(where: { $0 === there }) {
+                        let target = index + (forward ? 1 : -1)
+                        if row.indices.contains(target), row[target] === there {
                             if let url = there.url, there.failure == nil, let image = there.snapshot {
                                 self.arrival = Arrival(tab: there, url: url, image: image)
                             }
                             browser.select(there)
                         }
-                    } else {
-                        made = browser.newTab(private: self.from?.isPrivate ?? false)
+                    } else if index == row.count - 1 {
+                        let draft = browser.newTab(private: from.isPrivate)
+                        draft.group = from.group
+                        made = draft
                     }
                 }
                 self.finish()
