@@ -201,10 +201,6 @@ final class LayeredBlur: UIView {
                            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
         // A blur held part-way loses its place while the app is away.
         center.addObserver(self, selector: #selector(hold), name: UIApplication.didBecomeActiveNotification, object: nil)
-        // Held with the look they were made in: made again as it changes.
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: LayeredBlur, _) in
-            view.hold()
-        }
     }
 
     @available(*, unavailable)
@@ -219,6 +215,9 @@ final class LayeredBlur: UIView {
             layer.view.effect = nil
             layer.view.isHidden = solid
             guard !solid else { continue }
+            // The regular material follows the page's appearance itself.
+            // Replacing its paused animator on a colour change can leave
+            // UIKit waiting for the transition to finish.
             let animator = UIViewPropertyAnimator(duration: 1, curve: .linear) {
                 layer.view.effect = UIBlurEffect(style: .regular)
             }
