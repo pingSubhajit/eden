@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The website dev server now accepts requests through the preview tunnel.
 - The website loads the jungle faster and keeps the river moving smoothly after the camera stops. The launch post pauses its animation when you scroll past it.
 - The website preview keeps your place in the iPhone tab overview while you use the Mac. Switching devices, typing an address and moving across tab previews no longer flash the page underneath.
 - The iPhone preview sits over the lower-right corner of the Mac. Switching views keeps the jungle in place, and dragging the sidebar no longer rebuilds every tab.
