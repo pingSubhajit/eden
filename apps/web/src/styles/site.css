@@ -4,6 +4,7 @@
   --serif: "Newsreader Variable", Georgia, serif;
   --ink: #20221f;
   --paper: #f6f7f3;
+  --footer-color: #102625;
   scroll-behavior: smooth;
 }
 body {
@@ -11,6 +12,14 @@ body {
   color: var(--ink);
   background: var(--paper);
   letter-spacing: -0.025em;
+}
+body[data-at-footer] {
+  background-color: var(--footer-color);
+}
+/* Keep the last section's margin on the paper when the canvas changes. */
+main {
+  display: flow-root;
+  background: var(--paper);
 }
 button {
   cursor: pointer;
@@ -97,10 +106,6 @@ dialog p {
   line-height: 1.6;
   opacity: 0.82;
   max-width: 54ch;
-}
-footer {
-  border-top: 1px solid;
-  padding: 35px 0 110px;
 }
 dialog {
   background: #fff;

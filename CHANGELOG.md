@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- A train crosses the footer bridge as the boat rocks and lights ripple on the lake. The scene stays still with Reduce Motion on.
+- On iPhone, the footer leaves less space below the credits and keeps the same green behind the address bar.
+- The homepage and launch post fade into a lakeside scene with Eden tucked behind the trees. Privacy Policy and Terms of Use sit together under Explore in the footer.
 - Reading Mode keeps the homepage text, feature descriptions and launch post without the browser demo’s icons, tabs or sample articles.
 - The homepage links straight to the interactive preview. A centred introduction sits above the iPhone film, followed by a privacy section and a note from Subhajit.
 - An animated water garden frames the iPhone film below the feature cards. Touch marks show how to open a tab from iPad and send it to Mac. Pausing the film also stops the garden.
