@@ -2082,6 +2082,10 @@ final class Browser: NSObject, ObservableObject {
     /// the mode back to its list (see show), so the mode is set after it is
     /// out, not before (#749).
     func clearBrowsingData() {
+        if isPopup {
+            Browsers.open(profile: profileID).clearBrowsingData()
+            return
+        }
         recalling = true
         recallMode = .clearing
     }
@@ -2122,37 +2126,57 @@ final class Browser: NSObject, ObservableObject {
         announce("Cache cleared", look: .done)
     }
 
-    func clearHistory() {
-        history.forget()
-        Backups.wipe()
+    func clearHistory(span: History.Span = .all, since custom: Date? = nil,
+                      now: Date = Date(), calendar: Calendar = .current) {
+        let cutoff = span.cutoff(now: now, calendar: calendar, custom: custom)
+        if span == .custom {
+            guard let cutoff, cutoff <= now else { return }
+        }
+        if let cutoff {
+            // EdenCore also forgets each page's icon and records its deletion for sync.
+            history.forget(since: cutoff)
+            Backups.wipe(since: cutoff, calendar: calendar)
+        } else {
+            history.forget()
+            Favicons.shared.forgetAll()
+            Backups.wipe()
+        }
+        if profileID == Profile.personalID { SiteSearch.forget(since: cutoff) }
         // The tabs Eden closed by itself are pages you have been to.
-        archive.clear()
-        // The sites' icons are a list of where you have been, too, and so
-        // are the searches learned from sites visited (SiteSearch.swift).
-        Favicons.shared.forgetAll()
-        // The pictures of pages kept for their hover cards and for tabs
-        // coming back (PagePictures).
+        archive.clear(since: cutoff)
+        // Pictures have no visit date. As on iPhone, none stay after a clear.
         PagePictures.shared.forgetAll()
         PagePictures.covers.forgetAll()
-        SiteSearch.forget()
-        Shared.forgetDownloadAddresses()
+        Shared.forgetDownloadAddresses(of: profileID, since: cutoff)
         // And so are the tabs and windows you closed: those of this
         // profile's windows, as the history is the profile's.
-        for browser in Browsers.all where browser.profileID == profileID { browser.forgetClosed() }
-        if !Browsers.all.contains(where: { $0 === self }) { forgetClosed() }
-        Browsers.forgetClosed(profile: profileID)
+        for browser in Browsers.all where browser.profileID == profileID { browser.forgetClosed(since: cutoff) }
+        if !Browsers.all.contains(where: { $0 === self }) { forgetClosed(since: cutoff) }
+        Browsers.forgetClosed(profile: profileID, since: cutoff)
         // A write cut short holds the same rows (Disk.sweep).
         Disk.sweep()
-        announce("History cleared", look: .done)
+        switch span {
+        case .lastHour: announce("Cleared the last hour", look: .done)
+        case .today: announce("Cleared today's history", look: .done)
+        case .todayAndYesterday: announce("Cleared today and yesterday", look: .done)
+        case .lastDay: announce("Cleared the last 24 hours", look: .done)
+        case .lastWeek: announce("Cleared the last 7 days", look: .done)
+        case .lastMonth: announce("Cleared the last 30 days", look: .done)
+        case .all, .custom: announce("History cleared", look: .done)
+        }
     }
 
     /// Recently Closed is a list of where you have been too: cleared with
     /// the history, none of it comes back from ⇧⌘T or the History menu, and
     /// your other devices stop offering it.
-    func forgetClosed() {
-        guard !ghosts.isEmpty || !closedGroups.isEmpty else { return }
-        ghosts.removeAll()
-        closedGroups.removeAll()
+    func forgetClosed(since cutoff: Date? = nil) {
+        let gone = ghosts.filter { ghost in cutoff.map { ghost.at >= $0 } ?? true }
+        guard !gone.isEmpty else { return }
+        // One shortcut brings back a bulk close whole, so it goes whole too.
+        let batches = Set(gone.compactMap(\.batch))
+        let ids = Set(gone.map(\.id))
+        ghosts.removeAll { ids.contains($0.id) || $0.batch.map(batches.contains) == true }
+        closedGroups = closedGroups.filter { id, _ in ghosts.contains { $0.groupID == id } }
         NotificationCenter.default.post(name: Sync.tabsChanged, object: nil)
     }
 
@@ -2951,6 +2975,20 @@ final class Browser: NSObject, ObservableObject {
     /// Tabs you closed, newest last, so ⌘⇧T can put them back where they were
     /// and the History menu can offer them by name.
     @Published private(set) var ghosts: [Ghost] = []
+
+    /// Reopen keeps the address, but a page's saved form state belongs to
+    /// the sign-in it had when it closed.
+    func forgetPageState(in space: UUID) {
+        for index in ghosts.indices where ghosts[index].space == space && ghosts[index].keepsake != nil {
+            ghosts[index].keepsake = nil
+        }
+        record.forgetPageState(in: space)
+        // Folder previews must be made with the space's new store too.
+        if space == spaceID {
+            for tab in standIns.values { tab.close() }
+            standIns = [:]
+        }
+    }
 
     /// Groups closed with Close Group, kept while a tab they held can still
     /// come back with ⌘⇧T: the first one back brings its group back too,
@@ -9503,14 +9541,15 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // tab in the browser's window, which came forward over it (#1041).
         // A window the page sizes still opens as Settings says below.
         if !behind, !beside, !(prefs.popupWindows && (windowFeatures.width != nil || windowFeatures.height != nil)),
-           LittleWindow.holding(opener.id) != nil {
+           let little = LittleWindow.holding(opener.id) {
             prepare(tab)
             if let url = action.request.url { tab.setAddressOptimistically(url) }
-            LittleWindow.show(tab, for: self)
+            LittleWindow.show(tab, for: self, space: little.loadedSpace)
             return tab.web
         }
         if prefs.popupWindows, windowFeatures.width != nil || windowFeatures.height != nil {
-            let sourceSpace = parked.first { $0.value.tabs.contains { $0 === opener } }?.key ?? spaceID
+            let sourceSpace = LittleWindow.holding(opener.id)?.loadedSpace
+                ?? parked.first { $0.value.tabs.contains { $0 === opener } }?.key ?? spaceID
             let popup = Browser(record: WindowRecord(space: sourceSpace), websitePopup: true)
             popup.prepare(tab)
             popup.tabs = [tab]
@@ -10357,9 +10396,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // A site's home page that says where its search is (OpenSearch):
         // with Search a site on, it joins the list (see SiteSearch.learn).
         if prefs.searchesSites, profileID == Profile.personalID, url.scheme == "https", url.path.isEmpty || url.path == "/" {
+            let visit = SiteSearch.visit()
             webView.evaluateInSearch(SiteSearch.lookup) { value in
                 guard let text = value as? String, let description = URL(string: text) else { return }
-                MainActor.assumeIsolated { SiteSearch.learn(from: url, description: description) }
+                MainActor.assumeIsolated { SiteSearch.learn(from: url, description: description, visit: visit) }
             }
         }
     }

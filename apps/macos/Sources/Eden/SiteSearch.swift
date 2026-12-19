@@ -107,18 +107,43 @@ enum SiteSearch {
     // MARK: - learned from sites you visit (OpenSearch)
 
     private static var file: URL { Store.file("search-sites.json") }
-    private static var loaded: [SearchSite]?
+    /// A lookup can still be waiting for the page or the site's response
+    /// when Clear History runs. Neither may reintroduce a forgotten visit.
+    struct Visit: Sendable {
+        fileprivate let date: Date
+        fileprivate let generation: Int
+    }
+
+    private static var generation = 0
+
+    static func visit(at date: Date = Date()) -> Visit {
+        Visit(date: date, generation: generation)
+    }
+
+    /// Store the date with the template. Older files have the same host and
+    /// template fields but no dates. Their last write bounds every entry.
+    private struct Entry: Codable, Sendable {
+        let host: String
+        let template: String
+        let learnedAt: Date?
+    }
+
+    private static var loaded: [Entry]?
     /// Never more than this many: the oldest go first.
     static let most = 40
 
-    static var learned: [SearchSite] {
+    private static var entries: [Entry] {
         if let loaded { return loaded }
-        let read = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([SearchSite].self, from: $0) } ?? []
-        // Named by their address, whatever an earlier build wrote.
+        let read = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Entry].self, from: $0) } ?? []
+        let written = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
         let kept = read.filter { Keyword.accepts($0.template) && sameSite($0.template, $0.host) }
-            .map { SearchSite(name: $0.host, host: $0.host, template: $0.template) }
+            .map { Entry(host: $0.host, template: $0.template, learnedAt: $0.learnedAt ?? written) }
         loaded = kept
         return kept
+    }
+
+    static var learned: [SearchSite] {
+        entries.map { SearchSite(name: $0.host, host: $0.host, template: $0.template) }
     }
 
     /// What a page's `<link rel="search">` asks, in Eden's own world: the
@@ -135,11 +160,12 @@ enum SiteSearch {
     /// at most, without the browser's cookies — and the site joins the list.
     /// Nothing is ever fetched for a site not visited, in the background or
     /// from a private tab (see Browser, where this is called).
-    static func learn(from page: URL, description: URL) {
-        guard page.scheme == "https", description.scheme == "https",
+    static func learn(from page: URL, description: URL, visit: Visit? = nil) {
+        let started = visit ?? Self.visit()
+        guard started.generation == generation, page.scheme == "https", description.scheme == "https",
               let host = siteHost(page.absoluteString), sameSite(description.absoluteString, host),
               !builtIn.contains(where: { Vault.registrable(bare($0.host)) == Vault.registrable(host) }),
-              !learned.contains(where: { $0.host == host }) else { return }
+              !entries.contains(where: { $0.host == host }) else { return }
         var request = URLRequest(url: description, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.httpShouldHandleCookies = false
         // Redirected only within the site: nothing is read from one not visited.
@@ -153,7 +179,7 @@ enum SiteSearch {
             let template = found.template
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
-                    adopt(host: host, template: template)
+                    adopt(host: host, template: template, visit: started)
                 }
             }
         }.resume()
@@ -162,20 +188,24 @@ enum SiteSearch {
     /// A learned site kept: named by its address, the only name it can't
     /// choose for itself, so the row and the chip say where the words go.
     /// (Its description's own name is left unread for that reason.)
-    static func adopt(host: String, template: String) {
-        guard Keyword.accepts(template), sameSite(template, host),
-              !learned.contains(where: { $0.host == host }) else { return }
-        var list = learned + [SearchSite(name: host, host: host, template: template)]
+    static func adopt(host: String, template: String, visit: Visit? = nil) {
+        let started = visit ?? Self.visit()
+        guard started.generation == generation, Keyword.accepts(template), sameSite(template, host),
+              !entries.contains(where: { $0.host == host }) else { return }
+        var list = entries + [Entry(host: host, template: template, learnedAt: started.date)]
         if list.count > most { list.removeFirst(list.count - most) }
         loaded = list
         let snapshot = list
         Disk.write(file) { try? JSONEncoder().encode(snapshot) }
     }
 
-    /// Forgotten, all of them: with the history (Browser.clearHistory).
-    static func forget() {
-        loaded = []
-        try? FileManager.default.removeItem(at: file)
+    static func forget(since cutoff: Date? = nil) {
+        generation += 1
+        let kept = cutoff.map { start in entries.filter { ($0.learnedAt ?? .distantFuture) < start } } ?? []
+        loaded = kept
+        // Supersede any queued write of the original list, even if now empty.
+        if kept.isEmpty { Disk.remove(file) }
+        else { Disk.write(file, now: true) { try? JSONEncoder().encode(kept) } }
     }
 
     private static func bare(_ host: String) -> String {

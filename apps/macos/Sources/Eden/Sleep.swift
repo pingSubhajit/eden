@@ -389,6 +389,8 @@ extension Browser {
 // later one in the tab (dropped as it commits). Held in memory only.
 @MainActor
 enum KeptPlace {
+    static func forget(_ tab: Tab) { kept[tab.id] = nil }
+
     /// Each sleeping tab's `[address, path, classes, top, left]` as JSON.
     private static var kept: [Tab.ID: String] = [:]
 
@@ -525,6 +527,8 @@ enum KeptPlace {
 // functions used, and storage is the same in every world.
 @MainActor
 enum KeptSession {
+    static func forget(_ tab: Tab) { kept[tab.id] = nil }
+
     /// What a sleeping tab's page had, `[origin, [[key, value], …]]` as
     /// JSON, and the store it had it in: a tab moved to a space with sign-ins
     /// of its own wakes in another store, and what one space's page kept

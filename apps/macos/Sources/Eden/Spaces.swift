@@ -58,14 +58,18 @@ enum Spaces {
     private static func home(of profile: UUID) -> UUID? { Profiles.read().first { $0.id == profile }?.home }
 
     /// The whole list, every profile's spaces.
-    static func write(_ spaces: [Space]) {
-        guard let data = try? SpacesFile.encode(spaces) else { return }
+    @discardableResult
+    static func write(_ spaces: [Space], verify: Bool = false) -> Bool {
+        guard let data = try? SpacesFile.encode(spaces) else { return false }
         // At once, as it is read back at once; through Disk, so a write that
         // fails is known (sync waits on it: CloudSync).
         Disk.write(file, now: true) { data }
+        // A space must come back with the same sign-ins after a restart.
+        if verify, (try? Data(contentsOf: file)) != data { return false }
         MainActor.assumeIsolated { known = Dictionary(spaces.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a }) }
         // Every window's list follows (see Browser.init).
         NotificationCenter.default.post(name: changed, object: spaces)
+        return true
     }
 
     /// One profile's spaces as a window now has them, in their order: the
@@ -90,6 +94,12 @@ enum Spaces {
     /// The profile a space is in: Personal for one that isn't known.
     @MainActor static func profile(of id: UUID) -> UUID { known[id]?.profileID ?? Profile.personalID }
 
+    @MainActor static func ownsStore(_ id: UUID) -> Bool {
+        guard let space = known[id] else { return false }
+        let home = Profiles.shared.profile(space.profileID).home
+        return space.storeKey(profileHome: home) == .space(id)
+    }
+
     /// The store a space's tabs use: its profile's — Personal's being the
     /// store there always was — for the first space of each profile and any
     /// space made signed in with the others; a store of its own otherwise.
@@ -98,14 +108,50 @@ enum Spaces {
         let profile = space.profileID
         let home = profile == Profile.personalID ? Space.firstID : Profiles.shared.profile(profile).home
         if case .profile(let owner) = space.storeKey(profileHome: home) { return Profiles.store(owner) }
+        return storeOfItsOwn(ownStoreID(for: id))
+    }
+
+    /// The space ID is shared with other devices. The WebKit store it uses
+    /// after a reset is local to this Mac. Older spaces used their own ID.
+    @MainActor static func ownStoreID(for space: UUID) -> UUID {
+        Store.settings.string(forKey: "spaces.store.\(space)").flatMap(UUID.init(uuidString:)) ?? space
+    }
+
+    /// Never resolve through the profile when erasing what a space kept alone.
+    @MainActor private static func storeOfItsOwn(_ id: UUID, restoring: Bool = Store.restoresSessions) -> WKWebsiteDataStore {
         if let made = stores[id] { return made }
         Store.madeStore(id)
         let made = WKWebsiteDataStore(forIdentifier: id)
         if Store.keepsSignIns { Store.followSignIns(made) } else { Store.followCookies(made) }
         BrowserProxy.shared.attach(made)
-        SessionCookies.shared.keep(made, restoring: Store.restoresSessions)
+        SessionCookies.shared.keep(made, restoring: restoring)
         stores[id] = made
         return made
+    }
+
+    /// A second window must not put the store back into use during a clear.
+    @MainActor fileprivate static var changingSignIns: Set<UUID> = []
+
+    /// Retire the old ID before rebuilding any view. Even if WebKit finishes
+    /// a response after the wipe, it cannot sign the new store back in.
+    @MainActor fileprivate static func replaceStore(for space: UUID, sharing: Bool) {
+        let key = "spaces.store.\(space)"
+        if sharing {
+            Store.settings.removeObject(forKey: key)
+        } else {
+            Store.settings.set(UUID().uuidString, forKey: key)
+        }
+    }
+
+    @MainActor fileprivate static func retire(_ store: WKWebsiteDataStore, in browser: Browser) async {
+        guard let id = store.identifier, stores[id] === store else { return }
+        stores[id] = nil
+        browser.forgetDownloads(of: store)
+        SessionCookies.shared.forget(store)
+        // WebKit may still hold the store until quit. Persist the removal
+        // now and wait for the initial wipe before reporting completion.
+        scheduleRemoval(of: id)
+        await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 
     /// The shared store and every space's own made so far. Not a private
@@ -134,11 +180,11 @@ enum Spaces {
         guard id != Space.firstID else { return }
         // And once more a moment later, for what its closing tabs were
         // still writing — the cache of the page on screen, for one.
-        let store = store(for: id)
-        // The space's downloads would have kept its store, and asked with
-        // its cookies again: they go with it.
-        stores[id] = nil
-        eraseStore(store, id: id)
+        let storeID = ownStoreID(for: id)
+        Store.settings.removeObject(forKey: "spaces.store.\(id)")
+        let store = storeOfItsOwn(storeID, restoring: false)
+        stores[storeID] = nil
+        eraseStore(store, id: storeID)
     }
 
     /// A store made by identifier, emptied now and removed once WebKit lets
@@ -157,6 +203,10 @@ enum Spaces {
         } else {
             SessionCookies.shared.forget(named: id.uuidString)
         }
+        scheduleRemoval(of: id)
+    }
+
+    @MainActor private static func scheduleRemoval(of id: UUID) {
         let pending = Set(Store.settings.stringArray(forKey: "spaces.erasing") ?? []).union([id.uuidString])
         Store.settings.set(pending.sorted(), forKey: "spaces.erasing")
         sweep()
@@ -470,6 +520,98 @@ extension Browser {
         profileID == Profile.personalID ? Space.firstID : Profiles.shared.profile(profileID).home
     }
 
+    enum SpaceSignIns {
+        case share, separate, clear
+    }
+
+    /// A sheet can outlive a space, or another window can change its store
+    /// while the sheet is up. Never turn an old answer into a different clear.
+    private func canChangeSignIns(_ id: UUID, to choice: SpaceSignIns) -> Bool {
+        guard id != Space.firstID, id != homeSpaceID, Spaces.known[id]?.profileID == profileID,
+              spaces.contains(where: { $0.id == id }), !Profiles.shared.list.contains(where: { $0.id == id }),
+              id != Store.websites.identifier else { return false }
+        return Spaces.ownsStore(id) == (choice != .separate)
+    }
+
+    func askSpaceSignIns(_ id: UUID, to choice: SpaceSignIns) {
+        guard canChangeSignIns(id, to: choice), let space = spaces.first(where: { $0.id == id }) else { return }
+        let title: String, detail: String, confirm: String
+        switch choice {
+        case .share:
+            title = "Sign “\(space.name)” In?"
+            detail = "Its tabs reopen signed in with your other spaces. Its own downloads in progress stop, and its own cookies and site data are erased from this Mac."
+            confirm = "Sign In"
+        case .separate:
+            title = "Sign “\(space.name)” Out?"
+            detail = "Its tabs reopen without cookies or sign-ins. Your other spaces keep their sign-ins."
+            confirm = "Sign Out"
+        case .clear:
+            title = "Clear Sign-ins in “\(space.name)”?"
+            detail = "Its downloads in progress stop, and its cookies and site data are erased from this Mac. Its tabs reopen signed out. Your other spaces keep their sign-ins."
+            confirm = "Clear Sign-ins"
+        }
+        Ask.sure(title, detail: detail + " History stays. Unsent text may be lost.", confirm: confirm, returnCancels: true) {
+            Task { await self.setSpaceSignIns(id, to: choice) }
+        }
+    }
+
+    func setSpaceSignIns(_ id: UUID, to choice: SpaceSignIns) async {
+        guard canChangeSignIns(id, to: choice), Spaces.changingSignIns.insert(id).inserted else { return }
+        defer { Spaces.changingSignIns.remove(id) }
+        // Leaving the shared store must never clear the profile's data.
+        let retiring = choice == .separate ? nil : Spaces.store(for: id)
+        if choice != .clear {
+            var all = Spaces.read()
+            guard let at = all.firstIndex(where: { $0.id == id && $0.profileID == profileID }) else { return }
+            all[at].sharesSignIns = choice == .share
+            guard Spaces.write(all, verify: true) else {
+                announce("Couldn’t save the space’s sign-in choice")
+                return
+            }
+            spaces = all.filter { $0.profileID == profileID }
+        }
+        Spaces.replaceStore(for: id, sharing: choice == .share)
+        if retiring != nil {
+            // The disk keys hash the store and address together. No file
+            // listing can identify this store alone. Invalidate in-flight
+            // captures as well as both sizes of cached pictures.
+            PagePictures.shared.forgetAll()
+            PagePictures.covers.forgetAll()
+        }
+        // WebKit binds the store when the view is made. Every window's
+        // visible pages reopen now. Parked and sleeping tabs wait as usual.
+        for window in Browsers.all where window.profileID == profileID && window !== self {
+            window.reopenAfterSignInChange(id)
+        }
+        reopenAfterSignInChange(id)
+        Browsers.forgetClosedPageState(in: id)
+        LittleWindow.rehome(in: id)
+        if let retiring {
+            await Spaces.retire(retiring, in: self)
+            await PagePictures.shared.settled()
+            await PagePictures.covers.settled()
+        }
+    }
+
+    private func reopenAfterSignInChange(_ id: UUID) {
+        forgetPageState(in: id)
+        let showing = spaceID == id
+        let row = (showing ? tabs : parked[id]?.tabs ?? []).filter {
+            !$0.shy && $0.address.flatMap({ Browser.extensionHost(of: $0) }) == nil
+        }
+        if let floating, row.contains(where: { $0.id == floating }) { land(covering: false) }
+        if let pictured, row.contains(where: { $0.id == pictured }) { unpicture() }
+        let visible = visibleTabIDs
+        for tab in row {
+            if showing { closePeek(for: tab) }
+            tab.rehome(in: id, signInsChanged: true)
+            if showing, visible.contains(tab.id), !tab.wake() { tab.revive() }
+        }
+        guard showing else { return }
+        if activeSplit == nil, let active, let window { PaneStage.stages.object(forKey: window)?.show(now: active) }
+        sitePanelFollowsSpace(signInsChanged: true)
+    }
+
     /// A space, its tabs, and its cookies and sign-ins, gone. The first one
     /// of the profile stays: it is where everything was before there were spaces.
     func deleteSpace(_ id: UUID, _ reason: Backups.Going = .byYou) {
@@ -669,6 +811,24 @@ enum SpaceMenu {
         let colour = NSMenuItem(title: "Colour", action: nil, keyEquivalent: "")
         colour.submenu = colours
         menu.addItem(colour)
+        let signIns = NSMenuItem(title: "Sign-ins", action: nil, keyEquivalent: "")
+        let choices = NSMenu()
+        choices.autoenablesItems = false
+        let own = Spaces.ownsStore(here.id)
+        choices.addItem(item("Signed In with Your Other Spaces", checked: !own) {
+            browser.askSpaceSignIns(here.id, to: .share)
+        })
+        let separate = item("Signed Out, with Its Own Cookies", checked: own) {
+            browser.askSpaceSignIns(here.id, to: .separate)
+        }
+        separate.isEnabled = !here.isFirst && here.id != browser.homeSpaceID
+        choices.addItem(separate)
+        if own {
+            choices.addItem(.separator())
+            choices.addItem(item("Clear Sign-ins…") { browser.askSpaceSignIns(here.id, to: .clear) })
+        }
+        signIns.submenu = choices
+        menu.addItem(signIns)
         // The order is the swipe's, and ⌃1–⌃9's.
         if let at = browser.spaces.firstIndex(where: { $0.id == here.id }) {
             if at > 0 { menu.addItem(item("Move Left") { browser.moveSpace(here.id, to: at - 1) }) }

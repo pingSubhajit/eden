@@ -65,6 +65,8 @@ final class FetchEntry: ObservableObject, Identifiable {
     /// History cleared while it was under way. `request` stays, for Resume
     /// and Retry, but its address is no longer offered or kept.
     @Published var addressForgotten = false
+    /// A partial history clear goes by when the download was requested.
+    let began = Date()
     /// For Copy Address on the row.
     var address: String? { addressForgotten ? nil : Keep.address(of: request?.url) }
     /// The page's own view while it is there; the row never keeps it, nor

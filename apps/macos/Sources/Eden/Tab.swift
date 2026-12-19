@@ -2149,15 +2149,19 @@ final class Tab: ObservableObject, Identifiable {
     /// A page moved to another space must use that space's cookies. WebKit
     /// binds the store when the view is made, so keep its restorable state
     /// and build the view again with the destination's store.
-    func rehome(in space: UUID) {
-        guard !shy, !bench, store !== Spaces.store(for: space) else { return }
+    func rehome(in space: UUID, signInsChanged: Bool = false) {
+        guard !shy, signInsChanged || (!bench && store !== Spaces.store(for: space)) else { return }
+        // A sleeping tab can hold a signed-in page even without a view.
+        picture = nil
+        cover = nil
+        KeptSession.forget(self)
+        KeptPlace.forget(self)
         if let built {
-            memory = built.isLoading ? nil : built.interactionState
+            if !signInsChanged { memory = built.isLoading ? nil : built.interactionState }
             pending = address ?? built.url
-            picture = nil
-            cover = nil
-            discard()
+            discard(closing: signInsChanged)
         }
+        if signInsChanged { memory = nil }
         // Made with its page, in the new space's store.
         ready = nil
         store = Spaces.store(for: space)
@@ -2204,10 +2208,17 @@ final class Tab: ObservableObject, Identifiable {
     /// brought back from last time and not opened yet has the one kept on
     /// disk for its page (PagePictures), if any, rather than a page built
     /// for it.
-    func preview(width: CGFloat, _ done: @escaping (NSImage?) -> Void) {
+    func preview(width: CGFloat, _ deliver: @escaping (NSImage?) -> Void) {
+        // The space can sign out while a hover card is being read or decoded.
+        let source = store.identifier
+        let ticket = PagePictures.shared.ticket()
+        let done: (NSImage?) -> Void = { [weak self] image in
+            guard let self, store.identifier == source, PagePictures.shared.ticket() == ticket else { return deliver(nil) }
+            deliver(image)
+        }
         if picture == nil, built == nil, !shy, let page = pageAddress {
             Task {
-                let kept = await PagePictures.shared.kept(for: page, store: store.identifier)
+                let kept = await PagePictures.shared.kept(for: page, store: source)
                 guard let kept else { return done(nil) }
                 Tab.thumbnail(kept, width: width, done)
             }

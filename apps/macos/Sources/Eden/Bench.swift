@@ -3550,6 +3550,17 @@ final class Bench {
             case "new": browser.addSpace(named: request["name"] as? String ?? "Test", sharesSignIns: request["fresh"] as? Bool != true)
             case "go": browser.switchSpace(index: (request["index"] as? Int ?? 1) - 1)
             case "delete": browser.deleteSpace(browser.spaceID)
+            case "signins":
+                let id = browser.spaceID
+                let choice: Browser.SpaceSignIns
+                if let shared = request["shared"] as? Bool { choice = shared ? .share : .separate }
+                else if request["clear"] as? Bool == true { choice = .clear }
+                else { answer(["error": "signins needs shared or clear"]); return }
+                Task {
+                    await browser.setSpaceSignIns(id, to: choice)
+                    answer(["own": Spaces.ownsStore(id)])
+                }
+                return
             case "swipe":
                 // Two fingers sideways over the column, as the swipe reads
                 // them — the trackpad's own events can't reach a probe in the back.
@@ -3582,12 +3593,14 @@ final class Bench {
                 // The space's menu as it would open: section headers and spaces,
                 // with their ⌃ keys and the one ticked.
                 "menu": SpaceMenu.menu(for: browser).items.map { item -> [String: Any] in
-                    ["title": item.title, "header": item.isSectionHeader, "key": item.keyEquivalent, "on": item.state == .on]
+                    ["title": item.title, "header": item.isSectionHeader, "key": item.keyEquivalent, "on": item.state == .on,
+                     "submenu": item.submenu?.items.map(\.title) ?? []]
                 },
                 "every": browser.everySpace.map(\.name),
                 "on": browser.prefs.usesSpaces,
                 "current": browser.space.name,
-                "spaces": browser.spaces.map { ["name": $0.name, "id": $0.id.uuidString, "downloads": $0.downloads ?? "", "shared": $0.sharesSignIns == true] },
+                "spaces": browser.spaces.map { ["name": $0.name, "id": $0.id.uuidString, "downloads": $0.downloads ?? "",
+                                                "shared": $0.sharesSignIns == true, "own": Spaces.ownsStore($0.id)] },
                 "parked": browser.parked.map { [$0.key.uuidString: $0.value.tabs.count] },
                 "tabs": browser.tabs.count,
                 "making": browser.makingSpace,

@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- A space can share sign-ins with its profile or keep its own. Clear a separate space’s site data without signing out of other spaces.
+- Clear Mac history for the last hour, a chosen day or another time range.
+
 - Eden keeps local copies of tabs, spaces, pins and groups on Mac and iPhone. It restores the newest readable copy if a file breaks.
 
 - Pick a verification code from Messages in a sign-in field. Suggestions start on.

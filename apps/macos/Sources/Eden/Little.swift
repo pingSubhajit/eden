@@ -21,6 +21,8 @@ final class LittleWindow: NSObject, NSWindowDelegate {
     /// Open ones, each until it is closed or kept.
     private static var open: [LittleWindow] = []
 
+    /// The opener can switch spaces while this page stays put.
+    let loadedSpace: UUID
     let tab: Tab
     /// The browser it was opened for: the planet for ⌃Tab when no window is in front.
     private weak var browser: Browser?
@@ -48,11 +50,11 @@ final class LittleWindow: NSObject, NSWindowDelegate {
 
     /// A page already made for it: a new window a small window's page asked
     /// for (see Browser's createWebViewWith), which WebKit loads itself.
-    static func show(_ tab: Tab, for browser: Browser, front: Bool = true) {
+    static func show(_ tab: Tab, for browser: Browser, space: UUID? = nil, front: Bool = true) {
         // Not in the row until kept: extensions are told of it here, as of a
         // peek (see Extensions.openedAside).
         if #available(macOS 15.4, *) { Extensions.shared.openedAside(tab) }
-        let little = LittleWindow(tab: tab, browser: browser)
+        let little = LittleWindow(tab: tab, browser: browser, loaded: space ?? browser.spaceID)
         // A step down and in from the newest one on screen, so that five
         // links from Mail are five windows you can see are there, not one
         // on top of four.
@@ -261,7 +263,16 @@ final class LittleWindow: NSObject, NSWindowDelegate {
         })
     }
 
-    private init(tab: Tab, browser: Browser) {
+    static func rehome(in space: UUID) {
+        for little in open where little.loadedSpace == space {
+            guard !little.tab.shy, little.tab.address.flatMap({ Browser.extensionHost(of: $0) }) == nil else { continue }
+            little.tab.rehome(in: space, signInsChanged: true)
+            little.tab.wake()
+        }
+    }
+
+    private init(tab: Tab, browser: Browser, loaded: UUID) {
+        loadedSpace = loaded
         self.tab = tab
         self.browser = browser
         window = NSWindow(
