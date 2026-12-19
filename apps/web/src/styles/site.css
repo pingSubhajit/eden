@@ -107,6 +107,38 @@ h2 {
     font-size: 24px;
   }
 }
+/* WebKit drops the answer’s height as soon as content-visibility changes.
+   Keep it in layout and hide it when the row finishes shrinking. */
+@supports selector(details::details-content) {
+  @media (prefers-reduced-motion: no-preference) {
+    details {
+      container-type: inline-size;
+    }
+    details::details-content {
+      content-visibility: visible;
+      visibility: hidden;
+      display: grid;
+      grid-template-rows: 0fr;
+      opacity: 0;
+      transition:
+        grid-template-rows .26s cubic-bezier(.25,.75,.25,1),
+        opacity .18s ease,
+        visibility .26s;
+    }
+    details[open]::details-content {
+      visibility: visible;
+      grid-template-rows: 1fr;
+      opacity: 1;
+    }
+    details > div {
+      /* Give WebKit a definite width when it measures wrapped lines. */
+      width: 100cqw;
+      min-height: 0;
+      overflow: clip;
+      overflow-clip-margin: 3px;
+    }
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :root {
     scroll-behavior: auto;

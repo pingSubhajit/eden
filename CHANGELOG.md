@@ -10,6 +10,10 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Answers on the homepage and Downloads now slide closed in WebKit instead of snapping shut. They still open and close instantly with Reduce Motion.
+
+- The missing page uses the site’s navigation and footer. The train crosses the 404 bridge more smoothly, with no pause button over the artwork. The iPhone film fades in from its cover. Both follow Reduce Motion.
+
 - The website lists system requirements, answers common questions and has pages for downloads and missing links. See Eden on each device before downloading it. The changelog opens with illustrated stories above a searchable history of every version.
 
 - Private tabs on iPhone and iPad no longer fetch or save site icons when you open the page menu or view your tabs.
