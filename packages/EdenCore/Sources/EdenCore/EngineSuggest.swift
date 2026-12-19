@@ -2,11 +2,22 @@ import Foundation
 
 /// Settings › Browsing › Suggestions from your search engine (idea 347): the
 /// words your engine thinks you are typing, under the field's own rows.
-/// Off unless turned on, because it means what you type leaves your device as
-/// you type it. Never from a private tab, and never for something that
+/// On by default. Search words go to the engine while you type. Never
+/// from a private tab, and never for something that
 /// looks like an address, a file, an email or a key: those are sent nowhere,
 /// whatever the switch says.
 public enum EngineSuggest {
+    public static let preferenceKey = "search.suggest"
+    public static let enabledByDefault = true
+
+    /// Both apps ask the engine the same way, without identifying cookies.
+    public static func request(for url: URL) -> URLRequest {
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patience)
+        request.httpShouldHandleCookies = false
+        request.setValue("application/json, text/javascript;q=0.9", forHTTPHeaderField: "Accept")
+        return request
+    }
+
     /// How long typing has to pause before a question goes out.
     public static let pause: Duration = .milliseconds(120)
     /// An answer later than this is no use to someone typing.

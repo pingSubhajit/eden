@@ -12,8 +12,8 @@ import os
 // to change.
 //
 // What this device syncs, in the scopes the Mac uses:
-//   "app" (AppScope): the search engine (and the Mac's custom one), the
-//     blocker, and whether spaces, pinned rows and pins going home are on, as
+//   "app" (AppScope): the search engine, custom search address, search
+//     suggestions switch, blocker and spaces switch, as
 //     the Mac's own settings items; and this device's open tabs, one item
 //     written by it alone (DeviceTabs) — never a private tab.
 //   "profile-<Personal>" (PersonalScope): the bookmarks, as the same tree
@@ -427,6 +427,7 @@ final class AppScope: SyncScope {
 
     func snapshot(agreed: [String: String]) -> [String: String] {
         if !owned { takeOwnership(of: agreed) }
+        browser.settings.adoptSuggestions(from: agreed)
         var items = browser.settings.syncItems
         if !owned { for key in Settings.spaceSettings { items[key] = nil } }
         let tabs = openTabs(agreed: agreed[own])
@@ -457,6 +458,7 @@ final class AppScope: SyncScope {
         // Asks of this device, to close a page or open one: never written
         // here, deleted everywhere once acted on.
         if SyncItems.asks(key, of: syncing.device) { return true }
+        if key == Settings.suggestionItem { return SyncMerge.value(Bool.self, text) != nil }
         guard Settings.synced.contains(key) else { return false }
         return owned || !Settings.spaceSettings.contains(key)
     }

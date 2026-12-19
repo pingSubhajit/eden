@@ -37,9 +37,7 @@ final class EngineSuggester {
             defer { if let self, self.round == mine { self.task = nil } }
             do { try await Task.sleep(for: EngineSuggest.pause) } catch { return }
             self?.asked += 1
-            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: EngineSuggest.patience)
-            request.httpShouldHandleCookies = false
-            request.setValue("application/json, text/javascript;q=0.9", forHTTPHeaderField: "Accept")
+            let request = EngineSuggest.request(for: url)
             do {
                 let (data, response) = try await EngineSuggest.session.data(for: request)
                 guard !Task.isCancelled, let http = response as? HTTPURLResponse, http.statusCode == 200 else { return }

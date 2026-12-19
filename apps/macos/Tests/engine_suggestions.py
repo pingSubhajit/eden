@@ -99,9 +99,9 @@ def main():
         sv.launch()
         sv.page("start")
 
-        # Off unless turned on: nothing leaves.
+        # The test profile starts with suggestions explicitly off.
         s = sug()
-        t.ok("off by default", s["on"] is False, s)
+        t.ok("saved opt-out is respected", s["on"] is False, s)
         field("coffee shop", typed=True)
         time.sleep(0.9)
         s = sug()

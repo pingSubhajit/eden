@@ -302,7 +302,7 @@ private struct SettingRow: View {
                 if $0 { settings.phone.lockPrivate = false }
                 settings.phone.closePrivate = $0
             }))
-        case .suggestions: toggle($settings.phone.suggestions)
+        case .suggestions: toggle($settings.suggestions)
         case .swipe: toggle($settings.phone.swipeAnywhere)
         case .size:
             Picker(line.title, selection: $settings.phone.textSize) {
