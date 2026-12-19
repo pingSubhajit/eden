@@ -10223,6 +10223,86 @@ extension Browser: WKDownloadDelegate {
         suggestedFilename: String,
         completionHandler: @escaping (URL?) -> Void
     ) {
+        if let twice = twice(download) {
+            return answerTwice(twice, over: fetches.entry(for: download)?.webView ?? download.webView) { [weak self] again in
+                guard let self else { return completionHandler(nil) }
+                if again, self.fetches.entry(for: download) != nil {
+                    self.place(download, response: response, suggestedFilename: suggestedFilename, completionHandler: completionHandler)
+                } else {
+                    self.dropBeforePlacing(download)
+                    completionHandler(nil)
+                }
+            }
+        }
+        place(download, response: response, suggestedFilename: suggestedFilename, completionHandler: completionHandler)
+    }
+
+    /// A file asked for again, before anything is written:
+    /// only a new download, listed (never a private one), asked for plainly
+    /// (a form's answer may be another file at the same address), with
+    /// Settings' warning on and the save sheet off: that sheet already asks.
+    private func twice(_ download: WKDownload) -> Fetches.Twice? {
+        guard prefs.warnsDownloadingTwice, !prefs.asksWhereToSave,
+              !unlisted.contains(ObjectIdentifier(download)),
+              fetches.destination(for: download) == nil,
+              let entry = fetches.entry(for: download), entry.listed, !entry.addressForgotten,
+              let request = download.originalRequest ?? entry.request,
+              FetchEntry.replayable(request)
+        else { return nil }
+        return Fetches.twice(of: request.url, profile: profileID, besides: entry,
+                             entries: fetches.entries, kept: loot.kept)
+    }
+
+    /// Still coming in: Downloads, that row lit, and no second one. Already
+    /// here: asked, over the page that asked for it. `go` is told whether
+    /// to download it after all.
+    private func answerTwice(_ twice: Fetches.Twice, over webView: WKWebView?, go: @escaping (Bool) -> Void) {
+        switch twice {
+        case let .underWay(going):
+            go(false)
+            showDownloads()
+            let highlight = UUID()
+            going.highlight = highlight
+            fetches.spotlight = going.id
+            going.spotlit = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak going, weak fetches] in
+                guard going?.highlight == highlight else { return }
+                going?.spotlit = false
+                if fetches?.spotlight == going?.id { fetches?.spotlight = nil }
+            }
+            announce("Already downloading \(going.name)")
+        case let .kept(keep):
+            guard let webView else { return go(true) }
+            let alert = NSAlert()
+            alert.messageText = "Download \u{201C}\(keep.name)\u{201D} again?"
+            alert.informativeText = "It's already in \(keep.url.deletingLastPathComponent().lastPathComponent), downloaded \(keep.date.formatted(.relative(presentation: .named)))."
+            alert.addButton(withTitle: "Download Again")
+            alert.addButton(withTitle: "Show in Finder")
+            alert.addButton(withTitle: "Cancel")
+            Dialogs.show(alert, over: webView) { [weak self] answer in
+                if answer == .alertSecondButtonReturn { self?.loot.reveal(keep) }
+                go(answer == .alertFirstButtonReturn)
+            }
+        }
+    }
+
+    /// A download let go before it had anywhere to go: no row left, nothing
+    /// written, the button's circle settled.
+    private func dropBeforePlacing(_ download: WKDownload) {
+        forgetAsked(download)
+        if let ended = fetches.destinationCancelled(download) {
+            ended.owner.relinquish(download)
+        } else {
+            relinquish(download)
+        }
+    }
+
+    private func place(
+        _ download: WKDownload,
+        response: URLResponse,
+        suggestedFilename: String,
+        completionHandler: @escaping (URL?) -> Void
+    ) {
         let asked = Browser.takeName(&namedDownloads, asked: download.originalRequest?.url, answered: response.url)
         let chosen = fetches.destination(for: download)
         let name = Browser.fileName(asked ?? suggestedFilename)
@@ -10243,12 +10323,7 @@ extension Browser: WKDownloadDelegate {
             if let file { keepDownloadsFolder(file.deletingLastPathComponent(), for: to.deletingLastPathComponent()) }
         }
         guard let file else {
-            forgetAsked(download)
-            if let ended = fetches.destinationCancelled(download) {
-                ended.owner.relinquish(download)
-            } else {
-                relinquish(download)
-            }
+            dropBeforePlacing(download)
             completionHandler(nil)
             return
         }
@@ -10302,7 +10377,7 @@ extension Browser: WKDownloadDelegate {
            let id = ExtensionShims.askedDownloads.removeValue(forKey: asked) {
             ExtensionShims.ownDownloads[id, default: []].insert(file.path)
         }
-        saved(file, from: source, keepsAddress: entry?.addressForgotten != true)
+        saved(file, from: source, profile: entry?.profile, keepsAddress: entry?.addressForgotten != true)
     }
 
     /// The download button in the bar WebKit draws over a PDF. WebKit has the
@@ -10317,14 +10392,32 @@ extension Browser: WKDownloadDelegate {
         mimeType: String?,
         originatingURL: URL?
     ) {
-        guard let data, let file = whereToSave(suggestedFilename ?? "") else { return }
+        guard let data else { return }
+        // The PDF viewer hands over bytes directly, without a WKDownload.
+        let listed = webView.configuration.websiteDataStore.isPersistent && anyTab(for: webView)?.shy != true
+        if listed, prefs.warnsDownloadingTwice, !prefs.asksWhereToSave,
+           let match = Fetches.twice(of: originatingURL, profile: profileID, besides: nil,
+                                     entries: fetches.entries, kept: loot.kept) {
+            return answerTwice(match, over: webView) { [weak self] again in
+                guard again, let self, case .kept(let previous) = match else { return }
+                // A different window may have cleared history while the
+                // sheet was up. Never put a forgotten address back.
+                let source = self.loot.kept.contains(previous) ? originatingURL : nil
+                self.savePDF(data, suggestedFilename, source, listed: true)
+            }
+        }
+        savePDF(data, suggestedFilename, originatingURL, listed: listed)
+    }
+
+    private func savePDF(_ data: Data, _ suggestedFilename: String?, _ originatingURL: URL?, listed: Bool) {
+        guard let file = whereToSave(suggestedFilename ?? "") else { return }
         do {
             try data.write(to: file)
             Browser.markDownloaded(file)
             // A private page's file is named once and listed nowhere, as in
             // `downloadDidFinish`: the list is written to disk and outlives it.
-            if webView.configuration.websiteDataStore.isPersistent, anyTab(for: webView)?.shy != true {
-                saved(file, from: originatingURL)
+            if listed {
+                saved(file, from: originatingURL, profile: profileID)
             } else {
                 announce("Saved \(file.lastPathComponent)", look: .done)
             }
@@ -10494,9 +10587,9 @@ extension Browser: WKDownloadDelegate {
         }
     }
 
-    private func saved(_ file: URL, from source: URL?, keepsAddress: Bool = true) {
+    private func saved(_ file: URL, from source: URL?, profile: UUID?, keepsAddress: Bool = true) {
         loot.add(Keep(name: file.lastPathComponent, from: source?.host() ?? "", path: file.path, date: Date(),
-                      address: keepsAddress ? Keep.address(of: source) : nil))
+                      address: keepsAddress ? Keep.address(of: source) : nil, profile: profile))
         announce("Saved \(file.lastPathComponent)", look: .done, file: file)
     }
 

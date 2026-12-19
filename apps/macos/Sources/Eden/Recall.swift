@@ -324,7 +324,7 @@ struct DownloadsPanel: View {
         if fetches.entries.isEmpty && loot.kept.isEmpty {
             Card { Nothing("Nothing downloaded yet.") }
         } else {
-            FadingScroll {
+            FadingScroll(spotlight: fetches.spotlight) {
                 LazyVStack(alignment: .leading, spacing: 10) {
                     if !fetches.entries.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
@@ -339,6 +339,7 @@ struct DownloadsPanel: View {
                                         retry: { browser.retryDownload(entry) },
                                         cancel: { browser.cancelDownload(entry) }
                                     )
+                                    .id(entry.id)
                                 }
                             }
                         }
@@ -375,6 +376,7 @@ struct DownloadsPanel: View {
     /// not at all once it is in view. A mask, so it is the same in light
     /// and dark and over whatever the list is drawn on.
     private struct FadingScroll<Content: View>: View {
+        let spotlight: UUID?
         @ViewBuilder let content: () -> Content
         /// Where the list ends, and how tall the scroll is: the end lies
         /// below the foot by the difference.
@@ -384,6 +386,14 @@ struct DownloadsPanel: View {
         private static var space: String { "downloads.list" }
 
         var body: some View {
+            ScrollViewReader { proxy in
+                scroll.onChange(of: spotlight, initial: true) { _, id in
+                    if let id { proxy.scrollTo(id, anchor: .center) }
+                }
+            }
+        }
+
+        private var scroll: some View {
             ScrollView {
                 content()
                     // Read where it is rather than sent up as a preference:
@@ -491,6 +501,8 @@ struct DownloadsPanel: View {
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
+            .background(Palette.ink.opacity(entry.spotlit ? 0.07 : 0))
+            .animation(.easeOut(duration: 0.3), value: entry.spotlit)
             .contentShape(Rectangle())
             .contextMenu { if let address = entry.address { CopyAddress(address: address) } }
         }

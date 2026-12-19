@@ -15,6 +15,8 @@ struct Keep: Codable, Identifiable, Equatable {
     /// before this was noted, one from inside its page or from a private tab,
     /// and one whose address went with the history.
     var address: String?
+    /// Older copies had no owner. Never guess which profile saved a file.
+    var profile: UUID?
 
     var id: String { path }
 
@@ -37,8 +39,8 @@ struct Keep: Codable, Identifiable, Equatable {
 
 extension Shared {
     /// History cleared or a profile deleted: where files came from goes too,
-    /// from the list and from what is still coming in. No Keep says which
-    /// profile it is from, so this is every profile's, as Clear History's
+    /// from the list and from what is still coming in. Older entries have no
+    /// profile, so this is every profile's, as Clear History's
     /// icons are.
     @MainActor static func forgetDownloadAddresses() {
         loot.forgetAddresses()

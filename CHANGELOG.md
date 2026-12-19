@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Mac shows the active download if you click its link again. For a saved file, choose Download Again, Show in Finder or Cancel.
+
 - The iPhone test for private downloads now waits for WebKit to finish or report a failure before checking file cleanup (#208).
 - On Mac, Eden registers the first window before its menus start watching for changes, preventing a SwiftUI warning at launch.
 - With Increase Contrast on, secondary text and icons on iPhone and iPad stand out more against the same backgrounds.
