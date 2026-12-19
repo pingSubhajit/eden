@@ -82,6 +82,7 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { [weak self] in self?.presentHeld(for: id) { $0.activeID == id } }
             }
             guard oldValue != activeID else { return }
+            if let oldValue { tabs.first { $0.id == oldValue }?.built?.clearMessageCodeHint() }
             // The site's controls were about the page just left. Put away
             // here, before whoever chose the new tab can ask for its own
             // (TabMenu's Site Controls…); and so is the field raised over
@@ -970,11 +971,19 @@ final class Browser: NSObject, ObservableObject {
     /// in the keychain. Held only until you answer.
     @Published private(set) var offering: Offer?
 
+    enum PasswordDestination: Equatable {
+        case eden
+        case apple(origin: String, tab: Tab.ID)
+    }
+
     struct Offer: Equatable {
         let login: Login
         /// The same account is already kept, with a different password.
         let changed: Bool
+        var destination: PasswordDestination = .eden
     }
+    private var credentialOfferRevision = 0
+    private var appleOfferExpiry: UUID?
 
     /// The accounts kept for the site whose sign-in box has the caret, and
     /// where that box is — a list hangs from it, and a click fills the form.
@@ -1049,6 +1058,9 @@ final class Browser: NSObject, ObservableObject {
         /// Return is the page's until then.
         var lit: Int?
 
+        /// Username prefix to match while the account list is up.
+        var typed = ""
+
         /// `page`, if the tab's page now is still of its very origin, port
         /// and all: what a pick may be put into. Nil for any other, and for a
         /// list offered on no page.
@@ -1057,6 +1069,12 @@ final class Browser: NSObject, ObservableObject {
             return page
         }
     }
+
+    /// Keep the accounts for Backspace even when the prefix hides every row.
+    var suggestionShown: Suggesting? {
+        suggesting.flatMap { $0.choices.isEmpty ? nil : $0 }
+    }
+
     /// Set once you have picked, so the list doesn't come straight back for
     /// the box you are still in. Cleared when the caret leaves the boxes.
     private var pickedInto: Tab.ID?
@@ -1075,9 +1093,13 @@ final class Browser: NSObject, ObservableObject {
     /// the caret has left since is dropped.
     private var appleAsk = 0
 
-    func keepOffer() {
-        guard let offer = offering else { return }
-        offering = nil
+    func keepOffer(_ expected: Offer? = nil) {
+        guard let offer = offering, expected.map({ $0 == offer }) ?? true else { return }
+        if case let .apple(origin, tab) = offer.destination {
+            keepAppleOffer(offer.login, origin: origin, tab: tab)
+            return
+        }
+        dropOffer()
         let login = offer.login
         guard Vault.save(host: login.host, user: login.user, password: login.password, used: Date(), clear: login.clear) else {
             announce("The keychain refused it", look: .problem)
@@ -1087,14 +1109,82 @@ final class Browser: NSObject, ObservableObject {
         announce(offer.changed ? "Password updated for \(login.host)" : "Password saved for \(login.host)", look: .done)
     }
 
-    func dropOffer() { offering = nil }
+    private func keepAppleOffer(_ login: Login, origin: String, tab: Tab.ID) {
+        guard appleSaveEnabled, passwordOffersEnabled(on: login.host) else {
+            dropOffer()
+            return
+        }
+        let apple = applePasswords
+        guard apple.state == .paired else { return }
+        dropOffer()
+        Task { [weak self] in
+            do {
+                let result = try await apple.saveNewLogin(user: login.user, password: login.password,
+                                                          origin: origin, tab: tab) { [weak self] in
+                    guard let self, !retired else { return false }
+                    return appleSaveEnabled && passwordOffersEnabled(on: login.host)
+                }
+                switch result {
+                case .saved: self?.announce("Saved to Apple Passwords")
+                case .alreadyExists: self?.announce("This account is already in Apple Passwords")
+                case .unconfirmed: self?.announce("Couldn't confirm the save. Check Apple Passwords.")
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                let detail = apple.state == .paired
+                    ? ApplePasswords.words(for: error) : "Connect again in Settings › Passwords"
+                self?.announce("Couldn't save to Apple Passwords. \(detail)")
+            }
+        }
+    }
+
+    func dropOffer() {
+        offering = nil
+        appleOfferExpiry = nil
+    }
+
+    private var appleSaveEnabled: Bool {
+        if #available(macOS 15.4, *) { return prefs.applePasswords && prefs.savesToApplePasswords }
+        return false
+    }
+
+    private func passwordOffersEnabled(on host: String) -> Bool {
+        guard prefs.savesPasswords, !Vault.isNever(host) else { return false }
+        if #available(macOS 15.4, *), Extensions.shared.passwordSavingTakenBy != nil { return false }
+        return true
+    }
+
+    private func offerAppleSave(_ login: Login, origin: String, tabID: Tab.ID) {
+        guard !login.user.isEmpty, let host = URL(string: origin)?.host() else { return }
+        let offer = Offer(login: login, changed: false, destination: .apple(origin: origin, tab: tabID))
+        let revision = credentialOfferRevision
+        let apple = applePasswords
+        Task { [weak self] in
+            let names = await apple.logins(for: host, tab: tabID) { [weak self] in
+                self?.credentialOfferRevision == revision && self?.appleSaveEnabled == true
+            }
+            guard let self, !retired, credentialOfferRevision == revision, appleSaveEnabled,
+                  passwordOffersEnabled(on: login.host), !names.contains(where: { $0.user == login.user }),
+                  offering != offer
+            else { return }
+            offering = offer
+            // Enough time to connect in Settings, even if the form is gone.
+            let expiry = UUID()
+            appleOfferExpiry = expiry
+            DispatchQueue.main.asyncAfter(deadline: .now() + 120) { [weak self] in
+                guard let self, appleOfferExpiry == expiry else { return }
+                if case .apple = offering?.destination { dropOffer() }
+            }
+        }
+    }
 
     /// Never for this site. Some sites you sign into on purpose with nothing
     /// you want remembered.
     func neverOffer() {
         guard let offer = offering else { return }
         Vault.never(offer.login.host)
-        offering = nil
+        dropOffer()
         announce("Never for \(offer.login.host)")
     }
 
@@ -1135,8 +1225,9 @@ final class Browser: NSObject, ObservableObject {
         // asked again until the caret leaves.
         if let looked, looked.tab == tab.id, looked.host == host, looked.clear == inTheClear, looked.name == name,
            looked.wide == wide, looked.code == code, looked.fill == fill {
-            if var up = suggesting, up.tab == tab.id, up.spot != spot {
+            if var up = suggesting, up.tab == tab.id, up.spot != spot || up.typed != tab.fieldTyped {
                 up.spot = spot
+                up.typed = tab.fieldTyped
                 suggesting = up
             }
             return
@@ -1205,11 +1296,12 @@ final class Browser: NSObject, ObservableObject {
            up.contacts == contacts, up.box == box,
            up.page == tab.pageAddress {
             suggesting?.spot = spot
+            suggesting?.typed = tab.fieldTyped
             return
         }
         suggesting = Suggesting(tab: tab.id, spot: spot, logins: known, passkeys: passkeys, host: host, clear: inTheClear,
                                 nameOnly: name, appleHost: appleHost, appleConnect: connect, appleOffer: offer, wide: wide,
-                                contacts: contacts, box: box, page: tab.pageAddress)
+                                contacts: contacts, box: box, page: tab.pageAddress, typed: tab.fieldTyped)
         if let offer { applePasswordsOffer.shown(on: offer) }
     }
 
@@ -1291,7 +1383,7 @@ final class Browser: NSObject, ObservableObject {
                 suggesting = up
             } else {
                 suggesting = Suggesting(tab: tab.id, spot: field.spot, logins: [], host: host, clear: false,
-                                        nameOnly: name, apple: apple, appleHost: appleHost, page: tab.pageAddress)
+                                        nameOnly: name, apple: apple, appleHost: appleHost, page: tab.pageAddress, typed: tab.fieldTyped)
             }
         }
     }
@@ -1541,7 +1633,10 @@ final class Browser: NSObject, ObservableObject {
         Passkeys.shared.sign(in: web, with: passkey.id)
     }
 
-    func dropChoice() { suggesting = nil }
+    func dropChoice() {
+        appleAsk += 1 // A lookup must not reopen a dismissed list.
+        suggesting = nil
+    }
 
     /// A key for the accounts hanging from the sign-in box the caret is in:
     /// ↓ and ↑ move through them, as a menu does, and Return takes the one
@@ -1552,7 +1647,7 @@ final class Browser: NSObject, ObservableObject {
     /// its own candidates. True when the key was the list's.
     func takeListKey(_ event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard suggesting != nil, let page = event.window?.firstResponder as? PageView,
+        guard suggestionShown != nil, let page = event.window?.firstResponder as? PageView,
               !((page as AnyObject as? NSTextInputClient)?.hasMarkedText() ?? false),
               flags.intersection([.command, .option, .control]).isEmpty
         else { return false }
@@ -3191,6 +3286,13 @@ final class Browser: NSObject, ObservableObject {
         // from this object's changes — so a change to those is passed on.
         history.recentChanges
             .sink { [weak self] in self?.objectWillChange.send() }
+            .store(in: &bag)
+
+        prefs.$offersMessageCodes.removeDuplicates().dropFirst()
+            .filter { !$0 }
+            .sink { [weak self] _ in
+                self?.tabs.forEach { $0.built?.clearMessageCodeHint() }
+            }
             .store(in: &bag)
 
         // A page's passkeys for under its field, arriving while the caret
@@ -7988,29 +8090,40 @@ final class Browser: NSObject, ObservableObject {
             self?.hang(from: tab, spot, passwords: passwords, name: name, wide: wide, code: code, fill: fill)
         }
 
-        tab.onCredentials = { [weak self] tab, host, user, password, clear in
-            // an extension's own page isn't a site: Bitwarden's unlock pin was offered as its password.
-            guard let self, prefs.savesPasswords, !password.isEmpty, !tab.shy,
-                  !Vault.isNever(host), tab.address.flatMap(Browser.extensionHost(of:)) == nil
+        tab.onCodeFocus = { [weak self] tab, frame, field in
+            guard let self, let web = tab.built else { return }
+            let window = web.window
+            let focused = !isPopup && window?.isKeyWindow == true && window?.firstResponder === web
+            let target = MessageCodeTarget(tab: tab.id, active: activeID, document: tab.documentGeneration,
+                                           committed: tab.committed, field: field, enabled: focused && prefs.offersMessageCodes,
+                                           privateTab: tab.shy, bench: tab.bench)
+            web.updateMessageCodeHint(target, frame: frame) { [weak self, weak tab, weak web] in
+                guard let self, let tab, let web, let target else { return false }
+                return prefs.offersMessageCodes && !tab.bench && !tab.shy && activeID == tab.id &&
+                    tab.built === web && web.url == target.page && tab.committed == target.page &&
+                    tab.documentGeneration == target.document && tab.codeFieldID == target.field &&
+                    web.hasOnlySecureContent
+            }
+        }
+
+        tab.onCredentials = { [weak self] tab, login, appleOrigin in
+            guard let self, !login.password.isEmpty, !tab.shy, !tab.bench,
+                  tab.address.flatMap(Browser.extensionHost(of:)) == nil, passwordOffersEnabled(on: login.host)
             else { return }
-            // A password manager extension that asked Chrome's way to do the
-            // saving itself.
-            if #available(macOS 15.4, *), Extensions.shared.passwordSavingTakenBy != nil { return }
-            // Just filled from the Passwords app: it is kept there already.
-            if tab.appleFill?.matches(host: host, user: user, password: password) == true { return }
-            let known = Vault.kept(for: host)
-            // Nothing to ask about one that is already known. Only that
-            // account's secret is read, not every one kept for the site.
-            if var same = known.first(where: { $0.user == user }).flatMap(Vault.login), same.password == password {
-                // Where it was last used is where it is offered from now on.
-                same.clear = clear
+            // A password filled from the Passwords app is already kept there.
+            if tab.appleFill?.matches(host: login.host, user: login.user, password: login.password) == true { return }
+            credentialOfferRevision += 1
+            if appleSaveEnabled {
+                if let appleOrigin { offerAppleSave(login, origin: appleOrigin, tabID: tab.id) }
+                return
+            }
+            let account = Vault.kept(for: login.host).first { $0.user == login.user }
+            if var same = account.flatMap(Vault.login), same.password == login.password {
+                same.clear = login.clear
                 Vault.touch(same)
                 return
             }
-            let offer = Offer(
-                login: Login(host: host, user: user, password: password, used: nil, clear: clear),
-                changed: known.contains { $0.user == user }
-            )
+            let offer = Offer(login: login, changed: account != nil)
             guard offering != offer else { return }
             offering = offer
         }

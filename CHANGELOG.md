@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Pick a verification code from Messages in a sign-in field. Suggestions start on.
+- Narrow account choices while typing and choose whether to save sign-ins to Apple Passwords.
+
 - Edit a site’s CSS from the View menu and see changes as you type.
 - Find highlights text in fields, even as the field scrolls or wraps.
 

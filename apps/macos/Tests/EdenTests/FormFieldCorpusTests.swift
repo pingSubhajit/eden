@@ -7,7 +7,7 @@ import XCTest
 /// Which boxes saved accounts are offered in (#631), on real-world forms kept
 /// in Tests/FieldFixtures: Forms.script's judge, run in Eden's own world as
 /// a tab runs it, on each fixture at the address it was taken from. No
-/// keychain, no window.
+/// keychain. The text input test hosts a synthetic form in a test window.
 @MainActor
 final class FormFieldCorpusTests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath)
@@ -46,6 +46,8 @@ final class FormFieldCorpusTests: XCTestCase {
             let answer = try await judge(fixture)
             let verdict = answer?["verdict"] as? [String: Any]
             XCTAssertEqual(answer?["code"] as? Bool, fixture.code, "\(fixture.file): offered codes?")
+            let focus = listening?.heard.last { $0["kind"] as? String == "focus" }
+            XCTAssertEqual(focus?["codeFieldID"] is String, fixture.code, fixture.file)
             let got = verdict == nil ? "none" : (verdict?["wide"] as? Bool == true ? "wide" : "exact")
             XCTAssertEqual(got, fixture.expect, "\(fixture.file): offered \(got), expected \(fixture.expect)")
             if let name = fixture.name, verdict != nil {
@@ -270,12 +272,190 @@ final class FormFieldCorpusTests: XCTestCase {
         }
     }
 
+    func testMaskedCodeIsNeverFilledOrSavedAsAPassword() async throws {
+        let web = try await load("code-masked-mixed")
+        let result = try await call(web, """
+            const [password, code] = document.querySelectorAll('input');
+            password.focus();
+            if (!window.__officeForms.fill('tester', 'fixture-password')) return false;
+            code.focus();
+            if (window.__officeForms.fill('tester', 'wrong-target')) return false;
+            if (!window.__officeForms.code('001234')) return false;
+            document.querySelector('form').dispatchEvent(new Event('submit'));
+            return password.value === 'fixture-password' && code.value === '001234';
+            """)
+        XCTAssertEqual(result as? Bool, true)
+        let submitted = listening?.heard.filter { $0["kind"] as? String == "submit" }
+        XCTAssertEqual(submitted?.compactMap { $0["password"] as? String }, ["fixture-password"])
+    }
+
+    func testReusedPasswordFieldChangesSuggestionsWithoutLosingFocus() async throws {
+        let web = try await load("notcode-numeric-password")
+        _ = try await call(web, """
+            const box = document.querySelector('[data-probe]');
+            box.focus();
+            box.autocomplete = 'one-time-code';
+            return true;
+            """)
+        _ = try await call(web, "return true")
+        var focus = listening?.heard.last { $0["kind"] as? String == "focus" }
+        XCTAssertEqual(focus?["passwords"] as? Bool, false)
+        XCTAssertNotNil(focus?["codeFieldID"] as? String)
+        let keptFocus = try await call(web, """
+            const box = document.querySelector('[data-probe]');
+            box.autocomplete = 'current-password';
+            return document.activeElement === box;
+            """)
+        _ = try await call(web, "return true")
+        focus = listening?.heard.last { $0["kind"] as? String == "focus" }
+        XCTAssertEqual(keptFocus as? Bool, true)
+        XCTAssertEqual(focus?["passwords"] as? Bool, true)
+        XCTAssertNil(focus?["codeFieldID"] as? String)
+    }
+
+    func testMessageCodeFieldMatrix() async throws {
+        let web = try await load("code-github")
+        let fixture = try String(contentsOf: Self.fixtures.appendingPathComponent("message-code-cases.js"), encoding: .utf8)
+        let names = try await call(web, fixture + "\nreturn messageCodeCases.names;") as? [String]
+        for name in try XCTUnwrap(names) {
+            _ = try await call(web, "messageCodeCases.prepare('\(name)'); return true;")
+            let field = try XCTUnwrap(listening?.heard.last { $0["kind"] as? String == "focus" }?["codeFieldID"] as? String, name)
+            _ = try XCTUnwrap(UUID(uuidString: field))
+            let passed = try await call(web, "return messageCodeCases.check('\(name)', '\(field)');")
+            XCTAssertEqual(passed as? Bool, true, name)
+        }
+    }
+
+    /// The macOS input client must be the site itself. Drive that client's
+    /// public insertion method with synthetic text; no SMS or system menu is faked.
+    func testInlineCodeUsesWebKitsTextInputClient() async throws {
+        for name in ["code-github", "code-cells", "code-masked-sms"] {
+            let fixture = try XCTUnwrap(try Self.corpus().first { $0.file == name })
+            let loaded = try await load(fixture, inline: true)
+            let web = try XCTUnwrap(loaded as? PageView)
+            let window = InlineTestWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+            window.contentView = web
+            window.makeKeyAndOrderFront(nil)
+            defer { window.orderOut(nil) }
+            window.makeFirstResponder(web)
+            _ = try await call(web, "document.querySelector('[data-probe]').focus(); return true;")
+            let field = try XCTUnwrap(listening?.heard.last { $0["kind"] as? String == "focus" }?["codeFieldID"] as? String)
+            let frame = try XCTUnwrap(listening?.focusFrame)
+            let tab = UUID()
+            let target = try XCTUnwrap(MessageCodeTarget(tab: tab, active: tab, document: 1, committed: fixture.url,
+                                                         field: field, enabled: true, privateTab: false, bench: false))
+            XCTAssertNil(web.contentType)
+            var eligible = true
+            // The fixture has no network connection or TLS chain.
+            web.updateMessageCodeHint(target, frame: frame, checkTrust: { _, _ in true }, current: { eligible })
+            for _ in 0..<100 where web.contentType == nil || web.inputContext == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            let client = try XCTUnwrap(web.inputContext?.client)
+            XCTAssertTrue(client as AnyObject === web)
+            let text = try XCTUnwrap(client as? NSTextContent)
+            XCTAssertEqual(text.contentType, .oneTimeCode)
+            window.testKey = false
+            XCTAssertNil(text.contentType)
+            window.testKey = true
+            eligible = false
+            XCTAssertNil(text.contentType, "stale focus cannot advertise a code")
+            eligible = true
+            XCTAssertNil(window.attachedSheet)
+            let escape = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: "\u{1b}",
+                charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53))
+            client.insertText("001234", replacementRange: NSRange(location: NSNotFound, length: 0))
+            let result = try await call(web, "return Array.from(document.querySelectorAll('input:not([type=hidden])'), b => b.value).join('');")
+            XCTAssertEqual(result as? String, "001234", name)
+            _ = try await call(web, """
+                window.escapeCount = 0;
+                document.addEventListener('keydown', e => {
+                    if (e.key === 'Escape') { ++window.escapeCount; e.preventDefault(); }
+                });
+                return true;
+                """)
+            XCTAssertTrue(web.handleMessageCodeEscape(escape))
+            XCTAssertNil(text.contentType)
+            let afterEscape = try await call(web, """
+                return { count: window.escapeCount, focused: document.activeElement.matches('[data-probe]'),
+                    value: Array.from(document.querySelectorAll('input'), b => b.value).join('') };
+                """) as? [String: Any]
+            XCTAssertEqual(afterEscape?["count"] as? Int, 1)
+            XCTAssertEqual(afterEscape?["focused"] as? Bool, true)
+            XCTAssertEqual(afterEscape?["value"] as? String, "001234")
+            web.updateMessageCodeHint(target, frame: frame, checkTrust: { _, _ in
+                XCTFail("Moving the same field must not reopen a dismissed hint"); return false
+            }, current: { true })
+            XCTAssertFalse(web.handleMessageCodeEscape(escape))
+            web.clearMessageCodeHint()
+            _ = try await call(web, """
+                const box = document.querySelector('[data-probe]');
+                box.blur(); box.focus(); return true;
+                """)
+            let newField = try XCTUnwrap(listening?.heard.last { $0["kind"] as? String == "focus" }?["codeFieldID"] as? String)
+            XCTAssertNotEqual(field, newField)
+            let refocused = try XCTUnwrap(MessageCodeTarget(tab: tab, active: tab, document: 1, committed: fixture.url,
+                                                             field: newField, enabled: true, privateTab: false, bench: false))
+            let denied = expectation(description: "Trust was checked")
+            web.updateMessageCodeHint(refocused, frame: frame, checkTrust: { _, _ in denied.fulfill(); return false }, current: { true })
+            await fulfillment(of: [denied], timeout: 2)
+            XCTAssertNil(text.contentType, "a denied connection must not annotate the input")
+        }
+    }
+
+    func testSplitCodeRetryKeepsAllDigitsWithoutRefocusing() async throws {
+        let fixture = try XCTUnwrap(try Self.corpus().first { $0.file == "code-cells" })
+        let loaded = try await load(fixture, inline: true)
+        let web = try XCTUnwrap(loaded as? PageView)
+        let window = InlineTestWindow(contentRect: web.frame, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = web
+        window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        window.makeFirstResponder(web)
+        _ = try await call(web, "document.querySelector('[data-probe]').focus(); return true;")
+        let tab = UUID()
+        var previous: String?
+        for code in ["001234", "000987"] {
+            let field = try XCTUnwrap(listening?.heard.last { $0["kind"] as? String == "focus" }?["codeFieldID"] as? String)
+            if let previous {
+                XCTAssertNotEqual(field, previous)
+                XCTAssertTrue(listening?.heard.contains { $0["kind"] as? String == "codeBlur" && $0["field"] as? String == previous } == true)
+            }
+            let frame = try XCTUnwrap(listening?.focusFrame)
+            let target = try XCTUnwrap(MessageCodeTarget(tab: tab, active: tab, document: 1, committed: fixture.url,
+                                                         field: field, enabled: true, privateTab: false, bench: false))
+            web.updateMessageCodeHint(target, frame: frame, checkTrust: { _, _ in true }, current: { true })
+            for _ in 0..<100 where web.contentType == nil || web.inputContext == nil {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(web.contentType, .oneTimeCode)
+            let client = try XCTUnwrap(web.inputContext?.client)
+            client.insertText(code, replacementRange: NSRange(location: NSNotFound, length: 0))
+            let result = try await call(web, """
+                const boxes = Array.from(document.querySelectorAll('input'));
+                const value = boxes.map(b => b.value).join('');
+                boxes.forEach(b => b.value = '');
+                return document.activeElement === boxes[0] ? value : null;
+                """)
+            XCTAssertEqual(result as? String, code)
+            previous = field
+        }
+    }
+
+    // The test prohibits app activation. Vary only key-window status; the
+    // WKWebView, its first responder, input context and DOM events are real.
+    private final class InlineTestWindow: NSWindow {
+        var testKey = true
+        override var isKeyWindow: Bool { testKey }
+    }
+
     private func load(_ file: String) async throws -> WKWebView {
         let fixture = try XCTUnwrap(try Self.corpus().first { $0.file == file })
         return try await load(fixture)
     }
 
-    private func load(_ fixture: Fixture) async throws -> WKWebView {
+    private func load(_ fixture: Fixture, inline: Bool = false) async throws -> WKWebView {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         let quiet = Quiet()
@@ -283,7 +463,8 @@ final class FormFieldCorpusTests: XCTestCase {
         configuration.userContentController.add(quiet, contentWorld: Web.world, name: FormRelay.name)
         configuration.userContentController.addUserScript(
             WKUserScript(source: FormRelay.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: Web.world))
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 1200, height: 900), configuration: configuration)
+        let frame = NSRect(x: 0, y: 0, width: 1200, height: 900)
+        let web = inline ? PageView(frame: frame, configuration: configuration) : WKWebView(frame: frame, configuration: configuration)
         let loaded = Loaded()
         holding += [loaded, quiet, web]
         web.navigationDelegate = loaded
@@ -300,6 +481,7 @@ final class FormFieldCorpusTests: XCTestCase {
         var el = document.querySelector('[data-probe]');
         if (!el) return 'missing';
         try { el.focus(); } catch (e) {}
+        document.dispatchEvent(new Event('focusin'));
         if (!window.__officeForms) return 'no script';
         return { verdict: window.__officeForms.verdict(el), code: window.__officeForms.coded(el) };
         """)
@@ -317,9 +499,13 @@ final class FormFieldCorpusTests: XCTestCase {
 
     private final class Quiet: NSObject, WKScriptMessageHandler {
         private(set) var heard: [[String: Any]] = []
+        private(set) var focusFrame: WKFrameInfo?
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-            if let body = message.body as? [String: Any] { heard.append(body) }
+            if let body = message.body as? [String: Any] {
+                heard.append(body)
+                if body["kind"] as? String == "focus" { focusFrame = message.frameInfo }
+            }
         }
     }
 

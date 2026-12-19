@@ -685,12 +685,12 @@ struct ContentView: View {
                 }
                 .animation(Motion.settle, value: browser.assisting?.id)
                 .overlay(alignment: .topLeading) {
-                    if let asked = browser.suggesting, asked.tab == tab.id {
+                    if let asked = browser.suggestionShown, asked.tab == tab.id {
                         AccountList(browser: browser, asked: asked)
                             .transition(.opacity)
                     }
                 }
-                .animation(Motion.quick, value: browser.suggesting)
+                .animation(Motion.quick, value: browser.suggestionShown)
                 .overlay(alignment: .topLeading) {
                     if let pairing = browser.applePairing, pairing.tab == tab.id {
                         ApplePairingCard(browser: browser, apple: browser.applePasswords, pairing: pairing)
@@ -1518,7 +1518,7 @@ struct ContentView: View {
             !browser.reviewing && browser.styling == nil &&
             !browser.veiling && !browser.makingSpace &&
             !browser.peekInFront && browser.editingTab == nil &&
-            browser.asking == nil && browser.offering == nil && browser.suggesting == nil
+            browser.asking == nil && browser.offering == nil && browser.suggestionShown == nil
     }
 
     /// The keys of the top row, by where they sit rather than what they type.
@@ -1627,7 +1627,12 @@ struct ContentView: View {
             }
             // The same panels in the same order as ⌘W (Browser.closeFront).
             if browser.closePanel() { return true }
-            if browser.suggesting != nil {
+            if let page = event.window?.firstResponder as? PageView,
+               page.handleMessageCodeEscape(event) {
+                browser.dropChoice()
+                return true
+            }
+            if browser.suggestionShown != nil {
                 browser.dropChoice()
                 return true
             }
