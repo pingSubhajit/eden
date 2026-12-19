@@ -4,7 +4,8 @@ interface Props {
   repo: string;
 }
 const { repo } = Astro.props;
-const home = Astro.url.pathname === "/";
+const path = Astro.url.pathname.replace(/(.)\/$/, "$1");
+const home = path === "/";
 ---
 
 <header>
@@ -17,7 +18,7 @@ const home = Astro.url.pathname === "/";
   </a>
   <nav aria-label="Main">
     <a href="/#features">Features</a>
-    <a href="/announcement" aria-current={home ? undefined : "page"}>
+    <a href="/announcement" aria-current={path === "/announcement" ? "page" : undefined}>
       Launch<span> post</span>
     </a>
     <a href={repo}>GitHub</a>
