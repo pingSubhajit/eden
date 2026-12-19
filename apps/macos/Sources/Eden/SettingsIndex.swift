@@ -328,6 +328,12 @@ enum SettingsIndex {
               more: "As in Arc: ⌘-clicking a pin opens a new tab at its address; on a pin that has wandered from its page, the wandered page is kept in loose tabs and the pin gets a fresh tab at home. Off, ⌘-click adds the pin to your tab selection.",
               keys: ["pins.commandNewTab"],
               words: ["command click", "cmd click", "pinned", "arc", "selection", "multi select"]),
+        .init(id: "pins.linksNewTab", group: "pins", icon: "arrow.up.forward.square",
+              title: "Links from pinned tabs open in a new tab",
+              detail: "A link clicked in a pin opens among the loose tabs, and the pin stays on its page",
+              more: "Includes pins in folders and links to the pin's own site. Forms, sign-ins and jumps within a page stay in the pin. Off, links to other sites open in a peek.",
+              keys: ["pins.linksNewTab"],
+              words: ["pinned", "pinned folder", "links", "new tab", "pin stays", "open links"]),
         .init(id: "start.fresh", group: "opening", icon: "sunrise",
               title: "Start with a fresh window", detail: "Pins, groups and named tabs come back; last time's others don't",
               keys: [Preferences.freshKey], words: ["restore", "session", "startup"]),
@@ -625,6 +631,7 @@ extension SettingsIndex {
             "tabs.sleep": prefs.sleepChoice.rawValue,
             "float.own": prefs.floatOwn.rawValue,
             "links.peek": prefs.peekChoice.rawValue,
+            "pins.linksNewTab": prefs.pinLinksOpenTabs,
             "pages.120": prefs.fastPages.rawValue,
             "swipe.history": prefs.holdsHistory,
             "links.show": prefs.showsLinks,
@@ -660,6 +667,9 @@ extension SettingsIndex {
         case "links.peek":
             guard let choice = (value as? String).flatMap(PeekChoice.init) else { return false }
             prefs.peekChoice = choice
+        case "pins.linksNewTab":
+            guard let on = value as? Bool else { return false }
+            prefs.pinLinksOpenTabs = on
         case "arc.setup":
             prefs.setUpLikeArc()
         default:

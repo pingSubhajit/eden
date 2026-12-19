@@ -658,6 +658,10 @@ final class Preferences: ObservableObject {
     @Published var pinCommandOpensTab: Bool {
         didSet { store.set(pinCommandOpensTab, forKey: "pins.commandNewTab") }
     }
+    /// A link clicked in a pin opens among the loose tabs, leaving the pin in place.
+    @Published var pinLinksOpenTabs: Bool {
+        didSet { store.set(pinLinksOpenTabs, forKey: "pins.linksNewTab") }
+    }
     /// A pin's ⌘ number pressed again, on that pin, goes back to the tab
     /// you were on before it.
     /// Always on since the Settings rework (Drice, 24 Oct 2026): it only
@@ -869,6 +873,7 @@ final class Preferences: ObservableObject {
         usesSpaces = store.bool(forKey: "spaces")
         profilesInOneWindow = store.bool(forKey: "profiles.oneWindow")
         pinCommandOpensTab = store.bool(forKey: "pins.commandNewTab")
+        pinLinksOpenTabs = store.bool(forKey: "pins.linksNewTab")
         // Pinned rows, their folders and pins keeping their site are always
         // on now that pins are where pages are kept (#6): their switches are
         // gone, and so is what they kept.

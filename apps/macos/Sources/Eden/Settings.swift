@@ -646,6 +646,7 @@ struct SettingsPanel: View {
         case "profiles.oneWindow": Switch(on: $prefs.profilesInOneWindow)
         case "spaces.links": Switch(on: $prefs.sendsLinksToSpaces)
         case "pins.commandNewTab": Switch(on: $prefs.pinCommandOpensTab)
+        case "pins.linksNewTab": Switch(on: $prefs.pinLinksOpenTabs)
         case "start.fresh": Switch(on: $prefs.startsFresh)
         case "note.sharedpins", "note.pinback": Always()
         default: EmptyView()

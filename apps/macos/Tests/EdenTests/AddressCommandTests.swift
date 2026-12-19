@@ -38,6 +38,35 @@ final class AddressCommandTests: XCTestCase {
         super.setUp()
     }
 
+    func testNoExtensionIsOfferedForAShortWordOrAnAddress() {
+        _ = NSApplication.shared
+        let browser = Browser(record: WindowRecord())
+        defer { browser.closeAll() }
+        for typed in ["", "b", "example.com", "https://example.com"] {
+            XCTAssertEqual(AddressCommand.extensions(typed, in: browser), [], typed)
+        }
+    }
+
+    func testExtensionMatchesNamesAndLabelsAndKeepsTheButtonID() throws {
+        guard #available(macOS 15.4, *) else { throw XCTSkip("Requires extension buttons") }
+        let buttons = [
+            Extensions.Button(id: "one", name: "Page Reader", label: "Dark mode", icon: nil, badge: "", enabled: true, pinned: false),
+            Extensions.Button(id: "two", name: "Dark Reader: Plus", label: "", icon: nil, badge: "", enabled: true, pinned: true),
+            Extensions.Button(id: "off", name: "Dark Reader", label: "", icon: nil, badge: "", enabled: false, pinned: true),
+        ]
+        let first = AddressCommand.extensionButton(id: "two", name: "Dark Reader: Plus")
+        let second = AddressCommand.extensionButton(id: "one", name: "Page Reader")
+        XCTAssertEqual(AddressCommand.extensions(" Da ", buttons: buttons), [first, second])
+        XCTAssertEqual(AddressCommand.extensions("re dark", buttons: buttons), [second, first])
+        XCTAssertEqual(AddressCommand.extensions("dark re", buttons: buttons, limit: 1), [first])
+        XCTAssertEqual(AddressCommand.extensions("dark mode", buttons: buttons), [second])
+        XCTAssertEqual(AddressCommand.extensions("d", buttons: buttons), [])
+        let row = Suggestion.command(first)
+        XCTAssertEqual(row.key, "Open Dark Reader: Plus")
+        XCTAssertEqual(row.command, first)
+        XCTAssertNil(first.key)
+    }
+
     func testPartOfANameIsOfferedButNeverTakesReturn() {
         _ = NSApplication.shared
         let browser = Browser(record: WindowRecord())

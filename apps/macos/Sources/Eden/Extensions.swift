@@ -2447,14 +2447,22 @@ final class Extensions: NSObject, ObservableObject {
 
     /// One per loaded extension that has something to press, in install order.
     var buttons: [Button] {
+        buttons(in: browser, icons: true)
+    }
+
+    /// The address field needs this window's actions on each keystroke,
+    /// without asking WebKit to draw their icons.
+    func buttons(in target: Browser?, icons: Bool) -> [Button] {
         _ = actionsChanged
         return installed.compactMap { item in
-            guard let context = contexts[item.id], let action = context.action(for: activeAdapter(for: context)) else { return nil }
+            guard let context = contexts[item.id] else { return nil }
+            let tab = target.flatMap { activeAdapter(of: $0, for: context) }
+            guard let action = context.action(for: tab) else { return nil }
             return Button(
                 id: item.id,
                 name: item.name,
                 label: action.label.isEmpty ? item.name : action.label,
-                icon: action.icon(for: CGSize(width: 16, height: 16)),
+                icon: icons ? action.icon(for: CGSize(width: 16, height: 16)) : nil,
                 badge: action.badgeText,
                 enabled: action.isEnabled,
                 pinned: item.pinned ?? false

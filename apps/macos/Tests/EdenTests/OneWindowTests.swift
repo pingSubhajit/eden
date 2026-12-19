@@ -1,4 +1,5 @@
 import EdenCore
+import AppKit
 import XCTest
 @testable import Eden
 
@@ -36,5 +37,46 @@ final class OneWindowTests: XCTestCase {
             XCTAssertTrue(SettingsIndex.find(words).contains { $0.id == "profiles.oneWindow" }, words)
         }
         XCTAssertEqual(SettingsIndex.item("profiles.oneWindow")?.parent, "profiles")
+    }
+
+    func testAlwaysOnTopTogglesNativeFloatingWindowLevel() throws {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+
+        let browser = Browser(record: WindowRecord())
+        let window = NSWindow(
+            contentRect: NSRect(x: -30_000, y: -30_000, width: 640, height: 400),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: true
+        )
+        window.isReleasedWhenClosed = false
+        defer {
+            browser.window = nil
+            browser.closeAll()
+            window.close()
+        }
+
+        // Setting alwaysOnTop before the window attaches applies once attached.
+        XCTAssertFalse(browser.alwaysOnTop)
+        browser.toggleAlwaysOnTop()
+        XCTAssertTrue(browser.alwaysOnTop)
+        browser.window = window
+        XCTAssertEqual(window.level, .floating)
+
+        // Full screen temporarily drops back to normal level and restores on exit.
+        browser.fullScreen = true
+        XCTAssertEqual(window.level, .normal)
+        browser.toggleAlwaysOnTop()
+        XCTAssertTrue(browser.alwaysOnTop, "A shortcut cannot change the suspended choice")
+        browser.fullScreen = false
+        XCTAssertEqual(window.level, .floating)
+
+        // Shortcut command toggles it cleanly back off.
+        let command = try XCTUnwrap(Command.all.first { $0.id == "view.alwaysOnTop" })
+        XCTAssertNil(command.defaultKey)
+        command.run(browser)
+        XCTAssertFalse(browser.alwaysOnTop)
+        XCTAssertEqual(window.level, .normal)
     }
 }

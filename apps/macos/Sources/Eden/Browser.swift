@@ -2978,7 +2978,12 @@ final class Browser: NSObject, ObservableObject {
     var columnFrame: CGRect = .zero
     /// Its window, once it has one.
     weak var window: NSWindow? {
-        didSet { if window != nil { shut = false } }
+        didSet {
+            if window != nil {
+                shut = false
+                applyWindowLevel()
+            }
+        }
     }
     /// Its window closed and kept: the last one, closed with the app running.
     /// Its tabs sleep meanwhile (see sleepShut); back, the ones it shows wake.
@@ -3004,7 +3009,24 @@ final class Browser: NSObject, ObservableObject {
     var isOpen: Bool { window != nil && !shut && !tucked }
     /// Its window fills the screen. macOS takes the window's buttons away
     /// then, so the room kept for them at the top goes too (idea 184).
-    @Published var fullScreen = false
+    @Published var fullScreen = false {
+        didSet { applyWindowLevel() }
+    }
+    /// Full screen suspends this window's choice until it leaves full screen.
+    @Published var alwaysOnTop = false {
+        didSet { applyWindowLevel() }
+    }
+
+    func toggleAlwaysOnTop() {
+        guard !fullScreen else { return }
+        alwaysOnTop.toggle()
+    }
+
+    private func applyWindowLevel() {
+        guard let window else { return }
+        window.level = alwaysOnTop && !fullScreen ? .floating : .normal
+    }
+
     /// The page as a card on the window's ground, the one switch for it
     /// (see CardEdge): unless Settings › Tabs › The page as a card is off,
     /// and never with the window filling the screen, where the page goes
@@ -5341,8 +5363,23 @@ final class Browser: NSObject, ObservableObject {
         return tabs.dropFirst(end + 1).filter { $0.pin == nil }
     }
 
+    /// Start at the first page of the split, even from its second page.
+    func tabsAbove(_ tab: Tab) -> [Tab] {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return [] }
+        let members = split(for: tab)?.tabs ?? []
+        let start = members.compactMap { id in tabs.firstIndex { $0.id == id } }.min().map { min(index, $0) } ?? index
+        return tabs.prefix(start).filter { $0.pin == nil }
+    }
+
+    func closeTabsAbove(_ tab: Tab) {
+        closeTogether(tabsAbove(tab), keeping: tab)
+    }
+
     func closeTabsBelow(_ tab: Tab) {
-        let going = tabsBelow(tab)
+        closeTogether(tabsBelow(tab), keeping: tab)
+    }
+
+    private func closeTogether(_ going: [Tab], keeping tab: Tab) {
         guard !going.isEmpty else { return }
         closingTogether(.tabs) { _ in
             // Move off a page being closed before walking the row, so its
@@ -5351,7 +5388,7 @@ final class Browser: NSObject, ObservableObject {
             // Undo inserts in reverse closing order. Closing from the bottom
             // brings them back in order even if tabs above have since gone.
             for page in going.reversed() {
-                // A whole group below goes too. Remember it just before its
+                // A whole group goes too. Remember it just before its
                 // last member leaves, at its place among the groups still here.
                 if let id = group(of: page), tabs(in: id).count == 1,
                    let at = tabGroups.firstIndex(where: { $0.id == id }) {
@@ -8221,6 +8258,7 @@ final class Browser: NSObject, ObservableObject {
         // The menus' commands and Settings' pages, as Arc's Command Bar has
         // them: under the rest, never the row Return takes.
         if !list.isEmpty { list += AddressCommand.listed(typed, in: self).map(Suggestion.command) }
+        if !list.isEmpty { list += AddressCommand.extensions(typed, in: self).map(Suggestion.command) }
         // Neither a page already open nor a command has an address to
         // complete towards. And with a command on top, Return runs it: a
         // grey ending in the field ("history" finishing as history.com)
@@ -8793,8 +8831,20 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
-    // A peek has the page in front; the tab underneath stays where it was.
-    func reload(fromOrigin: Bool = false) { ((peekInFront ? peekTab : nil) ?? active)?.reload(fromOrigin: fromOrigin) }
+    /// A peek takes precedence. Reload From Origin acts on the front page alone.
+    func reloadTargets(fromOrigin: Bool = false) -> [Tab] {
+        if peekInFront, let peekTab { return [peekTab] }
+        if !fromOrigin, !selectedTabIDs.isEmpty {
+            let picked = pickedTabs
+            if !picked.isEmpty { return picked }
+        }
+        return active.map { [$0] } ?? []
+    }
+
+    func reload(fromOrigin: Bool = false) {
+        for tab in reloadTargets(fromOrigin: fromOrigin) { tab.reload(fromOrigin: fromOrigin) }
+    }
+
     func back() { active?.back() }
     func forward() { active?.forward() }
 }
@@ -9009,19 +9059,25 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             DispatchQueue.main.async { [weak self] in self?.peek(url, from: from) }
             return
         }
-        // A plain click in a pin, on a link to another site: a peek too (see
-        // peeksFromPin). Links into the page's frames
-        // are the page's own business. A link the site sends out by way of
-        // itself, as Google's results go by google.com/goto, is asked about
-        // again at the redirect, still as a click — by then webView.url is
-        // already where it is going, so the page it was on is the one in the
-        // history.
+        // A redirect can ask again as a click. By then webView.url may be
+        // the destination, so compare with the page still in history.
         if action.navigationType == .linkActivated, action.targetFrame?.isMainFrame == true,
            action.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-           let from = tab(for: webView), peeksFromPin(url, in: from, on: webView.backForwardList.currentItem?.url) {
-            decisionHandler(.cancel)
-            DispatchQueue.main.async { [weak self] in self?.peek(url, from: from) }
-            return
+           let from = tab(for: webView), from.pin != nil, !peekInFront {
+            let page = webView.backForwardList.currentItem?.url ?? webView.url
+            switch Browser.pinWay(url, from: page, newWindow: false, linksNewTab: prefs.pinLinksOpenTabs) {
+            case .tab:
+                decisionHandler(.cancel)
+                DispatchQueue.main.async { [weak self] in
+                    self?.openClicked(url, foreground: true, from: from, view: webView)
+                }
+                return
+            case .peek:
+                decisionHandler(.cancel)
+                DispatchQueue.main.async { [weak self] in self?.peek(url, from: from) }
+                return
+            case .stays: break
+            }
         }
         if action.navigationType == .other, action.targetFrame?.isMainFrame == true,
            let from = tab(for: webView), followsPeek(url, in: from) {
@@ -9249,7 +9305,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // A new window a pin's page asked for on a click — a target="_blank"
         // link, or window.open from the click, as Gmail's links and many
         // sites' do, often by way of a redirect on their own site — opens in
-        // the peek rather than the row (see peekWindow). Only on a click:
+        // a peek unless pin links open in tabs (see pinWay). Only on a click:
         // a window the page opens by itself, even from a site allowed
         // pop-ups, takes the tab path as before. A window sized by the page,
         // "Sign in with…", is left alone, as is a modified click, and so is
@@ -9257,7 +9313,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if clicked, !behind, !beside, !popup, !peekInFront, opener.pin != nil,
            [.linkActivated, .other].contains(action.navigationType),
            action.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
-           let url = action.request.url, Browser.peekable(url) {
+           let url = action.request.url,
+           Browser.pinWay(url, from: nil, newWindow: true, linksNewTab: prefs.pinLinksOpenTabs) == .peek {
             let page = peekWindow(configuration, from: opener, going: url)
             opener.popupGesture.opened(page.id)
             return page.web

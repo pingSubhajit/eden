@@ -200,6 +200,7 @@ struct Command: Identifiable {
         Command("view.reloadOrigin", "Reload Page From Origin", .view, KeyCombo("r", option: true)) { $0.reload(fromOrigin: true) },
         Command("view.reader", "Reading Mode", .view, KeyCombo("r", shift: true)) { $0.toggleReader() },
         Command("view.float", "Float Video", .view, KeyCombo("p", shift: true)) { $0.toggleFloat() },
+        Command("view.alwaysOnTop", "Keep Window on Top", .view, nil) { $0.toggleAlwaysOnTop() },
         Command("view.sitePanel", "Show Side Panel", .view, nil) { $0.toggleSitePanel() },
         Command("view.dusk", "Darken This Site", .view, KeyCombo("d", shift: true)) { $0.toggleDusk() },
         Command("view.duskPause", "Pause Darkening", .view, KeyCombo("d", shift: true, option: true)) { $0.pauseDusk() },
@@ -273,6 +274,12 @@ struct Command: Identifiable {
         Command("tabs.pasteAndGo", "Paste and Go", .tabs, KeyCombo("v", shift: true)) { $0.pasteAndGo() },
         Command("tabs.closeOthers", "Close Other Tabs", .tabs, nil) { browser in
             if let tab = browser.active { browser.closeOthers(but: tab) }
+        },
+        Command("tabs.closeAbove", "Close Tabs Above", .tabs, nil) { browser in
+            if let tab = browser.active { browser.closeTabsAbove(tab) }
+        },
+        Command("tabs.closeBelow", "Close Tabs Below", .tabs, nil) { browser in
+            if let tab = browser.active { browser.closeTabsBelow(tab) }
         },
         // Was Stop Sound in Tab, which paused the page: under the same id,
         // so a key of your own for it carries over.

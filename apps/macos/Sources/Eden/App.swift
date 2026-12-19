@@ -381,6 +381,12 @@ struct EdenApp: App {
                 Button("Close Other Tabs") { if let tab = browser.active { browser.closeOthers(but: tab) } }
                     .shortcut("tabs.closeOthers")
                     .disabled(browser.active.map { browser.othersToClose(but: $0).isEmpty } ?? true)
+                Button("Close Tabs Above") { if let tab = browser.active { browser.closeTabsAbove(tab) } }
+                    .shortcut("tabs.closeAbove")
+                    .disabled(browser.active.map { browser.tabsAbove($0).isEmpty } ?? true)
+                Button("Close Tabs Below") { if let tab = browser.active { browser.closeTabsBelow(tab) } }
+                    .shortcut("tabs.closeBelow")
+                    .disabled(browser.active.map { browser.tabsBelow($0).isEmpty } ?? true)
                 // Clear on the line, from the menu bar too.
                 Button("Clear Tabs") { browser.clearTabs() }
                     .shortcut("tabs.clear")
@@ -436,7 +442,7 @@ struct EdenApp: App {
                 Button("Passwords…") { browser.managing = true }
                     .shortcut("app.passwords")
             }
-            QuitAndHelp()
+            WindowQuitAndHelp(browser: browser)
         }
     }
 }
@@ -470,10 +476,20 @@ private struct SpacesMenu: Commands {
     }
 }
 
-/// Quit Eden, which can ask first (Settings › General), and Help. One
+/// Window, Quit Eden (which can ask first) and Help. One
 /// value, because a scene's commands take at most ten.
-private struct QuitAndHelp: Commands {
+private struct WindowQuitAndHelp: Commands {
+    let browser: Browser
+
     var body: some Commands {
+        CommandGroup(after: .windowArrangement) {
+            Toggle("Keep Window on Top", isOn: Binding(
+                get: { browser.alwaysOnTop },
+                set: { browser.alwaysOnTop = $0 }
+            ))
+            .shortcut("view.alwaysOnTop")
+            .disabled(browser.fullScreen)
+        }
         CommandGroup(replacing: .appTermination) {
             Button("Quit Eden") {
                 if Links.shouldQuit() { NSApp.terminate(nil) }

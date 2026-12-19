@@ -212,16 +212,41 @@ extension Browser {
         }
     }
 
-    /// A plain click in a pin, on a link to another site: Arc's way, the
-    /// link opens in a peek and the pin stays the page it was pinned for. Links within
-    /// the site go as they always have, so moving about Gmail or Notion
-    /// stays in the pin.
-    func peeksFromPin(_ url: URL, in tab: Tab, on page: URL?) -> Bool {
-        guard tab.pin != nil, !peekInFront, Browser.peekable(url),
+    enum PinWay: Equatable {
+        case stays, tab, peek
+    }
+
+    /// A link and a window opened by the same click follow the same setting.
+    /// A new window already has a destination of its own, even for about:blank.
+    static func pinWay(_ url: URL, from page: URL?, newWindow: Bool, linksNewTab: Bool) -> PinWay {
+        if newWindow {
+            return !linksNewTab && peekable(url) ? .peek : .tab
+        }
+        if linksNewTab { return leavesPin(url, from: page) ? .tab : .stays }
+        guard peekable(url),
               let there = url.host()?.lowercased(),
               let here = page?.host()?.lowercased()
-        else { return false }
-        return there != here && Vault.registrable(there) != Vault.registrable(here)
+        else { return .stays }
+        return there != here && Vault.registrable(there) != Vault.registrable(here) ? .peek : .stays
+    }
+
+    /// Keep jumps within a page and sign-ins in the tab where they started.
+    static func leavesPin(_ url: URL, from page: URL?) -> Bool {
+        guard peekable(url), let host = url.host()?.lowercased() else { return false }
+        if let page, var here = URLComponents(url: page, resolvingAgainstBaseURL: false),
+           var there = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            here.fragment = nil
+            there.fragment = nil
+            if here.url == there.url { return false }
+        }
+        let signIn = ["login", "log-in", "log_in", "logon", "signin", "sign-in", "sign_in", "signon",
+                      "logout", "log-out", "signout", "sign-out", "auth", "oauth", "oauth2", "sso", "saml", "authorize"]
+        let first = host.split(separator: ".").first.map(String.init) ?? ""
+        if signIn.contains(first) || ["accounts", "account", "id", "idp"].contains(first) { return false }
+        let parts = url.path.lowercased().split(separator: "/").map(String.init)
+        return !parts.contains { part in
+            signIn.contains(part) || signIn.contains { part.hasPrefix($0 + ".") }
+        }
     }
 
     /// What a pin may open in a peek: a web page, never about:blank, data:,

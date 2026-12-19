@@ -379,6 +379,8 @@ struct TabMenu: View {
         }
         Button("Close Other Tabs") { browser.closeOthers(but: tab) }
             .disabled(browser.othersToClose(but: tab).isEmpty)
+        Button("Close Tabs Above") { browser.closeTabsAbove(tab) }
+            .disabled(browser.tabsAbove(tab).isEmpty)
         Button("Close Tabs Below") { browser.closeTabsBelow(tab) }
             .disabled(browser.tabsBelow(tab).isEmpty)
         // ⌘⇧T, and the History menu's Recently Closed, where few think to
