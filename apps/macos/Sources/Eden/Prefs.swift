@@ -376,6 +376,10 @@ final class Preferences: ObservableObject {
     @Published var savesPasswords: Bool {
         didSet { store.set(savesPasswords, forKey: "passwords.save") }
     }
+    /// macOS supplies a suggestion at the code field. Eden never reads Messages.
+    @Published var offersMessageCodes: Bool {
+        didSet { store.set(offersMessageCodes, forKey: "passwords.messages") }
+    }
     /// Put a kept name and password into a sign-in as soon as one appears.
     @Published var fillsPasswords: Bool {
         didSet { store.set(fillsPasswords, forKey: "passwords.fill") }
@@ -387,6 +391,9 @@ final class Preferences: ObservableObject {
             store.set(fillsContacts, forKey: "contacts.fill")
             FormRelay.contacts = fillsContacts
         }
+    }
+    @Published var savesToApplePasswords: Bool {
+        didSet { store.set(savesToApplePasswords, forKey: "passwords.apple.save") }
     }
     /// Accounts from the Mac's Passwords app under the sign-in box too, by
     /// Apple's helper for its Chrome extension (ApplePasswords.swift). Off
@@ -871,6 +878,8 @@ final class Preferences: ObservableObject {
         warnsDownloadingTwice = store.object(forKey: "downloads.twice") as? Bool ?? true
         savesPasswords = store.object(forKey: "passwords.save") as? Bool ?? true
         fillsPasswords = store.object(forKey: "passwords.fill") as? Bool ?? true
+        offersMessageCodes = store.object(forKey: "passwords.messages") as? Bool ?? true
+        savesToApplePasswords = store.bool(forKey: "passwords.apple.save")
         applePasswords = store.bool(forKey: "passwords.apple")
         let contacts = store.bool(forKey: "contacts.fill")
         fillsContacts = contacts

@@ -17,13 +17,45 @@ final class SettingsIndexTests: XCTestCase {
                            "pins.home", "pins.peek", "links.peek", "links.peekClick", "pages.120", "pages.120.mode",
                            "swipe.history", "links.show", "float.flicks", "spaces", "pins.list", "pins.folders",
                            "search.shift", "search.shiftCustom", "tabs.undoReopens", "commandbar", "links.little",
-                           "tabs.newAfterLast"]
+                           "tabs.newAfterLast", "passwords.apple", "passwords.messages", "passwords.apple.save"]
 
     private func fresh(_ body: () -> Void) {
         let saved = touched.map { ($0, Store.settings.object(forKey: $0)) }
         defer { for (key, value) in saved { Store.settings.set(value, forKey: key) } }
         touched.forEach(Store.settings.removeObject(forKey:))
         body()
+    }
+
+    func testMessageCodesDefaultOnAndRememberAnExplicitChoice() {
+        fresh {
+            let prefs = Preferences()
+            XCTAssertTrue(prefs.offersMessageCodes)
+            XCTAssertNil(Store.settings.object(forKey: "passwords.messages"))
+            for term in ["SMS", "iMessage", "OTP"] {
+                XCTAssertTrue(SettingsIndex.find(term).contains { $0.id == "passwords.messages" }, term)
+            }
+            prefs.offersMessageCodes = true
+            XCTAssertTrue(Preferences().offersMessageCodes)
+            prefs.offersMessageCodes = false
+            XCTAssertFalse(Preferences().offersMessageCodes)
+        }
+    }
+
+    func testApplePasswordSavingIsAnOptInUnderPasswords() throws {
+        let id = "passwords.apple.save"
+        let row = try XCTUnwrap(SettingsIndex.item(id))
+        fresh {
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.savesToApplePasswords)
+            XCTAssertFalse(SettingsIndex.applies(row, prefs))
+            prefs.applePasswords = true
+            if #available(macOS 15.4, *) { XCTAssertTrue(SettingsIndex.applies(row, prefs)) }
+            prefs.savesToApplePasswords = true
+            XCTAssertTrue(Preferences().savesToApplePasswords)
+            XCTAssertEqual(row.page, .passwords)
+            XCTAssertEqual(row.parent, "passwords.apple")
+            XCTAssertTrue(SettingsIndex.find("save apple passwords").contains { $0.id == id })
+        }
     }
 
     func testIdsAreUniqueAndEveryGroupIsReal() {

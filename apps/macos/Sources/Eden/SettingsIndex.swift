@@ -351,6 +351,11 @@ enum SettingsIndex {
         .init(id: "passwords.fill", group: "passwords", icon: "rectangle.and.pencil.and.ellipsis",
               title: "Fill in sign-ins", detail: "Click a sign-in box and your accounts for the site hang from it",
               keys: ["passwords.fill"], words: ["autofill", "login"]),
+        .init(id: "passwords.messages", group: "passwords", icon: "message",
+              title: "Offer codes from Messages", detail: "Choose a code suggested by macOS to fill a verification field",
+              more: "In regular tabs on HTTPS sites. Eden doesn’t read your conversations. For SMS, the text must arrive in Messages on this Mac.",
+              keys: ["passwords.messages"], words: ["iMessage", "SMS", "OTP", "2FA", "autofill", "verification code"],
+              parent: "passwords.fill"),
         .init(id: "passkeys", group: "passwords", icon: "person.badge.key",
               title: "Offer passkeys", detail: "Touch ID or an iCloud passkey, on sites that offer one",
               keys: ["passkeys"], words: ["webauthn", "touch id"]),
@@ -358,6 +363,12 @@ enum SettingsIndex {
               title: "Passwords from Apple's Passwords app", detail: "Your Passwords app's accounts and verification codes under their box. Unofficial",
               more: "Eden talks to the helper Apple made for its Chrome extension, as that extension. Never in private tabs.",
               keys: ["passwords.apple"], words: ["icloud keychain", "apple"]),
+        .init(id: "passwords.apple.save", group: "apple", icon: "square.and.arrow.down",
+              title: "Save new passwords to Apple Passwords",
+              detail: "Offer to save new accounts on HTTPS sites when connected",
+              more: "With Offer to save passwords on, Eden asks before saving a new account.",
+              keys: ["passwords.apple.save"], words: ["save password", "icloud keychain", "destination"],
+              parent: "passwords.apple"),
         .init(id: "contacts.fill", group: "forms", icon: "person.crop.rectangle",
               title: "Fill in your contact details", detail: "Your card in Contacts under name, email, phone and address boxes",
               more: "A click fills the rest of the form's empty boxes too. Only your own card is read, and macOS asks first.",
@@ -509,6 +520,9 @@ enum SettingsIndex {
         // Shown while on whatever the look, so it can always be turned off.
         case "pages.dusk": return prefs.look != .light || prefs.darkensPages
         case "inspector.dark": return prefs.look != .dark
+        case "passwords.apple.save":
+            if #available(macOS 15.4, *) { return prefs.applePasswords }
+            return false
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links": return prefs.usesSpaces
         case "tabs.frontBeside": return prefs.newTabPlace == .next
@@ -523,6 +537,7 @@ enum SettingsIndex {
         switch item.id {
         case "pages.dusk": return "Only while Eden isn't set to Light"
         case "inspector.dark": return "Only while Eden isn't set to Dark"
+        case "passwords.apple.save": return "Requires Apple Passwords on macOS 15.4 or later"
         case "profiles.oneWindow": return "Only with more than one profile"
         case "spaces.links": return "Only with Spaces on"
         case "tabs.frontBeside": return "Only with New tab position on After current"

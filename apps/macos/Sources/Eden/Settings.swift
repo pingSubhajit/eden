@@ -661,6 +661,8 @@ struct SettingsPanel: View {
         case "passwords.save": Switch(on: $prefs.savesPasswords)
         case "passwords.fill": Switch(on: $prefs.fillsPasswords)
         case "passkeys": Switch(on: $prefs.passkeys)
+        case "passwords.messages": Switch(on: $prefs.offersMessageCodes)
+        case "passwords.apple.save": Switch(on: $prefs.savesToApplePasswords)
         case "passwords.apple": Switch(on: $prefs.applePasswords)
         // Turned on, macOS is asked whether Eden may read Contacts; a no,
         // or no card of yours, leaves it off and says why.
@@ -949,6 +951,9 @@ struct SettingsPanel: View {
     private var savingDetail: String {
         if #available(macOS 15.4, *), let name = Extensions.shared.passwordSavingTakenBy {
             return "\(name) does the saving; it asked Eden not to offer"
+        }
+        if #available(macOS 15.4, *), prefs.applePasswords, prefs.savesToApplePasswords {
+            return "Save new accounts to Apple Passwords after you confirm"
         }
         return "Asked once per site, never again for a site you refuse"
     }

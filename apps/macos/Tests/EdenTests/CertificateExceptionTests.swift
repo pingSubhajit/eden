@@ -114,4 +114,14 @@ final class CertificateExceptionTests: XCTestCase {
         answers.answer(a, tab: tab, ok: true)
         XCTAssertEqual(calls, 2)
     }
+
+    func testContinuingPastAWarningDoesNotAuthorizeAMessageCode() async throws {
+        let server = try trust(Self.a)
+        let excuse = try XCTUnwrap(CertificateExcuse(host: "bad.test", trust: server))
+        let saved = Dialogs.excused
+        defer { Dialogs.excused = saved }
+        Dialogs.excused.insert(excuse)
+        let trusted = await MessageCodeTarget.trusts(server, host: "bad.test")
+        XCTAssertFalse(trusted)
+    }
 }
