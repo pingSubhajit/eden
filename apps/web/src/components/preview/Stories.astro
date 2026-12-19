@@ -1,6 +1,7 @@
 ---
 import TravelArt from "../TravelArt.astro";
 import GuidePlate from "../GuidePlate.astro";
+import Instrument from "./Instrument.astro";
 import { articles } from "../articles";
 import { guide } from "../guide";
 import { logomark } from "./ui";
@@ -33,10 +34,11 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
           <div class="location">{section}</div>
           <h3>{title}</h3>
           <p>{lead}</p>
-          {sections.map(([heading, ...paragraphs]) => (
+          {sections.map(([heading, ...paragraphs], index) => (
             <>
               <h4>{heading}</h4>
               {paragraphs.map((text) => <p>{text}</p>)}
+              {index === 1 && <Instrument page={key} />}
             </>
           ))}
           <nav class="page-turn" aria-label="Field guide">
@@ -65,3 +67,6 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
     </template>
   );
 })}
+<script>
+  import "./instruments";
+</script>

@@ -71,11 +71,22 @@ export function mount(root: HTMLElement) {
   let width = 242;
   let mode: "tabs" | "remote" | "pins" = "tabs";
   const painted = new Map<Device, Entry>();
-  const parts =
-    ".masthead,.illustration,.essay>p,.essay>h3,.essay>h4,.location,.page-turn";
+  // A site rule also applies to articles without a diagram. Count each
+  // kind of element separately so a missing figure never hides the text.
+  const parts = [
+    ".masthead",
+    ".illustration",
+    ".essay>p",
+    ".essay>h3",
+    ".essay>h4",
+    ".instrument",
+    ".location",
+    ".page-turn",
+  ];
+  type HiddenPart = { selector: string; index: number };
   const hidden = {
-    mac: new Map<string, Set<number>>(),
-    phone: new Map<string, Set<number>>(),
+    mac: new Map<string, HiddenPart[]>(),
+    phone: new Map<string, HiddenPart[]>(),
   };
   const timers = { mac: 0, phone: 0 };
   const focused = (d: Device) => current(s.active(d));
@@ -207,9 +218,8 @@ export function mount(root: HTMLElement) {
     const article = template(key);
     if (article) {
       el.append(article.content.cloneNode(true));
-      for (const index of hidden[d].get(domain(key)) ?? []) {
-        const item = el.querySelectorAll<HTMLElement>(parts)[index];
-        if (item) item.setAttribute("hidden", "");
+      for (const { selector, index } of hidden[d].get(domain(key)) ?? []) {
+        el.querySelectorAll(selector)[index]?.setAttribute("hidden", "");
       }
     } else if (!key) el.innerHTML = start(s, d);
     else if (key.startsWith("https://")) {
@@ -421,7 +431,7 @@ export function mount(root: HTMLElement) {
       const q = input.value.toLowerCase();
       if (q)
         for (const line of el.querySelectorAll<HTMLElement>(
-          ".essay p,h3,.essay h4,.location",
+          ".essay p,h3,.essay h4,.location,.instrument figcaption",
         )) {
           if (!line.getClientRects().length) continue;
           const text = line.textContent ?? "";
@@ -867,14 +877,18 @@ export function mount(root: HTMLElement) {
       return;
     }
     if (layer(d).dataset.kind === "hiding" && el.closest(".story")) {
-      const item = el.closest<HTMLElement>(parts);
-      if (!item) return;
-      const host = domain(focused(d).key);
-      const list = hidden[d].get(host) ?? new Set<number>();
-      list.add([...paper(d).querySelectorAll(parts)].indexOf(item));
-      hidden[d].set(host, list);
-      item.setAttribute("hidden", "");
-      dismiss(d);
+      for (const selector of parts) {
+        const item = el.closest(selector);
+        if (!item) continue;
+        const host = domain(focused(d).key);
+        const list = hidden[d].get(host) ?? [];
+        const index = [...paper(d).querySelectorAll(selector)].indexOf(item);
+        list.push({ selector, index });
+        hidden[d].set(host, list);
+        item.setAttribute("hidden", "");
+        dismiss(d);
+        break;
+      }
       return;
     }
     const b = el.closest<HTMLElement>("[data-act]");

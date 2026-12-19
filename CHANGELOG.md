@@ -11,6 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - Removed the instructions beneath the browser preview in the launch post.
+- Three diagrams loop above centred captions in the Field Guide, showing what stays when you close a pinned tab, switch spaces or sync a page.
 - The homepage preview has a larger Mac window. The Mac and iPhone sit together in the centre, and the guide stays centred as you resize the sidebar.
 - Each article in the Eden Field Guide opens with its own illustration and a brief animation.
 - Scrolling through the feature cards no longer moves the whole homepage sideways.

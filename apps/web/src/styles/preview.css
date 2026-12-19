@@ -846,6 +846,7 @@
     .essay > p,
     .essay > h3,
     .essay > h4,
+    .instrument,
     .location,
     .page-turn
   ):hover {
