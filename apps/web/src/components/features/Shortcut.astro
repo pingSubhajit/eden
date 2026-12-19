@@ -1,0 +1,88 @@
+---
+interface Props { shortcut: string }
+const keys = Array.from(Astro.props.shortcut);
+const modifiers: Record<string, string> = { "⇧": "Shift", "⌘": "Command" };
+---
+
+<kbd class="shortcut">
+  <span class="sr-only">{keys.map(key => modifiers[key] ?? key).join(" + ")}</span>
+  {keys.map(key => (
+    <kbd class="key" aria-hidden="true">
+      <span class="face">
+        {key === "⇧" ? (
+          <svg viewBox="0 0 16 16"><path d="M8 1.5 1.5 8H5v6.5h6V8h3.5Z" /></svg>
+        ) : key === "⌘" ? (
+          <svg viewBox="0 0 16 16">
+            <path d="M5.8 5.8H3.65a2.15 2.15 0 1 1 2.15-2.15v8.7a2.15 2.15 0 1 1-2.15-2.15h8.7a2.15 2.15 0 1 1-2.15 2.15v-8.7a2.15 2.15 0 1 1 2.15 2.15Z" />
+          </svg>
+        ) : key}
+      </span>
+    </kbd>
+  ))}
+</kbd>
+
+<style>
+  .shortcut {
+    /* Keep the absolute screen reader label inside the scrolling card. */
+    position: relative;
+    display: inline-flex;
+    flex: none;
+    gap: 3px;
+    color: #373a38;
+  }
+  .key {
+    position: relative;
+    width: 21px;
+    height: 21px;
+  }
+  /* The base stays on the desk as the face travels down. */
+  .key::before {
+    content: "";
+    position: absolute;
+    inset: 2px 0 0;
+    border-radius: 5.5px;
+    background: linear-gradient(90deg, #a7aaa8, #d3d5d3 10%, #b7bab8 21% 79%, #ced0cd 90%, #9a9d9b);
+    box-shadow:
+      inset 0 -1px 0 #262e2a42,
+      0 1px 1px #17241c24,
+      0 2px 3px #17241c12;
+  }
+  .face {
+    position: relative;
+    display: grid;
+    place-items: center;
+    height: 19px;
+    font: 640 11.5px/1 var(--sans);
+    letter-spacing: 0;
+    border: 1px solid;
+    border-color: #d5d7d5 #bfc2bf #aaadaa;
+    border-radius: 5.5px;
+    background: radial-gradient(120% 100% at 48% 96%, #fff, #eff0ee 50%, #fcfdfc);
+    box-shadow:
+      inset 0 1px 1px white,
+      inset 0 -1px 0 #ffffffbf,
+      0 1px 0 #252c2826;
+    text-shadow: 0 1px white;
+  }
+  .key:last-child .face { padding-top: 1px; }
+  svg {
+    width: 13px;
+    height: 13px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linejoin: round;
+    stroke-width: 1.7;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    :global(.study[aria-pressed="true"]) .face {
+      animation: press .38s ease-in-out;
+    }
+    .key:last-child .face { animation-delay: .07s; }
+    @keyframes press {
+      30%, 60% { transform: translateY(1.5px); }
+    }
+  }
+  @media (forced-colors: active) {
+    .key { outline: 1px solid currentColor; }
+  }
+</style>

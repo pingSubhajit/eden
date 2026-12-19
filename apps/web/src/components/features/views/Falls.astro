@@ -1,0 +1,62 @@
+---
+import { landscape } from "../../grove";
+const { random } = landscape(47);
+---
+<defs>
+  <linearGradient id="falls-sky" x2=".16" y2="1">
+    <stop stop-color="#80b7a3" />
+    <stop offset=".47" stop-color="#fff4b8" />
+    <stop offset="1" stop-color="#b1d494" />
+  </linearGradient>
+  <linearGradient id="falls-pool" x2=".15" y2="1">
+    <stop stop-color="#87ccac" />
+    <stop offset=".28" stop-color="#267d78" />
+    <stop offset="1" stop-color="#173c40" />
+  </linearGradient>
+  <g id="falls-leaf">
+    <path d="M0 0Q31-62 98-35Q85-33 73-27L63-31L69-24L52-15L40-22L46-12Q17 3 0 0" fill="currentColor"/>
+    <path fill="#e6f085" opacity=".28" d="M-14 16Q22-33 83-34Q30-35-12 19Z" />
+  </g>
+  <g id="falls-bloom">
+    <path d="M-18 0Q0-8 25-1Q20 3 3 2L-5 0L-4 3Q-11 3-18 0Z" fill="#54713d" />
+    <path d="M1 0Q-6-1-8-9L-3-7L0-16L4-6L11-11Q9-3 1 0Z" fill="#f7ac81" />
+    <path d="M-9-5L-1-2L2-10L4-3L8-5L3 0Z" fill="#fff3a9"/>
+  </g>
+</defs>
+<rect width="340" height="170" fill="url(#falls-sky)" />
+<circle cx="201" cy="53" r="86" fill="url(#halo)"/>
+<path fill="#88ae80" filter="url(#mist)" d="M-4 15Q94 32 129 65Q182 48 200 77Q273 36 345 26V155H0Z" />
+<path fill="#477e5b" d="M0 28Q105 39 136 70L205 67Q251 18 289 30L340 12V147H0Z" />
+<path fill="#164b42" d="M-8 57L88 71L123 97L120 126L189 136L229 96L267 82L344 46V153H0Z"/>
+<path fill="#548a65" d="M30 37L143 69L121 111L90 89L51 85ZM246 44L203 68L191 139L212 128Z"/>
+<rect y="135" width="340" height="285" fill="url(#falls-pool)" />
+<path fill="#b5dfbe" d="M117 70Q155 64 218 67C194 81 224 113 239 134L97 138Q119 107 117 70" />
+<path fill="#f1ffde" d="M117 70L154 67L134 133L122 136L134 84L115 126ZM158 69H177L170 127L149 137ZM190 67H217Q201 89 232 132L217 136L198 91L204 132Z" />
+<ellipse cx="166" cy="134" rx="78" ry="15" fill="#f5ffd6" filter="url(#mist)" />
+<g fill="#e6ffc3">
+  {Array.from({length:35}, () => (
+    <ellipse cx={Math.round(59+random()*245)} cy={Math.round(140+random()*48)} rx={Math.round(random()*15+3)} ry=".75" opacity={random()*.65+.1} />
+  ))}
+</g>
+<use href="#falls-bloom" x="98" y="166"/>
+<use href="#falls-bloom" transform="translate(242 155) scale(.73)"/>
+<use href="#falls-bloom" transform="translate(218 171) scale(.52)"/>
+<g fill="#1a4841">
+  <path d="M0 0Q59 58 37 107L89 141L0 153ZM340 0L297 92L245 126L340 145Z"/>
+  <path d="M0 142L67 214L14 284L61 420H0ZM340 141L273 205L340 420Z" />
+</g>
+{[1,-1].map(dir => (
+  <g transform={dir === 1 ? "translate(0 0)" : "translate(340 -14) scale(-1 1)"}>
+    <path fill="none" stroke="#457345" stroke-width="2" d="M45 0Q61 52 42 93M79 0Q97 53 69 73" />
+    {Array.from({length:8},(_,i)=> <use href="#falls-leaf" color="#43794c" transform={`translate(${i<5 ? 50 : 85} ${i<5 ? 32+i*11 : 38+(i-5)*11}) rotate(${57+i*2}) scale(.22)`} />)}
+    <g class="canopy">
+      {[-4,25,53,90,128,173,209,255,291,360,419].map((y,i) =>
+        <use href="#falls-leaf" color={["#1d5545","#467739","#12443d"][i%3]} transform={`translate(-6 ${y}) rotate(${i<3 ? 32 : i%2 ? -15 : 3}) scale(${i<2 ? 1.29 : .7+random()*.52})`} />
+      )}
+    </g>
+  </g>
+))}
+<style>
+  .canopy { transition: transform 1s ease; }
+  :global(.study[aria-pressed="true"]) .canopy { transform: translateX(-26px); }
+</style>

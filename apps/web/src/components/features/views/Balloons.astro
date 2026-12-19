@@ -1,0 +1,48 @@
+<defs>
+  <linearGradient id="orchard-sky" x2="0" y2="1">
+    <stop stop-color="#948ec2" />
+    <stop offset=".45" stop-color="#f4b6ab" />
+    <stop offset=".7" stop-color="#ffdc9f" />
+    <stop offset="1" stop-color="#f7b266" />
+  </linearGradient>
+  <linearGradient id="orchard-deep" x2=".18" y2="1">
+    <stop stop-color="#946383" />
+    <stop offset="1" stop-color="#392c52" />
+  </linearGradient>
+  <g id="orchard-balloon">
+    <path d="M-8 28L-4 42H4L8 28" stroke="#604648" stroke-width="1.2" fill="none" />
+    <path fill="#b7433b" d="M-7 31C-13 22-26 15-26-3A26 24 0 0 1 26-3C26 15 13 22 7 31Z" />
+    <path fill="#ffdd9d" d="M0-27C-23-26-26 4-5 31H-2Q-17-21 0-27C11-17 6 15 2 31H5C24 6 24-26 0-27" />
+    <path fill="#652f46" opacity=".31" d="M-6 31Q27-3 9-26Q29-20 26-2C26 15 13 22 7 31Z" />
+    <path d="M-24 3Q0 13 24 3" stroke="#f8d692" stroke-width="2" fill="none" />
+    <rect x="-5" y="39" width="10" height="8" rx="1" fill="#805243" />
+  </g>
+  <g id="orchard-trees" fill="#57334e">
+    <path d="M0 3Q-9-4 0-38Q9-4 0 3M10 3Q2-5 10-24Q18-7 10 3M27 3Q21-4 27-32Q34-5 27 3"/>
+  </g>
+</defs>
+<rect width="340" height="188" fill="url(#orchard-sky)" />
+<circle cx="115" cy="103" r="95" fill="url(#halo)"/>
+<circle cx="115" cy="103" r="19" fill="#fff6c9"/>
+<path fill="#ffe0cc" opacity=".66" filter="url(#mist)" d="M0 34Q45 66 171 49L36 68L-8 57ZM196 51Q291 37 343 6V29Z" />
+<path fill="#fff4dd" opacity=".5" d="M125 64L-5 80V75ZM178 59L340 42V46Z" />
+<path fill="#d78c7d" d="M0 84Q71 91 149 137Q278 130 340 74V310H0Z" />
+<path fill="#b3717e" d="M0 115Q103 155 180 127T340 107V302H0Z" />
+<path fill="#915570" d="M0 104Q115 166 208 138T340 125V211H0Z" />
+<path fill="#efac85" d="M22 119Q150 162 218 134Q127 159 22 119M235 129Q296 110 348 116L340 122Q312 114 235 129" />
+<use href="#orchard-trees" transform="translate(211 127) scale(.39)" />
+<use href="#orchard-trees" transform="translate(46 127) scale(.79)" />
+<path fill="url(#orchard-deep)" d="M0 107Q159 197 340 114V420H0Z"/>
+{Array.from({length: 11}, (_, i) => (
+  <path fill="#d094a1" opacity=".68" d={`M156 148Q${60-i*9} ${128+i*17} -1 ${130+i*19}v12ZM208 149Q${285+i*19} ${131+i*22} 341 ${136+i*27}v11Z`} />
+))}
+<use href="#orchard-trees" transform="translate(302 151) scale(.9)" />
+<use href="#orchard-balloon" transform="translate(166 92) scale(.38)" />
+<use href="#orchard-balloon" transform="translate(73 88) scale(.22)" />
+<g class="lift">
+  <use href="#orchard-balloon" transform="translate(233 68) scale(1.18)" />
+</g>
+<style>
+  .lift { transition: transform 1.2s ease; }
+  :global(.study[aria-pressed="true"]) .lift { transform: translate(4px, -17px); }
+</style>

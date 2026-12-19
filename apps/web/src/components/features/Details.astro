@@ -1,0 +1,113 @@
+---
+import { logomark } from "../preview/ui";
+---
+
+<svg width="0" height="0" aria-hidden="true" class="art-library">
+  <defs>
+    <g id="study-brand">
+      <path transform="scale(.038)" d={logomark} fill="#244337" />
+    </g>
+    <g id="study-traffic">
+      <circle r="5" fill="#ff5f57" />
+      <circle r="5" cx="17" fill="#ffbd2e" />
+      <circle r="5" cx="34" fill="#28c840" />
+    </g>
+    <g id="study-toolbar">
+      <use href="#study-traffic" x="18" y="19" />
+      <path d="M81 14l-5 5 5 5m16-10 5 5-5 5M127 17a5 5 0 1 0 0 5m-4-5h4v-4"
+        fill="none" stroke="#757b79" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.4" />
+    </g>
+    <g id="study-tiles">
+      {[0,1,2].map(i => <rect x={i*53} width="49" height="31" rx="7" fill="#212620" opacity=".055" />)}
+      <use href="#study-post" x="17" y="8" />
+      <use href="#study-date" x="70" y="8" />
+      <use href="#study-leaf" x="123" y="8" />
+    </g>
+    <g id="study-new" fill="#777b78">
+      <path d="M0 8h12M6 2v12" stroke="#777b78" stroke-width="1.4" stroke-linecap="round" />
+      <text x="22" y="12">New tab</text>
+    </g>
+    <g id="study-post">
+      <rect width="15" height="15" fill="#5186d3" rx="4" />
+      <path fill="white" d="M2 4h11L7.5 8ZM2 5.5l5.5 4 5.5-4V11H2Z" />
+    </g>
+    <g id="study-date">
+      <rect width="15" height="15" rx="4" fill="#fff" />
+      <path d="M2 3h11" stroke="#d34539" stroke-width="2" />
+      <text x="7.5" y="13" font-size="10" font-weight="700" text-anchor="middle">17</text>
+    </g>
+    <g id="study-leaf">
+      <rect width="15" height="15" fill="#466e5c" rx="4" />
+      <path fill="#fcf3bc" d="M3 12Q3 4 12 3Q12 11 3 12Z" />
+    </g>
+    <g id="study-sun">
+      <rect width="15" height="15" fill="#ca6840" rx="4" />
+      <circle cx="7.5" cy="7.5" r="4.3" fill="#ffe6a9" />
+    </g>
+    <g id="study-ferry">
+      <rect width="15" height="15" fill="#527f9b" rx="4" />
+      <path d="M7 2 3 9h4Zm1 3v4h3ZM2 10h11l-2 2H4Z" fill="white" />
+    </g>
+    <g id="study-map">
+      <rect width="15" height="15" fill="#d9e3ab" rx="4" />
+      <path d="m1 14 5-9L15 7" stroke="white" stroke-width="2" fill="none" />
+      <path d="M10 11Q3 2 10 2T10 11" fill="#de5142" />
+      <circle cx="10" cy="5" r="1.4" fill="white" />
+    </g>
+    <g id="study-moon">
+      <rect width="15" height="15" fill="#3c4568" rx="4" />
+      <path d="M9 3a4.7 4.7 0 1 0 3 7Q5 10 9 3" fill="#fff4c2" />
+    </g>
+    <symbol id="study-bay" viewBox="0 0 180 72" preserveAspectRatio="xMidYMid slice">
+      <rect width="180" height="72" fill="#e9d2aa" />
+      <circle cx="69" cy="25" r="14" fill="#fff5ce" />
+      <path d="M0 11Q36 13 47 29T108 42L144 18L180 33V72H0Z" fill="#859c89"/>
+      <path d="M0 18Q20 38 83 42T180 25V72H0Z" fill="#40645f"/>
+      <path d="M0 44H180V72H0Z" fill="#83b7b0"/>
+      <path d="M22 49H92L47 50L56 54ZM31 57H104L85 59H35Z" fill="#fae3b7" />
+      <path d="M37 40H89L80 48H50Z" fill="#903e2f"/>
+      <path d="M44 40V29H69L78 40ZM54 29V21H60V29" fill="#fffce4"/>
+      <path d="M38 40H87M41 29H70M54 21H60M57 21V14" stroke="#303840" stroke-width="1.8"/>
+      <path d="M47 32h5v4h-5Zm7 0h5v4h-5Zm7 0h7l3 4H61Z" fill="#40645f"/>
+      <path d="M57 14l10 2-10 2Z" fill="#bd533f"/>
+      <path d="M-4 32Q8 34 20 57L87 72H-4ZM180 32L72 63H180Z" fill="#1f4742"/>
+    </symbol>
+    <symbol id="study-peaks" viewBox="0 0 144 58">
+      <rect width="144" height="58" fill="#ffd6ad" />
+      <circle cx="95" cy="22" r="13" fill="#fff6ce"/>
+      <path d="M0 9L30 32L56 6L106 44L144 15V58H0Z" fill="#bf796a"/>
+      <path d="M29 34L56 6L85 28L59 15L64 24L53 17Z" fill="#fff4df"/>
+      <path d="M0 13L53 40L144 55V58H0Z" fill="#773f4c"/>
+      <path d="M144 18L57 58H144Z" fill="#522f42" />
+      <path d="M0 41L144 3" stroke="#502e41"/>
+      <use href="#alpine-car" transform="translate(101 14) scale(.34)"/>
+    </symbol>
+    <symbol id="study-temple" viewBox="0 0 170 60" preserveAspectRatio="xMidYMid slice">
+      <rect width="170" height="60" fill="#ffd4af" />
+      <circle cx="99" cy="27" r="20" fill="#fff3cd"/>
+      <path d="M0 7Q37 27 99 36L170 19V60H0Z" fill="#81a195" />
+      <path d="M0 20L53 32L131 43L170 22V60H0Z" fill="#42746d" />
+      <path d="M0 40H170V60H0Z" fill="#aabca3" />
+      <path d="M0 35L58 40L94 60H0ZM170 24L104 48L170 55Z" fill="#294943"/>
+      <path d="M71 43V52M84 34V49M115 30V45M129 35V42" stroke="#73372b" stroke-width="3" />
+      <path d="M74 54h26l-20 1Zm13-3h31l-9 1Zm10 6h23l-12 1Z" fill="#feebc1" />
+      <path d="M56 56Q96 6 141 43" stroke="#853526" stroke-width="3" fill="none" />
+      <path d="M56 51Q96 1 141 38M71 36v6M84 27v6M99 23v6M115 23v6M129 29v6"
+        stroke="#c04c2c" stroke-width="1.6" fill="none" />
+      <path d="M3 0Q27 2 55 17L77 10L49 21L62 29L17 14Z" fill="#663d36"/>
+      <path d="M0 0H102Q91 9 77 10Q68 22 54 11Q34 20 26 10Q8 21 0 17Z" fill="#ed9287"/>
+    </symbol>
+    <g id="study-story" fill="#263d33">
+      <text font-size="8.5" letter-spacing="1.1" font-weight="650" y="7">FIELD NOTES</text>
+      <text font-family="var(--serif)" font-size="21" y="32">The last lift</text>
+      <use href="#study-peaks" y="41" width="144" height="58" />
+      <text font-size="12.8" y="118" font-family="var(--serif)">
+        <tspan x="0">Halfway up the ridge, the</tspan>
+        <tspan x="0" dy="16">cable car came to a stop.</tspan>
+        <tspan x="0" dy="16">All we could hear was the</tspan>
+        <tspan x="0" dy="16">wind in the pines below</tspan>
+        <tspan x="0" dy="16">our feet.</tspan>
+      </text>
+    </g>
+  </defs>
+</svg>

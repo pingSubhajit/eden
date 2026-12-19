@@ -10,6 +10,10 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Scrolling through the feature cards no longer moves the whole homepage sideways.
+- The homepage shows each Mac shortcut as a set of raised keys that press down during the demo.
+- Homepage feature cards play once as they come into view. Hover or tap to replay a demo.
+
 - The Mac reload test now checks selected tabs from a blank page and runs Reload Page From Origin through the address field.
 
 - Turn on daily layout backups in Mac Settings to keep up to 14 copies per Mac in iCloud. Restore a copy into new profiles.
