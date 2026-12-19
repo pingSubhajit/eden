@@ -463,6 +463,7 @@ struct SettingsPanel: View {
             Pill("Bring Things Over…") { browser.lead(to: InternalPage(.importing)) }
         case "sync":
             Switch(on: Binding(get: { sync.on }, set: { $0 ? sync.turnOn() : sync.turnOff() }))
+        case "sync.layouts": LayoutBackupControl()
         case "handoff": Switch(on: $prefs.handsOff)
         case "quit.confirm": Switch(on: $prefs.confirmsQuit)
         case "downloads.folder": Pill("Change…") { chooseFolder() }
