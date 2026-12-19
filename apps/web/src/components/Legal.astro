@@ -1,0 +1,217 @@
+---
+import "@fontsource-variable/newsreader/index.css";
+import "@fontsource-variable/dm-sans/index.css";
+import "../styles/site.css";
+import type { MarkdownHeading } from "astro";
+import LandscapeDefs from "./LandscapeDefs.astro";
+import Footer from "./Footer.astro";
+import Navbar from "./Navbar.astro";
+
+// The frontmatter each policy in src/pages declares.
+interface Frontmatter {
+  title: string;
+  description: string;
+  summary: string;
+  // A day such as 2026-12-19. YAML reads it as a date and Astro passes it on
+  // as an ISO timestamp at UTC midnight, so either form must parse.
+  effective: string;
+}
+interface Props {
+  frontmatter: Frontmatter;
+  headings: MarkdownHeading[];
+}
+const { frontmatter, headings } = Astro.props;
+const { title, description, summary, effective } = frontmatter;
+
+const repo = "https://github.com/pingSubhajit/eden";
+const effectiveDate = new Date(effective);
+const effectiveDay = effectiveDate.toISOString().slice(0, 10);
+const effectiveLabel = effectiveDate.toLocaleDateString("en-GB", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "UTC",
+});
+const contents = headings.filter((heading) => heading.depth === 2);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, viewport-fit=cover" />
+    <title>{title} — Eden Browser</title>
+    <meta name="description" content={description} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <link rel="icon" href="/logomark.svg" />
+  </head>
+  <body id="top">
+    <LandscapeDefs />
+    <Navbar repo={repo} />
+    <main>
+      <article>
+        <div class="masthead">
+          <h1>{title}</h1>
+          <p class="summary">{summary}</p>
+          <p class="effective">
+            In effect from <time datetime={effectiveDay}>{effectiveLabel}</time>
+          </p>
+        </div>
+        {
+          contents.length > 0 && (
+            <nav class="toc" aria-labelledby="toc-title">
+              <h2 id="toc-title">On this page</h2>
+              <ol>
+                {contents.map((heading) => (
+                  <li>
+                    <a href={"#" + heading.slug}>{heading.text}</a>
+                  </li>
+                ))}
+              </ol>
+            </nav>
+          )
+        }
+        <div class="policy">
+          <slot />
+        </div>
+      </article>
+    </main>
+    <Footer repo={repo} />
+  </body>
+</html>
+
+<style>
+  main {
+    padding-bottom: clamp(72px, 8vw, 145px);
+  }
+  article {
+    width: min(87%, 670px);
+    margin-inline: auto;
+  }
+  .masthead {
+    padding-top: clamp(132px, 12vw, 176px);
+    padding-bottom: 28px;
+    border-bottom: 1px solid #20221f2b;
+  }
+  .masthead h1 {
+    font: 450 clamp(40px, 4.2vw, 64px)/1.06 var(--serif);
+    letter-spacing: -0.05em;
+    margin-bottom: 18px;
+  }
+  /* Outrank the site-wide rule for a paragraph after the page title. */
+  .masthead .summary {
+    max-width: none;
+    margin: 0;
+    font: 400 clamp(19px, 1.5vw, 22px)/1.45 var(--serif);
+    letter-spacing: -0.015em;
+    text-wrap: pretty;
+  }
+  .effective {
+    margin-top: 22px;
+    font: 500 15px/1.5 var(--sans);
+    color: #5a605a;
+  }
+  .toc {
+    margin-block: 36px clamp(44px, 4.5vw, 72px);
+    font: 450 15px/1.5 var(--sans);
+    letter-spacing: -0.015em;
+  }
+  .toc h2 {
+    font: 650 15px/1.5 var(--sans);
+    letter-spacing: -0.015em;
+    margin-bottom: 8px;
+  }
+  .toc ol {
+    list-style: decimal;
+    padding-inline-start: 1.4em;
+    columns: 2;
+    column-gap: 32px;
+  }
+  .toc li {
+    break-inside: avoid;
+  }
+  .toc a {
+    display: inline-block;
+    padding-block: 4px;
+  }
+  .policy {
+    font: 400 clamp(18px, 1.35vw, 20px)/1.6 var(--serif);
+    letter-spacing: -0.008em;
+  }
+  .policy :global(h2) {
+    font-size: clamp(30px, 2.8vw, 40px);
+    letter-spacing: -0.045em;
+    line-height: 1.08;
+    margin: 1.7em 0 0.55em;
+    text-wrap: balance;
+    /* Keep a heading reached from the contents clear of the floating navbar. */
+    scroll-margin-top: 96px;
+  }
+  .policy :global(h2:first-child) {
+    margin-top: 0;
+  }
+  .policy :global(h3) {
+    font: 650 17px/1.45 var(--sans);
+    letter-spacing: -0.02em;
+    margin: 1.6em 0 0.4em;
+    scroll-margin-top: 96px;
+  }
+  .policy :global(p + p),
+  .policy :global(ul + p),
+  .policy :global(p + ul) {
+    margin-top: 0.8em;
+  }
+  .policy :global(ul) {
+    list-style: disc;
+    padding-inline-start: 1.2em;
+  }
+  .policy :global(li + li) {
+    margin-top: 0.45em;
+  }
+  .policy :global(li::marker) {
+    color: #5a605a;
+  }
+  .policy :global(strong) {
+    font-weight: 600;
+  }
+  .policy :global(a) {
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+  .policy :global(a:hover),
+  .toc a:hover {
+    color: #436953;
+  }
+  @media (max-width: 680px) {
+    .masthead {
+      padding-top: 120px;
+    }
+    .toc ol {
+      columns: 1;
+    }
+    .toc a {
+      padding-block: 6px;
+    }
+  }
+  /* Print the policy on its own, without the site around it. */
+  @media print {
+    :global(body > header),
+    :global(body > footer),
+    :global(body > dialog),
+    .toc {
+      display: none;
+    }
+    .masthead {
+      padding-top: 0;
+    }
+    article {
+      width: auto;
+    }
+    .policy :global(a)::after {
+      content: " (" attr(href) ")";
+      font-size: 0.8em;
+    }
+  }
+</style>
