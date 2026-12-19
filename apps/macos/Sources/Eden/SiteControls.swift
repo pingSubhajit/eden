@@ -607,7 +607,8 @@ private struct BlockerLine: View {
                     state: on ? "On" : "Off for this site", on: on,
                     help: "Turn off here if the site breaks; the page reloads") {
             on.toggle()
-            Shield.shared.pause(host, !on)
+            if on { Shield.shared.resumeBlocking(on: host) }
+            else { Shield.shared.pause(host, true) }
             reload()
         }
     }

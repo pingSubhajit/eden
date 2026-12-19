@@ -1021,8 +1021,6 @@ final class Browser {
     /// The blocker switched on or off for every page already open.
     func applyBlocking() {
         Shield.shared.enabled = settings.blocks
-        for tab in tabs where tab.isBuilt {
-            Shield.shared.tune(tab.webView.configuration.userContentController, for: tab.url?.host())
-        }
+        Shield.shared.apply()
     }
 }

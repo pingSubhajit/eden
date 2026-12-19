@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Manage blocking rules, subscribe to HTTPS filter lists and pause blocking for a site and its subdomains on Mac and iPhone.
+
 - Pins can open links in new tabs. This starts off.
 - Close tabs above a row, reload selected tabs together, or keep a window on top.
 - Find enabled extension buttons by typing two letters in the address field.

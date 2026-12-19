@@ -959,6 +959,7 @@ extension Tab: WKNavigationDelegate {
             }
             submitting = (navigationAction.request.httpMethod ?? "GET").uppercased() != "GET"
             Shield.shared.tune(configuration.userContentController, for: url.host())
+            Shield.shared.prepareResponse(for: url, in: webView)
         }
         return (.allow, preferences)
     }

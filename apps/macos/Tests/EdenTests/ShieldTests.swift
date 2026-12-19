@@ -5,6 +5,12 @@ import XCTest
 
 @MainActor
 final class ShieldTests: XCTestCase {
+    func testSettingsSearchFindsCustomBlockingControls() {
+        for term in ["custom filters", "filter subscriptions", "filter lists", "blocking exceptions"] {
+            XCTAssertTrue(SettingsIndex.find(term).contains { $0.id == "shield" }, term)
+        }
+    }
+
     func testRepeatedLaunchesCanUseTheSameStore() async throws {
         let folder = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             .appendingPathComponent(".build/shield-\(UUID().uuidString)")
@@ -62,11 +68,11 @@ final class ShieldTests: XCTestCase {
         XCTAssertEqual(display, "none")
 
         shield.enabled = false
-        shield.apply(to: [controller])
+        shield.apply()
         display = try await markerDisplay(web)
         XCTAssertEqual(display, "block")
         shield.enabled = true
-        shield.apply(to: [controller])
+        shield.apply()
         display = try await markerDisplay(web)
         XCTAssertEqual(display, "none")
 

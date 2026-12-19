@@ -176,7 +176,7 @@ private struct SettingRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             switch line.id {
-            case .downloads, .engine, .shortcuts, .pins, .exceptions, .data, .history, .cookies, .privacy:
+            case .downloads, .engine, .shortcuts, .pins, .exceptions, .filters, .data, .history, .cookies, .privacy:
                 NavigationLink(value: line.id) {
                     layout { Chevron() }
                 }

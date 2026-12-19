@@ -21,6 +21,7 @@ struct EdenApp: App {
         let settings = Settings()
         Shield.shared.enabled = settings.blocks
         Shield.shared.compile()
+        CustomFilters.shared.start()
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
         #if DEBUG
