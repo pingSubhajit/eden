@@ -25,6 +25,8 @@ enum AddressCommand: Equatable {
     case menu(String)
     /// A Settings page, opened on that page.
     case page(SettingsPanel.Page)
+    /// The button's name is for the row. Its id picks the extension to press.
+    case extensionButton(id: String, name: String)
     /// A tab group of this window's, opened at the tab you were last on in
     /// it; a space, gone to. Offered when what is typed names one, as Zen
     /// offers Open for its folders and spaces (FieldOffers.swift).
@@ -49,6 +51,7 @@ enum AddressCommand: Equatable {
         case .passwords: return .init("passwords")
         case .menu(let id): return .init("menu:" + id)
         case .page(let page): return .init("page:" + page.rawValue)
+        case .extensionButton(let id, let name): return .init("extension:\(id):\(name)")
         case .group(let id): return .init("group:" + id.uuidString)
         case .space(let id): return .init("space:" + id.uuidString)
         case .copiedLink(let change): return .init("copiedLink:\(change)")
@@ -60,6 +63,12 @@ enum AddressCommand: Equatable {
     init?(_ suggested: Suggestion.Command) {
         let id = suggested.id
         if id.hasPrefix("menu:") { self = .menu(String(id.dropFirst("menu:".count))); return }
+        if id.hasPrefix("extension:") {
+            let parts = id.dropFirst("extension:".count).split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false)
+            guard parts.count == 2, !parts[0].isEmpty else { return nil }
+            self = .extensionButton(id: String(parts[0]), name: String(parts[1]))
+            return
+        }
         if id.hasPrefix("page:") {
             guard let page = SettingsPanel.Page(rawValue: String(id.dropFirst("page:".count))) else { return nil }
             self = .page(page)
@@ -101,6 +110,7 @@ enum AddressCommand: Equatable {
         case .passwords: return ["passwords"]
         case .menu(let id): return [Command.named(id)?.title ?? id]
         case .page(let page): return ["\(page.title) Settings"]
+        case .extensionButton(_, let name): return ["Open \(name)"]
         // Never typed to: offered by name (FieldOffers.swift), and read as
         // what they do.
         case .group, .space: return ["open"]
@@ -110,7 +120,7 @@ enum AddressCommand: Equatable {
 
     var title: String {
         switch self {
-        case .menu, .page: return aliases[0]
+        case .menu, .page, .extensionButton: return aliases[0]
         default: return aliases[0].localizedCapitalized
         }
     }
@@ -125,7 +135,7 @@ enum AddressCommand: Equatable {
         case .downloads: return "history.downloads"
         case .passwords: return "app.passwords"
         case .menu(let id): return id
-        case .newSpace, .page, .group, .space, .copiedLink: return nil
+        case .newSpace, .page, .group, .space, .copiedLink, .extensionButton: return nil
         }
     }
 
@@ -137,6 +147,9 @@ enum AddressCommand: Equatable {
         switch self {
         case .newSpace: return browser.prefs.usesSpaces
         case .menu(let id): return Self.offers(id, in: browser)
+        case .extensionButton(let id, _):
+            guard #available(macOS 15.4, *) else { return false }
+            return Extensions.shared.buttons(in: browser, icons: false).contains { $0.id == id && $0.enabled }
         case .page(let page): return page != .ai || AI.shipped
         default: return true
         }
@@ -155,6 +168,10 @@ enum AddressCommand: Equatable {
         case .downloads: browser.showDownloads()
         case .passwords: browser.managing = true
         case .menu(let id): Command.named(id)?.run(browser)
+        case .extensionButton(let id, _):
+            if #available(macOS 15.4, *), available(in: browser) {
+                Extensions.shared.press(id, in: browser)
+            }
         case .group(let id): browser.openGroup(id)
         case .space(let id): browser.switchSpace(to: id)
         case .copiedLink(let change): browser.followCopiedLink(change)
@@ -162,6 +179,29 @@ enum AddressCommand: Equatable {
             browser.settingsPage = page
             browser.tuning = true
         }
+    }
+
+    /// Offer loaded buttons under the other rows. Even an exact name
+    /// leaves Return to the search unless the row is picked.
+    static func extensions(_ typed: String, in browser: Browser, limit: Int = 3) -> [AddressCommand] {
+        guard #available(macOS 15.4, *) else { return [] }
+        return extensions(typed, buttons: Extensions.shared.buttons(in: browser, icons: false), limit: limit)
+    }
+
+    @available(macOS 15.4, *)
+    static func extensions(_ typed: String, buttons: @autoclosure () -> [Extensions.Button], limit: Int = 3) -> [AddressCommand] {
+        let needle = typed.trimmingCharacters(in: .whitespaces).lowercased()
+        guard needle.count >= 2, Address.url(from: needle) == nil else { return [] }
+        let asked = needle.split(separator: " ")
+        var first: [AddressCommand] = [], rest: [AddressCommand] = []
+        for button in buttons() where button.enabled {
+            let name = button.name.lowercased()
+            let words = (name + " " + button.label.lowercased()).split(separator: " ")
+            guard asked.allSatisfy({ typed in words.contains { $0.hasPrefix(typed) } }) else { continue }
+            let found = AddressCommand.extensionButton(id: button.id, name: button.name)
+            if name.hasPrefix(needle) { first.append(found) } else { rest.append(found) }
+        }
+        return Array((first + rest).prefix(limit))
     }
 
     /// The command whose words are all that was typed, if any. Only the
@@ -225,6 +265,9 @@ enum AddressCommand: Equatable {
         if id == "view.sitePanel", !prefs.sitesInPanel { return false }
         if id == "view.foldGroups", !browser.canFoldAllGroups { return false }
         if id == "view.unfoldGroups", !browser.canUnfoldAllGroups { return false }
+        if id == "view.alwaysOnTop", browser.fullScreen { return false }
+        if id == "tabs.closeAbove" { return browser.active.map { !browser.tabsAbove($0).isEmpty } ?? false }
+        if id == "tabs.closeBelow" { return browser.active.map { !browser.tabsBelow($0).isEmpty } ?? false }
         if needsPage.contains(id), browser.active?.isWeb != true { return false }
         return true
     }

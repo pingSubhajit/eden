@@ -23,7 +23,7 @@ struct Helm: View {
     }
 
     private struct Wheel: View {
-        let browser: Browser
+        @ObservedObject var browser: Browser
         @ObservedObject var tab: Tab
 
         var body: some View {
@@ -37,20 +37,23 @@ struct Helm: View {
                     .disabled(!forward)
                     .opacity(forward ? 1 : 0.3)
                 // Reload, or stop while it is still coming.
+                let enabled = tab.loading ? tab.isWeb : browser.reloadTargets().contains(where: \.isWeb)
                 Door(
                     icon: tab.loading ? "xmark" : "arrow.clockwise",
                     help: tab.loading ? "Stop   ⌘." : "Reload   ⌘R"
                 ) {
                     if tab.loading { tab.stop() } else { browser.reload() }
                 }
-                .disabled(!tab.isWeb)
-                .opacity(tab.isWeb ? 1 : 0.3)
+                .disabled(!enabled)
+                .opacity(enabled ? 1 : 0.3)
                 // The menu's second item is the reason for it: ⌥⌘R has no
                 // button. Nothing to offer while the door is Stop.
                 .contextMenu {
-                    if !tab.loading && tab.isWeb {
+                    if !tab.loading && enabled {
                         Button("Reload Page") { browser.reload() }
                             .shortcut("view.reload")
+                    }
+                    if !tab.loading && tab.isWeb {
                         Button("Reload Page From Origin") { browser.reload(fromOrigin: true) }
                             .shortcut("view.reloadOrigin")
                     }
