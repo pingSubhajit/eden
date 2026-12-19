@@ -211,6 +211,7 @@ final class Sync: ObservableObject {
 
     /// At launch: carries on if it is on.
     func start() {
+        LayoutBackups.shared.start()
         guard on, cloud == nil else { return }
         begin()
     }
