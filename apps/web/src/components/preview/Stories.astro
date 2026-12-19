@@ -7,6 +7,8 @@ import { guide } from "../guide";
 import { logomark } from "./ui";
 import { artwork } from "./views";
 const folio = (i: number) => String(i + 1).padStart(2, "0");
+// Both devices and their tab thumbnails repeat these sample pages.
+// Keep their paragraphs out of the host article's prose count in Reading Mode.
 ---
 
 <svg width="0" height="0" class="art-library" aria-hidden="true">
@@ -33,11 +35,11 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
         <div class="essay">
           <div class="location">{section}</div>
           <h3>{title}</h3>
-          <p>{lead}</p>
+          <div role="paragraph">{lead}</div>
           {sections.map(([heading, ...paragraphs], index) => (
             <>
               <h4>{heading}</h4>
-              {paragraphs.map((text) => <p>{text}</p>)}
+              {paragraphs.map((text) => <div role="paragraph">{text}</div>)}
               {index === 1 && <Instrument page={key} />}
             </>
           ))}

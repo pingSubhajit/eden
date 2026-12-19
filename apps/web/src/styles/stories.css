@@ -87,11 +87,11 @@
   margin-bottom: 0.5em;
   text-wrap: balance;
 }
-.devices .guide-page p {
+.devices .guide-page [role="paragraph"] {
   color: #39433d;
   text-wrap: pretty;
 }
-.devices .guide-page p + p {
+.devices .guide-page [role="paragraph"] + [role="paragraph"] {
   margin-top: 0.8em;
 }
 .devices .guide-page h4 {

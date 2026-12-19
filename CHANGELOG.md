@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- An animated water garden frames the iPhone film below the feature cards. Touch marks show how to open a tab from iPad and send it to Mac. Pausing the film also stops the garden.
 - Removed the instructions beneath the browser preview in the launch post.
 - Three diagrams loop above centred captions in the Field Guide, showing what stays when you close a pinned tab, switch spaces or sync a page.
 - The homepage preview has a larger Mac window. The Mac and iPhone sit together in the centre, and the guide stays centred as you resize the sidebar.

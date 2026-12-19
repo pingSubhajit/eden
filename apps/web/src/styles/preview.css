@@ -843,7 +843,7 @@
   :is(
     .masthead,
     .illustration,
-    .essay > p,
+    .essay > [role="paragraph"],
     .essay > h3,
     .essay > h4,
     .instrument,

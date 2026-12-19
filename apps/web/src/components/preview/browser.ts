@@ -76,7 +76,7 @@ export function mount(root: HTMLElement) {
   const parts = [
     ".masthead",
     ".illustration",
-    ".essay>p",
+    ".essay>[role=paragraph]",
     ".essay>h3",
     ".essay>h4",
     ".instrument",
@@ -431,7 +431,7 @@ export function mount(root: HTMLElement) {
       const q = input.value.toLowerCase();
       if (q)
         for (const line of el.querySelectorAll<HTMLElement>(
-          ".essay p,h3,.essay h4,.location,.instrument figcaption",
+          ".essay [role=paragraph],h3,.essay h4,.location,.instrument figcaption",
         )) {
           if (!line.getClientRects().length) continue;
           const text = line.textContent ?? "";

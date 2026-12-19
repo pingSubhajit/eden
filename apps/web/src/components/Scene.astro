@@ -5,7 +5,7 @@ import "../styles/phone.css";
 import "../styles/stories.css";
 ---
 
-<div class="devices" data-view="both">
+<aside class="devices" data-view="both" aria-label="Browser demo">
   <Stories />
   <section class="scene" data-device="mac" aria-label="Eden on Mac">
     <div class="sidebar">
@@ -82,7 +82,7 @@ import "../styles/stories.css";
       <div class="receipt" role="status" hidden></div>
     </div>
   </section>
-</div>
+</aside>
 <script>
   import { mount } from "./preview/browser";
   for (const root of document.querySelectorAll<HTMLElement>(".devices"))
