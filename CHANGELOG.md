@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Eden keeps local copies of tabs, spaces, pins and groups on Mac and iPhone. It restores the newest readable copy if a file breaks.
+
 - Pick a verification code from Messages in a sign-in field. Suggestions start on.
 - Narrow account choices while typing and choose whether to save sign-ins to Apple Passwords.
 

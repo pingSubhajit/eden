@@ -544,8 +544,7 @@ enum Browsers {
     private static var saving = false
 
     static func read() -> [WindowRecord] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? JSONDecoder().decode([WindowRecord].self, from: data)) ?? []
+        Store.readRecovering(file) { try? JSONDecoder().decode([WindowRecord].self, from: $0) } ?? []
     }
 
     /// Start with a fresh window (see Session.startFresh): one window, the

@@ -135,7 +135,7 @@ final class Browser {
         downloads.browser = self
         // A deletion a crash cut short, finished before any of its tabs
         // could come back — and before the space to show is chosen.
-        for id in settings.deletingSpaces { finishDeleting(id) }
+        for (id, reason) in settings.deletingSpaces { finishDeleting(id, reason) }
         let asked = settings.currentSpace
         if settings.usesSpaces, library.space(asked) != nil {
             spaceID = asked
@@ -606,8 +606,11 @@ final class Browser {
         toasts.dismiss()
         SiteIcons.shared.forgetAll()
         CardPictures.shared.forgetAll()
-        Disk.sweep()
+        // A session also holds Recently Closed. Save the cleared lists
+        // before wiping backups so that save cannot copy the old lists back.
         save()
+        if let cutoff { Backups.wipe(since: cutoff) } else { Backups.wipe() }
+        Disk.sweep()
     }
 
     // MARK: - spaces (Spaces.swift)
@@ -634,7 +637,7 @@ final class Browser {
     /// A space, its tabs, and its own cookies and sign-ins, gone: the same
     /// whether deleted here or on another device. Personal stays. Its pages
     /// are never opened again under Personal's sign-ins.
-    func deleteSpace(_ id: UUID) {
+    func deleteSpace(_ id: UUID, _ going: Backups.Going = .byYou) {
         guard id != Space.firstID, library.space(id) != nil else { return }
         // Written down before anything goes, so a launch after a crash
         // finishes the job (init).
@@ -642,13 +645,13 @@ final class Browser {
             self.peek = nil
             peek.tab.close()
         }
-        settings.deletingSpaces.insert(id)
+        settings.deletingSpaces[id] = going
         if spaceID == id { enter(Space.firstID) }
         if let session = picking, tabs.first(where: { $0.id == session.tab })?.owner == .space(id) { stopHiding() }
         for tab in tabs where tab.owner == .space(id) { tab.close() }
         tabs.removeAll { $0.owner == .space(id) }
         selections[id] = nil
-        finishDeleting(id)
+        finishDeleting(id, going)
         save()
     }
 
@@ -656,17 +659,17 @@ final class Browser {
     /// store (its own, never Personal's), its file, its pins, and itself.
     /// Crossed off only once all that is known to be on disk; otherwise the
     /// next launch does it again.
-    private func finishDeleting(_ id: UUID) {
+    private func finishDeleting(_ id: UUID, _ going: Backups.Going) {
         if settings.phone.externalSpace == id { settings.phone.externalSpace = nil }
         guard id != Space.firstID else {
-            settings.deletingSpaces.remove(id)
+            settings.deletingSpaces[id] = nil
             return
         }
         if let gone = library.space(id), case .space = gone.storeKey(profileHome: Space.firstID) {
             stores.erase(id)
         }
         let mark = Disk.mark()
-        forgetSession(of: id)
+        forgetSession(of: id, going)
         pins.forget(space: id)
         library.remove(id)
         // Written as they now are, changed or not: a write that failed
@@ -675,7 +678,7 @@ final class Browser {
         library.save()
         let landed = Disk.drain(since: mark)
         let gone = sessionFile(of: id).map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
-        if landed && gone { settings.deletingSpaces.remove(id) }
+        if landed && gone { settings.deletingSpaces[id] = nil }
     }
 
     // MARK: - pins (Pins.swift)
@@ -947,11 +950,11 @@ final class Browser {
     }
 
     /// A deleted space's file gone, and any write of it still waiting with it.
-    private func forgetSession(of space: UUID) {
+    private func forgetSession(of space: UUID, _ going: Backups.Going) {
         closedHere[space] = nil
         closedTabs[space] = nil
         written[space] = nil
-        if let file = sessionFile(of: space) { Disk.remove(file) }
+        if let file = sessionFile(of: space) { Disk.removeSession(file, going) }
     }
 
     /// Every space's tabs as they were left, each page made only once shown.
@@ -965,11 +968,9 @@ final class Browser {
     }
 
     private func restore(_ space: UUID) {
-        guard let file = sessionFile(of: space), let data = try? Data(contentsOf: file) else { return }
-        guard let read = try? JSONDecoder().decode(Session.self, from: data) else {
-            Store.quarantine(file)
-            return
-        }
+        guard let file = sessionFile(of: space),
+              let read = Store.readRecovering(file, decode: { try? JSONDecoder().decode(Session.self, from: $0) })
+        else { return }
         if let closed = read.closed {
             closedHere[space] = Array(closed.filter { $0.space == space }.suffix(12))
         }

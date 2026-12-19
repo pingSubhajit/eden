@@ -73,6 +73,83 @@ final class PinSyncTests: XCTestCase {
         }
     }
 
+    func testOlderCopiesDoNotDeleteAgreedSpacesOrPinsAfterRestart() async throws {
+        let first = PinDef(id: UUID(), letter: "A", home: "https://a.example/", title: "A")
+        let second = PinDef(id: UUID(), letter: "B", home: "https://b.example/", title: "B")
+        let extra = Space(id: UUID(), name: "Second", colour: 1, profile: profile.id)
+        await receive(SyncItems.pins(bySpace: [home.id: [first]], shared: [], base: [:]))
+        Disk.drain()
+        let spaces = Store.file("spaces.json"), pins = Store.file("pins.json")
+        let oldSpaces = try Data(contentsOf: spaces), oldPins = try Data(contentsOf: pins)
+        var agreed = SyncItems.spaces([home, extra])
+        agreed.merge(SyncItems.pins(bySpace: [home.id: [first, second]], shared: [], base: [:])) { a, _ in a }
+        await receive(agreed)
+        XCTAssertEqual(Pins.defs(home.id), [first, second])
+        XCTAssertEqual(Spaces.read(profile: profile.id).map(\.id), [home.id, extra.id])
+        Disk.drain()
+
+        let prior = Store.settings.dictionaryRepresentation().filter { $0.key.hasPrefix("sync.recovered.") }
+        defer {
+            for key in Store.settings.dictionaryRepresentation().keys where key.hasPrefix("sync.recovered.") {
+                Store.settings.removeObject(forKey: key)
+            }
+            for (key, value) in prior { Store.settings.set(value, forKey: key) }
+        }
+        // Both surviving copies predate the second pin and second space.
+        let latest = Backups.folder.appendingPathComponent("latest")
+        try oldSpaces.write(to: latest.appendingPathComponent("spaces.json"))
+        try oldPins.write(to: latest.appendingPathComponent("pins.json"))
+        try Data("{bad".utf8).write(to: spaces)
+        try Data("{bad".utf8).write(to: pins)
+        for _ in 0..<2 { // Read the repaired files again before sync runs.
+            Pins.readPins()
+            XCTAssertEqual(Pins.defs(home.id), [first])
+            XCTAssertEqual(Spaces.read(profile: profile.id).map(\.id), [home.id])
+        }
+
+        await sync.refresh()
+        await sync.refresh()
+        Pins.readPins()
+        XCTAssertEqual(Pins.defs(home.id), [first, second])
+        XCTAssertEqual(Spaces.read(profile: profile.id).map(\.id), [home.id, extra.id])
+        for key in agreed.keys { XCTAssertEqual(server.value(full(key)), agreed[key], key) }
+        XCTAssertFalse(Backups.Recovery.spaces.pending(profile.id))
+        XCTAssertFalse(Backups.Recovery.pins.pending(profile.id))
+        XCTAssertTrue(Backups.Recovery.pins.pending(UUID()), "each profile recovers on its own pass")
+
+        let bothSpaces = try Data(contentsOf: spaces), bothPins = try Data(contentsOf: pins)
+        // Once repaired, an intentional removal is still a deletion.
+        Pins.adopt([home.id: [first]], in: [home.id], shared: [], profile: profile.id)
+        Spaces.write([home], profile: profile.id)
+        await sync.refresh()
+        XCTAssertNil(server.value(full(SyncItems.pinKey(home.id.uuidString, second.id))))
+        XCTAssertNil(server.value(full(SyncItems.spaceKey(extra.id))))
+
+        // Now only the pre-deletion files survive. Keep the new local pin,
+        // but don't let the backup add the deleted pin or space again.
+        Disk.drain()
+        try bothSpaces.write(to: latest.appendingPathComponent("spaces.json"))
+        try bothPins.write(to: latest.appendingPathComponent("pins.json"))
+        try Data("{bad".utf8).write(to: spaces)
+        try Data("{bad".utf8).write(to: pins)
+        Pins.readPins()
+        XCTAssertEqual(Spaces.read(profile: profile.id).map(\.id), [home.id, extra.id])
+        XCTAssertEqual(Pins.defs(home.id), [first, second])
+        let session = Store.file(SpaceSessionFile.name(for: extra.id, stem: "session"))
+        Session.write(now: true, space: extra.id, Session.Shape(tabs: [], active: 0))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: session.path))
+        let fresh = PinDef(id: UUID(), letter: "C", home: "https://c.example/", title: "C")
+        Pins.adopt([home.id: [first, second, fresh]], in: [home.id], shared: [], profile: profile.id)
+        await sync.refresh()
+        await sync.refresh()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: session.path))
+        XCTAssertEqual(Pins.defs(home.id), [first, fresh])
+        XCTAssertEqual(Spaces.read(profile: profile.id).map(\.id), [home.id])
+        XCTAssertNil(server.value(full(SyncItems.pinKey(home.id.uuidString, second.id))))
+        XCTAssertNil(server.value(full(SyncItems.spaceKey(extra.id))))
+        XCTAssertNotNil(server.value(full(SyncItems.pinKey(home.id.uuidString, fresh.id))))
+    }
+
     func testMissingPinsFileKeepsRows() async throws {
         try await rebuild(corrupt: false)
     }
@@ -136,6 +213,9 @@ final class PinSyncTests: XCTestCase {
             }
             for (key, value) in settings { Store.settings.set(value, forKey: key) }
         }
+        // Exercise the session fallback on a machine without a local copy.
+        // When one survives, it already knows which rows were shared.
+        try FileManager.default.removeItem(at: Backups.folder)
         if corrupt { try Data("{bad".utf8).write(to: file) }
         else { try FileManager.default.removeItem(at: file) }
         Pins.readPins()

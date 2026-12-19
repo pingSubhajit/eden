@@ -2098,6 +2098,7 @@ final class Browser: NSObject, ObservableObject {
             // And once the store is empty, for a read of it begun between.
             store.removeData(ofTypes: types, modifiedSince: .distantPast) { SessionCookies.shared.cleared(store) }
         }
+        Backups.wipe()
         announce("Signed out of everything", look: .done)
     }
 
@@ -2123,6 +2124,7 @@ final class Browser: NSObject, ObservableObject {
 
     func clearHistory() {
         history.forget()
+        Backups.wipe()
         // The tabs Eden closed by itself are pages you have been to.
         archive.clear()
         // The sites' icons are a list of where you have been, too, and so

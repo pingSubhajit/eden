@@ -27,6 +27,19 @@ final class PinFolderSyncTests: XCTestCase {
         SyncItems.applyPins(live, spaces: [space], local: [space: local], localShared: []).bySpace[space] ?? []
     }
 
+    func testRecoveryKeepsNewFoldersButNotDeletedFoldersOrMemberships() {
+        let gone = PinFolder(name: "Gone"), kept = PinFolder(name: "Kept"), new = PinFolder(name: "New")
+        let a = row("A", in: gone.id), b = row("B", in: kept.id), c = row("C", in: new.id)
+        let live = items([row("A", id: a.id), row("B", id: b.id)], [kept])
+        let removed = SyncEntry(v: nil, t: 1, d: "phone")
+        let restored = SyncItems.restoringPins(live, spaces: [space], local: [space: [a, b, c]],
+                                               localShared: [], folders: [space: [gone, kept, new]],
+                                               entries: [SyncItems.folderKey(space.uuidString, gone.id): removed,
+                                                         SyncItems.pinFolderKey(b.id): removed])
+        XCTAssertEqual(restored.folders[space]?.map(\.id), [kept.id, new.id])
+        XCTAssertEqual(restored.pins[space]?.map(\.group), [nil, nil, new.id])
+    }
+
     // MARK: - the file
 
     func testTheFileGoesAndComesBackTheSame() throws {

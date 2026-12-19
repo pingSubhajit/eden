@@ -391,6 +391,57 @@ public enum SyncItems {
         return (bySpace, shared)
     }
 
+    /// Taking ownership for the first time, or after recovering an older
+    /// file. Restore the last agreed list before comparing it for deletions,
+    /// with anything added here since kept after it.
+    public static func restoringSpaces(_ agreed: [String: String], local: [Space], profile: UUID, home: UUID,
+                                       entries: [String: SyncEntry] = [:]) -> [Space] {
+        let saved = applySpaces(agreed, to: local, profile: profile, home: home)
+        let known = Set(saved.map(\.id))
+        return saved + local.filter { !known.contains($0.id) && !deleted(spaceKey($0.id), in: entries) }
+    }
+
+    /// A pin that moved between lists is still one pin. As elsewhere, the
+    /// same page pinned twice keeps only one, the agreed pin winning.
+    public static func restoringPins(_ agreed: [String: String], spaces: [UUID], local: [UUID: [PinDef]],
+                                     localShared: [PinDef], folders: [UUID: [PinFolder]], keepsOwnTitles: Bool = false,
+                                     entries: [String: SyncEntry] = [:])
+        -> (pins: [UUID: [PinDef]], shared: [PinDef], folders: [UUID: [PinFolder]]) {
+        let saved = applyPins(agreed, spaces: spaces, local: local, localShared: localShared, keepsOwnTitles: keepsOwnTitles)
+        let known = Set((saved.bySpace.values.flatMap { $0 } + saved.shared).map(\.id))
+        let shared = saved.shared + onePerPage(localShared.filter {
+            !known.contains($0.id) && !deleted(pinKey(sharedSpace, $0.id), in: entries)
+        }, besides: saved.shared)
+        var bySpace = saved.bySpace
+        for space in spaces {
+            let mine = onePerPage((local[space] ?? []).filter {
+                !known.contains($0.id) && !deleted(pinKey(space.uuidString, $0.id), in: entries)
+            }, besides: (saved.bySpace[space] ?? []) + shared)
+            if !mine.isEmpty { bySpace[space, default: []] += mine }
+        }
+        // A restored folder or membership can predate its deletion even
+        // when the row itself is still live. Keep only unrecorded additions.
+        var kept = folders
+        for space in spaces {
+            kept[space]?.removeAll { deleted(folderKey(space.uuidString, $0.id), in: entries) }
+            bySpace[space] = bySpace[space]?.map { pin in
+                var copy = pin
+                if let group = pin.group, deleted(folderKey(space.uuidString, group), in: entries)
+                    || deleted(pinFolderKey(pin.id), in: entries) { copy.group = nil }
+                return copy
+            }
+        }
+        let given = applyPinFolders(agreed, spaces: spaces, local: kept)
+        let remaining = local.mapValues { $0.filter { !deleted(pinFolderKey($0.id), in: entries) } }
+        let taken = keepingOwnFolders(given: given, pins: bySpace, local: kept, localPins: remaining)
+        return (taken.pins, shared, taken.folders)
+    }
+
+    public static func deleted(_ key: String, in entries: [String: SyncEntry]) -> Bool {
+        guard let entry = entries[key] else { return false }
+        return entry.v == nil
+    }
+
     /// `defs` in their order, without a second pin of a page, here or among
     /// `besides`, which always keep theirs. Of two here, the one with the
     /// lower id stays: something every device knows alike and that never

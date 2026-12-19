@@ -502,13 +502,26 @@ struct SpacesTests {
         #expect(!browser.store(for: .space(work.id)).isPersistent, "never Personal's sign-ins")
     }
 
+    @Test func aPendingSyncDeletionKeepsItsReasonAcrossLaunch() {
+        let browser = launch()
+        let work = browser.addSpace(named: "Work", sharesSignIns: false)
+        browser.go(c.absoluteString, in: browser.active)
+        Disk.drain()
+        browser.settings.deletingSpaces[work.id] = .bySync
+        #expect(Settings(store: defaults).deletingSpaces[work.id] == .bySync)
+        let again = launch()
+        #expect(again.settings.deletingSpaces.isEmpty)
+        #expect(again.spaceID == Space.firstID)
+        #expect(!again.tabs.contains { $0.owner == .space(work.id) })
+    }
+
     @Test func aDeletionCutShortIsFinishedAtTheNextLaunch() throws {
         let browser = launch()
         let work = browser.addSpace(named: "Work", sharesSignIns: true)
         browser.go(c.absoluteString, in: browser.active)
         Disk.drain()
         // The app stopped right after writing down the deletion.
-        browser.settings.deletingSpaces.insert(work.id)
+        defaults.set([work.id.uuidString], forKey: "spaces.deleting")
         let again = launch()
         Disk.drain()
         #expect(!again.spaces.contains { $0.id == work.id })
@@ -534,7 +547,7 @@ struct SpacesTests {
         try FileManager.default.createDirectory(at: pinsFile, withIntermediateDirectories: true)
         try Data().write(to: pinsFile.appendingPathComponent("in-the-way"))
         browser.deleteSpace(work.id)
-        #expect(browser.settings.deletingSpaces.contains(work.id), "kept until it is all on disk")
+        #expect(browser.settings.deletingSpaces[work.id] == .byYou, "kept until it is all on disk")
         try FileManager.default.removeItem(at: pinsFile)
         let again = launch()
         #expect(again.settings.deletingSpaces.isEmpty)
