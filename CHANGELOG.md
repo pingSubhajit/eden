@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Reading Mode keeps the homepage text, feature descriptions and launch post without the browser demo’s icons, tabs or sample articles.
+- The homepage links straight to the interactive preview. A centred introduction sits above the iPhone film, followed by a privacy section and a note from Subhajit.
 - An animated water garden frames the iPhone film below the feature cards. Touch marks show how to open a tab from iPad and send it to Mac. Pausing the film also stops the garden.
 - Removed the instructions beneath the browser preview in the launch post.
 - Three diagrams loop above centred captions in the Field Guide, showing what stays when you close a pinned tab, switch spaces or sync a page.

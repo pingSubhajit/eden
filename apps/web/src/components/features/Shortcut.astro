@@ -74,7 +74,7 @@ const modifiers: Record<string, string> = { "⇧": "Shift", "⌘": "Command" };
     stroke-width: 1.7;
   }
   @media (prefers-reduced-motion: no-preference) {
-    :global(.study[aria-pressed="true"]) .face {
+    :global(.study[aria-pressed="true"] + .caption) .face {
       animation: press .38s ease-in-out;
     }
     .key:last-child .face { animation-delay: .07s; }

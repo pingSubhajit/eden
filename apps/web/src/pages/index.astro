@@ -8,6 +8,7 @@ import Navbar from "../components/Navbar.astro";
 import "../styles/home.css";
 import Tour from "../components/Tour.astro";
 import Features from "../components/features/Features.astro";
+import IPhoneFilm from "../components/IPhoneFilm.astro";
 const repo = "https://github.com/pingSubhajit/eden";
 ---
 
@@ -47,35 +48,61 @@ const repo = "https://github.com/pingSubhajit/eden";
     <Navbar repo={repo} />
     <main>
       <section class="overview">
-        <a href="/announcement" class="release">
-          Introducing Eden <span aria-hidden="true">→</span>
-        </a>
+        <nav aria-label="Announcement">
+          <a href="/announcement" class="release">
+            Introducing Eden <span aria-hidden="true">→</span>
+          </a>
+        </nav>
         <h1>A browser made for people, by people</h1>
         <p>
-          Eden is a small browser for Mac, iPhone and iPad. Your tabs follow
-          you through your own iCloud, and nothing comes back to us.
+          Start reading on your Mac and finish on the train. Eden keeps your
+          tabs and your place across your Mac, iPhone and iPad, through your
+          own iCloud.
         </p>
-        <div class="links">
-          <a href={repo + "#building-it"} class="cta">
-            <svg
-              width="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.8"
-            >
-              <path d="m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18" />
-            </svg>
-            Build from source
+        <nav class="links" aria-label="Try Eden">
+          <a href="#preview" class="cta">Try the preview</a>
+          <a class="secondary" href={repo + "#building-it"}>
+            <span>Build from source<Fragment set:html={linkArrow} /></span>
           </a>
-          <a class="secondary" href={repo}>
-            <span>GitHub<Fragment set:html={linkArrow} /></span>
-          </a>
-        </div>
-        <small>Free and open source · macOS 14+ · iOS and iPadOS 27+</small>
+        </nav>
+        <small>Free and open source. No Eden account needed.</small>
       </section>
       <Tour />
       <Features />
+      <IPhoneFilm />
+      <div class="closing">
+        <section id="privacy">
+          <h2>Your browsing is your business.</h2>
+          <div>
+            <p>
+              We don’t know which pages you visit, how often you open Eden, or
+              how many tabs you have open right now.
+            </p>
+            <p>
+              Your tabs, pins and history sync through your own iCloud. Private
+              tabs stay on the device where you opened them.
+            </p>
+            <p>
+              There’s no Eden account to create. You can
+              <a href={repo}>read the source code</a>, too.
+            </p>
+          </div>
+        </section>
+        <section class="letter">
+          <h2>A little about Eden.</h2>
+          <div>
+            <p>I started building Eden because I was tired of sending myself links.</p>
+            <p>
+              Along the way, I found a few other things I wanted from a browser.
+              Tabs with enough room for their names. A way to put things away
+              for another day. And a little more space for whatever I was reading.
+            </p>
+            <p>Eden is free and open source. I hope you enjoy spending time with it.</p>
+            <p class="signature">Subhajit</p>
+            <a href="/announcement">Read the launch post<Fragment set:html={linkArrow} /></a>
+          </div>
+        </section>
+      </div>
     </main>
   </body>
 </html>
