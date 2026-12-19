@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The Mac reload test now checks selected tabs from a blank page and runs Reload Page From Origin through the address field.
+
 - Turn on daily layout backups in Mac Settings to keep up to 14 copies per Mac in iCloud. Restore a copy into new profiles.
 
 - A space can share sign-ins with its profile or keep its own. Clear a separate space’s site data without signing out of other spaces.

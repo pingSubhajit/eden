@@ -43,8 +43,19 @@ def until(description, condition):
         time.sleep(0.05)
 
 
-def reload(origin=False):
-    sv.cmd({"do": "press", "chars": "r", "code": 15, "mods": ["cmd", "opt"] if origin else ["cmd"]})
+def reload():
+    sv.cmd({"do": "press", "chars": "r", "code": 15, "mods": ["cmd"]})
+
+
+def reload_from_origin():
+    # The hidden window has no key menu for ⌥⌘R. Run the same command
+    # through the address field and check it still targets the active tab.
+    title = "Reload Page From Origin"
+    sv.cmd({"do": "field", "text": title})
+    offers = sv.cmd({"do": "suggest"})["offers"]
+    matches = [i for i, row in enumerate(offers) if row[1] == "command" and title in row[0]]
+    assert len(matches) == 1, offers
+    sv.cmd({"do": "suggest", "action": "take", "index": matches[0]})
 
 
 def main():
@@ -72,7 +83,11 @@ def main():
                 titles = {t["id"]: t["title"] for t in sv.sp("state")["tabs"]}
                 return all(titles.get(tab) == title for tab, title in expected.items())
 
-            until(f"{label}: expected page titles {expected}", titles_match)
+            try:
+                until(f"{label}: expected page titles {expected}", titles_match)
+            except AssertionError:
+                print({t["id"]: t["title"] for t in sv.sp("state")["tabs"]}, Pages.counts)
+                raise
             if "peek" in targets:
                 until("Peek should show its second load", lambda:
                       sv.cmd({"do": "peek", "js": "document.title"})["value"] == "peek 2")
@@ -93,7 +108,7 @@ def main():
         assert active_has_keys()
         check("Toolbar Reload", "ac", "ac", lambda: sv.sp("pressReload"))
         assert active_has_keys()
-        check("From Origin", "ac", "d", lambda: reload(origin=True))
+        check("From Origin", "ac", "d", reload_from_origin)
         sv.cmd({"do": "peek", "url": sv.BASE + "/peek"})
         until("Peek opened", lambda: sv.cmd({"do": "peek", "js": "document.title"})["value"] == "peek 1")
         counts["peek"] = 1
@@ -110,8 +125,10 @@ def main():
         assert ids["b"] not in sv.sp("state")["shownIDs"]
         check("Only selected tab folded away", "b", "d")
 
-        blank = next(t["id"] for t in sv.sp("state")["tabs"] if t["blank"])
-        sv.sp("select", id=blank)
+        # Opening the first site can consume the initial blank tab.
+        state = sv.sp("newTab")
+        blank = state["activeID"]
+        assert any(t["id"] == blank and t["blank"] for t in state["tabs"])
         sv.sp("pick", ids=[ids["a"], ids["c"]])
         check("Toolbar Reload from a blank tab", "ac", "ac", lambda: sv.sp("pressReload"), active=blank)
 
