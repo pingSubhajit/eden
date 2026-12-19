@@ -35,6 +35,13 @@ struct WindowRecord: Codable {
 
     init(space: UUID = Space.firstID) { self.space = space }
 
+    mutating func forgetPageState(in space: UUID) {
+        let key = space.uuidString
+        guard var row = rows[key] else { return }
+        for index in row.tabs.indices { row.tabs[index].keepsake = nil }
+        rows[key] = row
+    }
+
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         id = (try? values.decode(UUID.self, forKey: .id)) ?? UUID()
@@ -481,10 +488,16 @@ enum Browsers {
     /// closed tab.
     static var lastClosedAt: Date? { closed.last?.at }
 
+    static func forgetClosedPageState(in space: UUID) {
+        for index in closed.indices { closed[index].record.forgetPageState(in: space) }
+    }
+
     /// The closed windows of a profile's spaces gone with its history:
     /// ⇧⌘T no longer brings back a window of pages that were cleared.
-    static func forgetClosed(profile: UUID) {
-        closed.removeAll { Spaces.profile(of: $0.record.space) == profile }
+    static func forgetClosed(profile: UUID, since cutoff: Date? = nil) {
+        closed.removeAll { window in
+            Spaces.profile(of: window.record.space) == profile && (cutoff.map { window.at >= $0 } ?? true)
+        }
     }
 
     // MARK: - saving

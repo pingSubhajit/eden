@@ -398,7 +398,7 @@ enum SettingsIndex {
               title: "Camera, microphone, location and notifications", detail: "What each site was allowed or refused",
               words: ["permissions", "camera", "microphone", "location", "reset"]),
         .init(id: "clear.history", group: "clear", icon: "clock.arrow.circlepath",
-              title: "History", detail: "Every address you have been to", words: ["clear history"]),
+              title: "History", detail: "Choose how far back to clear", words: ["clear history", "hour", "today", "week", "time range"]),
         .init(id: "clear.cookies", group: "clear", icon: "person.crop.circle.badge.xmark",
               title: "Cookies and sign-ins", detail: "Signs you out of every site", words: ["cookies", "sign out"]),
         .init(id: "clear.cache", group: "clear", icon: "internaldrive",

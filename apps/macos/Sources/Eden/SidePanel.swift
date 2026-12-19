@@ -181,8 +181,8 @@ extension Browser {
 
     /// The window went to another space: the site comes again, signed in as
     /// that space is.
-    func sitePanelFollowsSpace() {
-        guard case .site(let first, let space) = sidePanel, space != spaceID else { return }
+    func sitePanelFollowsSpace(signInsChanged: Bool = false) {
+        guard case .site(let first, let space) = sidePanel, signInsChanged || space != spaceID else { return }
         let url = SidePanelPages.shared.siteArrived(in: self) ?? first
         SidePanelPages.shared.loadSite(url, space: spaceID, in: self)
         sidePanel = .site(url: url, space: spaceID)

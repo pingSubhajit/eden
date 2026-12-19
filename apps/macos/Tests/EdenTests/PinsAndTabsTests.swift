@@ -179,6 +179,19 @@ final class PinsAndTabsTests: XCTestCase {
 
     // MARK: - Clear History
 
+    func testClearingARangeKeepsWhatWasClosedBefore() throws {
+        let browser = try makeBrowser(count: 4)
+        let kept = try XCTUnwrap(browser.tabs[1].address)
+        browser.close(browser.tabs[1])
+        browser.closeTabsBelow(browser.tabs[0])
+        XCTAssertEqual(browser.recentlyClosed.count, 2)
+        let cutoff = try XCTUnwrap(browser.ghosts.last?.at)
+        browser.clearHistory(span: .custom, since: cutoff)
+        XCTAssertEqual(browser.ghosts.map(\.url), [kept], "the bulk close goes whole")
+        browser.reopen()
+        XCTAssertTrue(browser.tabs.contains { $0.address == kept })
+    }
+
     func testClearHistoryEmptiesRecentlyClosed() throws {
         let browser = try makeBrowser(count: 4)
         browser.close(browser.tabs[3])

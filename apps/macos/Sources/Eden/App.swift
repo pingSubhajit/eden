@@ -434,7 +434,7 @@ struct EdenApp: App {
                 Divider()
                 Button("Clear Browsing Data…") { browser.clearBrowsingData() }
                     .shortcut("history.clearData")
-                Button("Clear History") { browser.clearHistory() }
+                Button("Clear History…") { browser.clearBrowsingData() }
                     .shortcut("history.clear")
             }
             // Eden › Check for Updates…, under About, as in any Mac app.

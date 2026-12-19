@@ -39,12 +39,15 @@ struct Keep: Codable, Identifiable, Equatable {
 
 extension Shared {
     /// History cleared or a profile deleted: where files came from goes too,
-    /// from the list and from what is still coming in. Older entries have no
-    /// profile, so this is every profile's, as Clear History's
-    /// icons are.
-    @MainActor static func forgetDownloadAddresses() {
-        loot.forgetAddresses()
-        fetches.entries.forEach { $0.addressForgotten = true }
+    /// from the list and from what is still coming in. Older entries have
+    /// no profile, so any profile's clear still takes their addresses.
+    @MainActor static func forgetDownloadAddresses(of profile: UUID? = nil, since cutoff: Date? = nil) {
+        loot.forgetAddresses(of: profile, since: cutoff)
+        for entry in fetches.entries {
+            if let profile, let owner = entry.profile, owner != profile { continue }
+            if let cutoff, entry.began < cutoff { continue }
+            entry.addressForgotten = true
+        }
     }
 }
 
@@ -76,9 +79,15 @@ final class Loot: ObservableObject {
 
     /// History cleared: the addresses are a list of where you have been, and
     /// can carry a signed link. The files stay listed.
-    func forgetAddresses() {
-        guard kept.contains(where: { $0.address != nil }) else { return }
-        for index in kept.indices { kept[index].address = nil }
+    func forgetAddresses(of profile: UUID? = nil, since cutoff: Date? = nil) {
+        var list = kept
+        for index in list.indices {
+            if let profile, let owner = list[index].profile, owner != profile { continue }
+            if let cutoff, list[index].date < cutoff { continue }
+            list[index].address = nil
+        }
+        guard list != kept else { return }
+        kept = list
         save()
     }
 

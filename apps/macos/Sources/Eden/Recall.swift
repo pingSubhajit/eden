@@ -40,6 +40,58 @@ enum When {
     }
 }
 
+extension History {
+    /// The ranges offered by the Mac's History menu.
+    enum Span: String, CaseIterable, Identifiable {
+        case lastHour
+        case today
+        case todayAndYesterday
+        case lastDay
+        case lastWeek
+        case lastMonth
+        case all
+        case custom
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .lastHour: return "The last hour"
+            case .today: return "Today"
+            case .todayAndYesterday: return "Today and yesterday"
+            case .lastDay: return "Last 24 hours"
+            case .lastWeek: return "Last 7 days"
+            case .lastMonth: return "Last 30 days"
+            case .all: return "All history"
+            case .custom: return "Custom…"
+            }
+        }
+
+        /// The earliest moment cleared, or nil for all history or an unset custom date.
+        func cutoff(now: Date = Date(), calendar: Calendar = .current, custom: Date? = nil) -> Date? {
+            switch self {
+            case .lastHour:
+                return now.addingTimeInterval(-3600)
+            case .today:
+                return calendar.startOfDay(for: now)
+            case .todayAndYesterday:
+                let startOfToday = calendar.startOfDay(for: now)
+                return calendar.date(byAdding: .day, value: -1, to: startOfToday) ?? startOfToday.addingTimeInterval(-86_400)
+            case .lastDay:
+                return now.addingTimeInterval(-86_400)
+            case .lastWeek:
+                return calendar.date(byAdding: .day, value: -7, to: now) ?? now.addingTimeInterval(-7 * 86_400)
+            case .lastMonth:
+                return calendar.date(byAdding: .day, value: -30, to: now) ?? now.addingTimeInterval(-30 * 86_400)
+            case .all:
+                return nil
+            case .custom:
+                return custom
+            }
+        }
+    }
+}
+
 struct HistoryPanel: View {
     @ObservedObject var browser: Browser
 
@@ -49,6 +101,8 @@ struct HistoryPanel: View {
     /// the history or the search changes, not each time the panel is drawn.
     @State private var lines: [Listed] = []
     private var clearing: Bool { browser.recallMode == .clearing }
+    @State private var clearsSpan: History.Span = .all
+    @State private var customStart = Calendar.current.startOfDay(for: Date())
 
     var body: some View {
         Plate("History", width: 600, close: { browser.recalling = false }) {
@@ -134,9 +188,25 @@ struct HistoryPanel: View {
     private var sweeps: some View {
         VStack(alignment: .leading, spacing: 10) {
             Card {
-                Line("History", "Everywhere you have been") {
+                Line("History", historyDetail) {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        Picker("Time range", selection: $clearsSpan) {
+                            ForEach(History.Span.allCases) { span in
+                                Text(span.title).tag(span)
+                            }
+                        }
+                        .labelsHidden()
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                        if clearsSpan == .custom {
+                            DatePicker("Start date and time", selection: $customStart, in: ...Date(),
+                                       displayedComponents: [.date, .hourAndMinute])
+                                .labelsHidden()
+                                .fixedSize()
+                        }
+                    }
                     Pill("Clear") {
-                        browser.clearHistory()
+                        browser.clearHistory(span: clearsSpan, since: clearsSpan == .custom ? customStart : nil)
                         refresh()
                         withAnimation(Motion.settle) { browser.recallMode = .history }
                     }
@@ -156,6 +226,22 @@ struct HistoryPanel: View {
             }
         }
         .transition(.opacity)
+    }
+
+    private var historyDetail: String {
+        let period: String
+        switch clearsSpan {
+        case .lastHour: period = "in the last hour"
+        case .today: period = "today"
+        case .todayAndYesterday: period = "today and yesterday"
+        case .lastDay: period = "in the last 24 hours"
+        case .lastWeek: period = "in the last 7 days"
+        case .lastMonth: period = "in the last 30 days"
+        case .all: return "Everywhere you have been"
+        case .custom: period = "since \(customStart.formatted(date: .abbreviated, time: .shortened))"
+        }
+        // History keeps one record per page: a page visited again in the range goes whole.
+        return "Pages visited \(period), and their earlier visits"
     }
 
     private func refresh() {

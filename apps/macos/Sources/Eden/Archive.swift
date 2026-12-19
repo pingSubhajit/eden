@@ -91,9 +91,10 @@ final class Archive: ObservableObject {
         save()
     }
 
-    func clear() {
-        guard !tabs.isEmpty else { return }
-        tabs = []
+    func clear(since cutoff: Date? = nil) {
+        let kept = cutoff.map { start in tabs.filter { $0.closed < start } } ?? []
+        guard kept.count != tabs.count else { return }
+        tabs = kept
         save()
     }
 
