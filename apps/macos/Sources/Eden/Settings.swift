@@ -466,6 +466,7 @@ struct SettingsPanel: View {
         case "handoff": Switch(on: $prefs.handsOff)
         case "quit.confirm": Switch(on: $prefs.confirmsQuit)
         case "downloads.folder": Pill("Change…") { chooseFolder() }
+        case "downloads.twice": Switch(on: $prefs.warnsDownloadingTwice)
         case "downloads.ask": Switch(on: $prefs.asksWhereToSave)
         case "downloads.button": Switch(on: $prefs.alwaysShowsDownloads)
         case "downloads.open":

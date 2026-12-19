@@ -49,6 +49,8 @@ final class DownloadLifecycleTests: XCTestCase {
         try FileManager.default.createDirectory(at: downloadFolder, withIntermediateDirectories: true)
         browser.prefs.downloads = downloadFolder
         browser.prefs.asksWhereToSave = false
+        // Other tests deliberately download several copies at once.
+        browser.prefs.warnsDownloadingTwice = false
 
         window = NSWindow(
             contentRect: NSRect(x: -20000, y: -20000, width: 700, height: 680),
@@ -267,6 +269,36 @@ final class DownloadLifecycleTests: XCTestCase {
 
         XCTAssertNil(entry.store, "a forgotten store is still kept by its row")
         XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testDuplicateDownloadShowsTheRunningRow() async throws {
+        browser.prefs.warnsDownloadingTwice = true
+        let tab = try await openFixturePage()
+        let entry = try await startDownload("/range.bin", in: tab)
+        try await waitUntil { entry.destination != nil }
+        _ = try await requestDownload("/range.bin", from: tab.web)
+        try await waitUntil { entry.spotlit }
+        XCTAssertEqual(browser.fetches.entries.map(\.id), [entry.id])
+    }
+
+    func testCompletedDuplicateCanBeCancelledOrDownloadedAgain() async throws {
+        browser.prefs.warnsDownloadingTwice = true
+        let tab = try await openFixturePage()
+        let previous = Dialogs.answerInTest
+        defer { Dialogs.answerInTest = previous }
+        _ = try await requestDownload("/private.bin", from: tab.web)
+        try await waitUntil { browser.loot.kept.count == 1 }
+        let first = try XCTUnwrap(browser.loot.kept.first)
+        let count = Dialogs.askedInTest.count
+        Dialogs.answerInTest = .alertThirdButtonReturn
+        _ = try await requestDownload("/private.bin", from: tab.web)
+        try await waitUntil { Dialogs.askedInTest.count == count + 1 && browser.downloading.isEmpty }
+        XCTAssertEqual(browser.loot.kept, [first])
+        Dialogs.answerInTest = .alertFirstButtonReturn
+        _ = try await requestDownload("/private.bin", from: tab.web)
+        try await waitUntil { browser.loot.kept.count == 2 }
+        XCTAssertTrue(first.stillThere)
+        XCTAssertEqual(Dialogs.askedInTest.count, count + 2)
     }
 
     func testCancelRemovesEntryAndPartialFile() async throws {
@@ -513,6 +545,40 @@ final class DownloadLifecycleTests: XCTestCase {
 
     /// A private tab's PDF isn't listed at all (see the test above), so
     /// its address can't be either.
+    func testClearingHistoryWhileAPDFWaitsDoesNotRestoreItsAddress() async throws {
+        browser.prefs.warnsDownloadingTwice = true
+        let tab = try await openFixturePage()
+        let previous = Dialogs.answerInTest
+        defer { Dialogs.answerInTest = previous }
+        Dialogs.answerInTest = nil
+        let count = Dialogs.heldInTest.count
+        for _ in 0..<2 {
+            browser.webView(tab.web, saveDataToFile: Data("%PDF".utf8), suggestedFilename: "paper.pdf",
+                            mimeType: "application/pdf", originatingURL: fixture.url("/paper.pdf"))
+        }
+        guard Dialogs.heldInTest.count == count + 1 else { return XCTFail("No duplicate prompt") }
+        browser.loot.forgetAddresses()
+        Dialogs.heldInTest.removeLast()(.alertFirstButtonReturn)
+        XCTAssertEqual(browser.loot.kept.count, 2)
+        XCTAssertTrue(browser.loot.kept.allSatisfy { $0.address == nil })
+    }
+
+    func testRepeatedPDFSaveCanBeCancelled() async throws {
+        browser.prefs.warnsDownloadingTwice = true
+        let tab = try await openFixturePage()
+        let previous = Dialogs.answerInTest
+        defer { Dialogs.answerInTest = previous }
+        Dialogs.answerInTest = .alertThirdButtonReturn
+        let before = Dialogs.askedInTest.count
+        for _ in 0..<2 {
+            browser.webView(tab.web, saveDataToFile: Data("%PDF".utf8), suggestedFilename: "paper.pdf",
+                            mimeType: "application/pdf", originatingURL: fixture.url("/paper.pdf"))
+        }
+        XCTAssertEqual(Dialogs.askedInTest.count, before + 1)
+        XCTAssertEqual(browser.loot.kept.map(\.name), ["paper.pdf"])
+        XCTAssertEqual(browser.loot.kept.first?.profile, browser.profileID)
+    }
+
     func testSavedPDFKeepsItsAddress() async throws {
         let address = URL(string: "https://example.test/paper.pdf")
         let tab = try await openFixturePage()

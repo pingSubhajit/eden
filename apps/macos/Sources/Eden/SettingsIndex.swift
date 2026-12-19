@@ -132,6 +132,10 @@ enum SettingsIndex {
         .init(id: "downloads.button", group: "downloads", icon: "arrow.down.to.line",
               title: "Always show the downloads button", detail: "Off, it shows only while a file comes in",
               keys: ["downloads.button"]),
+        .init(id: "downloads.twice", group: "downloads", icon: "doc.on.doc",
+              title: "Warn before downloading a file again", detail: "Ask first when a file is already in Downloads",
+              more: "A file still downloading is shown in Downloads instead of starting again. Not with Ask where to save on, whose sheet already asks, nor in private windows.",
+              keys: ["downloads.twice"], words: ["duplicate", "twice", "again", "already downloaded", "copy"]),
         .init(id: "downloads.open", group: "downloads", icon: "tray.and.arrow.down",
               title: "Open Downloads", detail: "From its button, ⇧⌘J and History › Downloads",
               more: "In a tab, as the side panel's card floating by the downloads button, or in the side panel beside the page.",
@@ -498,6 +502,7 @@ enum SettingsIndex {
         case "profiles.oneWindow": return Profiles.shared.several
         case "spaces.links": return prefs.usesSpaces
         case "tabs.frontBeside": return prefs.newTabPlace == .next
+        case "downloads.twice": return !prefs.asksWhereToSave
         case "launcher.key": return prefs.launcher
         default: return true
         }
@@ -511,6 +516,7 @@ enum SettingsIndex {
         case "profiles.oneWindow": return "Only with more than one profile"
         case "spaces.links": return "Only with Spaces on"
         case "tabs.frontBeside": return "Only with New tab position on After current"
+        case "downloads.twice": return "Turn off Ask where to save to use this warning"
         case "launcher.key": return "Only with the address field from any app on"
         default: return ""
         }

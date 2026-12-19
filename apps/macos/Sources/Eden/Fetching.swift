@@ -85,6 +85,9 @@ final class FetchEntry: ObservableObject, Identifiable {
     fileprivate(set) var listed = true
     var download: WKDownload?
     @Published var pendingStop: StopAction?
+    var highlight: UUID?
+    @Published var spotlit = false
+    var profile: UUID?
     var operationID = UUID()
     private var destinationWasAbsent: Bool?
     private var partialFileVersion: PartialFileVersion?
@@ -330,6 +333,7 @@ final class FetchEntry: ObservableObject, Identifiable {
 // these entries only describe active and recoverable downloads.
 @MainActor
 final class Fetches: ObservableObject {
+    @Published var spotlight: UUID?
     @Published private(set) var entries: [FetchEntry] = []
 
     /// A running download, or one just done: the circle is up.
@@ -417,6 +421,37 @@ final class Fetches: ObservableObject {
     }
     private var leaving: DispatchWorkItem?
 
+    /// The same file asked for again: one already coming
+    /// in, or one downloaded before whose file is still where it was saved.
+    enum Twice {
+        case underWay(FetchEntry)
+        case kept(Keep)
+    }
+
+    /// What `url` was asked for before, in `profile`'s Downloads: matched
+    /// on the address as the Completed list keeps it (no password, never a
+    /// blob: or data: one), so a file whose address went with the history
+    /// is never matched. `besides`: the download asking, never its own twin.
+    static func twice(of url: URL?, profile: UUID, besides own: FetchEntry?, entries: [FetchEntry], kept: [Keep],
+                      exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> Twice? {
+        guard let address = Keep.address(of: url) else { return nil }
+        // Two requests can arrive before either receives a destination.
+        // Only the later one yields, so the pair cannot cancel each other.
+        let earlier = entries.prefix { $0 !== own }
+        if let going = earlier.first(where: { entry in
+            entry.profile == profile && entry.listed && !entry.addressForgotten
+                && entry.state != .failed && entry.pendingStop != .cancel
+                && entry.request.map(FetchEntry.replayable) == true
+                && Keep.address(of: entry.request?.url) == address
+        }) {
+            return .underWay(going)
+        }
+        if let keep = kept.first(where: { $0.profile == profile && $0.address == address && exists($0.path) }) {
+            return .kept(keep)
+        }
+        return nil
+    }
+
     /// A download has begun. Private downloads are tracked for cleanup and
     /// aggregate progress, but never become entries in the shared panel.
     @discardableResult
@@ -442,6 +477,7 @@ final class Fetches: ObservableObject {
             let name = suggested.flatMap { $0.isEmpty ? nil : $0 } ?? "download"
             let made = FetchEntry(name: name, request: request, webView: webView)
             made.download = download
+            made.profile = owner.profileID
             made.listed = listed
             made.watchForStall()
             live.add(made)
