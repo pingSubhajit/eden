@@ -45,7 +45,9 @@ Eden also limits what sites can learn:
 
 A search you type in the address field goes to the search engine set in Settings. You can choose a different engine there, or enter your own.
 
-**Search suggestions** send the words you type to that engine while you type them, so it can suggest searches. They start on on the Mac and off on iPhone and iPad. Eden never sends suggestions from a private tab, never sends anything that looks like a web address, a file, an email address or a key, and doesn’t send cookies with them. You can turn suggestions off in Settings. The choice syncs to your other devices.
+**Search suggestions** are on by default on Mac, iPhone and iPad. Each device sends search words directly to your chosen engine while you type, before you submit a search. Eden skips private tabs and custom engines. It filters out text that looks like an address, a file path, an email address or a secret, and sends no cookies with these requests.
+
+Turn suggestions off in Settings › Browsing to keep finding tabs, pins and history without asking the engine. With iCloud sync on, that choice applies across your devices. Eden keeps unfinished queries and the lists of suggestions out of iCloud.
 
 ## Sync through your iCloud
 
@@ -57,7 +59,7 @@ With sync on, these travel between your devices:
 - **Small pictures** of the page in front and of the pages closed in the last ten minutes, so your other devices can show them. On iPhone and iPad, you can turn this off with Sync tab previews.
 - **History:** up to 2,000 places, with each page’s address, title, number of visits and the time of the last visit.
 - **Spaces, pins, folders and bookmarks.**
-- **Settings,** including your search engine.
+- **Settings,** including your search engine and whether it offers suggestions.
 - **Requests to open or close a tab on another device.** Each one is deleted once that device has acted on it, or after three days.
 
 These never sync: passwords, cookies and site data, private tabs, extensions and downloads. Each device is identified to the others by a random code.
@@ -70,7 +72,7 @@ Turning sync off stops Eden from syncing, but it doesn’t remove what’s alrea
 
 With Handoff on, Eden offers the page in front to your nearby devices through Apple. The page’s address and title go with it, along with your place on the page, whether it’s in Reading Mode, its space and the device’s name. Private tabs are never offered, and pages aren’t added to search on your device or anywhere else.
 
-Handoff starts on on the Mac and off on iPhone and iPad. You can change it in Settings.
+Eden enables Handoff by default on Mac and leaves it off on iPhone and iPad. You can change it separately on each device in Settings › General.
 
 ## What stays on your device
 

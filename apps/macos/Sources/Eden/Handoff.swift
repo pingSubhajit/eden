@@ -5,9 +5,9 @@ import SwiftUI
 // Handoff: the page in front, offered to your other devices, and a page
 // one of them offers, taken here.
 //
-// Offering. With Settings › General › Hand off pages to your other devices
-// on (off unless turned on: the address and title of the page in front then
-// go to your devices through Apple), each window offers its tab in front as
+// Offering is on by default on Mac. Turn it off in Settings › General.
+// While on, the address and title go to your devices through Apple.
+// Each window offers its tab in front as
 // an activity of Eden's own (`browsing`), with the page's address. Eden on
 // an iPhone or iPad continues it; a device without Eden opens the address
 // in its browser, as the system does for any activity carrying one. AppKit

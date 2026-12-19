@@ -4,7 +4,7 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
 (`packages/EdenCore`):
 
 - **Tabs and one field** for addresses and searches, with suggestions from
-  your other open tabs, your pins and history. On iPhone three pieces of
+  your search engine, open tabs, pins and history. On iPhone three pieces of
   glass float at the bottom: Back, a pill that names the site, and Tabs. A
   tap on the pill types over the address, the page staying in sight under
   the suggestions; holding it opens the page menu:
@@ -30,10 +30,11 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   each folder's in a folder of its name. Saved Pages keeps them available
   until the first sync shows which ones are already pins.
 - **History**, kept on the device, searchable, and can be cleared.
-- **Settings:** the search engine, the blocker, and Handoff (off unless
-  turned on, as on the Mac).
-- **Handoff** both ways: a page handed over opens here, and with Handoff on,
-  the page in front is offered to your other devices. Never a private tab.
+- **Search suggestions** start on. With iCloud sync on, your choice of
+  engine and the suggestions switch follow you across devices. Each device
+  asks the engine for suggestions as you type outside private tabs.
+- **Handoff** starts off on iPhone and iPad and on for Mac. You can still
+  receive pages when offering is off. Private tabs are never offered.
 
 The ordinary tabs come back at the next launch (`tabs.json`); private ones
 never do. Everything is kept in the app's own folder (EdenCore's Store).
@@ -111,8 +112,8 @@ AirPlay & Continuity on the iPhone). Both apps signed by the team: the
 iPhone's development build, and a Mac build signed with the team's
 certificate rather than ad-hoc (`EDEN_SIGN_IDENTITY` in apps/macos/build.sh).
 
-1. On the Mac, turn on Settings › General › Hand off pages to your other
-   devices, and open a page.
+1. Check that Handoff is on in Eden’s General settings on both devices.
+   Open a page on the Mac.
 2. On the iPhone, open the app switcher: Eden's banner at the bottom offers
    the page. Tap it, and Eden opens on it.
 3. Back on the Mac, Eden's icon at the left of the Dock (or in ⌘Tab) offers

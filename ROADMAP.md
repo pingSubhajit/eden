@@ -14,7 +14,8 @@ is in [TODO.md](TODO.md).
 A companion app for iOS and iPadOS, and the tabs moving between it and
 the Mac.
 
-1. **Handoff from the Mac** *Built, off unless turned on.* The page in
+1. **Handoff from the Mac** *Built. On by default on Mac, off on iPhone
+   and iPad.* The page in
    front is offered to your other devices (`NSUserActivity`), and a page
    handed off from them opens in Eden. Eden for iPhone and iPad takes it,
    and offers the page it shows back.

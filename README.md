@@ -17,7 +17,7 @@ Eden keeps your Mac, iPhone and iPad in step through your own iCloud. It syncs y
 - **Send a tab, or close one.** Drag a tab onto a device's group to open it there, behind the page in front. Click the cross beside another device's tab to close it there. The device acts on both at its next sync.
 - **Pick up on iPhone.** A new tab offers the page you were just reading on your Mac and the pages you closed there in the last ten minutes. The field suggests pages open on your other devices as you type.
 - **One set of pins.** A page pinned on your Mac and your iPhone becomes one pin on each device, its tab and history with it.
-- **Handoff.** Turn it on in Settings › General to pass the page in front to a nearby device, in Eden or its browser.
+- **Handoff.** Offer the current page to a nearby device. Eden starts with Handoff on for Mac and off for iPhone and iPad. Change it on each device in Settings › General.
 
 ## On each device
 
@@ -41,7 +41,9 @@ Eden has no account, no server and no telemetry.
 | Cookies and site data | WebKit's store | No |
 | Extensions | `~/Library/Application Support/Eden/Extensions/` and WebKit's extension store | No |
 
-What leaves the device: the pages you open and their icons, what syncs to your iCloud, and, with Handoff on, the address and title of the page in front. Two settings, both off at first, change that. Search suggestions send what you type to your search engine, and a proxy carries everything Eden fetches.
+**Search suggestions** are on by default on Mac, iPhone and iPad. Your search engine can receive search words as you type, before you press Return. With iCloud sync on, changing this switch in Settings › Browsing changes it on your other devices too. Each device asks the engine directly. Unfinished searches and suggestion lists stay out of iCloud. Turn suggestions off and you can still find tabs, pins and history.
+
+Eden also fetches the pages you open and their icons. Handoff can share the title and address of the current page through Apple. A proxy can route requests through another service. It starts off.
 
 A private tab (⇧⌘N) has its own cookies, keeps nothing when it closes, and stays out of sync and Handoff.
 
