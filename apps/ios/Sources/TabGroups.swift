@@ -113,7 +113,7 @@ struct RemoteCover: View {
                     }
                     Spacer(minLength: 0)
                     if let url = page.address {
-                        SiteMark(url: url, size: compact ? 28 : 44, cachedOnly: true)
+                        SiteMark(url: url, icon: SiteIcons.shared.knownIcon(for: page), size: compact ? 28 : 44)
                     }
                     Text(page.shownTitle)
                         .font(.system(compact ? .headline : .title, design: .serif, weight: .medium))

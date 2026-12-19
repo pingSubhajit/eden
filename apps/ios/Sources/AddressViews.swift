@@ -176,7 +176,7 @@ struct AddressPill: View {
                             .font(.caption)
                             .foregroundStyle(Palette.unsafe)
                     } else {
-                        SiteMark(url: url, size: Metrics.pillIcon)
+                        SiteMark(url: url, icon: SiteIcons.shared.icon(for: tab), size: Metrics.pillIcon)
                     }
                 }
                 .collapsing(f)

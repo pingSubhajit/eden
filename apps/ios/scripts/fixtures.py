@@ -2,10 +2,26 @@
 import sys
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from threading import Event
 
 
 class Fixtures(SimpleHTTPRequestHandler):
+    # The icon test uses the loopback IP. Other tests visit localhost.
+    icon_requested = Event()
+
     def do_GET(self):
+        if self.headers.get("Host", "").startswith("127.0.0.1:"):
+            if self.path == "/icon-check":
+                self.icon_requested.clear()
+                self.path = "/page-one.html"
+            elif self.path in ("/apple-touch-icon.png", "/favicon.ico"):
+                self.icon_requested.set()
+            elif self.path == "/icon-requested":
+                self.send_response(200)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(b"yes" if self.icon_requested.wait(2) else b"no")
+                return
         if self.path == "/suggest?q=fern":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")

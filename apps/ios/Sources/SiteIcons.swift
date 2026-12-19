@@ -52,9 +52,22 @@ final class SiteIcons {
         return folder.appendingPathComponent(name + ".png")
     }
 
+    /// Only the tab knows whether its address is private. Looking up a
+    /// missing icon can send a request and leave a file behind.
+    func icon(for tab: Tab) -> UIImage? {
+        guard !tab.isPrivate else { return nil }
+        return icon(for: tab.url)
+    }
+
+    /// A pin wears its home's icon, wherever its tab has gone since.
+    func icon(for pin: ShownPin) -> UIImage? {
+        guard !pin.tab.isPrivate else { return nil }
+        return icon(for: pin.def.homeURL ?? pin.tab.url)
+    }
+
     /// Building a deck must not start a fetch for every tab on every device.
-    func knownIcon(for url: URL?) -> UIImage? {
-        guard let url, let site = IconPick.site(url) else { return nil }
+    func knownIcon(for page: DeviceTabs.Page) -> UIImage? {
+        guard let url = page.address, let site = IconPick.site(url) else { return nil }
         if let image = found[site] { return image }
         if checkedDisk.insert(site).inserted {
             Task { await readIcon(site) }
@@ -72,7 +85,7 @@ final class SiteIcons {
 
     /// The icon of `url`'s site, if one has been found; looked for, kept or
     /// fetched, otherwise, to arrive in a moment.
-    func icon(for url: URL?) -> UIImage? {
+    private func icon(for url: URL?) -> UIImage? {
         guard let url, let site = IconPick.site(url) else { return nil }
         if let image = found[site] { return image }
         if !looked.contains(site) {

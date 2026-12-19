@@ -285,7 +285,7 @@ struct TabOverview: View {
     private func remoteItem(_ offer: Elsewhere.Offer) -> DeckItem {
         let page = offer.page
         let id = remoteIDs.id(offer.device, "page", page.url, page.space?.uuidString ?? "")
-        let icon = SiteIcons.shared.knownIcon(for: page.address)
+        let icon = SiteIcons.shared.knownIcon(for: page)
         let request = RemotePicture(page, browser: browser)
         let name = searchWords.isEmpty ? page.shownTitle : "\(offer.deviceName) · \(page.shownTitle)"
         return DeckItem(id: id, title: name, icon: icon, picture: request.flatMap(remotePictures.image(for:)),
@@ -875,7 +875,7 @@ struct TabOverview: View {
     }
 
     private func card(_ tab: Tab, title: String? = nil) -> DeckItem {
-        let icon = SiteIcons.shared.icon(for: tab.url)
+        let icon = SiteIcons.shared.icon(for: tab)
         let title = title ?? Self.name(tab.displayTitle, tab.url) ?? "New Tab"
         let accent = icon.flatMap(SiteIcons.shared.accent(of:)).map(UIColor.init)
         return DeckItem(id: tab.id, title: title, icon: icon, picture: tab.snapshot, accent: accent,
