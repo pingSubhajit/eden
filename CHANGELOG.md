@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The jungle on the homepage no longer flickers in some browsers as it shrinks from the full window into its frame.
 - The website has a Privacy Policy and Terms of Use. The policy sets out what each device sends where, which settings start on and what this website keeps. Only the page you’re reading is marked as current in the navbar and footer.
 - A train crosses the footer bridge as the boat rocks and lights ripple on the lake. The scene stays still with Reduce Motion on.
 - On iPhone, the footer leaves less space below the credits and keeps the same green behind the address bar.

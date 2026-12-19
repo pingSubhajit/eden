@@ -12,6 +12,9 @@ function gardenTour(stage: HTMLElement) {
   let fullWidth = 0;
   let fullHeight = 0;
   let windowWidth = 0;
+  let radius = 0;
+  let slotWidth = 0;
+  let slotHeight = 0;
   const fitCamera = () => {
     // Measure layout only at launch and on resize. The full-size scene
     // travels to the slot without resizing the two browsers inside it.
@@ -20,9 +23,14 @@ function gardenTour(stage: HTMLElement) {
     style.setProperty("--slot-width", `${rect.width}px`);
     style.setProperty("--slot-x", `${rect.left}px`);
     style.setProperty("--slot-y", `${rect.top + 1}px`);
+    slotWidth = rect.width;
+    slotHeight = rect.height;
     fullWidth = canvas.clientWidth;
     fullHeight = canvas.clientHeight;
     windowWidth = preview.offsetWidth;
+    radius = parseFloat(
+      getComputedStyle(canvas).getPropertyValue("--garden-radius"),
+    );
     if (!fullWidth || !fullHeight) return;
     style.setProperty("--slot-right", `${fullWidth - rect.right}px`);
     style.setProperty("--scale-x", String(rect.width / fullWidth));
@@ -79,9 +87,20 @@ function gardenTour(stage: HTMLElement) {
       height,
       dpr: devicePixelRatio,
       windowWidth: opening() ? windowWidth : 0,
+      // The corners round in step with the camera as the scene lands.
+      radius: opening() ? radius * landed() : 0,
     });
     // Clear on dispatch, so a resize during this frame queues another one.
     refresh = false;
+  };
+  // How far the scene has shrunk towards the slot, measured along the axis
+  // that travels furthest, so the corners keep to the eased transform.
+  const landed = () => {
+    const dx = fullWidth - slotWidth;
+    const dy = fullHeight - slotHeight;
+    const along =
+      dx > dy ? (fullWidth - width) / dx : (fullHeight - height) / dy;
+    return Math.min(1, Math.max(0, along)) || 0;
   };
   const unavailable = () => {
     window.clearTimeout(startup);
