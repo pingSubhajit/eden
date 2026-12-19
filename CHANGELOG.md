@@ -10,6 +10,14 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The jungle on the homepage no longer flickers in some browsers as it shrinks from the full window into its frame.
+- The website has a Privacy Policy and Terms of Use. The policy sets out what each device sends where, which settings start on and what this website keeps. Only the page you’re reading is marked as current in the navbar and footer.
+- A train crosses the footer bridge as the boat rocks and lights ripple on the lake. The scene stays still with Reduce Motion on.
+- On iPhone, the footer leaves less space below the credits and keeps the same green behind the address bar.
+- The homepage and launch post fade into a lakeside scene with Eden tucked behind the trees. Privacy Policy and Terms of Use sit together under Explore in the footer.
+- Reading Mode keeps the homepage text, feature descriptions and launch post without the browser demo’s icons, tabs or sample articles.
+- The homepage links straight to the interactive preview. A centred introduction sits above the iPhone film, followed by a privacy section and a note from Subhajit.
+- An animated water garden frames the iPhone film below the feature cards. Touch marks show how to open a tab from iPad and send it to Mac. Pausing the film also stops the garden.
 - Removed the instructions beneath the browser preview in the launch post.
 - Three diagrams loop above centred captions in the Field Guide, showing what stays when you close a pinned tab, switch spaces or sync a page.
 - The homepage preview has a larger Mac window. The Mac and iPhone sit together in the centre, and the guide stays centred as you resize the sidebar.

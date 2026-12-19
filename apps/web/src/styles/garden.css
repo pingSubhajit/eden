@@ -121,6 +121,9 @@
      its leaf colour available for clock contrast from the first frame. */
   .showcase[data-motion="opening"] .valley {
     visibility: visible;
+  }
+  /* Once drawn, the scene is opaque but for its rounded corners. */
+  .showcase[data-motion="opening"]:not([data-rendered]) .valley {
     background-color: #30493d;
   }
   .showcase[data-motion="opening"] .wallpaper {
@@ -131,6 +134,11 @@
     height: calc(100vh + 2px);
     grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     transform-origin: top left;
+    /* The renderer rounds the scene's corners itself. Some browsers clip
+       composited layers through a mask redrawn on every frame when a
+       rounded clip is not circular, as it would be under this uneven
+       scale, and the mask falls behind and flickers. */
+    border-radius: 0;
     background-color: transparent;
     animation: frame-garden var(--arrival);
   }
@@ -177,13 +185,10 @@
   @keyframes frame-garden {
     from {
       transform: translate(0, 0) scale(1, 1);
-      border-radius: 0;
     }
     to {
       transform: translate(var(--slot-x), var(--slot-y))
         scale(var(--scale-x), var(--scale-y));
-      border-radius: calc(var(--garden-radius) / var(--scale-x)) /
-        calc(var(--garden-radius) / var(--scale-y));
     }
   }
 }

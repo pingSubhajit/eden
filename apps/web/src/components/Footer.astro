@@ -1,0 +1,162 @@
+---
+import Homeward from "./Homeward.astro";
+import { linkArrow } from "./linkArrow";
+
+interface Props {
+  repo: string;
+}
+const { repo } = Astro.props;
+const path = Astro.url.pathname.replace(/(.)\/$/, "$1");
+const home = path === "/";
+// Mark the link to the page being read, whichever page that is.
+const current = (href: string) => (path === href ? "page" : undefined);
+---
+
+<footer>
+  <div class="sky">
+    <div class="row">
+      <div class="signoff">
+        <a class="home-link" href={home ? "#top" : "/"} aria-label="Eden home">
+          <i class="mark"></i>
+        </a>
+        <p>Leave the tab open.</p>
+      </div>
+      <nav aria-label="Explore Eden">
+        <strong>Explore</strong>
+        <a href="/#preview">Try the preview</a>
+        <a href="/#features">Features</a>
+        <a href="/#iphone">Eden on iPhone</a>
+        <a href="/privacy" aria-current={current("/privacy")}>Privacy Policy</a>
+        <a href="/terms" aria-current={current("/terms")}>Terms of Use</a>
+      </nav>
+      <nav aria-label="Project">
+        <strong>Project</strong>
+        <a href="/announcement" aria-current={current("/announcement")}>Launch post</a>
+        <a href={repo}>Source code<Fragment set:html={linkArrow} /></a>
+        <a href={repo + "#building-it"}>Build guide<Fragment set:html={linkArrow} /></a>
+        <a href={repo + "/issues"}>Issues<Fragment set:html={linkArrow} /></a>
+      </nav>
+    </div>
+    <Homeward />
+  </div>
+  <div class="row credits">
+    <small>© {new Date().getFullYear()} Subhajit Kundu</small>
+    <a href="#top">Back to top <span aria-hidden="true">↑</span></a>
+  </div>
+</footer>
+
+<script>
+  // Match the canvas exposed below the last row during overscroll.
+  const credits = document.querySelector("footer .credits");
+  if (credits) {
+    const observer = new IntersectionObserver(([entry]) => {
+      document.body.toggleAttribute("data-at-footer", entry.isIntersecting);
+    });
+    observer.observe(credits);
+  }
+</script>
+
+<style>
+  footer {
+    background: var(--footer-color);
+    font: 450 15px/1.5 var(--sans);
+    letter-spacing: -0.015em;
+  }
+  /* Give the phone's bottom toolbar a solid edge to sample. */
+  @media (pointer: coarse) {
+    :global(body[data-at-footer]) footer::after {
+      content: "";
+      position: fixed;
+      inset: auto 0 0;
+      height: 12px;
+      background: var(--footer-color);
+      pointer-events: none;
+    }
+  }
+  .sky {
+    padding-top: clamp(48px, 5vw, 88px);
+    /* Anchor the sunset to the lake even when the links wrap. */
+    --scene-height: max(270px, 30vw);
+    color: #152f32;
+    background: linear-gradient(
+      to top,
+      var(--footer-color),
+      #ffdfab calc(var(--scene-height) * 0.44),
+      #ffcd96 calc(var(--scene-height) * 0.51),
+      #d6aba0 calc(var(--scene-height) * 0.64),
+      #79969d calc(var(--scene-height) * 0.81),
+      #8ba9af calc(var(--scene-height) * 0.93),
+      #b6cccd calc(var(--scene-height) * 1.04),
+      var(--paper)
+    );
+  }
+  .row {
+    width: min(88%, 940px);
+    margin-inline: auto;
+    display: flex;
+    justify-content: space-between;
+    gap: 32px;
+  }
+  .signoff {
+    flex-basis: 42%;
+  }
+  .home-link {
+    display: inline-flex;
+    align-items: center;
+    font-size: 34px;
+  }
+  p {
+    margin-top: 16px;
+    font: 400 clamp(24px, 2.4vw, 36px)/1.12 var(--serif);
+    letter-spacing: -0.045em;
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  strong {
+    font-weight: 650;
+    margin-bottom: 10px;
+  }
+  nav a {
+    padding-block: 5px;
+  }
+  a:focus-visible {
+    outline-color: currentColor;
+  }
+  .credits {
+    align-items: center;
+    flex-wrap: wrap;
+    padding-block: 12px max(32px, env(safe-area-inset-bottom, 0px));
+    font-size: 13px;
+    color: #d3e1d6;
+  }
+  small {
+    font-size: inherit;
+  }
+  .credits a {
+    padding-block: 8px;
+  }
+  @media (max-width: 640px) {
+    .row {
+      flex-wrap: wrap;
+      gap: 32px 12px;
+    }
+    .signoff {
+      flex-basis: 100%;
+    }
+    nav {
+      width: calc(50% - 6px);
+      font-size: 14px;
+    }
+    nav a {
+      padding-block: 8px;
+    }
+    .credits {
+      padding-bottom: max(12px, env(safe-area-inset-bottom, 0px));
+      font-size: 12px;
+      gap: 4px 12px;
+    }
+  }
+</style>

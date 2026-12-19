@@ -1,0 +1,171 @@
+---
+import WaterGarden from "./WaterGarden.astro";
+import { icon } from "./preview/ui";
+---
+
+<section id="iphone" aria-labelledby="iphone-label iphone-title">
+  <div class="section-heading">
+    <span class="section-label" id="iphone-label" aria-hidden="true">
+      <Fragment set:html={icon("phone")} />Eden on iPhone
+    </span>
+    <h2 id="iphone-title">I had it open somewhere.</h2>
+    <p>
+      It might have been on your Mac. Or perhaps your iPad. Open the tab
+      overview on your iPhone and you’ll find what you had open on both.
+    </p>
+    <p>Pick up a page here, or send it somewhere with a bigger screen.</p>
+    <span class="sr-only" id="film-description">
+      In Eden on iPhone, the reader opens the tab overview from an article on
+      Monet. They browse the MacBook Pro tabs, pick up a page about the water
+      lilies from the iPad Pro, then choose Send to MacBook Pro and return to
+      the article.
+    </span>
+  </div>
+  <aside class="film" aria-label="Video of tabs on iPhone">
+    <WaterGarden />
+    <div class="phone">
+      <video
+        aria-label="Eden on iPhone"
+        aria-describedby="film-description"
+        src="/iphone/eden.mp4"
+        poster="/iphone/eden.webp"
+        preload="none"
+        muted
+        loop
+        playsinline
+        controls
+      ></video>
+    </div>
+    <button type="button" hidden aria-label="Play video">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path class="play" d="M7 4.5v15L20 12Z" />
+        <path class="pause" d="M6 5h4v14H6zm8 0h4v14h-4z" />
+      </svg>
+    </button>
+  </aside>
+</section>
+
+<script>
+  const film = document.querySelector("#iphone")!;
+  const garden = film.querySelector(".garden")!;
+  const video = film.querySelector("video")!;
+  const toggle = film.querySelector("button")!;
+  const motion = matchMedia("(prefers-reduced-motion: reduce)");
+  let enabled = !motion.matches;
+  let visible = false;
+
+  // Keep native controls until the custom button is ready. On low power
+  // devices a tap may be needed even for silent playback.
+  function update() {
+    garden.classList.toggle("running", !video.paused && video.readyState >= video.HAVE_FUTURE_DATA);
+    toggle.classList.toggle("playing", !video.paused);
+    toggle.setAttribute("aria-label", video.paused ? "Play video" : "Pause video");
+  }
+
+  function playback() {
+    if (enabled && visible && !document.hidden) {
+      video.play().catch(update);
+    } else {
+      video.pause();
+    }
+  }
+
+  toggle.addEventListener("click", () => {
+    enabled = video.paused;
+    playback();
+  });
+  video.addEventListener("play", update);
+  video.addEventListener("playing", update);
+  video.addEventListener("waiting", update);
+  video.addEventListener("pause", update);
+  document.addEventListener("visibilitychange", playback);
+  motion.addEventListener("change", () => {
+    enabled = !motion.matches;
+    playback();
+  });
+  new IntersectionObserver(([entry]) => {
+    visible = entry.isIntersecting;
+    playback();
+  }).observe(video);
+  video.controls = false;
+  toggle.hidden = false;
+</script>
+
+<style>
+  .section-heading {
+    margin-inline: auto;
+    margin-bottom: clamp(20px, 3vw, 26px);
+    text-align: center;
+  }
+  .section-heading p + p {
+    margin-top: 0.65em;
+  }
+  .film {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    isolation: isolate;
+    aspect-ratio: 16 / 9;
+    border-radius: 24px;
+    overflow: hidden;
+    background: #e6d4c0;
+  }
+  .phone {
+    position: absolute;
+    height: 86%;
+    aspect-ratio: 424 / 896;
+    border-radius: 16.5% / 7.8%;
+    background: #0b0b0c;
+    box-shadow:
+      0 0 0 1px #393735, 0 0 0 2px #efece5, 0 0 0 3px #969185,
+      0 3px 8px 3px #36281630, 0 18px 35px #3928174d;
+  }
+  .phone::before, .phone::after {
+    content: "";
+    position: absolute;
+    top: 30%;
+    right: -1.6%;
+    width: 1.2%;
+    height: 11%;
+    background: #8d887f;
+    border-radius: 2px;
+    z-index: -1;
+  }
+  .phone::before {
+    left: -1.6%;
+    height: 16%;
+    top: 24%;
+    background: linear-gradient(#8d887f 44%, transparent 44% 56%, #8d887f 56%);
+  }
+  video {
+    position: absolute;
+    inset: 1.23% 2.6%;
+    width: 94.8%;
+    height: 97.54%;
+    border-radius: 14.7% / 6.76%;
+    background: white;
+    object-fit: cover;
+  }
+  button {
+    position: absolute;
+    bottom: 14px;
+    right: 14px;
+    border-radius: 50%;
+    color: #fff;
+    background: #072c25a6;
+    backdrop-filter: blur(8px);
+    width: 40px;
+    height: 40px;
+  }
+  button:hover { background: #052c26e0; }
+  button svg { margin: auto; }
+  button:not(.playing) .pause, button.playing .play { display: none; }
+  @media (max-width: 900px) {
+    .film { aspect-ratio: 4 / 3; }
+  }
+  @media (max-width: 620px) {
+    .film { aspect-ratio: 3 / 4; border-radius: 16px; }
+    button { right: 10px; bottom: 10px; }
+  }
+</style>

@@ -1,0 +1,391 @@
+<svg class="garden" viewBox="0 0 1600 900" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+  <defs>
+    <linearGradient id="pond-sky" x2="0" y2="1">
+      <stop stop-color="#77a9ae"/>
+      <stop offset=".32" stop-color="#bdd2c4"/>
+      <stop offset=".68" stop-color="#ffe0b9"/>
+      <stop offset="1" stop-color="#f7ad89"/>
+    </linearGradient>
+    <linearGradient id="pond" x2=".08" y2="1">
+      <stop stop-color="#ffdab0"/>
+      <stop offset=".28" stop-color="#99b8a1"/>
+      <stop offset=".61" stop-color="#528d89"/>
+      <stop offset="1" stop-color="#234f57"/>
+    </linearGradient>
+    <linearGradient id="pond-shade" x2=".18" y2="1">
+      <stop stop-color="#487469"/>
+      <stop offset="1" stop-color="#103f44"/>
+    </linearGradient>
+    <linearGradient id="pond-rail">
+      <stop stop-color="#164745"/>
+      <stop offset=".28" stop-color="#508471"/>
+      <stop offset=".65" stop-color="#3c7166"/>
+      <stop offset="1" stop-color="#163d40"/>
+    </linearGradient>
+    <linearGradient id="pond-lilac" x2=".28" y2="1">
+      <stop stop-color="#494261"/>
+      <stop offset=".59" stop-color="#977fa6"/>
+      <stop offset="1" stop-color="#efb7ae"/>
+    </linearGradient>
+    <clipPath id="pond-pool-edge"><rect y="515" width="1600" height="385"/></clipPath>
+    <g id="pond-poplars">
+      <path fill="currentColor" d="M0 0q-12-22-7-53-3-32 8-75 10 32 9 72 5 24-2 56zm20 4q-10-24-4-46-1-17 6-44 5 16 6 34 6 34-1 56zm23-3q-8-18-6-49-3-37 9-102 9 39 11 79 5 52-4 72z"/>
+      <path fill="#ffdf94" opacity=".25" d="M-6-21q-5-64 7-107-4 34-7 107m22-23q-1-29 6-42zm21 8q-4-70 9-114-7 41-9 114"/>
+    </g>
+    <g id="pond-shrub" fill="currentColor">
+      <path d="M-82 8q-6-15 9-21-1-14 15-16 8-18 27-15 11-16 22-11 14-13 30 1 19-1 23 15 24-3 27 17 22 2 16 26z"/>
+      <path fill="#fdd48d" opacity=".26" d="M-72-13q-3-16 14-16 8-18 27-15 11-16 22-11 14-13 30 1-12-4-17 1-14-4-19 7-12-4-16 8-17-3-21 12-10-1-20 13"/>
+    </g>
+
+    <!-- The deck and both rails follow the same quadratic span. -->
+    <path id="pond-span" d="M120 536Q800 156 1480 536"/>
+    <g id="pond-spindles">
+      <path d="M120 460v80m68-116v80m68-112v80m68-109v80m68-105v80m68-101v80m68-97v80m68-93v80m68-89v80" stroke="currentColor" stroke-width="9"/>
+      <path d="M211 432v64m22-75v64m46-84v64m22-73v64m46-82v64m22-72v64m46-79v64m22-71v64m46-77v64m22-70v64m46-74v64m22-69v64m46-72v64" stroke="currentColor" stroke-width="3"/>
+    </g>
+    <g id="pond-crossing">
+      <use href="#pond-spindles" color="#2c5e56"/>
+      <use href="#pond-spindles" transform="translate(1600) scale(-1 1)" color="#25534e"/>
+      <use href="#pond-span" transform="translate(0 -73)" stroke="#2a5551" stroke-width="11" fill="none"/>
+      <use href="#pond-span" transform="translate(0 -77)" stroke="#f4cc87" stroke-width="4" fill="none"/>
+      <use href="#pond-span" transform="translate(0 -57)" stroke="url(#pond-rail)" stroke-width="5" fill="none"/>
+      <path d="M120 532Q800 152 1480 532V618Q800 156 120 618Z" fill="#183f40"/>
+      <path d="M120 532Q800 152 1480 532V559Q800 179 120 559Z" fill="url(#pond-rail)"/>
+      <use href="#pond-span" stroke="#efcb8c" stroke-width="4" fill="none"/>
+      <use href="#pond-span" transform="translate(0 16)" stroke="#8caf88" stroke-width="2" fill="none"/>
+    </g>
+
+    <g id="pond-spray">
+      <path d="M0 0Q26 21 102 34Q41 28 0 3" fill="currentColor"/>
+      <path fill="currentColor" d="M12 8Q42-4 75 5Q47 14 12 8M16 11Q41 17 56 56Q32 44 16 11M41 20Q64 5 100 15Q80 27 41 20M52 25Q83 28 99 65Q65 54 52 25M70 30Q114 18 143 38Q104 45 70 30"/>
+      <path fill="#f7cf80" opacity=".23" d="M21 12Q36 18 56 56Q46 25 21 12M54 26Q77 35 99 65Q85 32 54 26M81 30L143 38Q109 24 81 30"/>
+    </g>
+    <g id="pond-wisteria">
+      <path fill="url(#pond-lilac)" d="M0 0Q31 4 27 21Q38 34 21 42Q30 59 14 64Q26 82 12 86Q16 97 7 102Q14 112 1 121Q-9 113-5 106Q-15 101-9 88Q-23 82-15 68Q-33 58-21 44Q-38 37-27 23Q-32 3 0 0"/>
+      <path fill="#fdd3c7" opacity=".56" d="M7 24Q14 12 27 21Q26 33 7 24M13 42Q21 29 29 33Q27 45 13 42M-11 54Q-10 43 6 48Q1 60-11 54M6 66Q8 54 20 56Q20 66 6 66M-9 82Q-4 72 9 77Q5 86-9 82M-2 99Q0 89 11 89Q11 99-2 99"/>
+      <path fill="#56496f" opacity=".64" d="M-22 21Q-13 8-4 17Q-6 27-22 21M-18 30Q-10 27-6 40Q-20 44-18 30M-16 61Q1 57 0 71Q-12 72-16 61"/>
+      <path fill="#eebeae" d="M0 128q8-5 4 8-6 2-4-8"/>
+    </g>
+    <g id="pond-willow" fill="currentColor">
+      <path d="M0 0Q-31 74 0 188Q-26 79 4 0"/>
+      <path d="M-6 23Q-38 37-47 82Q-36 55-6 23M-8 31Q9 48 5 86Q-8 60-8 31M-12 57Q-39 80-39 109Q-13 81-12 57M-14 71Q7 87 12 132Q-10 107-14 71M-12 91Q-35 120-24 161Q-19 119-12 91M-8 123Q14 135 19 175Q0 154-8 123M-4 147Q-20 174-5 216Q-1 189-4 147M-1 180Q21 201 21 235Q2 211-1 180"/>
+    </g>
+    <g id="pond-curtain">
+      <use href="#pond-willow" transform="translate(0) rotate(-8) scale(.67 1)"/>
+      <use href="#pond-willow" transform="translate(39) rotate(13) scale(.54 .78)"/>
+      <use href="#pond-willow" transform="translate(67 -30) rotate(-3) scale(.83 1.33)"/>
+      <use href="#pond-willow" transform="translate(99) rotate(7) scale(.56 1.11)"/>
+    </g>
+
+    <g id="pond-leaf">
+      <path fill="#123e47" opacity=".54" d="M-69 7C-54-11 54-13 71 6C59 23-60 24-69 7"/>
+      <path fill="currentColor" d="M-66 3C-74-17 47-24 66-4Q80 11 21 15L-3 0 7 15Q-58 16-66 3"/>
+      <path fill="#ebdc8d" opacity=".45" d="M-66 3Q-55-13 18-15Q-58-17-66 3"/>
+    </g>
+    <g id="pond-lily">
+      <use href="#pond-leaf" color="#6a996d"/>
+      <ellipse cy="2" rx="33" ry="5" fill="#274b43" opacity=".64"/>
+      <path fill="#dc776e" d="M0 1Q-24 1-28-33Q-12-30-5-15L1-45Q17-28 12-14Q22-30 33-30Q29-5 0 1"/>
+      <path fill="#ffbd99" d="M-16-7Q-23-34-13-41Q-7-37-4-17Q-3-31 12-39Q19-18 5-6Z"/>
+      <path fill="#fff4cd" d="M0-3Q-26 1-40-23Q-14-25-4-11L-7-29Q2-26 4-12Q15-23 38-21Q25 2 0-3"/>
+      <path fill="#ffae7d" d="M-28-14Q-14-20-2-10L14-23L10-11L28-12Q15 4-1 1Q-21 0-28-14"/>
+      <path fill="#fff9d9" d="M-35-12Q-8-13-1-5Q13-15 32-9Q9 6-8 0Q-27-3-35-12"/>
+    </g>
+    <g id="pond-pool">
+      <use href="#pond-leaf" x="-63" y="-51" color="#7caa77" transform="scale(.8)"/>
+      <use href="#pond-leaf" x="-119" y="-12" color="#386e61"/>
+      <use href="#pond-leaf" x="77" y="-21" color="#578968"/>
+      <use href="#pond-leaf" x="107" y="20" color="#367364"/>
+      <use href="#pond-leaf" x="-60" y="32" color="#215e57"/>
+      <use href="#pond-lily"/>
+    </g>
+    <path id="pond-blades" d="M0 4Q-26-96-67-160Q-19-116 4-40Q-10-120 20-200Q6-126 10-56Q24-112 63-127Q16-74 16 4ZM-10 4Q-40-83-106-105Q-53-62-31 4Z"/>
+  </defs>
+
+  <rect width="1600" height="462" fill="url(#pond-sky)"/>
+  <g fill="#fff3d4" opacity=".48" filter="url(#mist)">
+    <path d="M-30 14Q225 127 428 104T885 82Q556 93 360 145Q186 162-30 85Z"/>
+    <path d="M830 207C1053 131 1123 184 1280 109Q1401 51 1630 37V113Q1440 96 1218 150Q1078 185 830 207Z"/>
+  </g>
+  <path fill="#ffbd9e" opacity=".48" filter="url(#mist)" d="M-12 209Q64 121 245 157T648 142Q318 211 168 179ZM877 108Q1004 74 1202 80Q1370 72 1550 6L1430 84Q1272 121 1134 98Q962 90 877 108"/>
+  <g class="sun">
+    <circle cx="430" cy="228" r="304" fill="url(#halo)"/>
+    <circle cx="430" cy="228" r="67" fill="#fff9d5"/>
+  </g>
+  <path fill="#fff6d8" opacity=".72" d="M37 176Q287 203 454 186Q324 216 37 176M329 270Q589 233 761 253Q510 249 329 270M934 234Q1266 197 1515 107Q1246 222 934 234"/>
+  <path fill="#b39394" opacity=".51" filter="url(#mist)" d="M-20 200Q112 142 258 263T632 318Q853 304 1060 306C1188 315 1290 191 1401 207Q1481 144 1620 188V450H-20Z"/>
+  <path fill="#bd9d94" d="M0 217C139 204 288 324 371 319C498 307 565 395 706 408H0ZM1600 193C1457 195 1438 285 1310 272C1197 264 1110 356 952 372V432H1600Z"/>
+  <path fill="#8b9a87" d="M0 255Q139 240 256 334T482 376Q563 357 632 394T930 367Q1051 295 1157 327C1295 352 1319 249 1443 276L1600 213V472H0Z"/>
+  <g color="#6b8875">
+    <use href="#pond-poplars" transform="translate(1075 391) scale(.45 .66)"/>
+    <use href="#pond-poplars" transform="translate(1136 401) scale(.95 1.07)"/>
+    <use href="#pond-poplars" transform="translate(1203 389) scale(.66 .78)"/>
+    <use href="#pond-poplars" transform="translate(252 403) scale(.57 .73)"/>
+  </g>
+  <g class="flock">
+    {[[0,0,.63], [66,-30,.91], [107,11,.43]].map(([x,y,s], i) => (
+      <g transform={`translate(${x} ${y}) scale(${s})`} style={`--delay: -${i * .23}s`}>
+        <path class="wing" d="M0 3Q-11-16-30-11Q-12-11 2 7"/>
+        <path class="wing right" d="M0 5Q9-12 32-18Q14-10 2 8"/>
+        <path d="M-6 4L1 1L6 5L11 6L3 7L-6 11L-2 6Z"/>
+      </g>
+    ))}
+  </g>
+  <path fill="#f8dbaf" opacity=".6" filter="url(#mist)" d="M66 352Q552 404 885 374T1474 341Q1186 417 1033 412H203Z"/>
+  <path fill="#59796a" d="M0 340Q172 305 375 399Q454 383 535 412L808 453Q927 434 1056 375Q1147 342 1233 363T1600 288V481H0Z"/>
+  <rect y="450" width="1600" height="450" fill="url(#pond)"/>
+  <path fill="#628776" opacity=".64" d="M0 454H512L423 471L549 478Q380 484 296 520L0 579ZM1600 449H1009L1176 467L1014 472Q1203 491 1240 534H1600Z"/>
+  <g class="sun-pool">
+    <ellipse cx="430" cy="518" rx="284" ry="325" fill="url(#halo)" opacity=".83"/>
+    <path class="sparkle" fill="#fff7c9" opacity=".85" d="M398 460h68l-29 3zM363 473l119-2-48 5zM384 491l57-4 50 4-46 3zM345 503h155l-45 4zM321 520l123-1 32 3-74 3zM492 536l-42 5-98-3zM470 560l-125-4 82-2zM365 579l189-5-75 6zM330 597l120-5 73 3-68 5zM409 620l71-6 37 4zM368 646l156-2-53 5zM386 677l89-6 54 4zM396 717l106-6-16 4zM438 753l43-3 28 2z"/>
+  </g>
+
+  <g class="bridge">
+    <g clip-path="url(#pond-pool-edge)" opacity=".28">
+      <g class="reflection">
+        <use href="#pond-crossing" transform="translate(0 1036) scale(1 -1)"/>
+      </g>
+    </g>
+    <use href="#pond-crossing"/>
+  </g>
+  <path fill="#366a67" opacity=".68" d="M0 563L394 521L264 543L406 551L193 564L306 573L138 593L342 601L194 617L371 629L0 700ZM1600 497L1241 498L1386 519L1131 552L1365 563L1124 595L1308 599L1083 640L1600 676Z"/>
+  <path class="ripples" fill="#fcdeac" opacity=".72" d="M267 539l97-3 74 2zM964 474l241 4-117 1zM1154 494l153-9-51 6zM1124 515l-149-4 26 4zM253 576l291-5-108 6zM959 560l252 9-106-7zM1187 603l-194 9 130-10zM1304 572l-198-2 42 4zM1096 650l148-6 55 4zM330 631l270 6-92 2zM248 692l156 3-117 3zM1095 760l266-4-58 6zM368 792l123 3-78 3z"/>
+  <path class="ripples cool" fill="#aed1ac" opacity=".57" d="M248 659l339 7-138 4zM1097 674l-133 10 362-9zM1363 686l-184 7 91-1zM236 725l116-5 73 6zM312 751l382-4-197 9zM936 736l248-6-134 9zM979 801l476-12-152 11zM304 835l377 8-250 3zM728 867l394-8-130 8z"/>
+
+  <g class="west">
+    <path fill="url(#pond-shade)" d="M0 309C107 316 111 474 183 489Q213 514 310 528L204 530Q238 542 271 541L0 582Z"/>
+    <use href="#pond-shrub" x="41" y="365" color="#456655"/>
+    <use href="#pond-shrub" x="89" y="419" color="#507759"/>
+    <use href="#pond-shrub" x="146" y="491" color="#45684c"/>
+    <use href="#pond-shrub" transform="translate(217 508) scale(.61)" color="#688855"/>
+    <use href="#pond-shrub" transform="translate(275 524) scale(.52)" color="#3c624c"/>
+    <path fill="#edbd8b" d="M30 546l287-20-39 5zM0 565l258-18-86 11z"/>
+    <path fill="#193f42" d="M-7 149C84 237 65 331 97 376L175 524L0 553Z"/>
+    <g fill="#2f5649">
+      <use href="#pond-blades" transform="translate(109 525) scale(.8 .69)"/>
+      <use href="#pond-blades" transform="translate(159 539) scale(-.62 .41)"/>
+    </g>
+
+    <!-- Wisteria hangs over the sunlit bank. -->
+    <g class="flowers">
+      <g color="#587458">
+        <use href="#pond-shrub" transform="translate(124 35) scale(3.4 -2.1)"/>
+        <use href="#pond-shrub" transform="translate(292 19) rotate(-12) scale(1.43 -1.1)"/>
+        <use href="#pond-spray" transform="translate(330 46) rotate(-13)"/>
+        <use href="#pond-spray" transform="translate(257 82) rotate(21)"/>
+      </g>
+      <g class="breeze" opacity=".86">
+        <use href="#pond-wisteria" transform="translate(108 101) rotate(7) scale(1.14 1.45)"/>
+        <use href="#pond-wisteria" transform="translate(184 69) rotate(-4) scale(.84 1.58)"/>
+        <use href="#pond-wisteria" transform="translate(267 83) rotate(-3) scale(.69 .9)"/>
+        <use href="#pond-wisteria" transform="translate(339 47) scale(.65 .74)"/>
+      </g>
+      <path fill="#233e3c" d="M-26 435Q21 133 203 79Q350 13 520-12H359Q254 32 95 58L178-10H-20Z"/>
+      <g class="breeze near">
+        <use href="#pond-wisteria" transform="translate(61 140) rotate(-7) scale(1.41 1.93)"/>
+        <use href="#pond-wisteria" transform="translate(147 68) rotate(4) scale(1.09 1.32)"/>
+        <use href="#pond-wisteria" transform="translate(228 33) rotate(7) scale(.97 1.26)"/>
+        <use href="#pond-wisteria" transform="translate(307 12) rotate(5) scale(.8 .94)"/>
+      </g>
+      <g color="#214e45" class="breeze">
+        <use href="#pond-spray" transform="translate(26 44) rotate(46) scale(1.35)"/>
+        <use href="#pond-spray" transform="translate(33 67) rotate(1) scale(1.31)"/>
+        <use href="#pond-spray" transform="translate(152 9) rotate(11) scale(1.33)"/>
+        <use href="#pond-spray" transform="translate(268 -34) rotate(12) scale(1.14)"/>
+        <use href="#pond-spray" transform="translate(374 -19) rotate(-8) scale(1.33)"/>
+      </g>
+      <g color="#153e3d">
+        <use href="#pond-spray" transform="translate(-43 21) rotate(32) scale(1.96)"/>
+        <use href="#pond-spray" transform="translate(38 -37) rotate(-3) scale(1.85)"/>
+        <use href="#pond-spray" transform="translate(171 -45) rotate(-12) scale(2)"/>
+      </g>
+      <path class="petals" fill="#ffd0b8" d="M197 174q26 4 4 13-10-5-4-13M259 281q17-7 10 7-13 2-10-7M224 317q14 0 8 6-11 5-8-6M364 145q13 1 9 11-11-3-9-11"/>
+
+    </g>
+
+    <g class="lilies">
+      <g class="drift">
+        <use href="#pond-pool" transform="translate(231 609) scale(.52 .62)"/>
+        <use href="#pond-pool" transform="translate(111 688) scale(1.32 .95)"/>
+        <use href="#pond-lily" transform="translate(376 703) scale(.82 .92)"/>
+      </g>
+      <g class="drift near">
+        <use href="#pond-leaf" x="182" y="749" color="#4d916c"/>
+        <use href="#pond-leaf" transform="translate(359 775) scale(1.34 1.23)" color="#598962"/>
+        <use href="#pond-pool" transform="translate(261 824) scale(1.63)"/>
+        <use href="#pond-pool" transform="translate(430 903) scale(1.56)"/>
+        <use href="#pond-leaf" transform="translate(148 894) scale(1.8 2.8)" color="#17484a"/>
+      </g>
+      <g fill="#164044" class="reeds">
+        <use href="#pond-blades" transform="translate(85 926) rotate(-10) scale(1.6 1.77)"/>
+        <use href="#pond-blades" transform="translate(53 926) rotate(32) scale(1.49 1.66)"/>
+      </g>
+    </g>
+  </g>
+
+  <g class="east">
+    <path fill="url(#pond-shade)" d="M1610 286Q1488 280 1425 450Q1360 490 1240 513L1447 524L1323 541L1610 572Z"/>
+    <use href="#pond-shrub" x="1512" y="384" color="#6d8552"/>
+    <use href="#pond-shrub" x="1486" y="423" color="#4b7352"/>
+    <use href="#pond-shrub" x="1538" y="473" color="#284e42"/>
+    <use href="#pond-shrub" transform="translate(1411 491) scale(1.14 1.15)" color="#527451"/>
+    <use href="#pond-shrub" transform="translate(1321 508) scale(.7)" color="#6b8456"/>
+    <use href="#pond-shrub" transform="translate(1276 511) scale(.42)" color="#376350"/>
+
+    <!-- Long strands on the cooler bank catch light between the leaves. -->
+    <g class="branches">
+      <g color="#78915d" class="breeze near">
+        <use href="#pond-curtain" transform="translate(1254 -26) rotate(18) scale(.85 .74)"/>
+        <use href="#pond-curtain" transform="translate(1320 -12) rotate(8) scale(1.34 1.06)"/>
+        <use href="#pond-curtain" transform="translate(1430 31) rotate(9) scale(1.58 1.26)"/>
+      </g>
+      <path d="M1661 618Q1458 337 1534 176Q1500 97 1348 50L1166-14L1359 16L1482 56L1436-14H1669Z" fill="#264541"/>
+      <path d="M1563 479Q1495 337 1547 179Q1517 95 1407 67Q1496 105 1522 178Q1471 329 1563 479" fill="#44644d"/>
+      <g color="#416c53" class="breeze">
+        <use href="#pond-curtain" transform="translate(1164 -76) rotate(15) scale(1.21 .61)"/>
+        <use href="#pond-curtain" transform="translate(1317 -28) rotate(8) scale(1.19 .89)"/>
+        <use href="#pond-curtain" transform="translate(1415 82) rotate(13) scale(1.24 1.18)"/>
+        <use href="#pond-curtain" transform="translate(1515 94) rotate(9) scale(1.45 1.59)"/>
+      </g>
+      <g color="#1d5144" class="breeze close">
+        <use href="#pond-curtain" transform="translate(1319 -58) rotate(17) scale(1.31 .84)"/>
+        <use href="#pond-curtain" transform="translate(1437 -38) rotate(14) scale(1.9 1.25)"/>
+        <use href="#pond-curtain" transform="translate(1546 -35) rotate(-2) scale(1.49 1.08)"/>
+        <use href="#pond-spray" transform="translate(1457 -17) scale(-2 2) rotate(-7)"/>
+        <use href="#pond-spray" transform="translate(1597 39) scale(-1.51 1.51) rotate(18)"/>
+      </g>
+    </g>
+    <path fill="#173f40" d="M1600 302Q1531 419 1473 490L1379 520L1600 546Z"/>
+    <path fill="#f7ce92" d="M1405 530l185 13-143-1zM1318 553l174 15-206-11Z"/>
+
+    <g class="lilies">
+      <g class="drift near">
+        <use href="#pond-pool" transform="translate(1317 595) scale(.53 .57)"/>
+        <use href="#pond-leaf" transform="translate(1408 621) scale(1.39 .93)" color="#386b55"/>
+        <use href="#pond-pool" transform="translate(1439 673) scale(1.02 .91)"/>
+      </g>
+      <g class="drift">
+        <use href="#pond-leaf" transform="translate(1228 714) scale(.86 1)" color="#458174"/>
+        <use href="#pond-leaf" transform="translate(1451 752) scale(1.72)" color="#366850"/>
+        <use href="#pond-pool" transform="translate(1256 771) scale(1.26 1.16)"/>
+        <use href="#pond-leaf" transform="translate(1089 852) scale(.87)" color="#36756a"/>
+        <use href="#pond-pool" transform="translate(1430 855) scale(1.83)"/>
+        <use href="#pond-leaf" transform="translate(1117 891) scale(1.41 1.75)" color="#1a5d56"/>
+      </g>
+      <g fill="#193f43" class="reeds">
+        <use href="#pond-blades" transform="translate(1544 919) rotate(-24) scale(-1.46 1.76)"/>
+        <use href="#pond-blades" transform="translate(1555 917) scale(1.43 2.1)"/>
+      </g>
+    </g>
+  </g>
+  <rect width="1600" height="900" fill="url(#grain)" opacity=".13"/>
+</svg>
+
+<style>
+  .garden {
+    /* A whole number of cycles keeps the film export seamless at 60 fps. */
+    --loop: calc(1460s / 60);
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+  }
+  .garden:not(.running) * { animation-play-state: paused; }
+
+  .flock {
+    fill: #384c4d;
+    animation: cross-sky var(--loop) linear calc(var(--loop) / -3) infinite;
+  }
+  .wing {
+    --angle: -41deg;
+    transform-origin: 0 5px;
+    animation: wingbeat calc(var(--loop) / 9) ease-in-out var(--delay) infinite;
+  }
+  .wing.right { --angle: 41deg; }
+  @keyframes cross-sky {
+    0% { transform: translate(1710px, 170px); }
+    18% { transform: translate(1370px, 127px); }
+    33% { transform: translate(1087px, 194px); }
+    52% { transform: translate(728px, 148px); }
+    70% { transform: translate(388px, 216px); }
+    100% { transform: translate(-180px, 122px); }
+  }
+  @keyframes wingbeat {
+    0%, 14%, 28%, 42%, 100% { transform: rotate(0); }
+    7%, 21%, 35% { transform: rotate(var(--angle)); }
+  }
+
+  .breeze { transform-origin: 188px 36px; animation: sway calc(var(--loop) / 4) ease-in-out infinite; }
+  .branches .breeze { transform-origin: 1465px 10px; animation-delay: -1.3s; }
+  .breeze.near { animation-duration: calc(var(--loop) / 5); animation-delay: -.7s; }
+  .breeze.close { animation-duration: calc(var(--loop) / 3); animation-delay: -3s; }
+  .reeds { transform-origin: 0 910px; animation: sway calc(var(--loop) / 5) ease-in-out infinite; }
+  .east .reeds { transform-origin: 1600px 910px; animation-delay: -1.6s; }
+  .petals { animation: fall calc(var(--loop) / 2) ease-in-out -4s infinite; }
+  @keyframes sway {
+    0%, 100% { transform: skewX(-1.8deg) rotate(.5deg); }
+    43% { transform: skewX(2.3deg) rotate(-1deg); }
+    72% { transform: skewX(.4deg) rotate(.3deg); }
+  }
+  @keyframes fall {
+    0% { transform: translate(-32px, -66px); opacity: 0; }
+    19% { opacity: 1; }
+    42% { transform: translate(47px, 63px); }
+    64% { transform: translate(21px, 131px); opacity: .74; }
+    87%, 100% { transform: translate(116px, 205px); opacity: 0; }
+  }
+
+  .reflection {
+    transform-origin: 800px 515px;
+    animation: shimmer calc(var(--loop) / 5) ease-in-out infinite;
+  }
+  .ripples { animation: waves calc(var(--loop) / 5) ease-in-out infinite; }
+  .cool { animation-duration: calc(var(--loop) / 4); animation-delay: -3s; }
+  .sparkle {
+    transform-origin: 430px 520px;
+    animation: glimmer calc(var(--loop) / 8) ease-in-out infinite;
+  }
+  .drift { animation: float calc(var(--loop) / 4) ease-in-out infinite; }
+  .drift.near { animation-duration: calc(var(--loop) / 3); animation-delay: -3s; }
+  .east .drift { animation-direction: reverse; }
+  @keyframes shimmer {
+    0%, 100% { transform: skewX(-1.5deg) scaleY(.98); opacity: .89; }
+    50% { transform: skewX(2.4deg) scaleY(1.03); opacity: .6; }
+  }
+  @keyframes waves {
+    0%, 100% { transform: translate(-18px, -1px); opacity: .27; }
+    55% { transform: translate(16px, 3px); opacity: .85; }
+  }
+  @keyframes glimmer {
+    0%, 100% { transform: scaleX(.82); opacity: .52; }
+    50% { transform: scaleX(1.12) skewX(6deg); opacity: 1; }
+  }
+  @keyframes float {
+    0%, 100% { transform: translate(-4px, 0); }
+    30% { transform: translate(0, 3px); }
+    58% { transform: translate(6px, 0); }
+    82% { transform: translate(1px, -2px); }
+  }
+
+  /* Recompose the banks to leave the span visible beside a larger phone. */
+  @media (max-width: 900px) {
+    .bridge { transform: translateX(200px) scaleX(.75); }
+    .west { transform: translateX(180px); }
+    .east { transform: translateX(-180px); }
+    .sun, .sun-pool { transform: translateX(84px); }
+  }
+  @media (max-width: 620px) {
+    .bridge { transform: translate(462px, 119px) scale(.4225, .77); }
+    .west { transform: translateX(445px) scaleX(.47); }
+    .east { transform: translateX(407px) scaleX(.47); }
+    .west .lilies { transform: translate(-45px, 252px) scale(1.25, .73); }
+    .east .lilies { transform: translate(-154px, 252px) scale(1.1, .73); }
+    .branches { transform: translateX(320px) scale(.8, .78); }
+    .flowers { transform: scale(.85, .77); }
+    .sun { transform: translate(324px, 119px) scale(.52); }
+    .sun-pool { transform: translateX(336px) scaleX(.5); }
+    .flock { animation-delay: calc(var(--loop) / -2.85); }
+  }
+</style>

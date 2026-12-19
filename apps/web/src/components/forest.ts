@@ -87,8 +87,9 @@ function drawForest(canvas: OffscreenCanvas) {
     uniform vec2 resolution;
     uniform highp int material;
     uniform sampler2D reflection;
+    uniform vec2 corner;
     out vec4 paint;
-    void main(){
+    void shade(){
       if(material==4){
         vec3 ray=normalize(world);
         float h=mirror?-ray.y:ray.y;
@@ -127,6 +128,22 @@ function drawForest(canvas: OffscreenCanvas) {
         float streak=smoothstep(.6,.99,sin(flight*6.-seconds*7.+sin(lane*23.)*5.));
         paint=vec4(rgb+vec3(.08)*streak,1.);
       }else paint=vec4(rgb,1.);
+    }
+    // Round the scene's corners in the image itself, in device pixels, so
+    // they stay circular on screen however the canvas is stretched.
+    float cover(){
+      if(mirror || corner.x<=0.) return 1.;
+      vec2 q=(abs(gl_FragCoord.xy-.5*resolution)-.5*resolution+corner)/corner;
+      // Only the corner squares soften. Elsewhere a tiny radius would
+      // otherwise fade the whole frame.
+      if(q.x<=0. || q.y<=0.) return 1.;
+      return clamp(.5-(length(q)-1.)*min(corner.x,corner.y),0.,1.);
+    }
+    void main(){
+      float c=cover();
+      if(c<=0.) discard;
+      shade();
+      paint*=c;
     }`,
   );
   gl.linkProgram(program);
@@ -160,7 +177,8 @@ function drawForest(canvas: OffscreenCanvas) {
     mirror = uniform("mirror"),
     material = uniform("material"),
     seconds = uniform("seconds"),
-    resolution = uniform("resolution");
+    resolution = uniform("resolution"),
+    corner = uniform("corner");
   const nearPlane = uniform("nearPlane");
   const land = batches(data, indices, 0, fallsStart);
   const trees = batches(data, indices, treesStart, entrance[0]);
@@ -187,7 +205,15 @@ function drawForest(canvas: OffscreenCanvas) {
         ranges: [number, number][];
       }
     | undefined;
-  return ({ time, width, height, dpr, windowWidth, refresh }: Frame) => {
+  return ({
+    time,
+    width,
+    height,
+    dpr,
+    windowWidth,
+    radius,
+    refresh,
+  }: Frame) => {
     const settled = time >= 9000;
     // Only lower the scenery resolution after sustained slow frames. Keep
     // it stable through the rest of the flight and land at full resolution.
@@ -257,6 +283,13 @@ function drawForest(canvas: OffscreenCanvas) {
       }
     }
     gl.uniform1f(seconds, time / 1000);
+    // The canvas keeps its size through the flight and is stretched to the
+    // visible bounds, so each axis has its own scale.
+    gl.uniform2f(
+      corner,
+      (radius * canvas.width) / width,
+      (radius * canvas.height) / height,
+    );
     const draw = (near: number, far: number, reflecting: boolean) => {
       gl.uniform1i(mirror, +reflecting);
       gl.uniform1f(nearPlane, near);
@@ -330,6 +363,7 @@ type Frame = {
   height: number;
   dpr: number;
   windowWidth: number;
+  radius: number;
 };
 const surface = new OffscreenCanvas(1, 1);
 const render = drawForest(surface);

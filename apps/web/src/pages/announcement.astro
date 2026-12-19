@@ -1,9 +1,9 @@
 ---
-import { linkArrow } from "../components/linkArrow";
 import "@fontsource-variable/newsreader/index.css";
 import "@fontsource-variable/dm-sans/index.css";
 import "../styles/site.css";
 import LandscapeDefs from "../components/LandscapeDefs.astro";
+import Footer from "../components/Footer.astro";
 import Navbar from "../components/Navbar.astro";
 import Crossing from "../components/Crossing.astro";
 import Controls from "../components/preview/Controls.astro";
@@ -18,7 +18,7 @@ const description =
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width" />
+    <meta name="viewport" content="width=device-width, viewport-fit=cover" />
     <title>Introducing Eden — Eden Browser</title>
     <meta name="description" content={description} />
     <meta property="og:type" content="article" />
@@ -26,7 +26,7 @@ const description =
     <meta property="og:description" content={description} />
     <link rel="icon" href="/logomark.svg" />
   </head>
-  <body>
+  <body id="top">
     <LandscapeDefs />
     <Navbar repo={repo} />
     <main>
@@ -38,10 +38,10 @@ const description =
         </div>
 
         <div class="column">
-          <div class="byline flex items-center justify-between">
-            <span>By Subhajit Kundu</span>
+          <p class="byline flex items-center justify-between">
+            <span>By Subhajit Kundu</span><br />
             <span>2 min read</span>
-          </div>
+          </p>
           <p class="lead">I’d like to stop sending myself links.</p>
           <p>
             Say I’m halfway through a long piece on my Mac when it’s time to
@@ -124,12 +124,7 @@ const description =
         </div>
       </article>
     </main>
-    <footer class="frame flex items-center justify-between">
-      <a class="brand flex items-center" href="/">
-        <i class="mark"></i>Eden
-      </a>
-      <a href="/">Explore Eden<Fragment set:html={linkArrow} /></a>
-    </footer>
+    <Footer repo={repo} />
   </body>
 </html>
 <style>
@@ -207,9 +202,8 @@ const description =
     font-size: 1.35em;
     letter-spacing: -0.035em;
   }
-  footer {
-    margin-top: clamp(72px, 8vw, 145px);
-    padding-bottom: 40px;
+  main {
+    padding-bottom: clamp(72px, 8vw, 145px);
   }
   @media (max-width: 680px) {
     .cover {
