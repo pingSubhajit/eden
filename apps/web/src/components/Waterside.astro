@@ -1,0 +1,38 @@
+---
+import "@fontsource-variable/newsreader/index.css";
+import "@fontsource-variable/dm-sans/index.css";
+import "../styles/site.css";
+import Navbar from "./Navbar.astro";
+import Footer from "./Footer.astro";
+import LandscapeDefs from "./LandscapeDefs.astro";
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const repo = "https://github.com/pingSubhajit/eden";
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, viewport-fit=cover" />
+    <title>{title} — Eden Browser</title>
+    <meta name="description" content={description} />
+    <link rel="icon" href="/logomark.svg" />
+    {Astro.response.status === 404
+      ? <meta name="robots" content="noindex" />
+      : <link rel="canonical" href={new URL(Astro.url.pathname.replace(/\/$/, ""), Astro.site)} />}
+  </head>
+  <body id="top">
+    <LandscapeDefs />
+    <Navbar repo={repo} />
+    <main>
+      <slot />
+    </main>
+    <Footer repo={repo} />
+  </body>
+</html>

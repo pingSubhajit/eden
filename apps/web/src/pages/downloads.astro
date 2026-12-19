@@ -1,0 +1,122 @@
+---
+import Spread from "../components/Spread.astro";
+import GuidePlate from "../components/GuidePlate.astro";
+import DevicePlate from "../components/DevicePlate.astro";
+import { linkArrow } from "../components/linkArrow";
+import version from "../../../../VERSION?raw";
+---
+
+<Spread
+  title="Download Eden"
+  description="Get Eden for Mac, iPhone and iPad. Free and open source, with no Eden account."
+  href="/changelog"
+  link={`What’s new since ${version.trim()}`}
+>
+  <Fragment slot="plates">
+    <GuidePlate page="field" />
+    <GuidePlate page="pins" />
+    <GuidePlate page="commute" />
+  </Fragment>
+  <section>
+    <DevicePlate />
+    <h2>Eden for Mac</h2>
+    <p>macOS 14 or later</p>
+    <div class="actions">
+      {["Apple silicon", "Intel"].map((chip) => (
+        <button type="button" class="mac" disabled aria-label={`Download Eden for Mac with ${chip}`}>
+          <img src="/apple.svg" width="17" height="17" alt="" />
+          {chip}
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M8 2v9m-4-4 4 4 4-4M3 14h10" stroke="currentColor" fill="none" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      ))}
+    </div>
+    <details>
+      <summary>Which Mac do I have?</summary>
+      <div>
+        <p>Open the Apple menu and choose About This Mac. Look for an Apple chip or an Intel processor.</p>
+      </div>
+    </details>
+  </section>
+  <section>
+    <DevicePlate mobile />
+    <h2>Eden for iPhone and iPad</h2>
+    <p>iOS 27 or iPadOS 27 or later</p>
+    <div class="actions">
+      <button type="button" disabled>
+        <img src="/app-store.svg" width="132" height="44" alt="Download on the App Store" />
+      </button>
+    </div>
+  </section>
+  <aside slot="below">
+    <span>Free and open source. No Eden account needed.</span>
+    <a href="https://github.com/pingSubhajit/eden#building-it">
+      Build from source<Fragment set:html={linkArrow} />
+    </a>
+  </aside>
+</Spread>
+
+<style>
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 20px 0 14px;
+  }
+  button {
+    opacity: 1;
+    cursor: default;
+  }
+  .mac {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 16px;
+    border-radius: 10px;
+    background: #151716;
+    color: white;
+    height: 44px;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .mac img { filter: invert(1); margin-bottom: 2px; }
+  .mac svg { margin-left: 5px; }
+  details { font-size: 14px; }
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    width: fit-content;
+    padding-block: 11px;
+    font-weight: 500;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.4px 1.4px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    summary::after { transition: transform .24s cubic-bezier(.22,.7,.25,1); }
+  }
+  details[open] summary::after { transform: translateY(2px) rotate(225deg); }
+  aside {
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 12px;
+    border-top: 1px solid #20221f24;
+    margin-top: 42px;
+    padding-top: 22px;
+    font-size: 14px;
+  }
+  a { color: var(--ink); font-weight: 550; }
+  @media (max-width: 370px) {
+    .mac { padding-inline: 11px; gap: 6px; }
+  }
+</style>

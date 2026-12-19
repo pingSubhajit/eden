@@ -1,0 +1,279 @@
+---
+import { landscape } from "./grove";
+
+const { random, grove } = landscape(404);
+const bank = (x: number) => 507 - Math.abs(x - 800) * .31 + Math.sin(x / 44) * 16;
+const four = "M0 178L134 0H211V176H252V227H211V309H147V227H0ZM62 176H147V62Z";
+const gate = "M0 309V119A127 119 0 0 1 254 119V309H192V119A65 65 0 0 0 62 119V309Z";
+const stones = [
+  { x: 92, path: four },
+  { x: 373, path: gate },
+  { x: 657, path: four },
+];
+---
+
+<div class="valley" aria-hidden="true">
+  <svg class="distance" viewBox="0 0 1600 900" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="alpenglow" x2="0" y2="1">
+        <stop stop-color="#76a8b7" />
+        <stop offset=".4" stop-color="#f1cab4" />
+        <stop offset=".74" stop-color="#ffd395" />
+        <stop offset="1" stop-color="#fff0b5" />
+      </linearGradient>
+      <linearGradient id="deep" x2="0" y2="1">
+        <stop stop-color="#f0b476" />
+        <stop offset=".18" stop-color="#476269" />
+        <stop offset=".5" stop-color="#1a3d40" />
+        <stop offset="1" stop-color="#0c272a" />
+      </linearGradient>
+      <linearGradient id="ridge" x2="0" y2="1">
+        <stop stop-color="#607986" />
+        <stop offset="1" stop-color="#b88778" />
+      </linearGradient>
+      <path id="spruce" d="M0-110L-10-78L-5-81L-17-58L-10-62L-22-41L-14-44L-27-26L-18-29L-32-10L-3-14V4H3V-14L33-9L18-29L27-26L13-45L23-39L9-62L16-59L5-80L10-79Z" />
+    </defs>
+    <rect width="1600" height="510" fill="url(#alpenglow)" />
+    <!-- Keep the sky free of per-pixel noise and displacement filters. -->
+    <path fill="#ffe0cd" opacity=".47" d="M0 4Q370 70 686 38T1600 65Q1250 53 741 91T0 48Z" />
+    <path fill="#e6ad9c" opacity=".38" d="M0 156Q338 105 622 175L0 215ZM820 235Q1350 176 1600 74V146Z" />
+    <path fill="#fff4cc" opacity=".64" d="M0 92Q126 128 353 124T743 160Q563 136 359 144T0 135ZM711 254Q1063 207 1268 121T1600 100V160Q1418 133 1260 173T711 254Z" />
+    <ellipse cx="800" cy="405" rx="480" ry="280" fill="url(#halo)" />
+    <path fill="#bb9090" d="M0 260L156 181L190 210L263 205L391 303L505 257L697 411L780 437L896 385L1056 289L1094 302L1276 163L1340 215L1438 159L1600 217V510H0Z" />
+    <path fill="#ffd9aa" d="M156 181L190 210L263 205L391 303L297 263L253 218L218 231ZM505 257L553 314L601 344ZM1276 163L1232 233L1226 210L1178 250ZM1438 159L1400 222L1399 201L1340 215Z" />
+    <path fill="url(#ridge)" d="M0 219Q152 230 304 326Q463 308 580 389L734 451L801 482L988 390Q1147 296 1211 325Q1429 241 1600 180V503H0Z" />
+    <path fill="#ffd8ac" filter="url(#mist)" opacity=".65" d="M0 338Q363 324 761 459L391 375ZM896 441Q1221 314 1600 316L1273 375Z" />
+    <g fill="#485f63">
+      {grove(100, 0, 1600, bank, 66).map((t) => <use href="#spruce" transform={t} />)}
+      <path d="M0 255L156 315L313 377L466 395L671 462L799 508L939 460L1171 404L1408 324L1600 249V521H0Z" />
+    </g>
+    <rect y="505" width="1600" height="395" fill="url(#deep)" />
+    <g opacity=".28" fill="#fbdba3">
+      {Array.from({ length: 85 }, () => (
+        <ellipse cx={Math.round(1600 * random())} cy={Math.round(506 + 325 * random())}
+          rx={Math.round(6 + 52 * random())} ry=".8" />
+      ))}
+    </g>
+  </svg>
+  <svg class="shimmer" viewBox="676 504 248 124" preserveAspectRatio="none" fill="#ffdf94">
+      {Array.from({ length: 39 }, (_, i) => (
+        <ellipse cx={Math.round(800 + (random() - .5) * (40 + i * 4))}
+          cy={506 + i*3} rx={Math.round(4 + random()*31)} ry="1.4" opacity={1 - i/39} />
+      ))}
+  </svg>
+
+  <svg class="balloon" viewBox="0 0 160 135">
+    <g class="basket">
+      <path d="M48 85L56 111H71L79 85M63 82V108" stroke="#6d4841" stroke-width="2" fill="none" />
+      <path fill="#ae3f33" d="M49 91C44 76 20 67 20 41C20-10 106-10 106 41C106 65 84 76 77 91Z" />
+      <path fill="#f8ae50" d="M50 91Q-2 20 57 4C27 25 41 61 55 91ZM70 91C91 27 80 11 66 4Q110 11 76 91Z" />
+      <path fill="#ffe394" d="M58 91Q36 13 63 4Q86 13 66 91Z" />
+      <path fill="#712939" opacity=".35" d="M49 91Q103 62 82 7Q127 29 88 75L77 91Z" />
+      <path fill="#683731" d="M47 86H79V92H47ZM53 106H74L72 119H55Z" />
+      <path stroke="#eda25b" stroke-width="3" d="M54 110H73" />
+    </g>
+    <path d="M110 82q6-1 10 4q2-6 10-7M137 67q5 0 7 3q2-4 7-5M97 101q5-1 8 3q1-4 6-5"
+      fill="none" stroke="#5b5751" stroke-width="2" stroke-linecap="round" />
+  </svg>
+  <!-- Keep the stonework in proportion as the valley widens around it. -->
+  <div class="bridge">
+    <svg viewBox="-500 0 2000 520">
+      <defs>
+        <linearGradient id="masonry" x2=".15" y2="1">
+          <stop stop-color="#e3a26f" />
+          <stop offset=".48" stop-color="#af6951" />
+          <stop offset="1" stop-color="#593d3d" />
+        </linearGradient>
+        <pattern id="blocks" width="70" height="38" patternUnits="userSpaceOnUse">
+          <path d="M0 0H70M0 19H70M20 0V19M56 19V38" stroke="#482c30" stroke-opacity=".38" fill="none" />
+          <path d="M0 1H70M0 20H70" stroke="#ffd398" stroke-opacity=".24" />
+          <path fill="#ffc584" opacity=".13" d="M20 1H53V19H20Z" />
+          <path fill="#552f37" opacity=".19" d="M0 20H27V38H0Z" />
+        </pattern>
+        <g id="digits" fill-rule="evenodd">
+          {stones.map(({ x, path }) => <path transform={`translate(${x} 160)`} d={path} />)}
+        </g>
+        <g id="ivy">
+          <path fill="#344b32" d="M-6-1H61Q62 13 53 10L45 27L42 12L33 49L31 27L27 29L25 10L15 21L10 11L5 39L2 12Z" />
+          <path fill="#78833c" d="M-8 0Q-4-10 8-6Q13-15 25-7Q35-12 42-5Q62-12 65 1L57 8L53 3L45 13L42 5L32 23L28 8L24 13L21 5L12 10L5 4L3 16Z" />
+          <path fill="#e1aa48" d="M-2-4L9-6L6-2ZM13-8L20-10L26-5L19-6ZM47-5L56-7L62-3Z" />
+        </g>
+        <g id="rock">
+          <path fill="#3d3538" d="M-62 0L-56-9L-35-13L-28-22H33L46-9L58-7L67 0Z" />
+          <path fill="#956044" d="M-57-9L-31-14L-27-22H33L42-14L17-16L4-9L5-14Z" />
+        </g>
+        <g id="bridge-pier">
+          <path fill="#523f41" d="M0 157H152V466H134V249C134 170 18 170 18 249V466H0Z" />
+          <path fill="url(#masonry)" d="M0 157H152V466H140V249C140 165 12 165 12 249V466H0Z" />
+        </g>
+      </defs>
+      <circle cx="500" cy="389" r="116" fill="url(#halo)" />
+      <circle cx="500" cy="389" r="42" fill="#fffbd5" />
+      <path d="M433 418Q488 449 515 430L580 408V471H430Z" fill="#ed945c" opacity=".52" />
+      <path d="M434 439L467 448L542 438L570 421V451L436 463Z" fill="#93655b" opacity=".62" />
+      {[-370,-218,-66,918,1070,1222].map(x => <use href="#bridge-pier" x={x} />)}
+      <use href="#digits" fill="#533b3c" x="10" y="2" />
+      <use href="#digits" fill="url(#masonry)" stroke="#ffcd88" stroke-width="2" />
+      <use href="#digits" fill="url(#blocks)" />
+      {[-1,1].map(side => (
+        <g transform={`translate(500 0) scale(${side} 1)`}>
+          <path d="M0 160H127V280A127 120 0 0 0 0 160Z" fill="#815340" />
+          <path d="M0 160H127V280A127 120 0 0 0 0 160Z" fill="url(#blocks)" />
+          <path d="M64 274Q64 221 9 215" stroke="#ffe6a2" stroke-width="4" fill="none" />
+          <path d="M64 274V462" stroke="#ffb35f" stroke-width="3" />
+        </g>
+      ))}
+      {[271,404,597,837].map(x => <use href="#rock" x={x} y="473" />)}
+      {[94,178,298,660,740,865].map((x,i) => (
+        <use href="#ivy" transform={`translate(${x} 335) scale(${i%2 ? .64 : .89})`} />
+      ))}
+      <path fill="#4a3832" d="M-500 143H1500V164H-500Z" />
+      <path fill="#b16d4c" d="M-500 149H1500V161H-500Z" />
+      <path stroke="#fed599" stroke-width="2" d="M-500 148H1500" />
+    </svg>
+    <!-- A small moving layer between the stones and the rail keeps WebKit
+         from repainting the entire bridge when a puff of steam changes. -->
+    <svg class="crossing" viewBox="320 0 520 160">
+        <g transform="translate(543 119) scale(1.35)">
+          <use href="#engine" />
+          <path d="M-64 5L-160-5V21L-64 11Z" fill="#ffeca4" opacity=".28" />
+          <g transform="translate(-59 -9)" fill="#fffae8">
+            {Array.from({length: 13}, (_,i) => (
+              <circle class="puff" r={3 + i%4} style={`animation-delay:-${(i * .23).toFixed(2)}s`} />
+            ))}
+          </g>
+        </g>
+    </svg>
+    <svg viewBox="-500 0 2000 520">
+      <path d="M-500 132H1500M-500 140H1500" stroke="#473e37" stroke-width="2" />
+      <path d="M-500 138H1500" stroke="#473e37" stroke-width="12" stroke-dasharray="2 13" />
+      {[82,145,262,314,352,489,584,661,746,870].map((x,i) => (
+        <use href="#ivy" transform={`translate(${x} 159) scale(${.6+random()*.6} ${.6+i%3*.39})`} />
+      ))}
+      {[-1,1].map(side => (
+        <g transform={`translate(500 0) scale(${side} 1)`}>
+          <path fill="#263f3b" d="M393 468L428 417L437 328L477 271L465 190L495 122L613 99L769 5L884-134H3400V476Z" />
+          <path fill="#4e5640" d="M432 412L470 343L460 364L475 289L502 297L467 329ZM481 253L513 154L484 180L511 131L588 115L536 136Z" />
+          <g fill="#25423c">
+            {grove(37,470,890,x=>153-(x-470)*.23,118).map(t=><use href="#spruce" transform={t} />)}
+          </g>
+          <g color="#1e3933">
+            {grove(18,453,790,x=>301-(x-453)*.31,126).map(t=><use href="#tree" transform={t} />)}
+            {grove(22,403,786,x=>454-(x-403)*.14,119).map(t=><use href="#tree" transform={t} />)}
+          </g>
+        </g>
+      ))}
+    </svg>
+  </div>
+  <svg class="near" viewBox="0 0 1600 900" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="shade" x2="0" y2="1">
+        <stop stop-color="#122e2c" stop-opacity="0" />
+        <stop offset=".2" stop-color="#0b2223" stop-opacity=".56" />
+        <stop offset="1" stop-color="#0b2223" />
+      </linearGradient>
+    </defs>
+    <path fill="#163836" d="M0 426Q153 500 442 518L330 536Q373 550 559 563L511 570L420 577Q589 599 607 670L0 820ZM1600 422Q1435 488 1192 514L1335 542Q1232 536 1100 571L1244 601Q1028 638 915 727L1600 790Z" />
+    <path fill="url(#shade)" d="M0 504H1600V900H0Z" />
+    {[-1, 1].map(side => (
+      <g transform={`translate(800 0) scale(${side} 1)`}>
+        <g fill="#102f2f">
+          {grove(15,466,870,x=>660-(x-466)*.17,258).map(t=><use href="#spruce" transform={t} />)}
+        </g>
+        <path fill="#092629" d="M236 900Q486 650 819 536V900Z" />
+        <g color="#0a2928">
+          {grove(14,311,841,x=>844-(x-311)*.37,149).map(t=><use href="#tree" transform={t} />)}
+        </g>
+      </g>
+    ))}
+    <rect width="1600" height="900" fill="url(#grain)" opacity=".12" />
+  </svg>
+  <div class="lights">
+    {Array.from({ length: 39 }, (_, i) => {
+      const x = (i % 2 ? 1110 : 60) + random() * 425;
+      const y = 582 + random() * 301;
+      return <i class="firefly" style={`left:${(x/16).toFixed(2)}%;top:${(y/9).toFixed(2)}%;animation-delay:-${(random()*6).toFixed(1)}s`} />;
+    })}
+  </div>
+</div>
+
+<style>
+  .valley, .distance, .bridge, .near { position: absolute; pointer-events: none; }
+  .valley { inset: 0; overflow: hidden; }
+  .shimmer {
+    position: absolute;
+    top: 56%;
+    width: 15.5%;
+    left: 42.25%;
+    height: 13.78%;
+  }
+  .lights { position: absolute; top: 0; }
+  .firefly {
+    position: absolute;
+    width: 20px;
+    height: 20px;
+    background: radial-gradient(circle, #ffee96 8%, #ffce9255 14%, transparent 68%);
+  }
+  .distance, .near, .lights {
+    width: max(100%, 105svh);
+    height: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  .lights { min-width: 850px; }
+  .bridge {
+    left: 50%;
+    width: min(208%, 2.24 * var(--scene-height));
+    aspect-ratio: 2000 / 520;
+    max-width: none;
+    top: 56.2%;
+    transform: translate(-50%, -90%);
+    overflow: visible;
+  }
+  .bridge svg {
+    position: absolute;
+    width: 100%;
+    overflow: visible;
+  }
+  /* The train occupies 520 of the bridge’s 2000 units, starting at 820. */
+  .bridge .crossing {
+    left: 41%;
+    width: 26%;
+  }
+  .balloon {
+    position: absolute;
+    width: min(13%, 11svh);
+    top: 3%;
+    left: 31%;
+  }
+  @media (max-aspect-ratio: 9/10) {
+    .balloon {
+      top: 16%;
+      width: min(31%, 13svh);
+      left: 28%;
+    }
+  }
+  .puff { opacity: 0; }
+  @media (prefers-reduced-motion: no-preference) {
+    .crossing { animation: express 19s linear infinite -8.6s; }
+    .basket { animation: float 8s ease-in-out alternate infinite; }
+    .shimmer { animation: shimmer 3s ease-in-out infinite alternate; }
+    .puff { animation: steam 3s ease-out infinite; }
+    .firefly { animation: flicker 4s ease-in-out alternate infinite; }
+    :global(.station.offscreen) .valley * { animation-play-state: paused; }
+  }
+  @keyframes express {
+    from { transform: translateX(131%); }
+    to { transform: translateX(-177%); }
+  }
+  @keyframes float { to { transform: translate(9px, 9px); } }
+  @keyframes shimmer { to { opacity: .5; transform: translateX(4px); } }
+  @keyframes steam {
+    from { opacity: .85; transform: scale(.6); }
+    to { opacity: 0; transform: translate(98px,-54px) scale(3.6); }
+  }
+  @keyframes flicker {
+    from { opacity: .2; }
+    to { opacity: 1; transform: translate(8px,-14px); }
+  }
+</style>

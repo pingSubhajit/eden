@@ -31,6 +31,8 @@ const current = (href: string) => (path === href ? "page" : undefined);
       </nav>
       <nav aria-label="Project">
         <strong>Project</strong>
+        <a href="/downloads" aria-current={current("/downloads")}>Downloads</a>
+        <a href="/changelog" aria-current={current("/changelog")}>Changelog</a>
         <a href="/announcement" aria-current={current("/announcement")}>Launch post</a>
         <a href={repo}>Source code<Fragment set:html={linkArrow} /></a>
         <a href={repo + "#building-it"}>Build guide<Fragment set:html={linkArrow} /></a>

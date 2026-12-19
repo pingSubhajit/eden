@@ -1,0 +1,108 @@
+---
+import { landscape } from "./grove";
+import { logomark } from "./preview/ui";
+interface Props { mobile?: boolean }
+const { mobile = false } = Astro.props;
+const sky = mobile ? "peach" : "mint";
+const { grove } = landscape(mobile ? 31 : 17);
+const edge = (x: number) => 242 - Math.abs(260 - x) * .41;
+---
+
+<svg class="plate" viewBox="0 0 520 316" aria-hidden="true">
+  <defs>
+    <linearGradient id={sky} x2=".16" y2="1">
+      <stop stop-color={mobile ? "#bc9bb1" : "#6ba8b2"} />
+      <stop offset=".46" stop-color={mobile ? "#ffc19a" : "#d5e3bf"} />
+      <stop offset="1" stop-color={mobile ? "#ffecb7" : "#ffeab1"} />
+    </linearGradient>
+  </defs>
+  <rect width="520" height="316" fill={`url(#${sky})`} />
+  <use href="#clouds" transform="translate(-16 -4) scale(.35 .43)" />
+  <g transform={mobile ? "translate(431 70)" : "translate(78 66)"}>
+    <circle r="92" fill="url(#halo)" />
+    <circle r="24" fill="#fff9dc" />
+  </g>
+  <path fill={mobile ? "#a06e79" : "#527d77"} opacity=".53" d="M0 81Q54 91 104 130T283 133Q404 121 432 104T520 79V316H0Z" />
+  <g color={mobile ? "#865664" : "#406b60"}>
+    {grove(46, -25, 545, edge, 51).map((t) => <use href="#tree" transform={t} />)}
+    <path fill="currentColor" d="M0 131L260 234L520 131V316H0Z" />
+  </g>
+  <g color={mobile ? "#553849" : "#153f36"}>
+    {[-5, 530].map((x) => <use href="#tree" transform={`translate(${x} 340) scale(1.8)`} />)}
+  </g>
+  <rect width="520" height="316" fill="url(#grain)" opacity=".14" />
+  <g class="screen">
+    {mobile ? (
+      <>
+        <g transform="translate(134 43)">
+          <rect width="322" height="396" rx="23" fill="#161719" stroke="#615c59" stroke-width="3" />
+          <rect x="11" y="11" width="300" height="374" rx="13" fill="#fffcf4" />
+          <text x="26" y="27" font-size="8" font-weight="650">9:41</text>
+          <path d="M274 24h7m3 0h5m3 0h10" stroke="#282a2b" stroke-width="4" />
+          <rect x="73" y="36" width="176" height="20" rx="10" fill="#eeebe5" />
+          <text x="161" y="49" font-size="10" text-anchor="middle">eden.example</text>
+          <use href="#art-pins" x="26" y="72" width="270" height="110" />
+          <text x="75" y="221" class="book">What to pin</text>
+          <text x="75" y="245" font-size="13">Some pages stay open all day.</text>
+        </g>
+        <g transform="translate(55 99)">
+          <rect width="133" height="278" rx="26" fill="#121315" stroke="#787071" stroke-width="2" />
+          <rect x="5" y="5" width="123" height="268" rx="22" fill="#fffcf4" />
+          <rect x="47" y="10" width="39" height="11" rx="6" />
+          <text x="19" y="19" font-size="7" font-weight="650">9:41</text>
+          <path d="M97 16h6m3 0h9" stroke="#282a2b" stroke-width="3" />
+          <text x="15" y="46" class="book small">Field Guide</text>
+          <use href="#art-commute" x="13" y="55" width="107" height="80" />
+          <text x="15" y="158" class="book small">Eden on</text>
+          <text x="15" y="176" class="book small">the train</text>
+          <text x="15" y="198" font-size="9">On the way home,</text>
+          <text x="15" y="210" font-size="9">pick up your page.</text>
+        </g>
+      </>
+    ) : (
+      <g transform="translate(40 62)">
+        <rect width="440" height="320" rx="15" fill="#eff2ed" stroke="#fff" />
+        {["#ff6059","#ffbe37","#2fc846"].map((fill, i) => <circle cx={16 + i*13} cy="17" r="4.4" fill={fill} />)}
+        <path d="M78 13l-4 4 4 4m12-8 4 4-4 4M110 13a5 5 0 1 0 1 7m0-10v5h-5" fill="none" stroke="#707773" stroke-width="1.4" />
+        <rect x="8" y="33" width="111" height="24" rx="7" fill="#dfe4df" />
+        <text x="17" y="49" font-size="11">eden.example</text>
+        {["mail.ico", "calendar.png", "drive.png"].map((file, i) => (
+          <g transform={`translate(${8 + i*38} 65)`}>
+            <rect width="35" height="27" rx="6" fill="#e3e7e2" />
+            <image href={`/preview/${file}`} x="10" y="6" width="15" height="15" />
+          </g>
+        ))}
+        <path d="M10 103H118M15 122H25M20 117V127" stroke="#bbc2bb" />
+        <text x="34" y="126" font-size="11" fill="#67716a">New tab</text>
+        <rect x="8" y="137" width="111" height="25" rx="6" fill="#d9e0d9" />
+        <path transform="translate(15 143) scale(.03)" d={logomark} />
+        <text x="34" y="154" font-size="11" font-weight="550">Field Guide</text>
+        {["Train times", "Garden walks", "Ferry map"].map((name, i) => (
+          <g transform={`translate(20 ${179 + i*25})`}>
+            <circle r="5" fill={["#c1633b", "#64895b", "#55869a"][i]} />
+            <text x="14" y="4" font-size="11">{name}</text>
+          </g>
+        ))}
+        <rect x="127" y="5" width="308" height="310" rx="11" fill="#fffdf8" />
+        <path transform="translate(146 21) scale(.043)" d={logomark} />
+        <text x="169" y="37" class="book small">Eden Field Guide</text>
+        <text x="416" y="35" text-anchor="end" font-size="10">03 / 15</text>
+        <use href="#art-field" x="145" y="52" width="272" height="114" />
+        <text x="145" y="202" class="book">One field, three uses</text>
+        <text x="145" y="229" font-size="13">Find a tab, type an address or search</text>
+        <text x="145" y="247" font-size="13">the web, all in the same place.</text>
+      </g>
+    )}
+  </g>
+</svg>
+
+<style>
+  svg { fill: #26352e; }
+  .screen { filter: drop-shadow(0 6px 14px #1a292847); }
+  .book { font: 470 29px var(--serif); letter-spacing: -1.2px; }
+  .small { font-size: 18px; letter-spacing: -.65px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .screen { transition: transform .55s cubic-bezier(.22,.7,.3,1); }
+    svg:hover .screen { transform: translateY(-6px); }
+  }
+</style>

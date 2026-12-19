@@ -1,0 +1,76 @@
+---
+import Waterside from "../components/Waterside.astro";
+import LostStation from "../components/LostStation.astro";
+
+Astro.response.status = 404;
+---
+
+<Waterside title="404 · Page not found" description="There’s no page at this address.">
+  <section class="station">
+    <LostStation />
+    <div class="message">
+      <h1><span class="sr-only">404. </span>This stop doesn’t exist.</h1>
+      <p>There’s no page at this address.</p>
+      <a class="home" href="/"><span aria-hidden="true">←</span> Back to Eden</a>
+    </div>
+  </section>
+</Waterside>
+
+<script>
+  const stage = document.querySelector(".station");
+  if (stage) {
+    new IntersectionObserver(([entry]) => {
+      stage.classList.toggle("offscreen", !entry.isIntersecting);
+    }).observe(stage);
+  }
+</script>
+
+<style>
+  .station {
+    --top: calc(90px + env(safe-area-inset-top, 0px));
+    --scene-height: max(580px, 100svh - var(--top) - 20px);
+    margin: var(--top) clamp(12px, 2vw, 32px) 28px;
+    border-radius: 24px;
+    overflow: clip;
+    min-height: var(--scene-height);
+    background: #0c272a;
+    color: #fff5d9;
+    position: relative;
+    text-align: center;
+  }
+  @media (max-width: 520px) {
+    .station {
+      --top: calc(72px + env(safe-area-inset-top, 0px));
+      border-radius: 16px;
+    }
+  }
+  .message {
+    position: relative;
+    padding: calc(.64 * var(--scene-height)) 16px 40px;
+  }
+  h1 {
+    font: 440 clamp(34px, min(5vw, 7svh), 78px)/1.06 var(--serif);
+    letter-spacing: -.05em;
+    margin-bottom: 10px;
+    text-shadow: 0 2px 10px #0a20255c;
+  }
+  p { color: #e4e8da; }
+  .home {
+    margin-top: clamp(18px, 3svh, 32px);
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    background: #fff3d4;
+    color: #123330;
+    border-radius: 40px;
+    padding: 12px 22px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .home span { transition: transform .22s ease-out; }
+  @media (prefers-reduced-motion: no-preference) {
+    .home:hover span { transform: translateX(-4px); }
+  }
+  .home:hover { text-decoration: none; }
+  :focus-visible { outline: 3px solid white; box-shadow: 0 0 0 8px #0c2826; }
+</style>

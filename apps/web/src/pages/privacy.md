@@ -3,7 +3,7 @@ layout: ../components/Legal.astro
 title: Privacy Policy
 description: What Eden and this website do with your information. Eden has no account, no server and no telemetry, and your tabs sync through your own iCloud.
 summary: What Eden does with your information on your Mac, iPhone and iPad, and what this website does. Eden has no account, no server of its own and no telemetry, so your browsing never reaches us.
-effective: 2026-12-19
+effective: 2026-12-20
 ---
 
 ## The short version
@@ -115,6 +115,8 @@ These features share more than the sites you visit. Each one starts off, and you
 This website doesn’t set cookies, run analytics or track you. Its fonts come from this website too.
 
 Like any website, the service that hosts it receives the information your browser sends with each request, such as your IP address, the page you asked for and details of your browser.
+
+When you open the changelog, your browser asks GitHub for the latest changes. GitHub receives your IP address. The request leaves out cookies and the address of the page you came from.
 
 The preview on the homepage runs in your browser and sends us nothing. If you type a web address into its address field, that site loads inside the preview, in a sandbox and without being told which page sent you, and it receives your request like any other visit. A search in the preview stays in your browser unless you choose to search the web, which opens your search engine in a new window.
 

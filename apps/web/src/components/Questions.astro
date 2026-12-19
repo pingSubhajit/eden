@@ -1,0 +1,93 @@
+<section id="faq">
+  <h2>Common questions</h2>
+  <div>
+    <details>
+      <summary>Is Eden free?</summary>
+      <div>
+        <p>
+          Yes. There’s no subscription or Eden account. You can
+          <a href="/#preview">try it here</a> or
+          <a href="/downloads">download Eden</a>.
+        </p>
+      </div>
+    </details>
+    <details>
+      <summary>Can I bring my bookmarks and passwords?</summary>
+      <div>
+        <p>
+          On a Mac, you can import them from supported browsers. You can also
+          bring bookmarks in an HTML file and passwords in a CSV file.
+          Eden keeps passwords in your Mac’s keychain.
+        </p>
+      </div>
+    </details>
+    <details>
+      <summary>Can I use extensions?</summary>
+      <div>
+        <p>
+          On macOS 15.4 or later, paste the extension’s store link into
+          Settings → Extensions. Some extensions need features Eden doesn’t support.
+        </p>
+      </div>
+    </details>
+    <details>
+      <summary>Why WebKit?</summary>
+      <div>
+        <p>
+          It’s the part of your Mac, iPhone or iPad that draws web pages.
+          Using it keeps Eden small, and your device’s software updates keep
+          the engine up to date.
+        </p>
+      </div>
+    </details>
+    <details>
+      <summary>What leaves my device?</summary>
+      <div>
+        <p>
+          Sites see your visits. With suggestions on, your search engine sees
+          words as you type. With sync on, your tabs, history and settings go
+          to your own iCloud. Private tabs stay out of sync.
+          <a href="/privacy">Read the privacy policy</a>.
+        </p>
+      </div>
+    </details>
+  </div>
+</section>
+
+<style>
+  details + details {
+    border-top: 1px solid #e6e8e6;
+  }
+  summary {
+    list-style: none;
+    cursor: pointer;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    padding-block: 17px;
+    color: var(--ink);
+    font-weight: 550;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::after {
+    content: "";
+    width: 14px;
+    height: 14px;
+    flex: none;
+    background:
+      linear-gradient(currentColor 0 0) center / 100% 1.5px no-repeat,
+      linear-gradient(currentColor 0 0) center / 1.5px 100% no-repeat;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    summary::after { transition: background-size .2s ease; }
+  }
+  details[open] summary::after {
+    background-size: 100% 1.5px, 0 0;
+  }
+  p {
+    padding: 0 24px 20px 0;
+  }
+</style>

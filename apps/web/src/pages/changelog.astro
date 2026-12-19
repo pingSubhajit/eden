@@ -1,0 +1,303 @@
+---
+import markdown from "../../../../CHANGELOG.md?raw";
+import Spread from "../components/Spread.astro";
+import GuidePlate from "../components/GuidePlate.astro";
+import { icon } from "../components/preview/ui";
+import { linkArrow } from "../components/linkArrow";
+import { batchSize, parseChangelog } from "../changelog";
+
+const stories = [
+  {
+    page: "field",
+    title: "A field guide to Eden",
+    text: "Five illustrated chapters, from opening your first tab to keeping a page private.",
+    href: "/#preview",
+    link: "Open the guide",
+  },
+  {
+    page: "carry",
+    title: "From your phone to your Mac",
+    text: "Pick up an article from your iPad on your iPhone, then send it to your Mac.",
+    href: "/#iphone",
+    link: "Watch the film",
+  },
+] as const;
+
+// Show the start of the history even before the live copy arrives.
+const first = parseChangelog(markdown).find((release) => release.changes.length);
+---
+
+<Spread
+  title="Changelog"
+  description="Every addition and fix in Eden, newest first. Search the full history or browse by version."
+  href="#archive"
+  link="All changes"
+>
+  <Fragment slot="plates">
+    {stories.map(({ page }) => <GuidePlate page={page} />)}
+  </Fragment>
+  {stories.map(({ page, title, text, href, link }) => (
+    <a class="story" href={href}>
+      <div class="plate">
+        <svg viewBox="0 0 450 206" aria-hidden="true">
+          <use href={`#art-${page}`} width="450" height="206" />
+        </svg>
+      </div>
+      <time datetime="2026-12-19">19 December 2026</time>
+      <h2>{title}</h2>
+      <p>{text}</p>
+      <span>{link} →</span>
+    </a>
+  ))}
+  <div slot="below" id="archive">
+    <div class="tools">
+      <h2>All changes</h2>
+      <div id="filters" hidden>
+        <label>
+          <span class="sr-only">Search changes</span>
+          <Fragment set:html={icon("search")} />
+          <input type="search" id="search" placeholder="Search" />
+        </label>
+        <label>
+          <span class="sr-only">Filter by version</span>
+          <select id="version"><option value="">All versions</option></select>
+          <Fragment set:html={icon("down")} />
+        </label>
+      </div>
+    </div>
+    <div class="meta">
+      <p role="status" id="count"></p>
+      <a href="https://github.com/pingSubhajit/eden/blob/main/CHANGELOG.md">
+        View on GitHub<Fragment set:html={linkArrow} />
+      </a>
+    </div>
+    <p id="notice" role="status"></p>
+    <div id="changes">
+      {first && (
+        <section>
+          <h2>
+            {first.version}
+            <span>{first.date || (first.version === "Unreleased" ? "In the source code only" : "")}</span>
+          </h2>
+          {first.summary && <p>{first.summary}</p>}
+          <ul>
+            {first.changes.slice(0, batchSize).map((text) => <li>{text}</li>)}
+          </ul>
+        </section>
+      )}
+    </div>
+    <button id="more" class="cta" hidden>Show more changes</button>
+    <noscript><a href="/changelog.txt">Read the full changelog</a></noscript>
+  </div>
+</Spread>
+
+<script>
+  import { batchSize, changeRows, loadChangelog, type Release } from "../changelog";
+
+  async function start() {
+    const filters = document.getElementById("filters");
+    const search = document.querySelector<HTMLInputElement>("#search");
+    const version = document.querySelector<HTMLSelectElement>("#version");
+    const count = document.getElementById("count");
+    const notice = document.getElementById("notice");
+    const changes = document.getElementById("changes");
+    const more = document.getElementById("more");
+    if (!filters || !search || !version || !count || !notice || !changes || !more) return;
+
+    const result = await loadChangelog().catch(() => null);
+    if (!result) {
+      notice.textContent = "Only the first changes are available here. See the full history on GitHub.";
+      return;
+    }
+    if (result.local) notice.textContent = "GitHub is unavailable. Showing the copy saved with this site.";
+    for (const { version: name } of result.releases) {
+      version.add(new Option(name, name));
+    }
+    filters.hidden = false;
+
+    const group = (release: Release) => {
+      const section = document.createElement("section");
+      const heading = document.createElement("h2");
+      heading.textContent = release.version;
+      if (release.date || release.version === "Unreleased") {
+        const date = document.createElement("span");
+        date.textContent = release.date || "In the source code only";
+        heading.append(date);
+      }
+      section.append(heading);
+      if (release.summary) {
+        const summary = document.createElement("p");
+        summary.textContent = release.summary;
+        section.append(summary);
+      }
+      const list = document.createElement("ul");
+      section.append(list);
+      changes.append(section);
+      return list;
+    };
+
+    let rows: ReturnType<typeof changeRows> = [];
+    let current: Release | undefined;
+    let list: HTMLUListElement | undefined;
+
+    const append = () => {
+      for (const { release, text } of rows.splice(0, batchSize)) {
+        if (!list || current !== release) {
+          current = release;
+          list = group(release);
+        }
+        const item = document.createElement("li");
+        item.textContent = text;
+        list.append(item);
+      }
+      more.hidden = rows.length === 0;
+    };
+
+    const show = (resetScroll = false) => {
+      rows = changeRows(result.releases, version.value, search.value);
+      count.textContent = rows.length === 1 ? "1 change" : rows.length + " changes";
+      list = undefined;
+      changes.replaceChildren();
+      if (!rows.length) {
+        changes.textContent = search.value.trim()
+          ? "No matches. Try another word or version."
+          : "No changes in this version yet.";
+      }
+      append();
+      if (resetScroll && changes.getBoundingClientRect().top < 202) {
+        changes.scrollIntoView({ behavior: "instant" });
+      }
+    };
+
+    search.addEventListener("input", () => show(true));
+    version.addEventListener("change", () => show(true));
+    more.addEventListener("click", append);
+    show();
+    if ("IntersectionObserver" in window) {
+      const observer = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) append();
+      }, { rootMargin: "0px 0px 300px" });
+      observer.observe(more);
+    }
+  }
+
+  start();
+</script>
+
+<style>
+  .story {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .story:hover { text-decoration: none; }
+  .story svg { width: 100%; }
+  .story span {
+    font-size: 14px;
+    color: #304c3a;
+    font-weight: 550;
+    margin-top: auto;
+    padding-top: 14px;
+  }
+  .story:hover span { text-decoration: underline; text-underline-offset: 4px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .story svg { transition: transform .6s ease; }
+    .story:hover svg { transform: scale(1.04); }
+  }
+  time, .meta { font-size: 13px; color: #626c65; }
+  #archive {
+    scroll-margin-top: calc(82px + env(safe-area-inset-top, 0px));
+    margin-top: 56px;
+    border-top: 1px solid #20221f27;
+  }
+  .tools, .meta, #filters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .tools {
+    position: sticky;
+    top: calc(72px + env(safe-area-inset-top, 0px));
+    z-index: 1;
+    padding-block: 22px 14px;
+    background: var(--paper);
+  }
+  .tools h2 {
+    font: 460 36px/1 var(--serif);
+    color: var(--ink);
+  }
+  .meta { padding-bottom: 18px; }
+  .meta a { font-weight: 550; color: var(--ink); }
+  label { position: relative; min-width: 0; }
+  input, select {
+    width: 100%;
+    border-radius: 24px;
+    border: 1px solid #20221f25;
+    background: #fff;
+    padding: 9px 15px;
+    font-size: 14px;
+    color: var(--ink);
+  }
+  select { appearance: none; padding-right: 34px; cursor: pointer; }
+  input { padding-left: 36px; }
+  label :global(svg) {
+    width: 16px;
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    right: 12px;
+    pointer-events: none;
+  }
+  label:first-child :global(svg) { left: 13px; }
+  #filters[hidden], #notice:empty, #more[hidden] { display: none; }
+  #changes {
+    scroll-margin-top: calc(210px + env(safe-area-inset-top, 0px));
+    overflow-wrap: anywhere;
+  }
+  #changes :global(section) {
+    display: grid;
+    grid-template-columns: 25% 1fr;
+    align-items: start;
+    border-top: 1px solid #20221f30;
+    padding-bottom: 28px;
+  }
+  #changes :global(h2) {
+    position: sticky;
+    top: calc(160px + env(safe-area-inset-top, 0px));
+    padding: 21px 14px 0 0;
+    font: 570 18px/1.35 var(--sans);
+    letter-spacing: -.03em;
+    color: var(--ink);
+  }
+  #changes :global(h2 span) {
+    display: block;
+    margin-top: 4px;
+    font: 400 13px/1.5 var(--sans);
+    color: #626c65;
+    letter-spacing: normal;
+  }
+  #changes :global(ul), #changes :global(p) { grid-column: 2; }
+  #changes :global(p) { padding-top: 21px; font-weight: 600; }
+  #changes :global(li) {
+    padding-block: 20px;
+    line-height: 1.65;
+    color: #343d37;
+    text-wrap: pretty;
+  }
+  #changes :global(li + li) { border-top: 1px solid #20221f18; }
+  #more { padding: 10px 18px; font-size: 14px; }
+  @media (max-height: 480px) {
+    .tools, #changes :global(h2) { position: static; }
+  }
+  @media (max-width: 700px) {
+    .tools { top: calc(57px + env(safe-area-inset-top, 0px)); flex-direction: column; align-items: stretch; }
+    .tools h2 { font-size: 30px; }
+    input, select { font-size: 16px; }
+    #filters { gap: 6px; }
+    input, select { padding-block: 10px; }
+    #filters label:last-child { flex: none; max-width: 48%; }
+    #changes :global(section) { display: block; }
+    #changes :global(h2) { position: static; }
+  }
+</style>

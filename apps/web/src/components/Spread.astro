@@ -1,0 +1,90 @@
+---
+import Waterside from "./Waterside.astro";
+import TravelArt from "./TravelArt.astro";
+
+interface Props {
+  title: string;
+  description: string;
+  href: string;
+  link: string;
+}
+const { title, description, href, link } = Astro.props;
+---
+
+<Waterside title={title} description={description}>
+  <svg width="0" height="0" aria-hidden="true">
+    <defs>
+      <TravelArt />
+      <slot name="plates" />
+    </defs>
+  </svg>
+  <div class="spread">
+    <div class="heading">
+      <h1>{title}</h1>
+      <a href={href}>{link} <span aria-hidden="true">{href.startsWith("#") ? "↓" : "→"}</span></a>
+    </div>
+    <div class="pair">
+      <slot />
+    </div>
+    <slot name="below" />
+  </div>
+</Waterside>
+
+<style>
+  .spread {
+    width: min(92%, 940px);
+    margin: auto;
+    padding-block: calc(clamp(120px, 10vw, 155px) + env(safe-area-inset-top, 0px)) 78px;
+    font: 400 15px/1.55 var(--sans);
+    letter-spacing: -.015em;
+    color: #505951;
+  }
+  .heading {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px 24px;
+    flex-wrap: wrap;
+    margin-bottom: 30px;
+  }
+  h1 {
+    color: var(--ink);
+    font: 450 clamp(44px, 5.3vw, 72px)/1 var(--serif);
+    letter-spacing: -.052em;
+    word-spacing: .045em;
+    margin: 0;
+  }
+  .heading a {
+    color: #314a3b;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .heading span { margin-left: 4px; }
+  .pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 40px 24px;
+  }
+  .pair :global(h2) {
+    font: 570 clamp(22px, 2vw, 27px)/1.2 var(--sans);
+    color: var(--ink);
+    letter-spacing: -.045em;
+    margin: 6px 0;
+  }
+  .pair :global(p) { text-wrap: pretty; }
+  .pair :global(.plate) {
+    width: 100%;
+    overflow: hidden;
+    border-radius: 20px;
+    margin-bottom: 22px;
+  }
+  @media (max-width: 700px) {
+    .spread {
+      width: min(calc(100% - 40px), 500px);
+      padding-block: calc(106px + env(safe-area-inset-top, 0px)) 52px;
+    }
+    .heading { margin-bottom: 23px; }
+    .pair { grid-template-columns: 1fr; }
+    .pair :global(.plate) { margin-bottom: 16px; }
+  }
+</style>

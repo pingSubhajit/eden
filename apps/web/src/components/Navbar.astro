@@ -1,5 +1,4 @@
 ---
-import { linkArrow } from "./linkArrow";
 interface Props {
   repo: string;
 }
@@ -22,26 +21,11 @@ const home = path === "/";
       Launch<span> post</span>
     </a>
     <a href={repo}>GitHub</a>
-    <button data-get aria-haspopup="dialog">
+    <a class="get" href="/downloads" aria-current={path === "/downloads" ? "page" : undefined}>
       Get Eden
-    </button>
+    </a>
   </nav>
 </header>
-<dialog aria-labelledby="get-title">
-  <form method="dialog">
-    <button aria-label="Close">×</button>
-  </form>
-  <i class="mark"></i>
-  <h2 id="get-title">Get Eden</h2>
-  <p>
-    Eden is free. There’s no public download yet. You can build it from source
-    with Xcode 27.
-  </p>
-  <p>Requires macOS 14 or later, or iOS or iPadOS 27 or later.</p>
-  <a class="cta" href={repo + "#building-it"}>
-    <span>Open the build guide<Fragment set:html={linkArrow} /></span>
-  </a>
-</dialog>
 <script>
   const bar = document.querySelector("header");
   if (bar) {
@@ -53,11 +37,6 @@ const home = path === "/";
     window.addEventListener("scroll", updateGlass, { passive: true });
     window.addEventListener("pageshow", updateGlass);
   }
-
-  const dialog = document.querySelector("dialog");
-  document
-    .querySelector("[data-get]")
-    ?.addEventListener("click", () => dialog?.showModal());
 </script>
 
 <style>
@@ -125,14 +104,15 @@ const home = path === "/";
   nav a[aria-current] {
     color: #101111;
   }
-  nav button {
+  nav a.get {
     margin-left: 5px;
     padding: 7px 16px;
     border-radius: 20px;
     background: #101111;
     color: white;
   }
-  nav button:hover {
+  nav a.get:hover {
+    text-decoration: none;
     background: #313233;
   }
   @media (max-width: 520px) {
@@ -155,7 +135,7 @@ const home = path === "/";
     nav a {
       padding-inline: 7px;
     }
-    nav button {
+    nav a.get {
       padding-inline: 12px;
     }
   }
@@ -163,7 +143,7 @@ const home = path === "/";
     nav a {
       padding-inline: 5px;
     }
-    nav button {
+    nav a.get {
       margin-left: 2px;
       padding-inline: 9px;
     }

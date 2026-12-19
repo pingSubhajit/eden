@@ -7,6 +7,8 @@ import LandscapeDefs from "../components/LandscapeDefs.astro";
 import Footer from "../components/Footer.astro";
 import Navbar from "../components/Navbar.astro";
 import "../styles/home.css";
+import Questions from "../components/Questions.astro";
+import version from "../../../../VERSION?raw";
 import Tour from "../components/Tour.astro";
 import Features from "../components/features/Features.astro";
 import IPhoneFilm from "../components/IPhoneFilm.astro";
@@ -42,6 +44,7 @@ const repo = "https://github.com/pingSubhajit/eden";
         }, { once: true });
       }
     </script>
+    <link rel="canonical" href={Astro.site} />
     <link rel="icon" href="/logomark.svg" />
   </head>
   <body id="top" class="home">
@@ -49,9 +52,9 @@ const repo = "https://github.com/pingSubhajit/eden";
     <Navbar repo={repo} />
     <main>
       <section class="overview">
-        <nav aria-label="Announcement">
-          <a href="/announcement" class="release">
-            Introducing Eden <span aria-hidden="true">→</span>
+        <nav aria-label="Latest changes">
+          <a href="/changelog" class="release">
+            What’s new since {version.trim()} <span aria-hidden="true">→</span>
           </a>
         </nav>
         <h1>A browser made for people, by people</h1>
@@ -62,11 +65,9 @@ const repo = "https://github.com/pingSubhajit/eden";
         </p>
         <nav class="links" aria-label="Try Eden">
           <a href="#preview" class="cta">Try the preview</a>
-          <a class="secondary" href={repo + "#building-it"}>
-            <span>Build from source<Fragment set:html={linkArrow} /></span>
-          </a>
+          <a class="secondary" href="/downloads">Get Eden</a>
         </nav>
-        <small>Free and open source. No Eden account needed.</small>
+        <small>Free and open source. macOS 14+, iOS 27+ or iPadOS 27+.</small>
       </section>
       <Tour />
       <Features />
@@ -89,6 +90,7 @@ const repo = "https://github.com/pingSubhajit/eden";
             </p>
           </div>
         </section>
+        <Questions />
         <section class="letter">
           <h2>A little about Eden.</h2>
           <div>
