@@ -101,7 +101,7 @@ struct SettingGroup: Identifiable {
         SettingGroup(.browsing, "Searching", [
             .init(.engine, "magnifyingglass", "Search engine", "Choose or add an engine.", keywords: "custom google duckduckgo bing ecosia kagi qwant brave startpage"),
             .init(.suggestions, "text.magnifyingglass", "Search suggestions", "Send search words to your engine as you type.",
-                  more: "Off in private tabs and for custom engines. Local results still work when this is off.", keywords: "autocomplete"),
+                  more: "This choice syncs through iCloud. Private tabs and custom engines skip suggestions. Local results still work when this is off.", keywords: "autocomplete"),
             .init(.shortcuts, "at", "Site search shortcuts", "Choose which sites to offer.")
         ]),
         SettingGroup(.browsing, "Pages", [

@@ -30,12 +30,34 @@ struct SyncingTests {
         let settings = Settings(store: freshDefaults())
         settings.engine = .kagi
         settings.blocks = false
+        settings.suggestions = false
         let items = settings.syncItems
+        #expect(items["set:search.suggest"] == "false")
         #expect(items["set:search.engine"] == "\"kagi\"")
         #expect(items["set:shield"] == "false")
         #expect(Set(items.keys) == Settings.synced)
         #expect(Settings.synced.isSubset(of: Set(SyncItems.knownSettings.map { "set:" + $0 })),
                 "keys the Mac knows, so neither deletes the other's")
+    }
+
+    @Test func suggestionsKeepLocalChoicesUntilAnAgreementArrives() {
+        let defaults = freshDefaults()
+        defaults.set(Data(#"{"suggestions":false,"lockPrivate":true}"#.utf8), forKey: "phone.options")
+        let settings = Settings(store: defaults)
+        settings.phone.showReload = false
+        #expect(!Settings(store: defaults).suggestions)
+        #expect(settings.syncItems["set:search.suggest"] == nil)
+        var changes = 0
+        settings.changed = { changes += 1 }
+        settings.applySynced(["set:search.suggest": "true"])
+        #expect(settings.suggestions && Settings(store: defaults).suggestions)
+        settings.applySynced(["set:search.suggest": "true"])
+        settings.applySynced(["set:search.suggest": "invalid"])
+        #expect(settings.suggestions && changes == 1)
+        settings.suggestions = false
+        #expect(changes == 2)
+        #expect(defaults.object(forKey: "search.suggest") as? Bool == false)
+        #expect(settings.phone.lockPrivate)
     }
 
     @Test func settingsFromTheMacAreTakenAndTold() {

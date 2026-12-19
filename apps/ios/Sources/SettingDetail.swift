@@ -243,7 +243,7 @@ struct SettingDetail: View {
                 Text("Eden may visit a public page from another device to make a local preview, without your sign-in.")
             }
             Section("Searching") {
-                Text("A search goes to the engine you choose. If you turn on suggestions, your engine also receives search words while you type in ordinary tabs.")
+                Text("A search goes to the engine you choose. Suggestions start on. While they’re on, supported engines also receive search words as you type in ordinary tabs.")
             }
         }
         .navigationTitle("Privacy information")

@@ -117,19 +117,22 @@ final class Typing {
     private var result: (Query, [String])?
 
     func query(in browser: Browser) -> Query? {
-        guard editing, site == nil, browser.settings.phone.suggestions, !browser.privateLocked,
+        guard editing, site == nil, browser.settings.suggestions, !browser.privateLocked,
               browser.active?.isPrivate != true, browser.settings.engine != .custom,
               EngineSuggest.sendable(text) else { return nil }
-        return Query(words: text, engine: browser.settings.engine, tab: browser.activeID)
+        return Query(words: text.trimmingCharacters(in: .whitespacesAndNewlines), engine: browser.settings.engine, tab: browser.activeID)
     }
 
     func suggest(_ request: Query?, in browser: Browser) async {
         result = nil
-        guard let request, let url = EngineSuggest.url(for: request.words, engine: request.engine) else { return }
+        // Test runs use a local fixture or make no suggestion requests.
+        let fixture = Store.testing ? ProcessInfo.processInfo.environment["EDEN_SUGGEST_TEST_URL"] : nil
+        guard let request, !Store.testing || fixture != nil,
+              let url = EngineSuggest.url(for: request.words, engine: request.engine, test: fixture) else { return }
         do {
             try await Task.sleep(for: EngineSuggest.pause)
             guard request == query(in: browser) else { return }
-            let (data, response) = try await Self.session.data(from: url)
+            let (data, response) = try await Self.session.data(for: EngineSuggest.request(for: url))
             guard !Task.isCancelled, request == query(in: browser),
                   (response as? HTTPURLResponse)?.statusCode == 200 else { return }
             result = (request, EngineSuggest.parse(data, asked: request.words))

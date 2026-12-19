@@ -1244,6 +1244,38 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(labelled("No History").waitForExistence(timeout: 5))
     }
 
+    func testSearchSuggestionsStartOnAndStayOffAfterRelaunch() throws {
+        let endpoint = try fixture("suggest?q=%s")
+        try XCTSkipUnless(URL(string: endpoint)?.host == "localhost", "The fake engine runs on the simulator host")
+        app.terminate()
+        app.launchEnvironment["EDEN_SUGGEST_TEST_URL"] = endpoint
+        app.launch()
+
+        func typeWords() {
+            let field = app.textFields["address-field"]
+            if !field.exists { app.buttons["address"].tap() }
+            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            field.typeText("fern")
+        }
+
+        typeWords()
+        XCTAssertTrue(labelled("fern care").waitForExistence(timeout: 4))
+        app.buttons["cancel"].tap()
+        openMenu("Settings")
+        all("settings-browsing").firstMatch.tap()
+        let suggestions = app.switches["suggestions"]
+        XCTAssertTrue(suggestions.waitForExistence(timeout: 4))
+        XCTAssertEqual(suggestions.value as? String, "1")
+        suggestions.tap()
+        XCTAssertEqual(suggestions.value as? String, "0")
+        app.terminate()
+        app.launchEnvironment["EDEN_FRESH"] = nil
+        app.launch()
+        typeWords()
+        XCTAssertTrue(all("suggestion").firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(labelled("fern care").waitForExistence(timeout: 2))
+    }
+
     func testTheFieldSuggestsWhereYouHaveBeen() throws {
         try open("page-one.html", showing: "PAGE-ONE")
         app.buttons["address"].tap()

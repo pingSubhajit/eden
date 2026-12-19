@@ -303,7 +303,7 @@ final class Preferences: ObservableObject {
     /// type (see EngineSuggest.swift). On unless turned off, as Eden comes (23 Nov 2026): what is typed
     /// is sent to the engine while it is typed.
     @Published var engineSuggests: Bool {
-        didSet { store.set(engineSuggests, forKey: "search.suggest") }
+        didSet { store.set(engineSuggests, forKey: EngineSuggest.preferenceKey) }
     }
     /// Numbers beside tabs while Command is held. Off unless asked for.
     @Published var showsTabShortcuts: Bool {
@@ -824,7 +824,7 @@ final class Preferences: ObservableObject {
         newTabPlace = store.string(forKey: "tabs.newPlace").flatMap(NewTabPlace.init(rawValue:)) ?? .top
         startsFresh = store.bool(forKey: Preferences.freshKey)
         confirmsQuit = store.object(forKey: Preferences.confirmQuitKey) as? Bool ?? true
-        engineSuggests = store.object(forKey: "search.suggest") as? Bool ?? true
+        engineSuggests = store.object(forKey: EngineSuggest.preferenceKey) as? Bool ?? EngineSuggest.enabledByDefault
         siteNotifications = store.object(forKey: "notifications.ask") as? Bool ?? true
         showsTabShortcuts = store.bool(forKey: "tabs.shortcuts")
         showsReading = store.object(forKey: "tabs.reading") as? Bool ?? true

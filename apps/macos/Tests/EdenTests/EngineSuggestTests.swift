@@ -4,7 +4,7 @@ import WebKit
 import XCTest
 @testable import Eden
 
-/// Settings › General › Suggestions from your search engine (idea 347).
+/// Settings › Browsing › Suggestions from your search engine (idea 347).
 @MainActor
 final class EngineSuggestTests: XCTestCase {
     /// Shaped like a GitHub token, made up, and put together here so no
@@ -17,6 +17,17 @@ final class EngineSuggestTests: XCTestCase {
     }
 
     // MARK: - what each engine answers
+
+    func testSuggestionsUseThePhonesBooleanSetting() {
+        let prefs = Preferences()
+        let original = prefs.engineSuggests
+        defer { prefs.engineSuggests = original }
+        SyncSettings.apply(["set:search.suggest": "false"], to: prefs)
+        XCTAssertFalse(prefs.engineSuggests)
+        XCTAssertEqual(SyncSettings.items(prefs)["set:search.suggest"], "false")
+        prefs.engineSuggests = true
+        XCTAssertEqual(SyncSettings.items(prefs)["set:search.suggest"], "true")
+    }
 
     func testOpenSearchAnswersAreRead() {
         // Google's (client=firefox), with its extra members after the words.
@@ -117,7 +128,7 @@ final class EngineSuggestTests: XCTestCase {
         }
         browser.prefs.engine = .duckduckgo
         browser.prefs.engineSuggests = false
-        XCTAssertNil(browser.engineQuestion(for: "coffee"), "off by default: nothing asked")
+        XCTAssertNil(browser.engineQuestion(for: "coffee"), "nothing asked when switched off")
 
         browser.prefs.engineSuggests = true
         let question = try XCTUnwrap(browser.engineQuestion(for: "coffee"))

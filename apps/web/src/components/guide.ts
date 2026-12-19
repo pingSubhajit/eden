@@ -62,7 +62,7 @@ export const guide: Record<ArticleKey, Page> = {
       [
         "Choose who gets the question",
         "Open Settings › Browsing and look for Search with. That’s where you choose the search engine that receives a question when you submit it.",
-        "Suggestions from your search engine is a separate switch. Turn it on and the engine can see a search while you’re still typing. Leave it off and you can still find an open tab by typing part of its name.",
+        "Search suggestions start on. Your engine can receive words while you’re still typing. Turn suggestions off in Settings › Browsing and you can still find an open tab by typing part of its name.",
       ],
     ],
   },
@@ -242,7 +242,7 @@ export const guide: Record<ArticleKey, Page> = {
       [
         "Catch a recent close",
         "A new tab on iPhone can also offer pages you closed on your Mac in the last ten minutes. Look there if you shut the timetable just as you were leaving.",
-        "For a nearby device, there’s also Handoff. Enable Hand off pages to your other devices in Eden’s General settings and check the system Handoff setting. It offers the title and address of the page in front while Eden is active. Private tabs stay out of it.",
+        "Handoff offers the title and address of the page in front to nearby devices. Eden turns it on by default on Mac and leaves it off on iPhone and iPad. Check General in Eden’s settings and the system Handoff setting. Private tabs stay out of it.",
       ],
     ],
   },
@@ -272,7 +272,7 @@ export const guide: Record<ArticleKey, Page> = {
       [
         "The site you visit",
         "Your Mac asks the site for the map. It may also fetch the site’s icon and the images the page needs. If you found the map through a search, your chosen search engine received the question you submitted.",
-        "Two optional settings are worth checking. Search suggestions can send the words of a search to the engine while you type. A proxy routes requests through another service. Both start off. You can find either by searching Settings.",
+        "Search suggestions are on by default. If you type “ferry times”, your search engine can see those words before you press Return. With iCloud sync on, switching suggestions off here turns them off on your other devices too. A separate setting, Proxy, routes requests through another service. It starts off.",
       ],
       [
         "The devices you own",

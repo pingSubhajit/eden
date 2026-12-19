@@ -97,7 +97,7 @@ struct BrowserTests {
         let old = Data(#"{"lockPrivate":true,"sharePictures":false,"theme":"Retired"}"#.utf8)
         let choices = try JSONDecoder().decode(PhonePreferences.self, from: old)
         #expect(choices.lockPrivate && !choices.sharePictures)
-        #expect(choices.theme == .system && !choices.suggestions)
+        #expect(choices.theme == .system && choices.suggestions == nil)
     }
 
     @Test func phoneChoicesStayLocalAcrossLaunches() {
@@ -113,13 +113,19 @@ struct BrowserTests {
         #expect(settings.syncItems == original)
     }
 
-    @Test func onlyPlainWordsCanBeSuggestedAfterOptIn() {
+    @Test func onlyPlainWordsCanBeSuggestedUnlessSwitchedOff() {
         let browser = browser()
         let typing = Typing()
         typing.start(over: browser.active)
-        typing.text = "fern care"
+        typing.text = "  fern care  "
+        #expect(typing.query(in: browser)?.words == "fern care")
+        browser.settings.applySynced(["set:search.suggest": "false"])
         #expect(typing.query(in: browser) == nil)
-        browser.settings.phone.suggestions = true
+        #expect(typing.offers(in: browser).first?.kind == .search)
+        browser.settings.suggestions = true
+        browser.settings.engine = .custom
+        #expect(typing.query(in: browser) == nil)
+        browser.settings.engine = .google
         #expect(typing.query(in: browser)?.words == "fern care")
         typing.text = "https://secret.example/document"
         #expect(typing.query(in: browser) == nil)
@@ -1385,6 +1391,7 @@ struct SettingsTests {
         let name = "eden-tests-\(UUID().uuidString)"
         let settings = Settings(store: UserDefaults(suiteName: name)!)
         #expect(settings.engine == .google)
+        #expect(settings.suggestions && settings.syncs)
         #expect(settings.blocks)
         #expect(!settings.handsOff)
     }

@@ -133,6 +133,45 @@ struct SyncOwnershipTests {
         server.records.filter { !$0.key.contains("/tabs:") }.mapValues(\.entry)
     }
 
+    @Test func suggestionsFollowTheEngineBothWays() async {
+        let key = "set:search.suggest"
+        let mac = Held("app", [key: "false", "set:search.engine": #""kagi""#])
+        let desktop = await sync([mac], as: "mac", replica: "mac.sqlite")
+        let original = held["app/" + key]
+        let phone = browser()
+        #expect(phone.settings.suggestions)
+        let (cloud, syncing) = await upgraded(phone)
+        defer { withExtendedLifetime(syncing) {} }
+        #expect(!phone.settings.suggestions && phone.settings.engine == .kagi)
+        #expect(held["app/" + key] == original)
+        phone.settings.suggestions = true
+        await cloud.refresh()
+        await desktop.refresh()
+        #expect(mac.items[key] == "true")
+        mac.items[key] = "false"
+        await desktop.refresh()
+        await cloud.refresh()
+        #expect(!phone.settings.suggestions && !Settings(store: defaults).suggestions)
+    }
+
+    @Test func aPhoneThatAlreadySyncedKeepsTheMacsSuggestionChoice() async {
+        let key = "set:search.suggest"
+        let mac = await sync([Held("app", [key: "true"])], as: "mac", replica: "mac.sqlite")
+        _ = mac.stop(forgetting: false)
+        let old = await sync([Held("app", keeps: { $0 != key })], as: "iphone", replica: "iphone.sqlite")
+        _ = old.stop(forgetting: false)
+        defaults.set(Data(#"{"suggestions":false}"#.utf8), forKey: "phone.options")
+        let phone = browser()
+        phone.settings.setOwnership(SyncOwnership.version, of: "app")
+        #expect(!phone.settings.suggestions)
+        let original = held["app/" + key]
+        let (cloud, syncing) = await upgraded(phone)
+        defer { withExtendedLifetime(syncing) {} }
+        await cloud.refresh()
+        #expect(phone.settings.suggestions && Settings(store: defaults).suggestions)
+        #expect(held["app/" + key] == original)
+    }
+
     @Test func aDeletionAfterTheLastFetchWinsOverCachedBookmarks() async throws {
         let site = Bookmark.site("Example", try #require(URL(string: "https://example.com/")))
         await upgradeFrom(extra: site, duplicate: true)

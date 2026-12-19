@@ -55,7 +55,7 @@ struct PhonePreferences: Codable, Equatable {
         placement = read(.placement, placement)
         closePrivate = read(.closePrivate, closePrivate)
         lockPrivate = !closePrivate && read(.lockPrivate, lockPrivate)
-        suggestions = read(.suggestions, suggestions)
+        suggestions = try? values.decode(Bool.self, forKey: .suggestions)
         hiddenSites = read(.hiddenSites, hiddenSites)
         let size = read(.textSize, textSize)
         if SiteOptions.sizes.contains(size) { textSize = size }
@@ -76,7 +76,9 @@ struct PhonePreferences: Codable, Equatable {
     var placement = Placement.end
     var lockPrivate = false
     var closePrivate = false
-    var suggestions = false
+    // Old builds wrote the whole form, including an untouched Off switch.
+    // Keep that local fallback until the first shared choice arrives.
+    private(set) var suggestions: Bool?
     var hiddenSites: Set<String> = []
     var swipeAnywhere = false
     var textSize = 100

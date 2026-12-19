@@ -22,6 +22,14 @@ final class Settings {
         }
     }
 
+    /// Only the switch travels through iCloud. Each device asks the engine itself.
+    var suggestions: Bool {
+        didSet {
+            store.set(suggestions, forKey: EngineSuggest.preferenceKey)
+            if suggestions != oldValue { changed?() }
+        }
+    }
+
     /// The custom search address, with %s where the words go.
     var customEngine: String {
         didSet {
@@ -38,10 +46,8 @@ final class Settings {
         }
     }
 
-    /// The page in front offered to your other devices with Handoff. Off
-    /// unless turned on, as on the Mac: its address and title then go to
-    /// them, through Apple. A page handed over from them opens whatever
-    /// this says.
+    /// Offering the current page starts off on iPhone and iPad. This
+    /// device can still receive a page when offering is off.
     var handsOff: Bool {
         didSet { store.set(handsOff, forKey: Keys.handsOff) }
     }
@@ -93,9 +99,12 @@ final class Settings {
 
     init(store: UserDefaults = Store.settings) {
         self.store = store
-        phone = store.data(forKey: "phone.options").flatMap {
+        let options = store.data(forKey: "phone.options").flatMap {
             try? JSONDecoder().decode(PhonePreferences.self, from: $0)
         } ?? PhonePreferences()
+        phone = options
+        suggestions = store.object(forKey: EngineSuggest.preferenceKey) as? Bool
+            ?? options.suggestions ?? EngineSuggest.enabledByDefault
         sites = store.data(forKey: "siteOptions").flatMap {
             try? JSONDecoder().decode([String: SiteOptions].self, from: $0)
         } ?? [:]
@@ -121,7 +130,9 @@ final class Settings {
 
     /// The settings that sync, as the Mac's items for the same settings
     /// (SyncSettings there): the same keys, the same JSON.
-    static let synced = Set(["set:" + Keys.engine, "set:" + Keys.customEngine, "set:" + Keys.blocks]).union(spaceSettings)
+    static let suggestionItem = "set:" + EngineSuggest.preferenceKey
+    static let synced = Set(["set:" + Keys.engine, "set:" + Keys.customEngine, "set:" + Keys.blocks,
+                             suggestionItem]).union(spaceSettings)
 
     /// The spaces setting: synced once this device speaks for it (Syncing's
     /// AppScope), carried before. Pinned rows and pins going home are always
@@ -134,6 +145,7 @@ final class Settings {
         out["set:" + Keys.engine] = SyncMerge.text(engine.rawValue)
         out["set:" + Keys.customEngine] = SyncMerge.text(customEngine)
         out["set:" + Keys.blocks] = SyncMerge.text(blocks)
+        if !untouched(Self.suggestionItem) { out[Self.suggestionItem] = SyncMerge.text(suggestions) }
         out["set:" + Keys.usesSpaces] = SyncMerge.text(usesSpaces)
         return out
     }
@@ -198,6 +210,15 @@ final class Settings {
         store.set(all, forKey: Keys.ownership)
     }
 
+    /// An older phone carried this item without applying it. If it already
+    /// matches the server there will be no change for sync to deliver.
+    func adoptSuggestions(from agreed: [String: String]) {
+        if untouched(Self.suggestionItem), let text = agreed[Self.suggestionItem],
+           let value = SyncMerge.value(Bool.self, text) {
+            suggestions = value
+        }
+    }
+
     /// The settings as your devices now agree on them.
     func applySynced(_ live: [String: String]) {
         if let raw = live["set:" + Keys.engine].flatMap({ SyncMerge.value(String.self, $0) }),
@@ -206,6 +227,10 @@ final class Settings {
         }
         if let value = live["set:" + Keys.customEngine].flatMap({ SyncMerge.value(String.self, $0) }), value != customEngine {
             customEngine = value
+        }
+        if let text = live[Self.suggestionItem], let value = SyncMerge.value(Bool.self, text),
+           value != suggestions || untouched(Self.suggestionItem) {
+            suggestions = value
         }
         if let value = live["set:" + Keys.blocks].flatMap({ SyncMerge.value(Bool.self, $0) }), value != blocks {
             blocks = value

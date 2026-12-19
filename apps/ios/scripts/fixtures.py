@@ -6,6 +6,12 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 class Fixtures(SimpleHTTPRequestHandler):
     def do_GET(self):
+        if self.path == "/suggest?q=fern":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'["fern",["fern care","fern types"]]')
+            return
         if self.path not in ("/session", "/sign-in"):
             return super().do_GET()
         signed_in = "eden_fixture=work" in self.headers.get("Cookie", "").split("; ")

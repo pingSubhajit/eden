@@ -54,7 +54,7 @@ enum SyncSettings {
         raw("glyph", \.glyph),
         raw("search.engine", \.engine),
         coded("search.custom", \.customEngine),
-        coded("search.suggest", \.engineSuggests),
+        coded(EngineSuggest.preferenceKey, \.engineSuggests),
         coded("search.keywords", \.keywords),
         coded("spaces", \.usesSpaces),
         raw("tabs.close.after", \.tabLife),
