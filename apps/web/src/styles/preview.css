@@ -94,6 +94,7 @@
   z-index: 1;
 }
 .devices[data-view="both"] .scene:not(:fullscreen) {
+  --phone-overlap: 10cqw;
   place-self: start;
   width: 88.5%;
   aspect-ratio: 1.7;
@@ -102,8 +103,8 @@
   place-self: end;
 }
 .devices[data-view="both"] .scene:not(:fullscreen) .receipt {
-  right: calc(10% + 1em);
-  max-width: 78%;
+  right: calc(var(--phone-overlap) + 1em);
+  max-width: calc(88% - var(--phone-overlap));
 }
 @media (min-width: 821px) {
   .devices {
@@ -116,8 +117,8 @@
     max-width: 76%;
   }
   .devices[data-view="both"] .scene:not(:fullscreen) .action-line {
-    right: calc(10% + 1em);
-    max-width: 80%;
+    right: calc(var(--phone-overlap) + 1em);
+    max-width: calc(90% - var(--phone-overlap));
   }
 }
 .devices[data-view="phone"] .handset {

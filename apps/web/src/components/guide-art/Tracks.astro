@@ -1,0 +1,63 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(452);
+---
+<defs>
+  <linearGradient id="tracks-snow" x2=".12" y2="1">
+    <stop stop-color="#9296d5" />
+    <stop offset=".49" stop-color="#ffe0d8" />
+    <stop offset="1" stop-color="#c9dbfd" />
+  </linearGradient>
+</defs>
+<rect width="624" height="200" fill="url(#tracks-snow)" />
+<path fill="#ad9dc7" d="M0 13L91 55L172 33L257 86L325 75L426 14L497 63L575 27L624 44V140H0Z" />
+<path fill="#ffe7da" d="M86 55L172 33L228 68L162 41L137 58L139 48ZM347 66L426 14L490 59L441 38L442 46L410 32L391 50L396 41Z" />
+<path fill="#8085bc" d="M0 64Q158 37 361 116Q565 39 624 73V151H0Z" />
+<g fill="#5a679e">
+  {Array.from({ length: 35 }, (_, i) => (
+    <use href="#guide-pine" transform={`translate(${i * 19} 123) scale(${(.3 + random() * (Math.abs(i-17) / 10)).toFixed(2)})`} />
+  ))}
+</g>
+<path fill="#faf1fa" d="M0 94Q182 84 335 121Q501 87 624 111V200H0Z" />
+<path fill="#aab4de" d="M0 116Q100 118 206 153L117 141L280 200H0ZM624 117Q476 103 287 146Q408 132 491 139Q408 147 346 200H624Z" />
+{[
+  [15, 176, 4.4],
+  [88, 155, 3],
+  [140, 143, 1.7],
+  [559, 142, 2.8],
+  [601, 165, 4.2],
+  [511, 133, 1.5],
+].map(([x, y, s]) => (
+  <g transform={`translate(${x} ${y}) scale(${s})`}>
+    <use href="#guide-pine" fill="#313f74" />
+    <path fill="#d4dafa" d="M0-45L-8-26L-4-29L0-28L-2-31ZM-4-25L-11-15L-4-18L0-18ZM-7-14L-14-6L-5-9L3-8Z" />
+  </g>
+))}
+<path fill="#8085ba" d="M277 159L496 193L371 185L270 161Z" />
+<path fill="#563345" d="M267 159L261 38H273L280 160ZM222 52L235 41L333 37L334 57L236 63Z" />
+<path fill="#ae6954" d="M267 58L268 43L326 41L328 53ZM268 61L272 138L267 110Z" />
+<path fill="#fff9ea" d="M222 52L233 37L334 33L337 41L236 45Z" />
+<g class="guide-move" style="--pivot:270px 69px;--turn:10deg">
+  <path fill="#e72e32" d="M263 71Q296 44 338 62C370 76 384 49 415 67L399 70L410 82Q393 76 365 85C331 97 319 57 269 87Z" />
+  <path fill="#9e153a" d="M258 64L278 63L285 82L274 119L265 112L270 87L256 83Z" />
+</g>
+<g fill="#626599">
+  {[
+    [350, 198, -46, 1.5],
+    [325, 184, -43, 1.24],
+    [323, 166, -17, 1.1],
+    [311, 154, 20, .9],
+    [327, 145, 42, .77],
+    [331, 134, 35, .62],
+    [350, 131, 51, .52],
+    [359, 125, 52, .4],
+    [375, 122, 63, .38],
+  ].map(([x, y, r, s]) => (
+    <path transform={`translate(${x} ${y}) rotate(${r}) scale(${s})`} d="M-4 1Q-7-9 0-9Q6-9 4 1ZM-3 3H3V7H-3Z" />
+  ))}
+</g>
+<g class="guide-move" style="--dy:-29px;--dx:11px" fill="#fffef7">
+  {Array.from({ length: 56 }, () => (
+    <circle r={random() > .45 ? 1.1 : 2} cx={Math.round(random() * 624)} cy={Math.round(random() * 200)} />
+  ))}
+</g>

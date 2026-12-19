@@ -1,0 +1,54 @@
+<defs>
+  <linearGradient id="neighbour-light" x2=".2" y2="1">
+    <stop stop-color="#d54642" />
+    <stop offset="1" stop-color="#ffac6d" />
+  </linearGradient>
+  <linearGradient id="neighbour-shade" x2=".5" y2="1">
+    <stop stop-color="#187882" />
+    <stop offset="1" stop-color="#99ceb5" />
+  </linearGradient>
+  <g id="neighbour-shutter">
+    <path d="M0 0H52V118H0Z" />
+    {Array.from({ length: 12 }, (_, i) => (
+      <path stroke="#172f40" opacity=".4" stroke-width="5" d={`M6 ${9 + 9 * i}h40`} />
+    ))}
+  </g>
+  <g id="neighbour-pot">
+    <use href="#guide-sprig" transform="rotate(-30) scale(.58)" fill="#38665a" />
+    <use href="#guide-sprig" transform="rotate(18) scale(.7)" fill="#203f40" />
+    <path fill="#c74727" d="M-22 0H22L14 34H-14Z" />
+    <path fill="#fd9351" d="M-22 0H0L-5 34H-14Z" />
+  </g>
+</defs>
+<rect width="312" height="200" fill="url(#neighbour-light)" />
+<rect x="312" width="312" height="200" fill="url(#neighbour-shade)" />
+<path fill="#622c37" opacity=".36" d="M0 0H624V11L559 44H285L248 85H0ZM312 0V200H254Z" />
+{[167, 457].map((x, i) => (
+  <g transform={`translate(${x} 0)`}>
+    <path fill={i ? "#ffe59e" : "#33334c"} stroke="#ffe6bd" stroke-width="8" d="M-62 158V60A62 50 0 0 1 62 60V158Z" />
+    <path stroke={i ? "#864340" : "#ea8957"} stroke-width="5" fill="none" d="M0 11V143M-62 61H62M-50 31L0 61L49 30" />
+    <use href="#neighbour-shutter" fill={i ? "#28666e" : "#803645"} x="-121" y="43" />
+    <use href="#neighbour-shutter" fill={i ? "#28666e" : "#803645"} x="69" y="43" />
+    <path fill="#fee3b3" d="M-75 150H75V162H-75Z" />
+    <path fill="#382335" opacity=".34" d="M-75 162H75L28 197H-116Z" />
+  </g>
+))}
+<circle cx="146" cy="108" r="64" fill="url(#halo)" opacity=".59" />
+<path stroke="#ef9f54" fill="none" stroke-width="4" d="M128 143L117 110L143 95" />
+<path fill="#ffc950" d="M130 148L161 141L105 141ZM132 91Q157 78 157 113Z" />
+<path fill="#ffdf83" opacity=".4" d="M144 103L157 113L216 141H154Z" />
+<path fill="#b84e38" d="M167 137H221V146H167Z" />
+<path fill="#95bc9b" d="M178 125H214V137H178Z" />
+<g class="guide-move" style="--pivot:453px 65px;--turn:-10deg">
+  <path fill="#fffbdf" d="M397 64H446Q482 130 421 149H388Q442 123 397 64Z" />
+  <path fill="#f1b576" d="M408 64Q459 128 396 150Q449 120 408 64M436 64Q465 113 431 134Q459 107 436 64" />
+</g>
+<use href="#neighbour-pot" x="499" y="118" />
+<use href="#neighbour-pot" transform="translate(327 150) scale(1.7)" />
+<use href="#neighbour-pot" transform="translate(588 144) scale(2)" />
+<path fill="#743849" d="M0 181H624V200H0Z" />
+<path fill="#efa877" d="M0 179H624V186H0Z" />
+<g stroke="#263542" stroke-width="4">
+  <path d="M0 123H624M0 184H624" stroke-width="7" />
+  <path d="M0 154H624" stroke-width="62" stroke-dasharray="3 24" />
+</g>

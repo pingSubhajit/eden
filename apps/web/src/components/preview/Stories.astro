@@ -20,7 +20,7 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
   const { lead, sections } = guide[key];
   return (
     <template data-story={key}>
-      <div class="journal">
+      <div class="guide-page">
         <div class="masthead">
           <svg viewBox="0 0 364 412" aria-hidden="true">
             <path d={logomark} fill="currentColor" />
@@ -32,7 +32,7 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
         <div class="essay">
           <div class="location">{section}</div>
           <h3>{title}</h3>
-          <p class="opening">{lead}</p>
+          <p>{lead}</p>
           {sections.map(([heading, ...paragraphs]) => (
             <>
               <h4>{heading}</h4>
@@ -41,13 +41,22 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
           ))}
           <nav class="page-turn" aria-label="Field guide">
             {previous && (
-              <button data-act="read" data-key={previous.key}>
-                <small>← Previous</small>{previous.title}
+              <button
+                data-act="read"
+                data-key={previous.key}
+                aria-label={`Previous article, ${previous.title}`}
+              >
+                <span aria-hidden="true">←</span>{previous.title}
               </button>
             )}
             {next && (
-              <button class="next-page" data-act="read" data-key={next.key}>
-                <small>Next →</small>{next.title}
+              <button
+                class="next-page"
+                data-act="read"
+                data-key={next.key}
+                aria-label={`Next article, ${next.title}`}
+              >
+                {next.title}<span aria-hidden="true">→</span>
               </button>
             )}
           </nav>

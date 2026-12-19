@@ -74,9 +74,6 @@ const description =
         <figure>
           <Scene />
           <Controls />
-          <figcaption>
-            Send a tab between the two previews, or open the iPhone group in the Mac sidebar.
-          </figcaption>
         </figure>
 
         <div class="column">
@@ -168,12 +165,9 @@ const description =
     font: 400 clamp(21px, 1.65vw, 24px)/1.54 var(--serif);
     letter-spacing: -0.012em;
   }
-  .byline,
-  figcaption {
+  .byline {
     font: 500 15px/1.5 var(--sans);
     color: #5a605a;
-  }
-  .byline {
     padding-block: 28px;
     border-bottom: 1px solid #20221f2b;
     margin-bottom: clamp(40px, 4vw, 72px);
@@ -195,12 +189,6 @@ const description =
   figure {
     width: min(92%, 960px);
     margin: clamp(52px, 6vw, 100px) auto;
-  }
-  figcaption {
-    text-align: center;
-    margin: 32px auto 0;
-    width: 90%;
-    text-wrap: balance;
   }
   figure + .column h2:first-child {
     margin-top: 0;
@@ -232,8 +220,7 @@ const description =
     .cover h1 {
       font-size: clamp(32px, 9.6vw, 44px);
     }
-    .byline,
-    figcaption {
+    .byline {
       font-size: 14px;
     }
   }

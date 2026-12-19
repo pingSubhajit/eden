@@ -1,0 +1,54 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(312);
+---
+<defs>
+  <radialGradient id="kingfisher-wood" cx=".59" cy=".48" r=".73">
+    <stop stop-color="#fff9b1" />
+    <stop offset=".42" stop-color="#a7d6a1" />
+    <stop offset="1" stop-color="#146059" />
+  </radialGradient>
+  <linearGradient id="kingfisher-wing" x2=".75" y2=".12">
+    <stop stop-color="#183b79" />
+    <stop offset=".62" stop-color="#038ebf" />
+    <stop offset="1" stop-color="#1bd8dd" />
+  </linearGradient>
+</defs>
+<rect width="624" height="200" fill="url(#kingfisher-wood)" />
+<g filter="url(#mist)">
+  {Array.from({ length: 30 }, () => (
+    <circle fill="#ffffc4" opacity=".38" r={Math.round(5 + random() * 23)} cx={Math.round(random() * 624)} cy={Math.round(random() * 200)} />
+  ))}
+</g>
+<path fill="#343638" d="M-7 169Q140 187 321 156L503 124L387 151Q191 209-9 201Z" />
+<path fill="#88604a" d="M0 168Q149 184 339 152L510 123L304 165L280 164L157 182L180 178L28 181Z" />
+<path stroke="#ae4b2c" stroke-width="5" d="M289 138L302 160L313 158M312 133L320 157L335 155" fill="none" />
+<path fill="#773229" d="M224 131Q227 99 287 62Q286 22 327 18Q363 17 369 56L353 76C360 145 308 177 224 131" />
+<path fill="#b15831" d="M288 72Q277 38 314 22Q345 10 364 39Q334 21 310 46Z" />
+<path fill="#fff5d2" d="M352 61L353 73Q364 131 309 144C335 121 302 87 334 78Z" />
+<path fill="#341e28" d="M304 66Q326 32 362 50L356 62Q326 54 304 66" />
+<circle cx="338" cy="49" r="8.5" stroke="#cb7b46" stroke-width="2" fill="#141928" />
+<circle cx="341" cy="46" r="2.6" fill="#fffdde" />
+<path fill="#ef4826" d="M351 48Q408 43 469 59L365 65L345 60Z" />
+<path fill="#792731" d="M344 57Q411 53 469 59L360 65Z" />
+<path fill="#ff9542" d="M357 50Q401 43 453 56Z" />
+<path fill="#0c335b" d="M144 196L220 129L251 124L166 196L174 186Z" />
+<path fill="url(#kingfisher-wing)" d="M140 188Q211 125 227 101Q260 59 297 63Q325 72 312 103L276 131L229 140Z" />
+<path fill="#123155" d="M188 158Q250 97 269 99Q263 87 288 91L301 106L274 133Z" />
+<path fill="#19a8cb" d="M189 157L279 108L259 122L211 149L292 117L283 129L238 139Z" />
+<path fill="#85f0e4" d="M204 133Q266 47 303 71Q269 68 204 133M266 91L291 76L280 86ZM292 94L303 84L300 91Z" />
+<g class="guide-move" style="--dx:48px;--dy:-21px" fill="#fffedf">
+  <path d="M486 88Q516 53 520 73Q520 81 486 88Q454 59 450 77Q449 85 486 88M486 88Q520 80 514 94Q508 102 486 88Q457 108 457 94Q457 88 486 88" />
+  <path stroke="#244854" stroke-width="3" d="M489 80L477 113" />
+</g>
+{[
+  [0, 0, 146, 2],
+  [78, -38, 154, 1.6],
+  [638, 34, -133, 1.7],
+  [600, 213, -43, 1.6],
+  [45, 205, 37, 1.7],
+  [-7, 154, 85, 1.5],
+  [628, 156, -59, 1.4],
+].map(([x, y, r, s], i) => (
+  <use href="#guide-sprig" fill={i < 3 ? "#246b59" : "#114141"} transform={`translate(${x} ${y}) rotate(${r}) scale(${s})`} />
+))}

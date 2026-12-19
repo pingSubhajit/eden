@@ -10,9 +10,13 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Removed the instructions beneath the browser preview in the launch post.
+- The homepage preview has a larger Mac window. The Mac and iPhone sit together in the centre, and the guide stays centred as you resize the sidebar.
+- Each article in the Eden Field Guide opens with its own illustration and a brief animation.
 - Scrolling through the feature cards no longer moves the whole homepage sideways.
 - The homepage shows each Mac shortcut as a set of raised keys that press down during the demo.
 - Homepage feature cards play once as they come into view. Hover or tap to replay a demo.
+- The Eden Field Guide uses smaller type and a narrower column, so more of each article fits in the preview.
 
 - The Mac reload test now checks selected tabs from a blank page and runs Reload Page From Origin through the address field.
 

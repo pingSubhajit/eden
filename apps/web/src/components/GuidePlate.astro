@@ -1,243 +1,65 @@
 ---
 import type { ArticleKey } from "./articles";
+import Photographs from "./guide-art/Photographs.astro";
+import Library from "./guide-art/Library.astro";
+import Kingfisher from "./guide-art/Kingfisher.astro";
+import Beacon from "./guide-art/Beacon.astro";
+import Outing from "./guide-art/Outing.astro";
+import Neighbours from "./guide-art/Neighbours.astro";
+import Landing from "./guide-art/Landing.astro";
+import Cove from "./guide-art/Cove.astro";
+import Tracks from "./guide-art/Tracks.astro";
+import Local from "./guide-art/Local.astro";
+import Tandem from "./guide-art/Tandem.astro";
+import Flight from "./guide-art/Flight.astro";
+import Present from "./guide-art/Present.astro";
+import Dispatch from "./guide-art/Dispatch.astro";
+import Conservatory from "./guide-art/Conservatory.astro";
 
 interface Props {
   page: ArticleKey;
 }
+const scenes = {
+  people: Photographs,
+  column: Library,
+  field: Kingfisher,
+  pins: Beacon,
+  groups: Outing,
+  spaces: Neighbours,
+  reader: Landing,
+  blocker: Cove,
+  history: Tracks,
+  commute: Local,
+  sync: Tandem,
+  carry: Flight,
+  private: Present,
+  privacy: Dispatch,
+  garden: Conservatory,
+};
 const { page } = Astro.props;
-const skies = {
-  dawn: ["#b7cbc6", "#f3c8b5", "#ffe6c2", "#9ab4a8"],
-  morning: ["#95babc", "#f7ddbc", "#ffedcc", "#689391"],
-  mist: ["#91a6b1", "#ccdad3", "#ffe5cd", "#779397"],
-  sunset: ["#9b9bab", "#f5b395", "#ffda9f", "#968d87"],
-  dusk: ["#526982", "#af94a0", "#ffc7a0", "#476677"],
-  night: ["#243c56", "#667a97", "#ddbdad", "#263f50"],
-};
-// Place the light, horizon and two wooded banks independently. The open
-// stretch in the middle survives the narrower crop on the phone.
-const views: Record<ArticleKey, [keyof typeof skies, number, number, number, number, number]> = {
-  people: ["dawn", 884, 230, 0, 1, .72],
-  column: ["morning", 675, 161, -29, .46, 1.16],
-  field: ["mist", 952, 145, -74, .27, .48],
-  pins: ["sunset", 613, 225, 0, .68, 1.38],
-  groups: ["morning", 840, 173, -79, .81, .35],
-  spaces: ["morning", 550, 139, -35, .58, .6],
-  reader: ["dawn", 941, 176, 26, 1.09, .76],
-  blocker: ["mist", 759, 210, -16, 1.26, .98],
-  history: ["sunset", 1010, 190, -85, .42, .8],
-  commute: ["dawn", 765, 207, 13, .94, .86],
-  sync: ["morning", 676, 180, -67, .58, .62],
-  carry: ["sunset", 819, 241, -12, .93, .54],
-  private: ["dusk", 1005, 131, -65, .3, .53],
-  privacy: ["night", 630, 130, 0, .71, 1.15],
-  garden: ["dusk", 889, 179, 6, 1.18, 1.14],
-};
-const [time, x, y, shift, left, right] = views[page];
-const [sky, cloud, horizon, water] = skies[time];
-const late = time === "night" || time === "dusk";
-const wash = `wash-${page}`;
+const Scene = scenes[page];
 ---
 
-<symbol id={`art-${page}`} viewBox="0 0 1600 560" preserveAspectRatio="xMidYMid slice">
-  <linearGradient id={wash} x2="0" y2="1">
-    <stop stop-color={sky} />
-    <stop offset=".31" stop-color={cloud} />
-    <stop offset=".49" stop-color={horizon} />
-    <stop offset=".493" stop-color={water} />
-    <stop offset=".61" stop-color={horizon} />
-    <stop offset="1" stop-color={water} />
-  </linearGradient>
-  <g transform={`translate(0 ${shift})`}>
-    <rect width="1600" height="680" y="-40" fill={`url(#${wash})`} />
-    <use href="#clouds" transform={`translate(${x - 1120} -12) scale(1.48 .64)`} opacity={late ? .34 : .84} />
-    <circle cx={x} cy={y} r="219" fill="url(#halo)" opacity={late ? .37 : .87} />
-    <circle cx={x} cy={y} r={late ? 32 : 44} fill="#fff9dd" opacity=".9" />
-    <use href="#guide-ridge" color={late ? "#6a627a" : "#b49794"} opacity=".57"
-      filter="url(#mist)" transform={`translate(${x - 1080} 0) scale(1.35 1)`} />
-    <ellipse cx={x} cy="341" rx="214" ry="109" fill="url(#halo)" opacity={late ? .48 : .84} />
-    <use href="#guide-glints" />
-    <use href="#guide-shore" color={late ? "#56566a" : "#b79b81"} opacity=".73"
-      transform={`translate(${x - 1115} 0) scale(1.36 1)`} />
-    <use href="#guide-isle" color={late ? "#414d55" : "#858565"}
-      transform={`translate(${x < 800 ? x + 503 : x - 503} 260) scale(${.82 + left*.2} 1)`} />
-    <use href="#guide-bank" color={late ? "#384956" : "#787c60"} transform={`translate(0 -66) scale(${left} 1)`} />
-    <use href="#guide-bank" color={late ? "#364955" : "#697158"} transform={`translate(1600 -100) scale(${-right} 1)`} />
-  </g>
-
-  {page === "people" && (
-    <>
-      <use href="#sail" transform="translate(712 372) scale(1.36)" />
-      <use href="#guide-jetty" x="659" y="433" />
-      <use href="#guide-lamp" x="477" y="429" />
-      <g fill="#3a4138">
-        <circle cx="562" cy="355" r="9" /><circle cx="588" cy="361" r="8" />
-        <path d="M548 400L554 366H570L579 398L568 399L566 432H560L557 403L554 432H548ZM573 406L581 372H596L607 406H598L596 432H590L587 407L583 432H577Z" />
-      </g>
-      <use href="#guide-gulls" x="658" y="161" />
-      <use href="#guide-lilies" x="865" y="487" />
-    </>
-  )}
-  {page === "column" && (
-    <>
-      <use href="#sail" transform="translate(768 332) scale(.88)" />
-      <path d="M-20 280H1620V303H-20Z" fill="#675c4e" />
-      {Array.from({ length: 11 }, (_, i) => (
-        <use href="#arch" transform={`translate(${i * 151} 301) scale(1.8)`} />
-      ))}
-      <path d="M0 275H1600" stroke="#4a463d" stroke-width="14" stroke-dasharray="3 12" />
-      <path d="M0 268H1600" stroke="#4a463d" stroke-width="3" />
-      <use href="#guide-gulls" x="953" y="124" />
-    </>
-  )}
-  {page === "field" && (
-    <>
-      <use href="#guide-lilies" x="940" y="342" />
-      <use href="#guide-lilies" transform="translate(468 469) scale(1.36)" />
-      <g fill="none" stroke="#fff1cb" opacity=".82" stroke-width="3">
-        <ellipse cx="905" cy="398" rx="117" ry="13" /><ellipse cx="905" cy="398" rx="62" ry="7" />
-      </g>
-      <path fill="#414a39" d="M0 194Q415 402 858 288Q776 311 734 354L753 324Q396 414 0 273Z" />
-      <use href="#guide-kingfisher" transform="translate(651 313) scale(2.12)" />
-      <use href="#tree" transform="translate(60 497) scale(5)" color="#3e574a" />
-    </>
-  )}
-  {page === "pins" && (
-    <>
-      <use href="#guide-isle" transform="translate(970 370) scale(1.13 1)" color="#555b46" />
-      <use href="#guide-light" x="965" y="357" />
-      <use href="#guide-house" transform="translate(1053 367) scale(.56)" />
-      <use href="#sail" transform="translate(653 428) scale(1.6)" />
-      <use href="#guide-gulls" x="760" y="178" />
-    </>
-  )}
-  {page === "groups" && (
-    <>
-      <use href="#guide-jetty" transform="translate(1054 282) scale(-1 1)" />
-      {[[579,402,1.62],[791,365,1.22],[938,439,1.86],[1105,389,1]].map(([a,b,s]) => (
-        <g transform={`translate(${a} ${b}) scale(${s})`}>
-          <use href="#sail" transform="scale(1.55)" />
-          <path d="M-35 9H32L-19 14L-2 21L-4 62L8 17Z" fill="#ffefc9" opacity=".52" />
-        </g>
-      ))}
-      <use href="#guide-gulls" x="491" y="145" />
-    </>
-  )}
-  {page === "spaces" && (
-    <>
-      <use href="#sail" transform="translate(495 396) scale(1.65)" />
-      <use href="#guide-isle" transform="translate(1114 331)" color="#4d6351" />
-      <use href="#guide-house" transform="translate(1114 317) scale(.9)" />
-      <path fill="#373f35" fill-rule="evenodd" d="M0 0H1600V560H0ZM225 520V306C225-47 763-47 763 306V520ZM837 520V306C837-47 1375-47 1375 306V520Z" />
-      <path stroke="#d1ab79" stroke-width="5" fill="none" d="M211 520V306C211-68 777-68 777 306V520M823 520V306C823-68 1389-68 1389 306V520" />
-    </>
-  )}
-  {page === "reader" && (
-    <>
-      <use href="#sail" x="1085" y="397" />
-      <path fill="#626743" d="M0 402Q487 455 815 451T1600 554V560H0Z" />
-      <use href="#tree" color="#425441" transform="translate(491 464) scale(4.4)" />
-      <use href="#guide-bench" x="718" y="472" />
-      <path d="M676 350Q648 328 633 349Q632 360 644 362L629 418H672L661 365Z" fill="#a7593b" />
-      <path d="M651 366L674 376L696 362L685 382L660 389Z" fill="#fff4ce" />
-      <use href="#guide-gulls" x="862" y="129" />
-    </>
-  )}
-  {page === "blocker" && (
-    <>
-      <use href="#sail" transform="translate(804 388) scale(2.2)" />
-      <use href="#tree" color="#4a5d47" transform="translate(1231 477) scale(5.2)" />
-      <use href="#tree" color="#475846" transform="translate(348 473) scale(4.7)" />
-      <use href="#guide-lilies" x="757" y="477" />
-    </>
-  )}
-  {page === "history" && (
-    <>
-      <path fill="#c49f78" d="M0 242Q965 290 563 390T1264 461L1600 504V560H0Z" />
-      <path fill="#edd1a2" d="M0 242Q965 290 563 390T1264 461Q863 566 572 489T460 387Q873 285 0 242Z" />
-      {Array.from({length: 14}, (_, i) => (
-        <ellipse fill="#866447" opacity=".7" rx={4 + i*.53} ry={2 + i*.17}
-          cx={368 + 185 * Math.cos(i*.40)} cy={337 + i*15 + i%2*6} />
-      ))}
-      <use href="#guide-gulls" x="809" y="229" />
-      <use href="#guide-dinghy" transform="translate(872 382) scale(1.38)" />
-    </>
-  )}
-  {page === "commute" && (
-    <>
-      <use href="#sail" x="620" y="350" />
-      {Array.from({length: 14}, (_, i) => <use href="#arch" transform={`translate(${i*121} 391) scale(1.45)`} />)}
-      <path fill="#45473c" d="M0 381H1600V393H0Z" />
-      <g transform="translate(695 351) scale(1.78)">
-        <use href="#engine" />
-        {Array.from({length: 30}, (_, i) => (
-          <circle fill="#fff9eb" cx={-60 + i*6} cy={-11 - Math.sqrt(i)*9 + Math.sin(i)*4}
-            r={4 + i*.4} opacity={.87 - i*.029} />
-        ))}
-      </g>
-    </>
-  )}
-  {page === "sync" && (
-    <>
-      {[0,1].map(i => (
-        <g transform={`translate(${703 + 236*i} ${211 - i*57})`}>
-          {[1,-1].map(d => (
-            <g transform={`translate(0 ${d === 1 ? 0 : 250 + i*114}) scale(1 ${d})`} opacity={d === 1 ? 1 : .22}>
-              <path fill="#cdbaa1" d="M-34 0Q-39-38-120-61Q-54-75 5-5Z" />
-              <path fill="#fff7df" d="M-95 10Q-71-2-47 2Q-27-60-103-108Q-23-100-3-3Q38 8 44-21Q49-56 75-35L64-29Q53-32 52-12Q37 31-42 13Z" />
-              <path stroke="#6a5844" stroke-width="3" d="M-38 9L-110 21M-41 12L-111 30" />
-              <path fill="#c7803f" d="M67-36L110-31L69-29Z" />
-            </g>
-          ))}
-        </g>
-      ))}
-      <use href="#guide-lilies" x="332" y="467" />
-    </>
-  )}
-  {page === "carry" && (
-    <>
-      <use href="#guide-jetty" transform="translate(1084 432) scale(-1 1)" />
-      <use href="#guide-lamp" x="1138" y="425" />
-      <g transform="translate(742 401)">
-        <path fill="#514639" d="M-156-30H160L117 3H-107Z" />
-        <path fill="#f3d6a7" d="M-103-30V-79H23V-119H79V-79H100V-30Z" />
-        <path stroke="#905436" stroke-width="8" d="M-118-78H115M16-117H87M-146-23H148" />
-        <path stroke="#5f5846" stroke-width="24" stroke-dasharray="15 8" d="M-95-53H95M30-98H75" />
-        <path fill="#81573e" opacity=".45" d="M-108 7H119L39 20L98 26L-52 36L6 20Z" />
-      </g>
-      <use href="#guide-gulls" x="998" y="143" />
-    </>
-  )}
-  {page === "private" && (
-    <>
-      <use href="#guide-isle" transform="translate(556 305) scale(.76)" color="#314753" />
-      <use href="#guide-dinghy" transform="translate(832 372) scale(1.41)" />
-      <path d="M682 376Q455 383 660 396M757 368Q603 375 532 363M699 399Q549 409 444 399" fill="none" stroke="#ffdfb5" stroke-width="3" opacity=".52" />
-    </>
-  )}
-  {page === "privacy" && (
-    <>
-      <path fill="#293b40" d="M1600 225Q1240 302 988 358Q840 367 748 428H1600Z" />
-      <use href="#guide-house" transform="translate(983 393) scale(1.35)" />
-      <use href="#tree" transform="translate(1184 404) scale(2.81)" color="#22353b" />
-      <use href="#guide-jetty" transform="translate(672 427) scale(-1 1)" />
-      <use href="#guide-lamp" x="726" y="426" />
-      <use href="#guide-dinghy" x="641" y="499" />
-    </>
-  )}
-  {page === "garden" && (
-    <>
-      <path d="M0 446Q545 395 904 459T1600 386V560H0Z" fill="#3b5245" />
-      <path d="M1010 455Q711 457 902 484T862 570H527Q1043 521 837 493T1010 455" fill="#d0a884" />
-      <use href="#tree" color="#293e38" transform="translate(410 471) scale(3.7)" />
-      <use href="#guide-bench" x="596" y="454" />
-      <use href="#guide-lamp" x="1056" y="472" />
-      <use href="#guide-kingfisher" transform="translate(588 378) scale(.71)" />
-      {Array.from({length: 24}, (_, i) => (
-        <circle cx={380 + i*37} cy={413 + Math.sin(i*7.8)*67} r={4 + i%5} fill="url(#halo)" />
-      ))}
-    </>
-  )}
-  <use href="#guide-bank" color={late ? "#1e3339" : "#32483f"} transform={`translate(0 32) scale(${left*.94} 1)`} />
-  <use href="#guide-bank" color={late ? "#1e3339" : "#32483f"} transform={`translate(1600 29) scale(${-right*.87} 1)`} />
-  <rect width="1600" height="560" fill="url(#grain)" opacity=".19" style="mix-blend-mode:soft-light" />
+<symbol id={`art-${page}`} viewBox="0 0 624 200" preserveAspectRatio="xMidYMid slice">
+  <Scene />
+  <rect width="624" height="200" fill="url(#grain)" opacity=".13" />
 </symbol>
+
+<style is:global>
+  /* Only the open page passes motion into its copy of the symbol. */
+  @media (prefers-reduced-motion: no-preference) {
+    .devices .story .illustration > use:first-child {
+      --guide-entry: guide-arrive 1.65s cubic-bezier(.2, .7, .25, 1);
+    }
+    .guide-move {
+      transform-origin: var(--pivot, 0 0);
+      animation: var(--guide-entry, none);
+    }
+    @keyframes guide-arrive {
+      from {
+        transform: translate(var(--dx, 0px), var(--dy, 0px)) rotate(var(--turn, 0deg));
+        opacity: calc(1 - var(--dim, 0));
+      }
+    }
+  }
+</style>

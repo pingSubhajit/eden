@@ -1,0 +1,71 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(245);
+const cloth = ["#375655", "#c27d42", "#98443a", "#3a7771", "#e4b564", "#33434e"];
+---
+<defs>
+  <linearGradient id="library-light" x2=".4" y2="1">
+    <stop stop-color="#ffb44d" />
+    <stop offset=".59" stop-color="#fff3ae" />
+    <stop offset="1" stop-color="#e0874a" />
+  </linearGradient>
+  <linearGradient id="library-shadow">
+    <stop stop-color="#0f2731" />
+    <stop offset=".5" stop-color="#923b20" stop-opacity="0" />
+    <stop offset="1" stop-color="#092c32" />
+  </linearGradient>
+  <g id="library-book">
+    <rect width="14" height="60" y="-60" rx="2" />
+    <path stroke="#ffe296" opacity=".7" d="M1-54H13M1-49H13M1-9H13M1-6H13M7-38V-20" />
+  </g>
+  <g id="library-gilt">
+    <use href="#library-book" />
+    <path fill="#fee398" d="M7-37L11-31L7-25L3-31Z" />
+  </g>
+  <path id="library-ladder" fill="none" stroke-width="10" d="M0-8V210M68-8V210M0 17H68M0 62H68M0 107H68M0 152H68M0 197H68" />
+  <g id="library-case">
+    {[5, 72, 139, 206].map(y => (
+      <g transform={`translate(0 ${y})`}>
+        {Array.from({ length: 16 }, (_, i) => (
+          <use
+            href={i % 3 === 0 ? "#library-gilt" : "#library-book"}
+            transform={`translate(${i * 15} 0) scale(1 ${(.65 + random() * .35).toFixed(2)})`}
+            fill={cloth[Math.floor(random() * cloth.length)]}
+          />
+        ))}
+        <path fill="#895035" d="M0 0H240V6H0Z" />
+        <path stroke="#dfa453" d="M0 0H240" />
+      </g>
+    ))}
+  </g>
+</defs>
+<rect width="624" height="200" fill="#392833" />
+<use href="#library-case" />
+<use href="#library-case" x="384" />
+<rect width="624" height="200" fill="url(#library-shadow)" opacity=".81" />
+<path fill="url(#library-light)" stroke="#ae6438" stroke-width="6" d="M245 168V83A67 67 0 0 1 379 83V168Z" />
+<path fill="#d08c48" d="M248 165V122L281 101L300 112L331 90L376 116V166Z" />
+<path fill="#9d5234" d="M248 165V126L277 140L327 117L343 135L376 123V166Z" />
+<path stroke="#80412a" stroke-width="4" d="M312 16V165M245 83H379M245 130H379M252 51L312 83L372 51" fill="none" />
+<path fill="#743d2b" d="M219 164H403V176H219ZM230 176H394V200H230Z" />
+<path fill="#ffc062" d="M219 164H403V168H219Z" />
+<g transform="translate(333 165)" fill="#272230">
+  <path d="M-23 0C-25-29-7-31-16-46Q-21-52-19-68L-9-59L3-60L13-69Q15-53 10-46C5-36 25-27 19 0Z" />
+  <path fill="none" stroke="#272230" stroke-linecap="round" stroke-width="8" d="M10-4C54-6 18 26 51 28" />
+</g>
+<path fill="#ffdb7a" opacity=".16" d="M246 63L377 54L257 200H27Z" />
+<g class="guide-move" style="--dy:23px;--dim:1" fill="#fff6be">
+  {Array.from({ length: 32 }, () => (
+    <circle cx={Math.round(71 + random() * 317)} cy={Math.round(31 + random() * 165)} r={random() > .5 ? 1 : 1.9} />
+  ))}
+</g>
+<g transform="translate(143 0) skewX(-19)">
+  <use href="#library-ladder" stroke="#45282a" />
+  <use href="#library-ladder" x="4" stroke="#bd7950" />
+  <path stroke="#f5b962" stroke-width="3" d="M9-8V210M77-8V210M8 13H69M8 58H69M8 103H69M8 148H69M8 193H69" />
+</g>
+<g fill="#112f31">
+  <use href="#guide-sprig" transform="translate(532 211) rotate(-42) scale(1.5)" />
+  <use href="#guide-sprig" transform="translate(527 211) rotate(13) scale(1.7)" />
+  <use href="#guide-sprig" transform="translate(532 211) rotate(50) scale(1.4)" />
+</g>

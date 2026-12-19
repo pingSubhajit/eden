@@ -1,0 +1,44 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(901);
+---
+<defs>
+  <linearGradient id="beacon-sky" x2="0" y2="1">
+    <stop stop-color="#395da1" />
+    <stop offset=".6" stop-color="#f9a16c" />
+    <stop offset="1" stop-color="#ffe4a2" />
+  </linearGradient>
+</defs>
+<rect width="624" height="200" fill="url(#beacon-sky)" />
+<path fill="#ffc68f" d="M0 47Q13 26 44 41Q79 35 85 48Q125 44 137 56L208 63L0 60ZM422 81Q471 76 502 65Q514 33 558 50Q578 14 624 19V81Z" />
+<path fill="#ffda96" d="M289 52L-4 68V103L289 54Z" opacity=".48" filter="url(#mist)" />
+<path d="M553 93Q436 97 334 102L541 99ZM-5 112Q85 103 271 112Z" fill="#ffdfa4" opacity=".83" filter="url(#mist)" />
+<path fill="#545483" d="M624 92L584 109L546 111L506 130L439 139H624ZM0 94L76 129L145 139H0Z" />
+<path fill="#26668c" d="M0 134H624V200H0Z" />
+<g fill="#ffdcac">
+  {Array.from({ length: 36 }, () => (
+    <ellipse opacity=".76" cx={Math.round(random() * 624)} cy={Math.round(135 + random() * 41)} rx={Math.round(3 + random() * 40)} ry=".8" />
+  ))}
+</g>
+<path fill="#2e345d" d="M250 134L265 64H300L317 134ZM261 64V42L282 32L304 42V65Z" />
+<path fill="#fdf3d4" d="M252 130L265 60H291L295 132ZM268 57V45H297V57Z" />
+<path fill="#e0442d" d="M264 67H291L292 82H261ZM258 98H293L294 114H255ZM255 42L282 29L308 42Z" />
+<path fill="#8d2938" d="M291 67H301L305 82H292ZM293 98H309L313 114H294Z" />
+<path stroke="#2e345d" stroke-width="3" fill="none" d="M282 33V21M273 85V94M271 118V134M253 55V63H310V55" />
+<g class="guide-move" style="--dim:.94">
+  <circle cx="282" cy="51" r="51" fill="url(#halo)" />
+  <use href="#guide-star" fill="#fffad5" transform="translate(282 51) scale(2.2)" />
+</g>
+<path fill="#733c45" d="M335 136V117H380V136Z" />
+<path fill="#ffe6ad" d="M330 134V116L345 104L357 115V135Z" />
+<path fill="#da442a" d="M340 104H368L386 119H355Z" />
+<g fill="#272748">
+  <use href="#guide-gull" transform="translate(422 45) rotate(8)" />
+  <use href="#guide-gull" transform="translate(456 30) scale(.57)" />
+  <use href="#guide-gull" transform="translate(396 66) rotate(-12) scale(.48)" />
+  <path d="M42 200L91 170L155 166L179 142L259 125L382 132L428 146L438 177L478 163L532 200Z" />
+</g>
+<path fill="#bf6242" d="M72 190L182 142L250 125L362 131L309 139L276 166L282 142L231 160L219 181L222 156L139 186L157 171Z" />
+<path fill="#ffb243" d="M146 157Q201 123 265 122L381 129L410 140L285 131L225 137Z" />
+<path fill="#163962" d="M0 167Q83 158 141 200H0ZM624 170Q550 170 480 200H624Z" />
+<path fill="#ffedcf" d="M0 159Q75 156 153 196L98 179L119 193Q56 163 0 168ZM624 162Q534 167 508 192L555 177L548 183Q590 171 624 173Z" />
