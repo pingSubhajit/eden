@@ -108,6 +108,7 @@ final class Browser: NSObject, ObservableObject {
             }
             if veiling { stopHiding() }
             if snapping { stopSnapping() }
+            if styling != nil { styling = nil }
             if displayTab?.id == oldValue { cancelDisplay() }
             if decideTab?.id == oldValue { settleCapture() }
             clearTabSelection()
@@ -376,6 +377,7 @@ final class Browser: NSObject, ObservableObject {
     @Published var editing = false {
         // The field put away takes its chip with it.
         didSet {
+            if editing, styling != nil { styling = nil }
             if !editing, siteChip != nil { siteChip = nil }
             if !editing, launching { launching = false }
             if !editing, fieldAnchor != nil { fieldAnchor = nil }
@@ -644,6 +646,7 @@ final class Browser: NSObject, ObservableObject {
             return
         }
         guard active?.isWeb == true else { return }
+        if styling != nil { styling = nil }
         finding = true
         findFocus += 1
     }
@@ -788,7 +791,10 @@ final class Browser: NSObject, ObservableObject {
     weak var snapTab: Tab?
     /// True while the list of what is hidden here is up.
     @Published var reviewing = false {
-        didSet { if !reviewing { stopPeeking() } }
+        didSet {
+            if reviewing, styling != nil { styling = nil }
+            if !reviewing { stopPeeking() }
+        }
     }
 
     var hereHost: String? { curtain.host(of: active?.address) }
@@ -804,6 +810,7 @@ final class Browser: NSObject, ObservableObject {
         guard let tab = active, tab.isWeb else { return }
         if snapping { stopSnapping() }
         reviewing = false
+        if styling != nil { styling = nil }
         veiling = true
         picking = tab
         tab.startPicking()
@@ -916,6 +923,45 @@ final class Browser: NSObject, ObservableObject {
             for tab in browser.tabs + browser.parkedTabs + browser.allPeekPages { dress(tab) }
         }
         for little in LittleWindow.all { dress(little.tab) }
+    }
+
+    // MARK: - site styles
+
+    /// The site whose CSS is being edited in this window.
+    @Published var styling: String?
+
+    /// A private tab can use styles saved elsewhere, but never writes one.
+    var canEditSiteStyle: Bool {
+        guard prefs.sitesStyles, let tab = active, tab.isWeb, !tab.shy else { return false }
+        return SiteStyles.host(of: tab.pageAddress) != nil
+    }
+
+    func editSiteStyle() {
+        guard styling == nil else { styling = nil; return }
+        guard canEditSiteStyle, let host = SiteStyles.host(of: active?.pageAddress) else { return }
+        if veiling { stopHiding() }
+        if snapping { stopSnapping() }
+        if editing { putAway() }
+        reviewing = false
+        styling = host
+    }
+
+    /// Update the page on screen and the next document. During a load
+    /// those can be different sites, so check each address separately.
+    private func restyle(_ host: String?) {
+        if !SiteStyles.shared.on, styling != nil { styling = nil }
+        let little = LittleWindow.all.map(\.tab).filter { $0.built?.navigationDelegate === self }
+        for tab in tabs + parkedTabs + allPeekPages + little {
+            guard let web = tab.built else { continue }
+            let next = web.url ?? tab.address
+            if host == nil || host == SiteStyles.host(of: next) {
+                tab.arm(hiding: curtain.css(on: curtain.host(of: next)), to: next)
+                if web.isLoading { tab.refreshStyleOnCommit = true }
+            }
+            if let here = SiteStyles.host(of: tab.pageAddress), host == nil || host == here {
+                SiteStyles.shared.apply(to: web, host: here)
+            }
+        }
     }
 
     // MARK: - passwords
@@ -3467,6 +3513,10 @@ final class Browser: NSObject, ObservableObject {
             }
             .store(in: &bag)
 
+        SiteStyles.shared.changed
+            .sink { [weak self] host in self?.restyle(host) }
+            .store(in: &bag)
+
         // Dark pages (see Dusk.swift), turned on or off, paused, or switched
         // for a site: every tab's next page, and the page each is showing now.
         Dusk.shared.$revision
@@ -5131,6 +5181,7 @@ final class Browser: NSObject, ObservableObject {
         else if veiling { toggleHiding() }
         else if snapping { stopSnapping() }
         else if reviewing { reviewing = false }
+        else if styling != nil { styling = nil }
         else if !pickedTabs.isEmpty { closePickedTabs() }
         else if let tab = active { closeTab(tab) }
         // Nothing in front: the window is what is left to close, as ⌘W on a
@@ -9103,6 +9154,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // the site, until something else armed it again.
         if action.targetFrame?.isMainFrame ?? true, let tab = popupTab(for: webView) {
             let host = curtain.host(of: url)
+            tab.refreshStyleOnCommit = action.navigationType == .backForward
             tab.arm(hiding: curtain.css(on: host), to: url)
             // And the blocker, on or off for where it is going.
             Shield.shared.tune(tab.contentController ?? webView.configuration.userContentController, for: host)
@@ -9186,6 +9238,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didReceiveServerRedirectForProvisionalNavigation navigation: WKNavigation!) {
         // A response that may have set cookies (SessionCookies.active).
         SessionCookies.shared.active(webView.configuration.websiteDataStore)
+        // The landing site may have its own style. Scripts for the
+        // previous host check the document and do nothing here.
+        if let url = webView.url, SiteStyles.shared.css(on: SiteStyles.host(of: url)) != nil,
+           let tab = popupTab(for: webView) {
+            tab.arm(hiding: curtain.css(on: curtain.host(of: url)), to: url)
+        }
         guard let navigation, let tab = tab(for: webView) else { return }
         let redirect = tab.extensionReturn.redirected(navigation, to: webView.url)
         guard let redirect, #available(macOS 15.4, *),
@@ -10009,6 +10067,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         peekPage(of: webView)?.arriving = false
         Passkeys.pageCommitted(webView)
+        if let tab = popupTab(for: webView), tab.refreshStyleOnCommit {
+            tab.refreshStyleOnCommit = false
+            if let host = SiteStyles.host(of: webView.url) {
+                SiteStyles.shared.apply(to: webView, host: host)
+            }
+        }
         SessionCookies.shared.active(webView.configuration.websiteDataStore)
         if websitePopup { cancelCapture() }
         popupTab(for: webView)?.popupGesture.clear()
@@ -10057,6 +10121,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if linkRun?.opener == tab.id { linkRun = nil }
         tab.extensionReturn.finished(navigation)
         if tab.id == activeID {
+            if let styling, styling != SiteStyles.host(of: webView.url) { self.styling = nil }
             invalidateFindPage(retryOnActiveTab: false)
             linkStatus.dismiss()
         }

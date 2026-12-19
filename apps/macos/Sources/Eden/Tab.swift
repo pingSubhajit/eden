@@ -417,6 +417,8 @@ final class Tab: ObservableObject, Identifiable {
     }
     /// The stylesheet a page not yet built is to be armed with.
     private var veils = ""
+    /// Back and Forward may restore a page without running its start scripts.
+    var refreshStyleOnCommit = false
 
     @Published private(set) var title = "" {
         didSet {
@@ -1681,6 +1683,9 @@ final class Tab: ObservableObject, Identifiable {
         }
         if !css.isEmpty {
             add(Veiling.style(css), .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        }
+        if let style = SiteStyles.shared.script(for: url ?? pageAddress) {
+            add(style, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
         // The same scripts as the document before's, the usual case, are
         // left where they are: taken out and put back, every one was sent to

@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Edit a site’s CSS from the View menu and see changes as you type.
+- Find highlights text in fields, even as the field scrolls or wraps.
+
 - Manage blocking rules, subscribe to HTTPS filter lists and pause blocking for a site and its subdomains on Mac and iPhone.
 
 - Pins can open links in new tabs. This starts off.

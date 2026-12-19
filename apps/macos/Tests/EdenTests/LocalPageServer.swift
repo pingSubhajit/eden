@@ -9,6 +9,7 @@ final class LocalPageServer {
         var status = "200 OK"
         var type: String
         var body: String
+        var headers: [String: String] = [:]
         var withoutLength = false
         var slowly = false
         /// Never kept, as a signed-in site's pages often aren't: going back
@@ -183,6 +184,7 @@ final class LocalPageServer {
         let body = Data(page.body.utf8)
         let head = "HTTP/1.1 \(page.status)\r\n"
             + "Content-Type: \(page.type)\r\n"
+            + page.headers.map { "\($0.key): \($0.value)\r\n" }.joined()
             + (page.withoutLength ? "" : "Content-Length: \(body.count)\r\n")
             + (page.uncached ? "Cache-Control: no-store\r\n" : "")
             + "Connection: close\r\n\r\n"

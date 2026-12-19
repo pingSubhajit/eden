@@ -427,6 +427,14 @@ final class Preferences: ObservableObject {
         }
     }
 
+    /// View › Edit Site Style… (SiteStyles.swift). Turning it off keeps the CSS.
+    @Published var sitesStyles: Bool {
+        didSet {
+            store.set(sitesStyles, forKey: "sites.styles")
+            SiteStyles.shared.on = sitesStyles
+        }
+    }
+
     /// Capture… in the View menu (see Snap.swift). Off unless asked for.
     @Published var capturesPages: Bool {
         didSet { store.set(capturesPages, forKey: "pages.capture") }
@@ -930,6 +938,9 @@ final class Preferences: ObservableObject {
         let dusk = store.bool(forKey: "pages.dusk")
         darkensPages = dusk
         Dusk.shared.on = dusk
+        let styles = store.object(forKey: "sites.styles") as? Bool ?? true
+        sitesStyles = styles
+        SiteStyles.shared.on = styles
         capturesPages = store.bool(forKey: "pages.capture")
         inspectorChrome = store.object(forKey: "inspector.chrome") as? Bool ?? true
         inspectorDark = store.bool(forKey: "inspector.dark")
