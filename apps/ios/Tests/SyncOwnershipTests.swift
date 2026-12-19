@@ -230,6 +230,65 @@ struct SyncOwnershipTests {
         #expect(!again.pins.damaged)
     }
 
+    @Test func aSpaceRecoveredAfterItsSyncedDeletionLosesItsOpenPages() throws {
+        try SpacesFile.encode([home, work]).write(to: folder.appendingPathComponent("spaces.json"))
+        Backups.Recovery.spaces.record(in: defaults)
+        let again = browser()
+        again.settings.usesSpaces = true
+        again.enter(work.id)
+        _ = again.newTab(url: URL(string: "https://work.example/"))
+        Disk.drain()
+        #expect(again.spaceID == work.id)
+        #expect(again.tabs.contains { $0.owner == .space(work.id) })
+        let scope = PersonalScope(browser: again)
+        let deleted = SyncEntry(v: nil, t: Date().timeIntervalSince1970, d: "mac")
+        _ = scope.snapshot(agreed: SyncItems.spaces([home]), entries: [SyncItems.spaceKey(work.id): deleted])
+        #expect(again.spaceID == home.id)
+        #expect(again.settings.currentSpace == home.id)
+        #expect(!again.tabs.contains { $0.owner == .space(work.id) })
+        #expect(again.library.space(work.id) == nil)
+        let file = folder.appendingPathComponent(SpaceSessionFile.name(for: work.id, stem: "tabs"))
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func readableOlderCopiesStillNeedTheLastAgreementAfterRestart() async throws {
+        await upgradeFrom()
+        let first = browser()
+        _ = await upgraded(first)
+        let before = held
+        Disk.drain()
+        let spaces = folder.appendingPathComponent("spaces.json")
+        let pins = folder.appendingPathComponent("pins.json")
+        let folders = folder.appendingPathComponent(PinFoldersFile.name)
+        for file in [spaces, pins, folders] { try Data("{bad".utf8).write(to: file) }
+        let damaged = browser()
+        #expect(damaged.library.damaged)
+        #expect(damaged.pins.damaged)
+
+        // This suite uses an isolated folder, outside Store's backup tree.
+        // Leave the older copies there as recovery would, then relaunch
+        // before this phone has had a chance to talk to iCloud.
+        Disk.drain()
+        try SpacesFile.encode([home]).write(to: spaces)
+        try PinsFile.encode(PinCatalog(bySpace: [home.id: [news]])).write(to: pins)
+        try PinFoldersFile.encode([home.id: [reading]]).write(to: folders)
+        let again = browser()
+        #expect(again.library.spaces.map(\.id) == [home.id])
+        #expect(again.pins.catalog.pins(of: home.id).map(\.id) == [news.id])
+        #expect(again.library.damaged)
+        #expect(again.pins.damaged)
+        _ = await upgraded(again)
+        #expect(held == before, "an older copy deleted nothing")
+        let restored = browser()
+        #expect(!restored.library.damaged)
+        #expect(!restored.pins.damaged)
+        #expect(restored.library.spaces.map(\.id) == [work.id, home.id])
+        #expect(restored.pins.catalog.pins(of: home.id).map(\.id) == [news.id, mail.id])
+        #expect(restored.pins.catalog.pins(of: work.id).map(\.id) == [docs.id])
+        #expect(restored.pins.shared.map(\.id) == [notes.id])
+        #expect(restored.pins.folders(in: home.id).map(\.id) == [reading.id, later.id])
+    }
+
     @Test func onceTakenOverAPinUnpinnedHereIsDeletedEverywhereAlone() async throws {
         await upgradeFrom()
         let browser = browser()

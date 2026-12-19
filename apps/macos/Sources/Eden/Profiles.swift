@@ -56,7 +56,7 @@ final class Profiles: ObservableObject {
     private nonisolated static var file: URL { Store.file("profiles.json") }
 
     nonisolated static func read() -> [Profile] {
-        let saved = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([Profile].self, from: $0) } ?? []
+        let saved = Store.readRecovering(file) { try? JSONDecoder().decode([Profile].self, from: $0) } ?? []
         let personal = saved.first(where: \.isPersonal).map { Profile(id: Profile.personalID, name: $0.name, home: Space.firstID) } ?? .personal
         return [personal] + saved.filter { !$0.isPersonal }
     }
@@ -69,8 +69,7 @@ final class Profiles: ObservableObject {
             return
         }
         guard let data = try? JSONEncoder().encode(snapshot) else { return }
-        try? FileManager.default.createDirectory(at: Profiles.file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: Profiles.file, options: .atomic)
+        Disk.write(Profiles.file, now: true) { data }
     }
 
     // MARK: - what each holds
@@ -192,6 +191,7 @@ final class Profiles: ObservableObject {
         Store.settings.removeObject(forKey: PinShelf.unfolderedKey(id))
         list.removeAll { $0.id == id }
         write()
+        Backups.forget(spaces: gone.map(\.id))
     }
 
     /// The spaces a profile holds, for Settings.

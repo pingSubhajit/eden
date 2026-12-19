@@ -53,6 +53,9 @@ public protocol SyncScope: AnyObject {
     /// What the scope holds now, as items. `agreed`: what it was last given,
     /// for items whose shape depends on it.
     func snapshot(agreed: [String: String]) -> [String: String]
+    /// An old copy may still contain a space or pin we agreed to remove.
+    /// Keep the deletion records available until recovery has finished.
+    func snapshot(agreed: [String: String], entries: [String: SyncEntry]) -> [String: String]
     /// Whether the scope speaks for an item: only those, found missing, are
     /// deleted everywhere; the rest it carries for the devices that keep them.
     func owns(_ key: String, _ text: String) -> Bool
@@ -69,6 +72,9 @@ public protocol SyncScope: AnyObject {
 }
 
 extension SyncScope {
+    public func snapshot(agreed: [String: String], entries: [String: SyncEntry]) -> [String: String] {
+        snapshot(agreed: agreed)
+    }
     public func settled(_ live: [String: String]) {}
     public func settled(_ live: [String: String], entries: [String: SyncEntry]) { settled(live) }
 }
@@ -321,7 +327,7 @@ public final class CloudSync: SyncTransportDelegate {
             // was done: finished, before anything is taken for an edit.
             if let unfinished = replica.projecting[scope.name], !finish(scope, unfinished) { return false }
             let agreed = SyncMerge.live(replica.applied[scope.name] ?? [:])
-            let snapshot = scope.snapshot(agreed: agreed)
+            let snapshot = scope.snapshot(agreed: agreed, entries: replica.applied[scope.name] ?? [:])
             queued += replica.capture(scope: scope.name, snapshot: snapshot, owns: scope.owns, device: device, now: now)
             let target = replica.target(scope: scope.name, now: now)
             let live = SyncMerge.live(target)
@@ -380,7 +386,7 @@ public final class CloudSync: SyncTransportDelegate {
     private func finish(_ scope: SyncScope, _ target: [String: SyncEntry]) -> Bool {
         let before = SyncMerge.live(replica.applied[scope.name] ?? [:])
         let after = SyncMerge.live(target)
-        let now = scope.snapshot(agreed: before)
+        let now = scope.snapshot(agreed: before, entries: replica.applied[scope.name] ?? [:])
         var finished: [String: String] = [:]
         for key in Set(before.keys).union(after.keys).union(now.keys) {
             let ownedText = after[key] ?? before[key] ?? now[key]

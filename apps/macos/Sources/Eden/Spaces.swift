@@ -46,7 +46,9 @@ enum Spaces {
 
     /// The list as the file has it, unrepaired; none for a file that won't read.
     private static func saved() -> [Space] {
-        (try? Data(contentsOf: file)).flatMap { try? SpacesFile.decode($0) } ?? []
+        Store.readRecovering(file, ifMissing: true, onRestore: { Backups.Recovery.spaces.record() }) {
+            try? SpacesFile.decode($0)
+        } ?? []
     }
 
     /// Whether a space has been moved: the order is the user's from then on.
@@ -470,14 +472,14 @@ extension Browser {
 
     /// A space, its tabs, and its cookies and sign-ins, gone. The first one
     /// of the profile stays: it is where everything was before there were spaces.
-    func deleteSpace(_ id: UUID) {
+    func deleteSpace(_ id: UUID, _ reason: Backups.Going = .byYou) {
         guard id != Space.firstID, id != homeSpaceID, let at = spaces.firstIndex(where: { $0.id == id }) else { return }
         if spaceID == id { switchSpace(to: homeSpaceID) }
         closeParkedSpace(id)
         let shared = spaces[at].sharesSignIns == true
         spaces.remove(at: at)
         Spaces.write(spaces, profile: profileID)
-        Session.erase(space: id)
+        Session.erase(space: id, reason)
         // Gone from the other windows too: their rows there, and the space
         // itself if one was showing it (the list's change moves it).
         for other in Browsers.all where other !== self { other.forget(space: id) }

@@ -567,9 +567,13 @@ final class PersonalScope: SyncScope {
     private var tookIn = false
 
     func snapshot(agreed: [String: String]) -> [String: String] {
+        snapshot(agreed: agreed, entries: [:])
+    }
+
+    func snapshot(agreed: [String: String], entries: [String: SyncEntry]) -> [String: String] {
         folderStep = PinFolderSync(agreed: agreed, kept: browser.settings.foldersFingerprint(of: name))
         tookIn = false
-        if !owned { takeOwnership(of: agreed) }
+        if !owned { takeOwnership(of: agreed, entries: entries) }
         let agreedSpaces = agreed.keys.compactMap { key in key.hasPrefix("space:") ? String(key.dropFirst(6)) : nil }
         spokenFor = Set(browser.library.spaces.map(\.id.uuidString)).union(agreedSpaces)
         var items = SyncItems.bookmarks(browser.bookmarks.roots)
@@ -588,37 +592,23 @@ final class PersonalScope: SyncScope {
     /// The spaces and pins taken over: made what every device agreed, with
     /// whatever was made here since kept after them. Marked done only once
     /// it is all on disk, so a write that fails is tried again.
-    private func takeOwnership(of agreed: [String: String]) {
+    private func takeOwnership(of agreed: [String: String], entries: [String: SyncEntry]) {
         let mark = Disk.mark()
         let library = browser.library, pins = browser.pins
-        let local = library.spaces
-        let agreedSpaces = SyncItems.applySpaces(agreed, to: local, profile: Space.personalProfileID, home: Space.firstID)
-        let known = Set(agreedSpaces.map(\.id))
-        library.adopt(agreedSpaces + local.filter { !known.contains($0.id) })
+        adoptSpaces(SyncItems.restoringSpaces(agreed, local: library.spaces,
+                                              profile: Space.personalProfileID, home: Space.firstID,
+                                              entries: library.damaged ? entries : [:]))
 
         let ids = library.spaces.map(\.id)
-        let catalog = pins.catalog
-        let fromAgreed = SyncItems.applyPins(agreed, spaces: ids, local: catalog.bySpace, localShared: pins.shared)
-        let agreedPins = Set((fromAgreed.bySpace.values.flatMap { $0 } + fromAgreed.shared).map(\.id))
-        // This device's own pins after the agreed ones, but not a second of
-        // a page they pin already: that one's tab carries on as theirs.
-        let before = (bySpace: catalog.bySpace, shared: pins.shared)
-        let shared = fromAgreed.shared + SyncItems.onePerPage(pins.shared.filter { !agreedPins.contains($0.id) },
-                                                               besides: fromAgreed.shared)
-        var bySpace = fromAgreed.bySpace
-        for space in ids {
-            let mine = SyncItems.onePerPage(catalog.pins(of: space).filter { !agreedPins.contains($0.id) },
-                                            besides: (fromAgreed.bySpace[space] ?? []) + shared)
-            if !mine.isEmpty { bySpace[space, default: []] += mine }
-        }
-        // The folders every device agreed, and this device's own after them,
-        // its rows still in them: first, so the rows find theirs.
-        let taken = SyncItems.keepingOwnFolders(given: SyncItems.applyPinFolders(agreed, spaces: ids, local: pins.folders),
-                                                pins: bySpace, local: pins.folders, localPins: catalog.bySpace)
+        let before = (bySpace: pins.catalog.bySpace, shared: pins.shared)
+        let taken = SyncItems.restoringPins(agreed, spaces: ids, local: before.bySpace,
+                                            localShared: before.shared, folders: pins.folders,
+                                            entries: pins.damaged ? entries : [:])
+        // Folders first, so rows find theirs.
         pins.adoptFolders(taken.folders, in: ids)
-        pins.adopt(taken.pins, in: ids, shared: shared)
+        pins.adopt(taken.pins, in: ids, shared: taken.shared)
         browser.pinsMerged(SyncItems.handedOver(before: before.bySpace, beforeShared: before.shared,
-                                                after: taken.pins, afterShared: shared))
+                                                after: taken.pins, afterShared: taken.shared))
         browser.pinsChanged()
         // Both written now, changed or not: a write that failed last time,
         // with nothing changed since, must still be known to have landed.
@@ -701,6 +691,16 @@ final class PersonalScope: SyncScope {
         }
     }
 
+    /// A recovered file can bring back a space we already know is gone.
+    /// Close its pages before dropping it from the list, as for a live edit.
+    private func adoptSpaces(_ spaces: [Space]) {
+        let library = browser.library
+        for gone in library.spaces where !spaces.contains(where: { $0.id == gone.id }) {
+            browser.spaceDeletedElsewhere(gone)
+        }
+        library.adopt(spaces)
+    }
+
     func apply(_ live: [String: String]) {
         browser.bookmarks.adopt(SyncItems.applyBookmarks(live))
         browser.history.applySynced(live)
@@ -709,10 +709,7 @@ final class PersonalScope: SyncScope {
         // does — then the pins of those left, then the tabs to match.
         let library = browser.library
         let spaces = SyncItems.applySpaces(live, to: library.spaces, profile: Space.personalProfileID, home: Space.firstID)
-        for gone in library.spaces where !spaces.contains(where: { $0.id == gone.id }) {
-            browser.spaceDeletedElsewhere(gone)
-        }
-        library.adopt(spaces)
+        adoptSpaces(spaces)
         let ids = library.spaces.map(\.id)
         let before = (bySpace: browser.pins.catalog.bySpace, shared: browser.pins.shared)
         let pins = SyncItems.applyPins(live, spaces: ids, local: before.bySpace, localShared: before.shared)

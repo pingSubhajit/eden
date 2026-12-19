@@ -113,22 +113,14 @@ enum Session {
         return Shape(tabs: tabs, active: -1, groups: keptGroups.isEmpty ? nil : keptGroups, splits: splits, looked: shape.looked)
     }
 
-    static func erase(space: UUID) {
+    static func erase(space: UUID, _ going: Backups.Going = .forGood) {
         guard space != Space.firstID else { return }
-        try? FileManager.default.removeItem(at: file(space))
+        Disk.removeSession(file(space), going)
     }
 
     static func read(space: UUID = Space.firstID) -> Shape {
-        let file = file(space)
-        guard let data = try? Data(contentsOf: file) else { return Shape(tabs: [], active: 0) }
-        guard let shape = try? JSONDecoder().decode(Shape.self, from: data) else {
-            // A file that's there but won't decode is not the same as no
-            // file: something wrote it, and overwriting it on the next save
-            // without a trace is how yesterday's tabs actually disappear.
-            Store.quarantine(file)
-            return Shape(tabs: [], active: 0)
-        }
-        return shape
+        Store.readRecovering(file(space)) { try? JSONDecoder().decode(Shape.self, from: $0) }
+            ?? Shape(tabs: [], active: 0)
     }
 
     /// `now` writes on the calling thread. Quitting doesn't wait for a

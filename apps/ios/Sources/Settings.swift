@@ -152,9 +152,24 @@ final class Settings {
 
     /// Spaces being deleted: written down before anything goes, so a launch
     /// after a crash finishes the job (Browser.deleteSpace).
-    var deletingSpaces: Set<UUID> {
-        get { Set((store.stringArray(forKey: Keys.deletingSpaces) ?? []).compactMap(UUID.init(uuidString:))) }
-        set { store.set(newValue.map(\.uuidString).sorted(), forKey: Keys.deletingSpaces) }
+    var deletingSpaces: [UUID: Backups.Going] {
+        get {
+            var pending: [UUID: Backups.Going] = [:]
+            // Older versions recorded just the IDs of user deletions.
+            for name in store.stringArray(forKey: Keys.deletingSpaces) ?? [] {
+                if let id = UUID(uuidString: name) { pending[id] = .byYou }
+            }
+            for (name, reason) in store.dictionary(forKey: Keys.deletingSpaces) ?? [:] {
+                if let id = UUID(uuidString: name), let reason = reason as? String {
+                    pending[id] = Backups.Going(rawValue: reason) ?? .byYou
+                }
+            }
+            return pending
+        }
+        set {
+            let names = Dictionary(uniqueKeysWithValues: newValue.map { ($0.key.uuidString, $0.value.rawValue) })
+            store.set(names, forKey: Keys.deletingSpaces)
+        }
     }
 
     /// The fingerprint of the folders of pinned rows a sync scope last took

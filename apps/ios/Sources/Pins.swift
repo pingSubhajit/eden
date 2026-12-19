@@ -45,40 +45,41 @@ final class PinStore {
         self.store = store
         var catalog = PinCatalog()
         var folders: [UUID: [PinFolder]] = [:]
+        func lost() { Backups.Recovery.pins.record(in: store) }
         if let file {
-            if let data = try? Data(contentsOf: file) {
-                do { catalog = try PinsFile.decode(data) } catch {
-                    Store.quarantine(file)
-                    damaged = true
-                }
-            } else {
-                damaged = store.bool(forKey: PinStore.keptKey)
+            let existed = FileManager.default.fileExists(atPath: file.path)
+            if let read = Store.readRecovering(file, ifMissing: true, onRestore: lost, decode: { try? PinsFile.decode($0) }) {
+                catalog = read
+            } else if existed || store.bool(forKey: PinStore.keptKey) {
+                lost()
             }
         }
         if let foldersFile {
-            if let data = try? Data(contentsOf: foldersFile) {
-                if let read = PinFoldersFile.decode(data) {
-                    folders = read.bySpace
-                    // Read in part: what the rest held isn't known, and the
-                    // file is set aside before it is next written over.
-                    if !read.whole {
-                        Store.quarantine(foldersFile)
-                        damaged = true
-                    }
-                } else {
-                    Store.quarantine(foldersFile)
-                    damaged = true
-                }
-            } else if store.bool(forKey: PinStore.foldersKeptKey) {
-                damaged = true
+            let existed = FileManager.default.fileExists(atPath: foldersFile.path)
+            var partial: [UUID: [PinFolder]]?
+            let complete = Store.readRecovering(foldersFile, ifMissing: true, onRestore: lost) { data -> [UUID: [PinFolder]]? in
+                guard let read = PinFoldersFile.decode(data) else { return nil }
+                if read.whole { return read.bySpace }
+                // A damaged file may have some spaces intact. Keep them
+                // when not even the backups have a complete list.
+                if partial == nil { partial = read.bySpace }
+                return nil
             }
+            folders = complete ?? partial ?? [:]
+            if complete == nil, existed || store.bool(forKey: PinStore.foldersKeptKey) {
+                lost()
+            }
+            damaged = Backups.Recovery.pins.pending(Space.personalProfileID, in: store)
         }
         self.catalog = catalog
         self.folders = folders
     }
 
     /// What it holds is known again (Syncing).
-    func recovered() { damaged = false }
+    func recovered() {
+        if damaged { Backups.Recovery.pins.finish(Space.personalProfileID, in: store) }
+        damaged = false
+    }
 
     /// Personal's shared pins.
     var shared: [PinDef] { catalog.shared(by: Space.personalProfileID) }

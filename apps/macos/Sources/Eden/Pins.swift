@@ -105,13 +105,11 @@ enum Pins {
     }
 
     static func readPins() {
-        if let data = try? Data(contentsOf: file) {
-            if let saved = try? PinsFile.decode(data) {
-                bySpace = saved.bySpace
-                sharedBy = saved.sharedByProfile
-                return
-            }
-            Store.quarantine(file)
+        if let saved = Store.readRecovering(file, ifMissing: true, onRestore: { Backups.Recovery.pins.record() },
+                                            decode: { try? PinsFile.decode($0) }) {
+            bySpace = saved.bySpace
+            sharedBy = saved.sharedByProfile
+            return
         }
         // Made again from the sessions, the pins have their ids but not
         // which folder each row was in: the folders are not known to be in
@@ -311,24 +309,29 @@ enum Pins {
         // reads only in part, or is gone though it was written: sync must not
         // take that for none, but bring them back from what every device
         // agreed before it speaks for them again (Sync.foldersLost).
-        if let data = try? Data(contentsOf: groupsFile) {
-            read = KeptGroupsFile.decode(data)
-            if read == nil { Store.quarantine(groupsFile) }
-            // Read whole, it is a file this Mac has: from now on its being
-            // gone is a loss, though an earlier build wrote it.
-            if read?.whole == true { Store.settings.set(true, forKey: groupsKeptKey) } else { Sync.foldersLost() }
-            // Read in part, written again as read, the file as it was set
-            // aside first: what didn't read is set to come back from sync,
-            // the next launch isn't out of step for it again, and with sync
-            // off what it held is still there to be looked at.
-            if let read, !read.whole {
-                Store.quarantine(groupsFile)
-                groupsBySpace = read.bySpace
-                moved = read.moved
+        let original = (try? Data(contentsOf: groupsFile)).flatMap(KeptGroupsFile.decode)
+        if let original, original.whole {
+            Store.settings.set(true, forKey: groupsKeptKey)
+            read = original
+        } else if files.fileExists(atPath: groupsFile.path) || Store.settings.bool(forKey: groupsKeptKey) {
+            Sync.foldersLost()
+            // An absent file alongside a legacy file can be an unfinished
+            // migration. Finish it rather than restoring stale groups.
+            let missing = !files.fileExists(atPath: legacyGroupsFile.path)
+            read = Store.readRecovering(groupsFile, ifMissing: missing, onRestore: {
+                Backups.Recovery.folders.record()
+            }) { data -> KeptGroupsFile.Read? in
+                guard let copy = KeptGroupsFile.decode(data), copy.whole else { return nil }
+                return copy
+            }
+            // No complete copy survived. Keep what was legible, and sync
+            // will ask for the other spaces' groups again.
+            if read == nil, let original {
+                read = original
+                groupsBySpace = original.bySpace
+                moved = original.moved
                 saveGroups()
             }
-        } else if Store.settings.bool(forKey: groupsKeptKey) {
-            Sync.foldersLost()
         }
         if read == nil, let data = try? Data(contentsOf: legacyGroupsFile) {
             read = LegacyPinFolders.decode(data)

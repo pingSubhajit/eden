@@ -50,20 +50,23 @@ final class SpaceLibrary {
         orderKept = store.bool(forKey: SpaceLibrary.orderKeptKey)
         var saved: [Space] = []
         if let file {
-            if let data = try? Data(contentsOf: file) {
-                do { saved = try SpacesFile.decode(data) } catch {
-                    Store.quarantine(file)
-                    damaged = true
-                }
-            } else {
-                damaged = store.bool(forKey: SpaceLibrary.keptKey)
+            let existed = FileManager.default.fileExists(atPath: file.path)
+            func lost() { Backups.Recovery.spaces.record(in: store) }
+            if let read = Store.readRecovering(file, ifMissing: true, onRestore: lost, decode: { try? SpacesFile.decode($0) }) {
+                saved = read
+            } else if existed || store.bool(forKey: SpaceLibrary.keptKey) {
+                lost()
             }
+            damaged = Backups.Recovery.spaces.pending(Space.personalProfileID, in: store)
         }
         all = SpacesFile.spaces(from: saved, orderKept: orderKept) { _ in nil }
     }
 
     /// What it holds is known again (Syncing).
-    func recovered() { damaged = false }
+    func recovered() {
+        if damaged { Backups.Recovery.spaces.finish(Space.personalProfileID, in: store) }
+        damaged = false
+    }
 
     /// Personal's spaces, in their order.
     var spaces: [Space] {
@@ -270,7 +273,7 @@ extension Browser {
     /// and said if it was in front.
     func spaceDeletedElsewhere(_ space: Space) {
         let inFront = spaceID == space.id
-        deleteSpace(space.id)
+        deleteSpace(space.id, .bySync)
         if inFront { announce("“\(space.name)” was deleted on another device") }
     }
 

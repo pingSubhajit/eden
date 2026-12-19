@@ -765,13 +765,13 @@ final class Sync: ObservableObject {
 
     /// A space deleted on another device: as Delete Space does here — its tabs,
     /// its pins, and, for one with sign-ins of its own, those too.
-    private static func removeSpace(_ space: Space, profile: UUID) {
+    static func removeSpace(_ space: Space, profile: UUID) {
         if let window = Browsers.all.first(where: { $0.profileID == profile && !$0.isPopup && $0.spaces.contains { $0.id == space.id } }) {
-            window.deleteSpace(space.id)
+            window.deleteSpace(space.id, .bySync)
             return
         }
         Spaces.write(Spaces.read(profile: profile).filter { $0.id != space.id }, profile: profile)
-        Session.erase(space: space.id)
+        Session.erase(space: space.id, .bySync)
         Pins.forget(space.id)
         if space.sharesSignIns != true { Spaces.erase(space.id) }
     }
@@ -871,10 +871,14 @@ final class ProfileScope: SyncScope {
     private var tookIn = false
 
     func snapshot(agreed: [String: String]) -> [String: String] {
+        snapshot(agreed: agreed, entries: [:])
+    }
+
+    func snapshot(agreed: [String: String], entries: [String: SyncEntry]) -> [String: String] {
         // The kept groups read first: a file found lost or damaged as they
         // are read takes the fingerprint away (Sync.foldersLost).
         Pins.load()
-        let spaces = Spaces.read(profile: profile.id)
+        let spaces = recoverCopies(agreed, entries: entries, local: Spaces.read(profile: profile.id))
         Pins.recover(agreed, in: spaces.map(\.id), profile: profile.id)
         folderStep = PinFolderSync(agreed: agreed, kept: Store.settings.string(forKey: Sync.foldersKey(profile.id)),
                                    localSpaces: spaces.map(\.id))
@@ -882,6 +886,53 @@ final class ProfileScope: SyncScope {
         var items = folderStep.snapshot(Sync.items(of: profile.id, spaces: spaces, base: agreed), agreed: agreed)
         items.merge(history.syncItems()) { mine, _ in mine }
         return items
+    }
+
+    /// A readable backup may be older than our replica. Only repair
+    /// the file that fell behind, so edits to the other one still count.
+    private func recoverCopies(_ agreed: [String: String], entries: [String: SyncEntry], local: [Space]) -> [Space] {
+        let id = profile.id
+        let spacesLost = Backups.Recovery.spaces.pending(id)
+        let pinsLost = Backups.Recovery.pins.pending(id)
+        let foldersLost = Backups.Recovery.folders.pending(id)
+        guard spacesLost || pinsLost || foldersLost else { return local }
+        let mark = Disk.mark()
+        var spaces = local
+        if spacesLost {
+            let home = id == Profile.personalID ? Space.firstID : profile.home
+            spaces = SyncItems.restoringSpaces(agreed, local: local, profile: id, home: home, entries: entries)
+            for gone in local where !spaces.contains(where: { $0.id == gone.id }) {
+                Sync.removeSpace(gone, profile: id)
+            }
+            Spaces.write(spaces, profile: id)
+        }
+        if foldersLost {
+            for space in spaces {
+                let kept = Pins.groups(space.id).filter {
+                    !SyncItems.deleted(SyncItems.folderKey(space.id.uuidString, $0.id), in: entries)
+                }
+                Pins.setGroups(space.id, kept, from: nil)
+            }
+        }
+        if pinsLost {
+            let ids = spaces.map(\.id)
+            var pins: [UUID: [PinDef]] = [:], folders: [UUID: [PinFolder]] = [:]
+            for space in ids {
+                pins[space] = Pins.defs(space)
+                folders[space] = Pins.groups(space).map(\.pinFolder)
+            }
+            let saved = SyncItems.restoringPins(agreed, spaces: ids, local: pins,
+                                                localShared: Pins.shared(id), folders: folders, keepsOwnTitles: true,
+                                                entries: entries)
+            Pins.adopt(saved.pins, in: ids, shared: saved.shared, profile: id)
+            Pins.write()
+        }
+        if Disk.drain(since: mark) {
+            if spacesLost { Backups.Recovery.spaces.finish(id) }
+            if pinsLost { Backups.Recovery.pins.finish(id) }
+            if foldersLost { Backups.Recovery.folders.finish(id) }
+        }
+        return spaces
     }
 
     func owns(_ key: String, _ text: String) -> Bool {

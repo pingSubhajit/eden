@@ -368,6 +368,14 @@ public enum Store {
 public enum Disk {
     private static let queue = DispatchQueue(label: "search.disk", qos: .utility)
     private static let lock = NSLock()
+    /// Serialise backup reads and purges with the final rename. The
+    /// queue alone doesn't cover writes made at once on the main thread.
+    static func withFiles<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
     /// The newest write asked for, by file.
     nonisolated(unsafe) private static var newest: [URL: Int] = [:]
     nonisolated(unsafe) private static var count = 0
@@ -445,7 +453,9 @@ public enum Disk {
             lock.lock()
             defer { lock.unlock() }
             if newest[file] == turn {
+                Backups.before(replacing: file, with: data.count)
                 if rename(aside.path, file.path) == 0 {
+                    Backups.wrote(file, data)
                     failed[file] = nil
                     return
                 }
@@ -474,6 +484,17 @@ public enum Disk {
         }
     }
 
+    /// A deleted space's most recent saved session, kept only as long as
+    /// the deletion allows. An earlier write may still be encoding the row.
+    public static func removeSession(_ file: URL, _ going: Backups.Going) {
+        withFiles {
+            count += 1
+            newest[file] = count
+            failed[file] = nil
+            Backups.setAside(file, going)
+        }
+    }
+
     /// A write cut short before its rename, by a crash or a quit, leaves its
     /// `.<name>.<turn>.writing` beside the file, holding the same rows, and
     /// nothing else ever takes it away: so at launch, and with Clear History,
@@ -482,7 +503,10 @@ public enum Disk {
     /// (`inFlight`), which would lose the write. On the writes' own queue, so
     /// it comes after the writes asked for before it.
     public static func sweep(_ folder: URL = Store.folder) {
-        queue.async { sweepStrays(in: folder) }
+        queue.async {
+            sweepStrays(in: folder)
+            if folder == Store.folder { Backups.expire() }
+        }
     }
 
     /// The same, at once on the calling thread, for the tests.
