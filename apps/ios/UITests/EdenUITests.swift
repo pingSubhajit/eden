@@ -1323,6 +1323,45 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.webViews.staticTexts["ADVERT-WORDS"].waitForExistence(timeout: 20), "the ad slot shows")
     }
 
+    func testCustomFiltersKeepRulesAndBlockingExceptions() throws {
+        let address = try fixture("ad-slot.html")
+        let host = try XCTUnwrap(URL(string: address)?.host())
+        openMenu("Settings")
+        all("settings-privacy").firstMatch.tap()
+        all("setting-filters").firstMatch.tap()
+        let toggle = app.switches["use-custom-filters"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        XCTAssertEqual(toggle.value as? String, "0")
+        toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+        let editor = app.textViews["personal-filters"].firstMatch
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("##.newsletter")
+        app.buttons["save-filters"].firstMatch.tap()
+        let count = all("filter-count").firstMatch
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "1 rule, 0 skipped", timeout: 10))
+        shot("Custom filters")
+        app.buttons["Done"].firstMatch.tap()
+
+        go(address)
+        expectPage("PLAIN-WORDS")
+        let words = app.webViews.staticTexts
+        XCTAssertFalse(words["ADVERT-WORDS"].exists)
+        XCTAssertFalse(words["NEWSLETTER-WORDS"].exists)
+        openMenu("Settings")
+        all("settings-privacy").firstMatch.tap()
+        all("setting-exceptions").firstMatch.tap()
+        let site = app.textFields["exception-site"].firstMatch
+        XCTAssertTrue(site.waitForExistence(timeout: 5))
+        site.tap()
+        site.typeText(host)
+        app.buttons["Add exception"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        app.buttons["reload"].firstMatch.tap()
+        expectPage("ADVERT-WORDS")
+        expectPage("NEWSLETTER-WORDS")
+    }
+
     /// A page can't send itself to another app; a link tapped in it can,
     /// once you say so.
     func testAnotherAppOpensOnlyFromATappedLinkAndAfterAsking() throws {

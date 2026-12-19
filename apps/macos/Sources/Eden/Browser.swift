@@ -3102,6 +3102,8 @@ final class Browser: NSObject, ObservableObject {
         if first {
             Shield.shared.enabled = prefs.shielded
             Shield.shared.compile()
+            _ = BrowserProxy.shared
+            CustomFilters.shared.start { ProxyNetwork.stamp($0) }
             // What a write cut short by the last run left (Disk.sweep).
             Disk.sweep()
             if #available(macOS 15.4, *) { Extensions.shared.start(for: self) }
@@ -3405,7 +3407,7 @@ final class Browser: NSObject, ObservableObject {
             .sink { [weak self] on in
                 guard let self else { return }
                 Shield.shared.enabled = on
-                Shield.shared.apply(to: tabs.compactMap { $0.built?.configuration.userContentController })
+                Shield.shared.apply()
                 announce(on ? "Ads and trackers blocked" : "Blocking off — reload to see the difference")
             }
             .store(in: &bag)

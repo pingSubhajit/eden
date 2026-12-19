@@ -742,6 +742,7 @@ struct SettingsPanel: View {
                 }
                 .under()
             }
+            ShieldSettings().under()
         case "privacy.forget":
             if !searched {
                 Group {

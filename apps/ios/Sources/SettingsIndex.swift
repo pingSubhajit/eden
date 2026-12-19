@@ -9,7 +9,7 @@ enum PhoneSetting: String, CaseIterable {
     case placement, lifetime, lock, close
     case engine, suggestions, shortcuts, swipe, size, desktop, twins
     case spaces, manageSpaces, pins, external
-    case blocks, exceptions, camera, microphone, data, history, cookies, pictures
+    case blocks, exceptions, filters, camera, microphone, data, history, cookies, pictures
     case welcome, version, privacy, report
 }
 
@@ -124,7 +124,9 @@ struct SettingGroup: Identifiable {
         ]),
         SettingGroup(.privacy, "Protection", [
             .init(.blocks, "hand.raised", "Block ads and trackers", "Stop requests before they load.", keywords: "shield advertising"),
-            .init(.exceptions, "checkmark.shield", "Blocking exceptions", "Sites allowed to load ads and trackers.")
+            .init(.exceptions, "checkmark.shield", "Blocking exceptions", "Sites allowed to load ads and trackers."),
+            .init(.filters, "line.3.horizontal.decrease", "Custom filters", "Add rules and subscribe to filter lists on this iPhone.",
+                  keywords: "adblock ads trackers shield subscriptions easylist")
         ]),
         SettingGroup(.privacy, "Permissions", [
             .init(.camera, "camera", "Camera", "When a site requests video."),

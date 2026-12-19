@@ -11,7 +11,7 @@ struct SettingDetail: View {
     @State private var asking: PinAsk?
     @State private var range: HistoryRange?
     @State private var confirm = false
-    @State private var paused = Shield.shared.paused
+    @ObservedObject private var shield = Shield.shared
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -22,6 +22,7 @@ struct SettingDetail: View {
             case .downloads: downloads
             case .pins: pins
             case .exceptions: exceptions
+            case .filters: FilterSettings()
             case .history: history
             case .data, .cookies:
                 WebsiteData(browser: browser, all: setting == .cookies)
@@ -179,16 +180,7 @@ struct SettingDetail: View {
     }
 
     private var host: String? {
-        let input = field.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, let url = URL(string: input.contains("://") ? input : "https://" + input),
-              let host = Continuity.page(url)?.host()?.lowercased(), !host.isEmpty else { return nil }
-        return host
-    }
-
-    private func pause(_ host: String, enabled: Bool) {
-        Shield.shared.pause(host, enabled)
-        paused = Shield.shared.paused
-        browser.applyBlocking()
+        Shield.normalizedHost(field).flatMap { shield.paused.contains($0) ? nil : $0 }
     }
 
     private var exceptions: some View {
@@ -196,19 +188,21 @@ struct SettingDetail: View {
             Section {
                 TextField("example.com", text: $field)
                     .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL)
+                    .accessibilityIdentifier("exception-site")
                 Button("Add exception") {
-                    if let host { pause(host, enabled: true); field = "" }
+                    if let host { shield.pause(host, true); field = "" }
                 }
                 .disabled(host == nil)
             } footer: {
-                Text("Blocking stays off for these hosts. Reload an open page for the change to take effect.")
+                Text("Blocking stays off for these sites and their subdomains. Reload an open page for the change to take effect.")
             }
             Section("Allowed sites") {
-                ForEach(paused.sorted(), id: \.self) { name in
+                ForEach(shield.paused.sorted(), id: \.self) { name in
                     HStack {
                         Text(name)
                         Spacer()
-                        Button("Remove") { pause(name, enabled: false) }
+                        Button("Remove") { shield.pause(name, false) }
+                            .accessibilityLabel("Remove exception for \(name)")
                     }
                 }
             }
@@ -352,5 +346,98 @@ private struct WebsiteData: View {
                 await store.removeData(ofTypes: types, modifiedSince: .distantPast)
             }
         }
+    }
+}
+
+private struct FilterSettings: View {
+    @ObservedObject private var custom = CustomFilters.shared
+    @State private var draft = ""
+    @State private var listURL = ""
+    @FocusState private var editing: Bool
+
+    private var newList: URL? {
+        CustomFilters.subscriptionURL(listURL).flatMap { custom.lists.contains($0.absoluteString) ? nil : $0 }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Toggle("Use my own filters", isOn: Binding(get: { custom.enabled }, set: custom.setEnabled))
+                    .accessibilityIdentifier("use-custom-filters")
+            } footer: {
+                Text("Rules and subscriptions stay on this iPhone. Turn on Block ads and trackers to use them.")
+            }
+            if custom.enabled {
+                Section {
+                    TextEditor(text: $draft)
+                        .font(.system(.callout, design: .monospaced))
+                        .focused($editing)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .frame(minHeight: 120)
+                        .accessibilityLabel("My filters")
+                        .accessibilityIdentifier("personal-filters")
+                    Button("Save") {
+                        editing = false
+                        custom.save(draft)
+                    }
+                        .disabled(draft == custom.myFilters)
+                        .accessibilityIdentifier("save-filters")
+                } header: {
+                    Text("My filters")
+                } footer: {
+                    Text("Enter one filter per line. Exceptions apply only to custom filters. To turn off all blocking for a site, use Blocking exceptions.")
+                }
+
+                subscriptions
+                Section {
+                    Button("Update now") { custom.updateNow() }
+                        .disabled(custom.lists.isEmpty || custom.refreshing)
+                } footer: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(custom.summary)
+                            .accessibilityIdentifier("filter-count")
+                        if let status = custom.status { Text(status) }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Custom filters")
+        .onAppear { draft = custom.myFilters }
+        .onChange(of: custom.myFilters) { old, new in
+            if draft == old { draft = new }
+        }
+    }
+
+    private var subscriptions: some View {
+        Section {
+            TextField("https://example.com/filters.txt", text: $listURL)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityLabel("Filter list URL")
+                .onSubmit(addList)
+            Button("Add", action: addList).disabled(newList == nil)
+            ForEach(custom.lists, id: \.self) { list in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: list).lineLimit(3)
+                    if let status = custom.listStatus(list) {
+                        Text(status).font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                    Button("Remove") { custom.remove(list) }
+                        .frame(minHeight: 44)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove subscription \(list)")
+                }
+            }
+        } header: {
+            Text("Filter subscriptions")
+        } footer: {
+            Text("Add an HTTPS filter list URL. Lists update daily.")
+        }
+    }
+
+    private func addList() {
+        guard let url = newList else { return }
+        custom.add(url)
+        listURL = ""
     }
 }
