@@ -441,7 +441,9 @@ private struct ReturnCard: View {
             .font(.footnote.weight(.medium))
             .foregroundStyle(.white.opacity(0.85))
             HStack(spacing: 10) {
-                if let url = page.address { SiteMark(url: url, size: 26, cachedOnly: true).accessibilityHidden(true) }
+                if let url = page.address {
+                    SiteMark(url: url, icon: SiteIcons.shared.knownIcon(for: page), size: 26)
+                }
                 Text(page.shownTitle).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 Image(systemName: stacked ? "chevron.up" : "arrow.up.right").font(.body.weight(.medium))

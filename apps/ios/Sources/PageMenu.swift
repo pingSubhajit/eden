@@ -236,7 +236,7 @@ struct PageMenu: View {
             } label: {
                 HStack(spacing: 12) {
                     if let page = actions.page {
-                        SiteMark(url: page, size: Metrics.siteIcon)
+                        SiteMark(url: page, icon: SiteIcons.shared.icon(for: tab), size: Metrics.siteIcon)
                             // Its own view per site: kept, it showed the last
                             // site's icon a moment over the next one's name.
                             .id(page.host())
@@ -499,8 +499,8 @@ extension WKBackForwardListItem {
 /// icon has come (SiteIcons).
 struct SiteMark: View {
     let url: URL
+    let icon: UIImage?
     let size: CGFloat
-    var cachedOnly = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -508,7 +508,7 @@ struct SiteMark: View {
         // so a small icon isn't rounded to a pebble.
         let shape = RoundedRectangle(cornerRadius: size * Radius.icon / Metrics.siteIcon, style: .continuous)
         Group {
-            if let icon = cachedOnly ? SiteIcons.shared.knownIcon(for: url) : SiteIcons.shared.icon(for: url) {
+            if let icon {
                 Image(uiImage: icon)
                     .resizable()
                     .interpolation(.high)

@@ -787,6 +787,31 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
     }
 
+    @MainActor
+    func testPrivateTabsNeverAskForASiteIcon() async throws {
+        let fixture = try fixture("icon-check")
+        try XCTSkipUnless(URL(string: fixture)?.host == "localhost", "Uses the simulator's loopback address")
+        let address = fixture.replacingOccurrences(of: "localhost", with: "127.0.0.1")
+        let status = try XCTUnwrap(URL(string: address)?.deletingLastPathComponent().appendingPathComponent("icon-requested"))
+
+        newPrivateTab()
+        go(address)
+        expectPage("PAGE-ONE")
+        showTabs()
+        hideTabs()
+        showMenu()
+        let (privateResult, _) = try await URLSession.shared.data(from: status)
+        XCTAssertEqual(String(decoding: privateResult, as: UTF8.self), "no")
+
+        // The same site must still receive an icon request in an ordinary tab.
+        app.terminate()
+        app.launch()
+        go(address)
+        expectPage("PAGE-ONE")
+        let (ordinaryResult, _) = try await URLSession.shared.data(from: status)
+        XCTAssertEqual(String(decoding: ordinaryResult, as: UTF8.self), "yes")
+    }
+
     func testAPrivateTabSaysWhatItKeeps() throws {
         newPrivateTab()
         XCTAssertTrue(all("private-note").firstMatch.waitForExistence(timeout: 5))

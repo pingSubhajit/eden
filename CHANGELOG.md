@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Private tabs on iPhone and iPad no longer fetch or save site icons when you open the page menu or view your tabs.
 - Search suggestions start on across Mac, iPhone and iPad. The switch syncs through iCloud. Each device asks the search engine directly.
 - The guide and privacy notes now explain when search suggestions and Handoff are on by default.
 - The jungle on the homepage no longer flickers in some browsers as it shrinks from the full window into its frame.

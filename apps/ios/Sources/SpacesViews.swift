@@ -222,7 +222,7 @@ struct PinMark: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        if let icon = SiteIcons.shared.icon(for: PinMark.site(of: pin)) {
+        if let icon = SiteIcons.shared.icon(for: pin) {
             Image(uiImage: icon)
                 .resizable()
                 .interpolation(.high)
@@ -237,9 +237,6 @@ struct PinMark: View {
                 .font(.system(size: size * 0.72, weight: .semibold, design: .rounded))
         }
     }
-
-    /// Its home's site, whatever page it was taken to since.
-    static func site(of pin: ShownPin) -> URL? { pin.def.homeURL ?? pin.tab.url }
 }
 
 extension View {
