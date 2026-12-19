@@ -1,0 +1,87 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(127);
+---
+<defs>
+  <linearGradient id="print-sky" x2=".2" y2="1">
+    <stop stop-color="#cd6682" />
+    <stop offset=".5" stop-color="#ffb080" />
+    <stop offset="1" stop-color="#ffe7a9" />
+  </linearGradient>
+  <linearGradient id="print-lake" x2=".2" y2="1">
+    <stop stop-color="#49a8b1" />
+    <stop offset=".56" stop-color="#f8dfaa" />
+    <stop offset="1" stop-color="#468095" />
+  </linearGradient>
+  <g id="print-building">
+    <path d="M0 0H65V99H0ZM-2-3H66V0H-2ZM16 0V-10H33V0Z" />
+    <path stroke="#ffca87" stroke-width="4" stroke-dasharray="4 9" opacity=".65" d="M9 10H43M14 22H52" />
+  </g>
+  <path id="print-aerial" d="M4-3V-16Q10-20 17-16V-3M11-17V-34M2-32H22M5-28H18M4-35V-30M20-35V-30" />
+  <g id="print-peg">
+    <path fill="#673c41" d="M-4-14H5V15H-4Z" />
+    <path fill="#e99959" d="M-4-14H2V13H-4Z" />
+    <circle cy="-2" r="2" fill="#874641" />
+  </g>
+</defs>
+<rect width="624" height="200" fill="url(#print-sky)" />
+<circle cx="133" cy="105" r="149" fill="url(#halo)" />
+<circle cx="133" cy="105" r="42" fill="#fff5c6" />
+<path fill="#fff1ba" opacity=".63" d="M0 63Q73 92 175 90Q80 97 0 82ZM293 85Q478 95 624 35V58Q461 97 293 85ZM67 119Q154 113 206 119Z" />
+{["#da8e80", "#a46071", "#653e60"].map((fill, i) => (
+  <g fill={fill}>
+    {Array.from({ length: 22 - i * 4 }, (_, n) => (
+      <g transform={`translate(${n * (29 + i * 16) - 10} ${118 + 31 * i + Math.round(random() * 32)})`}>
+        <use href="#print-building" />
+        {random() > .58 && <use href="#print-aerial" stroke={fill} />}
+      </g>
+    ))}
+  </g>
+))}
+<path fill="#462c4c" d="M489 200V162H493C491 146 510 145 511 132C511 145 530 146 528 162H533V200ZM510 135V123H512V135ZM482 200V167H474V200ZM535 200V167H543V200Z" />
+<path fill="#ffc382" d="M504 190V176Q511 162 518 176V190ZM494 184V177Q497 170 500 177V184ZM522 184V177Q525 170 528 177V184Z" />
+<path d="M-5 0Q298 99 628 9" fill="none" stroke="#432d48" stroke-width="2.8" />
+<g class="guide-move" style="--pivot:244px 48px;--turn:-7deg">
+  <g transform="translate(244 48) rotate(7)">
+    <path fill="#541f3a" opacity=".23" d="M-63 4H69V127H-63Z" />
+    <path fill="#fff1cf" d="M-65-3H65V123H-65Z" />
+    <path fill="url(#print-lake)" d="M-58 5H58V101H-58Z" />
+    <circle cx="15" cy="35" r="14" fill="#fff9d7" />
+    <path fill="#38777c" d="M-58 34Q-38 33-22 47L8 55H-58ZM58 42L30 51L24 56H58Z" />
+    <path fill="#fff4c5" d="M-19 61H42L10 64ZM-6 71H44L12 74ZM-33 83H33L6 85ZM3 92H23L6 94Z" />
+    <path fill="#382d49" d="M-31 69H12L7 74H-24ZM-22 68V57H4V68ZM-4 57V48H0V57Z" />
+    <path stroke="#ffc365" stroke-width="4" stroke-dasharray="4 2" d="M-19 62H2" />
+    <use href="#print-peg" />
+  </g>
+</g>
+<g class="guide-move" style="--pivot:403px 49px;--turn:9deg">
+  <g transform="translate(403 49) rotate(-8)">
+    <path fill="#541f3a" opacity=".23" d="M-62 3H69V117H-62Z" />
+    <path fill="#fff5d9" d="M-64-3H64V113H-64Z" />
+    <path fill="#ffd28b" d="M-57 4H57V93H-57Z" />
+    <path fill="#d7795e" d="M-57 38L-24 21L11 49L39 33L57 46V93H-57Z" />
+    <path fill="#704461" d="M-57 76Q1 34 57 64V93H-57Z" />
+    <path fill="#273c48" d="M-57 57Q-30 59 57 88V93H-57Z" />
+    {[-35, -20, 28, 43].map((x, i) => (
+      <use href="#guide-pine" transform={`translate(${x} 92) scale(${[1.35, .92, .7, 1][i]})`} fill="#273c48" />
+    ))}
+    <use href="#print-peg" />
+  </g>
+</g>
+<g transform="translate(322 51) scale(-.7 .7)">
+  <path fill="#263354" d="M-38 23L-17-11Q-9-24 0-27Q15-39 21-25L42-23L20-20Q23-3 3-3H0V0H-4V-4L-13-5Z" />
+  <path fill="#1d89ac" d="M-26 6Q-11-25 8-20Q6-5-26 6" />
+  <path fill="#ffebba" d="M11-22L20-21L16-11Q11-12 11-22" />
+</g>
+<g fill="#392841">
+  <path d="M0 200V95Q27 128 39 200M624 200H558Q589 71 624 37Z" />
+  {[
+    [0, 120, 44],
+    [4, 138, 72],
+    [20, 183, 79],
+    [622, 87, -55],
+    [606, 127, -67],
+    [587, 170, -65],
+  ].map(([x, y, r]) =>
+    <use href="#guide-sprig" transform={`translate(${x} ${y}) rotate(${r})`} />)}
+</g>

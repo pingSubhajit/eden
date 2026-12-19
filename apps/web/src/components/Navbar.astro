@@ -16,8 +16,9 @@ const home = Astro.url.pathname === "/";
     <i class="mark"></i>Eden
   </a>
   <nav aria-label="Main">
+    <a href="/#features">Features</a>
     <a href="/announcement" aria-current={home ? undefined : "page"}>
-      Launch post
+      Launch<span> post</span>
     </a>
     <a href={repo}>GitHub</a>
     <button data-get aria-haspopup="dialog">
@@ -157,13 +158,18 @@ const home = Astro.url.pathname === "/";
       padding-inline: 12px;
     }
   }
-  @media (max-width: 355px) {
+  @media (max-width: 380px) {
     nav a {
       padding-inline: 5px;
     }
     nav button {
       margin-left: 2px;
       padding-inline: 9px;
+    }
+  }
+  @media (max-width: 350px) {
+    nav a span {
+      display: none;
     }
   }
 </style>

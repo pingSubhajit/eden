@@ -1,0 +1,80 @@
+---
+import { landscape } from "../../grove";
+const { random } = landscape(89);
+const blossoms = Array.from({ length: 45 }, (_, i) => {
+  const x = i * 4 - 11;
+  const y = x < 124 ? 31 + x*.23 : 58 - (x-124)*.42;
+  return `translate(${x} ${Math.round(y+random()*21-14)}) scale(${(.28+random()*.76).toFixed(2)})`;
+});
+---
+<defs>
+  <linearGradient id="teahouse" x2=".13" y2="1">
+    <stop stop-color="#a65439"/>
+    <stop offset=".5" stop-color="#6a3640"/>
+    <stop offset="1" stop-color="#371e2f"/>
+  </linearGradient>
+  <linearGradient id="tea-mist" x2="0" y2="1">
+    <stop stop-color="#79a4b5" />
+    <stop offset=".43" stop-color="#ffedcc"/>
+    <stop offset=".55" stop-color="#fcc298"/>
+    <stop offset=".8" stop-color="#579796" />
+  </linearGradient>
+  <g id="tea-bloom">
+    <path d="M0 0C-12 1-12-9-4-6C-3-14 4-11 4-5Q14-7 7 1Q6 8 1 5Q-8 9-6 3Z" fill="currentColor"/>
+    <path d="M0 0Q-7-9-1-6Q3-4 0 0Q8-6 6 0Q5 3 0 0M0 0Q-8 1-4 4Z" fill="#ffefd8" opacity=".64" />
+    <circle r="1.5" fill="#c15a4b"/>
+  </g>
+  <clipPath id="tea-opening"><circle cx="168" cy="136" r="149"/></clipPath>
+  <g id="tea-floor">
+    <path d="M-14 1H14V15H-14Z" fill="#88412f" />
+    <path d="M-9 2H-2V10H-9ZM2 2H9V10H2Z" fill="#fdd69b" />
+    <path d="M-29-4Q-13-1 0-16Q12-1 29-4L20 2H-20Z" fill="#253e41"/>
+    <path d="M-24-4Q-18-3 0-16Q-6-5-24-4" fill="#ffcf85" />
+  </g>
+</defs>
+<rect width="340" height="420" fill="url(#teahouse)" />
+{[8,16,32,294,317,331].map(x=> <rect x={x} width="3" height="420" fill="#301f2a" opacity=".43" />)}
+<circle cx="168" cy="136" r="155" fill="#442936" stroke="#d59967" stroke-width="2" />
+<g clip-path="url(#tea-opening)">
+  <rect width="340" height="290" fill="url(#tea-mist)"/>
+  <path d="M-8 72Q85 36 122 89Q165 61 209 90L339 50V130H-8Z" fill="#809895" filter="url(#mist)" />
+  <path d="M0 77C70 58 126 103 193 105Q246 79 320 65V140H0Z" fill="#70918c" />
+  <circle cx="184" cy="85" r="63" fill="url(#halo)" />
+  <circle cx="184" cy="85" r="16" fill="#fff6d9" />
+  <path d="M0 72C72 95 65 111 145 131H0ZM340 69L311 73C261 111 247 98 185 138H340Z" fill="#406d6a" />
+  <path fill="#dfc9ae" d="M0 124L165 136L340 117V180H0Z" />
+  <path fill="#427977" d="M0 131Q130 115 178 152Q223 110 320 103V136L193 150L325 157V224H0Z" />
+  <path d="M106 139H165L144 141ZM162 149H244L179 151ZM215 144H254L260 146Z" fill="#fff3cf" />
+  <g transform="translate(234 77)">
+    <path stroke="#374341" stroke-width="2" d="M0-27V-8" />
+    <use href="#tea-floor" transform="scale(.66)" />
+    <use href="#tea-floor" transform="translate(0 15) scale(.83)" />
+    <use href="#tea-floor" y="32" />
+  </g>
+  <path fill="#284e49" d="M340 82Q303 68 282 107Q261 99 249 119Q219 115 216 127L193 132H340Z"/>
+  <path fill="#743933" d="M-10 24Q57 28 105 57L177 36L108 62L146 86C78 42 56 50-10 34Z" />
+  {blossoms.map((transform,i) => (
+    <use href="#tea-bloom" transform={transform} color={["#ffc3b7","#dc776f","#f1998b"][i%3]} />
+  ))}
+  <g class="petals" fill="#ffb4a4">
+    <path d="M97 75q11 1 6 6q-6 2-6-6M145 82q2-9 6-4q-1 4-6 4M64 98q9-5 8 0q-4 5-8 0M163 60q3-8 5-2q-2 4-5 2" />
+  </g>
+</g>
+<path fill="#b5714e" d="M0 157H340V420H0Z"/>
+<path fill="url(#teahouse)" d="M0 178H340V420H0Z"/>
+<path fill="#6b3836" d="M0 174H340V180H0Z"/>
+<ellipse cx="166" cy="169" rx="118" ry="5" fill="#683437" opacity=".46"/>
+<path d="M119 157L175 149L239 161L176 171L116 164Z" fill="#7e4337"/>
+<path d="M130 151L177 160L227 152V161L176 169L121 162Z" fill="#e9bb87"/>
+<path d="M119 158L134 141Q159 137 177 158Q195 140 221 141L237 157Q205 153 177 164Q149 153 119 158Z" fill="#fff3c7"/>
+<path d="M177 164Q195 140 221 141L237 157Q205 153 177 164Z" fill="#f9d695"/>
+<g transform="translate(95 157)">
+  <ellipse rx="22" ry="3.6" cy="7" fill="#f5c992"/>
+  <path d="M-15-12H15Q13 7 3 8H-3Q-14 5-15-12" fill="#264542" />
+  <ellipse cy="-12" rx="15" ry="3.5" fill="#e8b06e" stroke="#315455" stroke-width="1.8"/>
+  <path fill="#fff8d9" opacity=".66" d="M-5-18C-16-32 3-32-8-46Q2-38-4-31Q-9-23-5-18M2-17C-2-24 12-32 7-38Q17-31 2-17" />
+</g>
+<style>
+  .petals { transition: transform 1.45s ease-out; }
+  :global(.study[aria-pressed="true"]) .petals { transform: translate(15px,29px); }
+</style>

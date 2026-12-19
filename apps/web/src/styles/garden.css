@@ -7,9 +7,28 @@
   inset: 0;
 }
 .home .garden-slot .demo {
-  --window-width: 0.82;
+  --window-width: 0.94;
   width: calc(100% * var(--window-width));
   z-index: 0;
+}
+@media (min-width: 821px) {
+  /* Centre the pair from the left edge of the Mac to the right edge of the phone. */
+  .garden-slot .devices[data-view="both"] {
+    width: 94%;
+    margin-inline: auto;
+  }
+  .garden-slot .devices[data-view="both"] .scene:not(:fullscreen) {
+    --phone-overlap: 14cqw;
+    width: 94%;
+    align-self: center;
+  }
+  .garden-slot .devices[data-view="both"] .handset {
+    width: 18.75%;
+    margin-bottom: 2%;
+  }
+  .garden-slot .devices[data-view="phone"] .handset {
+    width: 21.8%;
+  }
 }
 .forest,
 .valley {
@@ -72,10 +91,6 @@
     aspect-ratio: 0.56;
     max-height: 760px;
   }
-  .home .garden-slot .demo {
-    --window-width: 0.94;
-  }
-
   .garden-control {
     top: 6px;
     right: 8px;

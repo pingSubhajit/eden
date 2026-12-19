@@ -1,0 +1,45 @@
+<defs>
+  <linearGradient id="alpine-sky" x2="0" y2="1">
+    <stop stop-color="#b897a2" />
+    <stop offset=".47" stop-color="#ffb18b" />
+    <stop offset=".88" stop-color="#ffe8ad" />
+  </linearGradient>
+  <linearGradient id="alpine-rock" x2=".26" y2="1">
+    <stop stop-color="#ac6154" />
+    <stop offset="1" stop-color="#582c3e" />
+  </linearGradient>
+  <g id="alpine-car">
+    <path d="M5 -2L-3 10V20M-15 19H15" stroke-width="3" stroke="#493740" fill="none" />
+    <rect x="-7" y="-3" width="18" height="5" rx="2" transform="rotate(-17)" fill="#463541" />
+    <rect x="-22" y="20" width="44" height="33" rx="7" fill="#913332" />
+    <rect x="-22" y="20" width="35" height="33" rx="6" fill="#cd4b32" />
+    <path d="M-23 23L-21 19H19L23 23ZM-22 39H22V42H-22Z" fill="#ffe6b3" />
+    <path d="M-19 26H-6V37H-19ZM-3 26H10V37H-3ZM14 26H19V37H14Z" fill="#483645" />
+    <path d="M-19 26H-9L-17 37H-19ZM-3 26H6L-3 37Z" fill="#f1c2a1" opacity=".72" />
+    <rect x="-14" y="52" width="30" height="2.5" rx="1" fill="#50353b" />
+  </g>
+</defs>
+<rect width="340" height="185" fill="url(#alpine-sky)" />
+<circle cx="136" cy="103" r="102" fill="url(#halo)" />
+<circle cx="136" cy="103" r="25" fill="#fff7d5" />
+<path fill="#fff6d7" opacity=".46" d="M-15 60Q50 66 108 51L32 68L-25 71ZM18 94Q101 72 220 88Q98 76 18 94Z" />
+<path fill="#df9785" d="M0 64L45 38L112 103L145 124L215 98L263 82L340 28V251H0Z" />
+<path fill="#fff2ce" d="M0 64L45 38L112 103L54 61L65 81L24 55ZM235 94L263 82L340 28L307 67L304 61L274 93L282 79Z" />
+<path fill="#ba7570" d="M0 74L26 70L86 118L169 164L281 98L295 102L340 75V248H0Z" />
+<path fill="#ffbc8d" d="M26 70L86 118L64 109L27 85L39 102L6 79ZM167 164L281 98L247 128Z" />
+<path fill="#fff1c5" filter="url(#mist)" opacity=".6" d="M-18 110L214 149L-15 122ZM82 182L359 111L347 141Z" />
+<path fill="url(#alpine-rock)" d="M0 83L44 124L59 128L138 191L269 149L340 104V420H0Z" />
+<path fill="#563541" d="M0 111L56 167L164 220L340 126V420H0Z" />
+<path fill="none" stroke="#4a3540" stroke-width="1.3" d="M-3 117L343 10M-2 128L344 21" />
+<use href="#alpine-car" transform="translate(87 100.48) scale(.41)" />
+<g class="gondola">
+  <use href="#alpine-car" transform="translate(253 38)"/>
+</g>
+<g fill="#463141">
+  <path d="M29 113L27 183H17L23 113ZM9 117L41 107L40 112L9 122Z"/>
+  <path d="M0 123Q57 163 107 206H0ZM340 117Q321 136 250 184H340Z" />
+</g>
+<style>
+  .gondola { transition: transform 1.5s cubic-bezier(.4,0,.15,1); }
+  :global(.study[aria-pressed="true"]) .gondola { transform: translate(-69px, 21.34px); }
+</style>

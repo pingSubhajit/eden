@@ -1,0 +1,213 @@
+---
+import { icon } from "../preview/ui";
+import { cards } from "./cards";
+import Landscape from "./Landscape.astro";
+import Demo from "./Demo.astro";
+import Details from "./Details.astro";
+import Shortcut from "./Shortcut.astro";
+---
+
+<section id="features" aria-labelledby="features-title">
+  <Details />
+  <div class="intro">
+    <div>
+      <span class="label"><Fragment set:html={icon("grid")} />Features</span>
+      <h2 id="features-title">A closer look at Eden</h2>
+      <p><span class="hover">Hover over</span><span class="tap">Tap</span> a card to see it in action.</p>
+    </div>
+    <div class="arrows" hidden>
+      <button type="button" aria-label="Previous feature" aria-controls="feature-list" disabled>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M17 10H3m6-6-6 6 6 6" /></svg>
+      </button>
+      <button type="button" aria-label="Next feature" aria-controls="feature-list">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 10h14m-6-6 6 6-6 6" /></svg>
+      </button>
+    </div>
+  </div>
+  <ul id="feature-list">
+    {cards.map((card, index) => (
+      <li>
+        <button class="study" type="button" aria-pressed="false"
+          aria-label={`${card.name}. ${card.action}`} aria-describedby={`caption-${card.id}`}>
+          <span class="picture" aria-hidden="true">
+            <Landscape scene={card.id} />
+            <Demo scene={card.id} />
+            <span class="tag">
+              <Fragment set:html={icon(card.icon)} />
+              {card.name}
+              <span>{index + 1}/{cards.length}</span>
+            </span>
+          </span>
+          <span class="caption" id={`caption-${card.id}`}>
+            <span><strong>{card.lead}</strong>{card.detail}</span>
+            {"shortcut" in card && <Shortcut shortcut={card.shortcut} />}
+          </span>
+        </button>
+      </li>
+    ))}
+  </ul>
+</section>
+
+<script>
+  import { setupFeatures } from "./interactions";
+  document.querySelectorAll<HTMLElement>("#features").forEach(setupFeatures);
+</script>
+
+<style>
+  #features {
+    --margin: max(var(--gutter), (100% - 1480px) / 2);
+    margin-top: clamp(44px, 5.8vw, 96px);
+    scroll-margin-top: calc(100px + env(safe-area-inset-top, 0px));
+    padding-bottom: calc(clamp(86px, 10vw, 160px) + env(safe-area-inset-bottom, 0px));
+  }
+  .intro {
+    margin: 0 var(--margin) 26px;
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .label, .tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+  }
+  .label {
+    background: var(--wash);
+    padding: 4px 9px;
+    color: #555957;
+    border-radius: 7px;
+  }
+  #features :global(.glyph) {
+    width: 14px;
+    height: 14px;
+  }
+  h2 {
+    margin: 14px 0 7px;
+    font: 600 clamp(24px, 2.14vw, 32px)/1.16 var(--sans);
+    letter-spacing: -0.043em;
+    text-wrap: balance;
+  }
+  p, .caption, .tag span { color: var(--muted); }
+  .arrows:not([hidden]) {
+    display: flex;
+    gap: 8px;
+    flex: none;
+  }
+  .arrows button {
+    display: grid;
+    place-items: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    background: var(--wash);
+  }
+  .arrows svg {
+    width: 17px;
+    fill: none;
+    stroke: currentColor;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    stroke-width: 1.5;
+  }
+  .arrows button:disabled { opacity: .36; cursor: default; }
+  .arrows button:enabled:hover { background: #e9eae9; }
+  .arrows button:enabled:active { transform: scale(.94); }
+  ul {
+    display: flex;
+    gap: clamp(14px, 1.25vw, 20px);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: var(--margin);
+    padding: 6px var(--margin);
+    margin-block: -6px;
+  }
+  ul::-webkit-scrollbar { display: none; }
+  li {
+    flex: 0 0 min(82vw, clamp(310px, 25.8vw, 390px));
+    scroll-snap-align: start;
+  }
+  .study {
+    width: 100%;
+    text-align: left;
+    display: block;
+    cursor: inherit;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .picture {
+    position: relative;
+    display: block;
+    overflow: hidden;
+    isolation: isolate;
+    border-radius: 22px;
+    aspect-ratio: 340 / 420;
+    background: #d5ddd4;
+  }
+  .picture::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border: 1px solid #13231c0c;
+    border-radius: inherit;
+  }
+  .study:focus-visible { outline: none; }
+  .study:focus-visible .picture {
+    outline: 3px solid #387cf5;
+    outline-offset: 2px;
+  }
+  .tag {
+    position: absolute;
+    left: 14px;
+    top: 14px;
+    line-height: 20px;
+    border-radius: 99px;
+    background: #ffffffed;
+    padding: 4px 5px 4px 10px;
+    box-shadow: 0 1px 4px #13231c08;
+  }
+  .tag span {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    background: #121b1710;
+    padding: 0 7px;
+    border-radius: inherit;
+    margin-left: 2px;
+  }
+  .study[aria-pressed="true"] .tag {
+    background: white;
+    box-shadow: 0 2px 10px #182d2326;
+  }
+  .hover { display: none; }
+  @media (hover: hover) {
+    ul { cursor: grab; }
+    .hover { display: inline; }
+    .tap { display: none; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .tag { transition: background-color .2s, box-shadow .2s; }
+  }
+  .caption {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 21px;
+    font-size: 13px;
+    margin: 14px 2px 0;
+    text-wrap: balance;
+  }
+  strong { color: var(--ink); font-weight: 550; }
+  @media (max-width: 550px) {
+    .intro { position: relative; margin-bottom: 20px; }
+    .arrows { position: absolute; right: 0; top: -7px; }
+    .arrows button { width: 38px; height: 38px; }
+    .picture { border-radius: 18px; }
+    h2 { margin-top: 20px; }
+    p { font-size: 13px; }
+  }
+</style>

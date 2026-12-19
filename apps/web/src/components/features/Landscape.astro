@@ -1,0 +1,36 @@
+---
+import type { Feature } from "./cards";
+import Marsh from "./views/Marsh.astro";
+import Cableway from "./views/Cableway.astro";
+import Garden from "./views/Garden.astro";
+import Balloons from "./views/Balloons.astro";
+import Falls from "./views/Falls.astro";
+import Observatory from "./views/Observatory.astro";
+
+interface Props { scene: Feature }
+const { scene } = Astro.props;
+const views = {
+  groups: Marsh, continue: Cableway, reader: Garden,
+  pins: Balloons, hide: Falls, find: Observatory,
+};
+const View = views[scene];
+---
+
+<svg class="land" viewBox="0 0 340 420" aria-hidden="true">
+  <View />
+  <rect width="340" height="420" fill="url(#grain)" opacity=".13" />
+</svg>
+
+<style>
+  .land { position: absolute; inset: 0; width: 100%; height: 100%; }
+  @media (prefers-reduced-motion: no-preference) {
+    .land {
+      transform-origin: 50% 24%;
+      transition: transform .65s cubic-bezier(.22,.7,.3,1);
+    }
+    :global(.study[aria-pressed="true"]) .land {
+      transform: scale(1.035);
+      transition-duration: 1.2s;
+    }
+  }
+</style>

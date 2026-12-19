@@ -1,0 +1,47 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(912);
+---
+<defs>
+  <linearGradient id="landing-blue" x2="0" y2="1">
+    <stop stop-color="#221c49" />
+    <stop offset=".36" stop-color="#805193" />
+    <stop offset=".57" stop-color="#f18788" />
+    <stop offset=".58" stop-color="#96568a" />
+    <stop offset="1" stop-color="#1d2551" />
+  </linearGradient>
+  <g id="landing-lamp">
+    <path fill="#191934" d="M-6 0L-3-98H3L6 0ZM-10-91L-18-129H18L10-91ZM-23-127L0-144L23-127ZM-2-137V-153H2V-137Z" />
+    <g class="guide-move" style="--dim:.86">
+      <circle cy="-110" r="94" fill="url(#halo)" opacity=".67" />
+      <path fill="#fffbc3" d="M-13-123H13L7-96H-7Z" />
+      <path fill="#ffba47" d="M-3-123H0V-96H-3Z" />
+    </g>
+  </g>
+</defs>
+<rect width="624" height="200" fill="url(#landing-blue)" />
+{Array.from({ length: 47 }, () => (
+  <circle fill="#fff2c3" r={random() > .9 ? 1.4 : .65} cx={Math.round(random() * 624)} cy={Math.round(random() * 73)} />
+))}
+<path fill="#49416c" d="M0 65Q35 64 92 93Q183 70 260 114H0ZM624 78L542 106L497 94L412 114H624Z" />
+<path fill="#232445" d="M0 99L164 114H0ZM624 88L528 114H624Z" />
+{Array.from({ length: 70 }, () => (
+  <ellipse rx={Math.round(2 + random() * 22)} ry=".9" fill="#fcb3b4" opacity=".45" cx={Math.round(random() * 624)} cy={Math.round(115 + random() * 84)} />
+))}
+<g transform="translate(424 117)">
+  <path fill="#181e40" d="M-61-10H66L55 2H-42ZM-38-26H43V-10H-38ZM-14-32H21V-26H-14ZM-10-32V-44H1V-32ZM27-24V-51H29V-24" />
+  <path fill="#e3a483" d="M-41-26H46V-23H-41ZM-61-11H66V-9H-61Z" />
+  <path fill="#ffab6b" d="M27-49L12-45L27-42Z" />
+  <path stroke="#ffe393" stroke-width="6" stroke-dasharray="6 4" d="M-34-19H41" />
+  <path fill="#241a47" opacity=".66" d="M-39 3H57L27 9H-26L44 13L-34 16ZM1 21L39 18H-39Z" />
+  <path fill="#ffb564" d="M-32 7H16L-9 10ZM-20 14H28L-14 16ZM3 19H37L13 21ZM-8 25H16L0 27Z" />
+</g>
+<path fill="#131733" d="M0 164L307 124L344 125L155 200H0ZM221 149H239V197H221ZM294 128H302V159H294Z" />
+<path fill="#ae5455" d="M0 154L307 122H348L0 194Z" />
+<path stroke="#4e2944" stroke-width="2" d="M0 166H135M97 151H206M155 143H247M197 138H272M239 133H297M270 129H317" />
+<path stroke="#ffc980" stroke-width="2" d="M0 193L348 123" />
+{[[106, 169, 1.06], [218, 147, .67], [278, 134, .42], [312, 128, .28]].map(([x, y, s]) => (
+  <use href="#landing-lamp" transform={`translate(${x} ${y}) scale(${s})`} />
+))}
+<path fill="none" stroke="#201934" stroke-width="2" d="M0 143Q74 171 106 125Q169 173 218 121Q245 143 278 118Q295 132 312 116" />
+<path fill="#ffcd6e" d="M272 152H311L293 155L298 158H266L288 155ZM241 163H283L263 166L268 170H248ZM193 182H259L217 186L239 190H177Z" />

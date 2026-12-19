@@ -1,0 +1,60 @@
+<defs>
+  <linearGradient id="local-sky" x2="0" y2="1">
+    <stop stop-color="#59b7d5" />
+    <stop offset="1" stop-color="#ffefa4" />
+  </linearGradient>
+  <linearGradient id="local-hill" x2=".45" y2="1">
+    <stop stop-color="#e4df5c" />
+    <stop offset="1" stop-color="#278060" />
+  </linearGradient>
+  <g id="local-car">
+    <path fill="#1e3239" d="M-5 17H147V49H-5ZM7 50H37V57H7ZM106 50H136V57H106Z" />
+    <rect width="144" height="49" rx="4" fill="#f5cf8e" />
+    <path fill="#af3529" d="M0 28H144V47H0ZM0 2H144V7H0Z" />
+    <path fill="#203a42" d="M1 47H143V52H1ZM0 1H144V-2H0Z" />
+    <path stroke="#293947" stroke-width="15" stroke-dasharray="13 6" d="M9 18H136" />
+    <path stroke="#ffe7ae" stroke-width="3" d="M0 33H144" />
+    <path stroke="#a55237" d="M22 8V44H35V8M113 8V44H126V8" fill="none" />
+  </g>
+  <g id="local-pole" fill="none" stroke="#233b3e">
+    <path stroke-width="4" d="M0 0V-106M-21-93H14M-11-79H10" />
+    <path stroke-width="2" d="M-17-90V-99M-7-90V-99M9-90V-99M0-71L-19-93" />
+  </g>
+</defs>
+<rect width="624" height="200" fill="url(#local-sky)" />
+<path fill="#fff9d9" d="M102 55Q123 43 153 47Q191 13 230 42L262 45L277 55ZM312 48Q334 34 382 37Q392 17 428 23Q454-14 492 20Q524 8 536 32L593 52Z" />
+<path fill="#73a5a5" d="M0 51L70 12L191 74L302 34L380 67L492 49L624 72V165H0Z" />
+<path fill="#fcf5cd" d="M245 55L302 34L349 54L316 49L295 42L290 49L277 48Z" />
+<path fill="#fff6de" opacity=".65" filter="url(#mist)" d="M-5 49Q132 88 282 70Q499 49 627 63L628 78L-5 95Z" />
+<path fill="#438477" d="M0 9Q93 27 159 70T304 92Q484 49 624 107V159H0Z" />
+<path fill="url(#local-hill)" d="M0 94Q105 63 267 122Q484 95 624 43V200H0Z" />
+<path fill="#528544" d="M343 107Q486 98 624 56V61Q503 100 343 107ZM436 118Q524 106 624 73V80Q535 108 436 118ZM0 98Q70 71 208 110Q82 85 0 107Z" />
+<path fill="#263d35" d="M0 181Q194 104 630 106L624 115Q219 113 50 200H0Z" />
+<path stroke="#ffda93" stroke-width="3" fill="none" d="M0 190Q207 108 628 110" />
+<g class="guide-move" style="--dx:51px;--dy:-4px">
+  <use href="#local-car" transform="translate(484 75) scale(.68 .57)" />
+  <use href="#local-car" transform="translate(360 72) skewY(-1.2) scale(.85 .745)" />
+  <use href="#local-car" transform="translate(230 76) skewY(-4.7) scale(.88 .94)" />
+  <g transform="translate(211 74) rotate(-4)">
+    <rect x="-30" width="75" height="66" rx="11" fill="#862c29" />
+    <rect x="-30" width="69" height="64" rx="10" fill="#ed4b27" />
+    <path fill="#ffe6aa" d="M-30 10Q5 3 39 10V40L5 53L-30 40Z" />
+    <path fill="#233849" d="M-25 15H1V35H-25ZM7 15H34V35H7Z" />
+    <path fill="#76b4bc" d="M-24 16H-3L-24 31ZM8 16H27L8 29Z" />
+    <path stroke="#273235" stroke-width="7" d="M-21 65H32" />
+    <circle cx="4" cy="10" r="34" opacity=".62" fill="url(#halo)" />
+    <circle cx="4" cy="6" r="6" stroke="#733336" stroke-width="3" fill="#fffbc4" />
+    <path stroke="#fffab6" stroke-width="5" d="M-24 48H-15M21 48H31" />
+  </g>
+</g>
+<path fill="#2e6845" d="M0 200Q244 147 624 102V200Z" />
+<path fill="#9cb742" d="M35 200Q252 148 624 98V106Q312 142 35 200M174 200Q287 164 624 118V129Q339 161 174 200M330 200Q411 168 624 147V160Q422 176 330 200" />
+<path fill="#d6cc58" opacity=".65" d="M90 191Q276 146 592 103Q372 124 90 191ZM223 187Q346 152 612 120Q393 139 223 187ZM374 185Q494 154 614 148Q497 149 374 185Z" />
+<use href="#local-pole" transform="translate(103 164) rotate(-4) scale(1.45)" />
+<use href="#local-pole" transform="translate(402 126) scale(.78)" />
+<path d="M0 25L69 24Q255 76 389 53Q509 82 624 69M0 39L106 27Q238 63 408 53Q574 72 624 61" fill="none" stroke="#2f4041" stroke-width="1.4" />
+<g fill="#173c35">
+  <use href="#guide-sprig" transform="translate(24 211) rotate(14) scale(1.5)" />
+  <use href="#guide-sprig" transform="translate(590 215) rotate(-59) scale(1.8)" />
+  <use href="#guide-sprig" transform="translate(625 217) rotate(-14) scale(1.7)" />
+</g>

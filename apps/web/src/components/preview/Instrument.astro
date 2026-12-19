@@ -1,0 +1,23 @@
+---
+import type { ArticleKey } from "../articles";
+import "../../styles/instruments.css";
+
+interface Props {
+  page: ArticleKey;
+}
+
+const captions: Partial<Record<ArticleKey, string>> = {
+  pins: "The timetable slips away when you close the tab. Its address stays pinned on the right, ready for the next time you need the ferry.",
+  spaces: "Each card is a tab. Switch to Work and Saturday’s pages stay in their drawer. Both drawers share one profile.",
+  sync: "The press copies the ticket link to your phone. The key stays on the Mac. It stands for the cookie that tells the railway you’re signed in.",
+};
+const { page } = Astro.props;
+const caption = captions[page];
+---
+
+{caption && (
+  <figure class="instrument">
+    <eden-instrument data-machine={page} aria-hidden="true"></eden-instrument>
+    <figcaption>{caption}</figcaption>
+  </figure>
+)}

@@ -1,0 +1,62 @@
+---
+import { landscape } from "../grove";
+const { random } = landscape(171);
+---
+<defs>
+  <linearGradient id="conservatory-sky" x2=".08" y2="1">
+    <stop stop-color="#8ccdb6" />
+    <stop offset=".55" stop-color="#ffefa1" />
+    <stop offset="1" stop-color="#f69861" />
+  </linearGradient>
+  <linearGradient id="conservatory-glass" x2=".59" y2=".2">
+    <stop stop-color="#48a497" />
+    <stop offset="1" stop-color="#fffacd" />
+  </linearGradient>
+  <g id="conservatory-dome" stroke="#2f6760" stroke-width="2">
+    <path fill="url(#conservatory-glass)" d="M-84 0V-53Q-84-101-14-112V-123H14V-112Q84-101 84-53V0Z" />
+    <path fill="none" d="M0-144V0M-94-53H94M-84-7H84M-72-86H72M-21-123H21M-14-112H14M-14-112Q-58-99-58-53V0M-8-112Q-29-99-29-53V0M14-112Q58-99 58-53V0M8-112Q29-99 29-53V0" />
+    <path fill="#316256" d="M-21 0V-29A21 21 0 0 1 21-29V0Z" />
+    <path fill="#ffda78" d="M-13 0V-29A13 13 0 0 1 13-29V0Z" />
+  </g>
+  <g id="conservatory-gate" fill="#143e3b">
+    <path d="M-88 0V-165H-73V0ZM-91-164L-80-187L-69-164Z" />
+    <path fill="none" stroke="#143e3b" stroke-width="4" d="M-79-140Q-34-144-8-106V0M-81-116Q-47-125-8-88M-25-109V0M-43-120V0M-61-126V0" />
+    <circle cx="-43" cy="-127" r="8" fill="#ffba5c" />
+  </g>
+  <g id="conservatory-flower">
+    {[0, 72, 144, 216, 288].map(r => (
+      <path transform={`rotate(${r})`} d="M0 0C-26-18-11-36 1-31C12-37 24-14 0 0Z" />
+    ))}
+    <circle r="14" fill="#b12b32" opacity=".33" />
+    <circle r="7" fill="#ffdc67" />
+  </g>
+</defs>
+<rect width="624" height="200" fill="url(#conservatory-sky)" />
+<circle cx="390" cy="79" r="97" fill="url(#halo)" />
+<path fill="#85ab64" d="M0 149V20Q91 15 122 65Q197 57 248 137H357Q467 58 507 81Q520 16 624 7V149Z" />
+{[185, 439].map(x => <use href="#conservatory-dome" transform={`translate(${x} 151) scale(.65)`} />)}
+<use href="#conservatory-dome" transform="translate(312 151)" />
+<path fill="#568559" d="M227 154Q226 125 245 136Q255 113 265 136Q289 126 290 154ZM332 154Q339 123 355 133Q367 113 376 136Q398 119 398 154Z" />
+<circle cx="312" cy="132" r="67" fill="url(#halo)" opacity=".63" />
+<path fill="#699046" d="M0 109L308 151L624 109V200H0Z" />
+<path fill="#ffe592" d="M290 150H334L421 200H203Z" />
+<path fill="#395746" d="M167 132Q211 160 280 158L201 180ZM456 140Q403 155 344 158L414 181Z" />
+<path fill="#d3b846" d="M211 145L277 155L262 164L233 166ZM347 155L412 145L390 166L362 163Z" />
+<path fill="#edab5c" d="M271 162H355L276 165ZM242 183L361 175L375 180Z" />
+<path stroke="#193934" stroke-width="2.5" fill="none" d="M-3 4Q219 66 418 37L640 15" />
+<g class="guide-move" style="--dx:26px;--dy:-30px">
+  <path fill="#302c3f" d="M383 52L402 23Q407 10 422 16L428 22L441 24L427 27Q424 39 407 37Z" />
+  <path fill="#139ddb" d="M383 52Q400 17 416 24Q411 36 383 52Z" />
+  <path fill="#fff7cd" d="M417 26L426 27L419 34Z" />
+</g>
+{[1, -1].map(side => (
+  <g transform={`translate(${312 - side * 90} 204) scale(${side} 1)`}>
+    <use href="#conservatory-gate" />
+    {Array.from({ length: 13 }, (_, i) => (
+      <use href="#guide-sprig" fill={i % 2 ? "#296446" : "#103d38"} transform={`translate(${-233+i * 17} 20) rotate(${Math.round(random() * 68-32)}) scale(${(2.3-i * .13).toFixed(2)})`} />
+    ))}
+    {Array.from({ length: 9 }, (_, i) => (
+      <use href="#conservatory-flower" fill={["#f9694e", "#ffad36", "#df3f56"][i % 3]} transform={`translate(${-213+i * 21} ${Math.round(-random() * (132-i * 8))}) rotate(${i * 13}) scale(${(random() * .63+.34).toFixed(2)})`} />
+    ))}
+  </g>
+))}
