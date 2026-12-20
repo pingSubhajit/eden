@@ -186,9 +186,49 @@ struct TabContent: View {
                 // there (pageTop).
                 .ignoresSafeArea(edges: .top)
                 .overlay(alignment: .top) { ClockBand(tab: tab) }
+                .overlay {
+                    if let url = tab.url, FieldGuide(url: url) != nil {
+                        GuideCover(tab: tab).id(tab.id)
+                    }
+                }
         } else {
             StartPage(browser: browser, tab: tab, searching: searching, openDeck: openDeck)
                 .environment(\.colorScheme, tab?.isPrivate == true ? .dark : colorScheme)
+        }
+    }
+}
+
+/// Only for the first paint of an offline guide. Switching back to an
+/// already drawn tab must never put a spinner over it.
+private struct GuideCover: View {
+    let tab: Tab
+    @Environment(\.colorScheme) private var scheme
+    @State private var visible: Bool
+
+    init(tab: Tab) {
+        self.tab = tab
+        _visible = State(initialValue: tab.committedHost == nil || tab.isLoading)
+    }
+
+    var body: some View {
+        if visible {
+            let ready = tab.committedHost != nil && !tab.isLoading
+            ProgressView("Opening Eden Field Guide")
+                .font(.subheadline).multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(scheme == .dark ? FirstPages.ink : FirstPages.paper, ignoresSafeAreaEdges: .all)
+                .allowsHitTesting(false)
+                .task(id: ready) {
+                    guard ready else { return }
+                    await tab.waitForPaint()
+                    if !Task.isCancelled { visible = false }
+                }
+                .task {
+                    // A cancelled load or a stalled WebKit process may never paint.
+                    try? await Task.sleep(for: .seconds(5))
+                    if !Task.isCancelled { visible = false }
+                }
         }
     }
 }

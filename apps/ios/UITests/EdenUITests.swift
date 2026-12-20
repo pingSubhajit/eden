@@ -1935,6 +1935,27 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
     }
 
+    func testWelcomeDocumentsOpenWithoutLeavingSetup() throws {
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launch()
+        let next = app.buttons["welcome-next"]
+        XCTAssertTrue(next.waitForExistence(timeout: 10))
+        for (label, heading) in [("Terms of Use", "Who these terms are between"), ("Privacy Policy", "The short version")] {
+            let link = app.links[label]
+            XCTAssertTrue(link.waitForExistence(timeout: 3))
+            link.tap()
+            let title = app.staticTexts[heading]
+            XCTAssertTrue(title.waitForExistence(timeout: 4))
+            // The accessibility tree can still find white text on a white sheet.
+            let ink = try welcomeSample(XCUIScreen.main.screenshot().image, in: title.frame)
+            XCTAssertGreaterThan(Int(ink.max() ?? 0) - Int(ink.min() ?? 0), 100)
+            shot(label)
+            app.buttons["welcome-legal-done"].tap()
+            XCTAssertTrue(next.waitForExistence(timeout: 4))
+        }
+    }
+
     func testWelcomeCanBeReadAndDismissed() {
         app.terminate()
         app.launchEnvironment["EDEN_WELCOME"] = "1"
@@ -1942,10 +1963,8 @@ final class EdenUITests: XCTestCase {
         let next = app.buttons["welcome-next"]
         XCTAssertTrue(next.waitForExistence(timeout: 10))
         shot("welcome")
-        for title in ["Pins and spaces", "Your tabs on every device", "Make Eden yours"] {
-            next.tap()
-            XCTAssertTrue(app.staticTexts[title].waitForExistence(timeout: 5))
-        }
+        next.tap()
+        XCTAssertTrue(app.staticTexts["Make Eden yours"].waitForExistence(timeout: 5))
         app.buttons["welcome-dismiss"].tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
         app.terminate()
@@ -1953,6 +1972,188 @@ final class EdenUITests: XCTestCase {
         app.launch()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
         XCTAssertFalse(next.exists)
+    }
+
+    private func welcomeSample(_ image: UIImage, in area: CGRect) throws -> [UInt8] {
+        let pixels = area.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
+        let sample = try XCTUnwrap(image.cgImage?.cropping(to: pixels))
+        let width = Int(area.width), height = Int(area.height)
+        let grey = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                           bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
+        grey.draw(sample, in: CGRect(origin: .zero, size: area.size))
+        let bytes = try XCTUnwrap(grey.data?.assumingMemoryBound(to: UInt8.self))
+        return Array(UnsafeBufferPointer(start: bytes, count: width * height))
+    }
+
+    func testWelcomeSwipesFollowTheSamePagesAsTheButtons() throws {
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 8))
+        app.swipeLeft(velocity: .slow)
+        XCTAssertTrue(app.buttons["welcome-engine"].waitForExistence(timeout: 5))
+        // Let go partway through going back. The current page stays put.
+        let middle = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        let partway = app.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.4))
+        middle.press(forDuration: 0.1, thenDragTo: partway, withVelocity: .slow, thenHoldForDuration: 0.25)
+        let selector = app.buttons["welcome-engine"]
+        XCTAssertTrue(selector.isHittable)
+        let original = selector.label
+        let position = selector.frame
+        let card = all("welcome-settings-card").firstMatch.frame
+        selector.tap()
+        let menu = all("welcome-engine-menu").firstMatch
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        XCTAssertEqual(menu.frame.width, card.width, accuracy: 1)
+        XCTAssertEqual(menu.frame.midX, card.midX, accuracy: 1)
+        XCTAssertLessThan(menu.frame.minY, card.minY)
+        // The accessibility frame ends at the last button when all rows
+        // fit. Check the visible edge of the paper instead.
+        let strip = CGRect(x: card.midX, y: card.maxY - 24, width: 1, height: 24)
+        let edge = try welcomeSample(XCUIScreen.main.screenshot().image, in: strip)
+        XCTAssertEqual(edge.filter { $0 < 225 }.count, 12, accuracy: 1)
+        XCTAssertTrue(app.buttons["Kagi"].exists)
+        XCTAssertTrue(app.buttons["Qwant"].isHittable)
+        shot("Search menu over setup")
+        app.buttons["welcome-engine-back"].tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(selector.label, original)
+        selector.tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.24)).tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(selector.label, original)
+        XCTAssertEqual(selector.frame.midY, position.midY, accuracy: 1)
+        app.swipeLeft(velocity: .slow)
+        XCTAssertTrue(selector.isHittable)
+        XCTAssertFalse(menu.exists)
+        selector.tap()
+        app.buttons["Qwant"].tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(selector.label.contains("Qwant"))
+        XCTAssertEqual(selector.frame.minX, position.minX, accuracy: 1)
+        XCTAssertEqual(selector.frame.midY, position.midY, accuracy: 1)
+        shot("Engine after selection")
+        app.swipeRight(velocity: .slow)
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 5))
+        app.buttons["welcome-next"].tap()
+        XCTAssertTrue(selector.label.contains("Qwant"))
+        app.buttons["welcome-open"].tap()
+        expectPage("Eden on the train")
+    }
+
+    func testWelcomeEngineLabelAtXXLarge() throws {
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryXXL"]
+        app.launch()
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 8))
+        app.buttons["welcome-next"].tap()
+        let card = all("welcome-settings-card").firstMatch
+        let menu = all("welcome-engine-menu").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5))
+
+        // The button can stay put while its label moves. Measure the ink
+        // just after the magnifying glass, above the second line.
+        func labelOrigin(_ panel: XCUIElement) throws -> CGPoint {
+            let area = CGRect(x: 46, y: 10, width: 94, height: 48)
+            let bytes = try welcomeSample(panel.screenshot().image, in: area)
+            let ink = bytes.indices.filter { bytes[$0] < 128 }
+            let x = try XCTUnwrap(ink.map { $0 % Int(area.width) }.min())
+            let y = try XCTUnwrap(ink.first) / Int(area.width)
+            return CGPoint(x: x, y: y)
+        }
+
+        let start = try labelOrigin(card)
+        app.buttons["welcome-engine"].tap()
+        XCTAssertTrue(menu.waitForExistence(timeout: 5))
+        let header = try labelOrigin(menu)
+        app.buttons["DuckDuckGo"].tap()
+        XCTAssertTrue(menu.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["welcome-engine"].label.contains("DuckDuckGo"))
+        for origin in [header, try labelOrigin(card)] {
+            XCTAssertEqual(start.x, origin.x, accuracy: 1)
+            XCTAssertEqual(start.y, origin.y, accuracy: 1)
+        }
+    }
+
+    func testWelcomeWithLargeText() {
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
+        app.launch()
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 8))
+        shot("Welcome intro large text")
+        app.buttons["welcome-next"].tap()
+        XCTAssertTrue(app.buttons["welcome-engine"].waitForExistence(timeout: 5))
+        shot("Welcome large text")
+        app.buttons["welcome-engine"].tap()
+        XCTAssertTrue(app.buttons["Kagi"].waitForExistence(timeout: 5))
+        shot("Engines large text")
+        app.buttons["Kagi"].tap()
+        XCTAssertTrue(all("welcome-engine-menu").firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["welcome-engine"].label.contains("Kagi"))
+        shot("Selected engine large text")
+        app.buttons["welcome-open"].tap()
+        expectPage("Eden on the train")
+    }
+
+    func testWelcomeOpensTwoLocalPagesAndReplayLeavesThemAlone() throws {
+        try XCTSkipUnless(overview, "Uses the phone's address bar")
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 8))
+        app.buttons["welcome-next"].tap()
+        app.buttons["welcome-engine"].tap()
+        XCTAssertTrue(app.buttons["Kagi"].waitForExistence(timeout: 5))
+        shot("Welcome search engines")
+        app.buttons["Kagi"].tap()
+        XCTAssertTrue(app.buttons["welcome-engine"].label.contains("Kagi"))
+        XCTAssertTrue(app.buttons["welcome-open"].waitForExistence(timeout: 5))
+        shot("Welcome settings")
+        app.buttons["welcome-open"].tap()
+        expectPage("Eden on the train")
+        shot("Welcome guide")
+        app.buttons["address"].swipeLeft()
+        expectPage("Tabs that follow you")
+        shot("Welcome second guide")
+        openMenu("Settings")
+        let field = app.textFields["settings-search"]
+        field.tap()
+        field.typeText("welcome")
+        app.buttons["show-welcome"].tap()
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 5))
+        shot("Welcome replay")
+        XCTAssertFalse(app.buttons["Close"].exists)
+        app.buttons["welcome-next"].tap()
+        XCTAssertTrue(app.buttons["welcome-engine"].label.contains("Kagi"))
+        app.buttons["welcome-open"].tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.terminate()
+        app.launchEnvironment["EDEN_FRESH"] = nil
+        app.launch()
+        expectPage("Tabs that follow you")
+        showTabs()
+        XCTAssertEqual(all("tab-card").count, 2)
+    }
+
+    func testWelcomeOnAnotherDeviceContinuesWithoutSetup() throws {
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now),"front":0,"tabs":[
+          {"title":"A page from my Mac","url":"\(try fixture("page-one.html"))","scroll":0.45}]}]
+        """
+        app.launch()
+        XCTAssertTrue(app.staticTexts["Welcome back"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["welcome-next"].exists)
+        shot("Welcome back")
+        app.buttons["welcome-resume"].tap()
+        expectPage("PAGE-ONE")
+        showTabs()
+        XCTAssertEqual(all("tab-card").count, 1)
     }
 
     func testThePageMenuChangesAndResetsTextSize() throws {

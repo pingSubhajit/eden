@@ -910,7 +910,7 @@ final class Browser {
 
     /// `row`: the space's tabs, in their order.
     private func session(of space: UUID, from row: [Tab]) -> Session {
-        let kept = row.filter { Continuity.page($0.url) != nil }
+        let kept = row.filter { Continuity.page($0.url) != nil || $0.url.flatMap(FieldGuide.init(url:)) != nil }
         let entries = kept.compactMap { tab in
             tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin, lastUsed: tab.lastUsed,
                                         putAway: tab.putAway ? true : nil, nickname: tab.nickname, group: tab.group) }

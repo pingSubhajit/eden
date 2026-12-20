@@ -362,10 +362,7 @@ struct WalkArrival: View {
                 if arrival.tab.isBuilt {
                     let page = arrival.tab.webView
                     if page.window != nil, !page.bounds.isEmpty, !page.isLoading {
-                        let config = WKSnapshotConfiguration()
-                        config.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
-                        config.afterScreenUpdates = true
-                        _ = try? await page.takeSnapshot(configuration: config)
+                        await arrival.tab.waitForPaint()
                         if !Task.isCancelled { reveal() }
                         return
                     }

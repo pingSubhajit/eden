@@ -38,6 +38,8 @@ import os
 
 @Observable
 final class Syncing {
+    private(set) var setupKnown = false
+
     /// Where sync is, for Settings.
     private(set) var status: CloudSync.Status = .idle
     /// Your other devices' open tabs, newest first.
@@ -158,6 +160,7 @@ final class Syncing {
     }
 
     private func detach() {
+        setupKnown = false
         timer?.invalidate()
         timer = nil
         bag.removeAll()
@@ -238,6 +241,7 @@ final class Syncing {
     }
 
     fileprivate func received(_ live: [String: String]) {
+        setupKnown = FirstRun.known(live)
         outgoing = outgoing.filter { live[$0.key] == nil }
         heardAsks = live.filter { SyncItems.isAsk($0.key) }
         answerAsks(in: live)
@@ -429,6 +433,7 @@ final class AppScope: SyncScope {
         if !owned { takeOwnership(of: agreed) }
         browser.settings.adoptSuggestions(from: agreed)
         var items = browser.settings.syncItems
+        FirstRun.record(finished: Store.settings.bool(forKey: FirstRun.seen), agreed: agreed, in: &items)
         if !owned { for key in Settings.spaceSettings { items[key] = nil } }
         let tabs = openTabs(agreed: agreed[own])
         syncing.shareFront(tabs.frontPage, closed: tabs.closed)
