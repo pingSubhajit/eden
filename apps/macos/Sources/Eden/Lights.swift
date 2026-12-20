@@ -49,6 +49,7 @@ final class Lights: NSObject {
     private let moved: () -> Void
     private let centreX: (NSWindow) -> CGFloat
     private var placing = false
+    private var recheckScheduled = false
     /// AppKit's own spacing between the three, read once from its first
     /// layout and kept. Read again on every pass, it was caught while AppKit
     /// was halfway through putting them back after a resize — one button
@@ -79,10 +80,23 @@ final class Lights: NSObject {
         if let bar = buttons.first?.superview, let container = bar.superview {
             for view in [container, bar] + buttons {
                 view.postsFrameChangedNotifications = true
-                centre.addObserver(self, selector: #selector(place), name: NSView.frameDidChangeNotification, object: view)
+                centre.addObserver(self, selector: #selector(recheck), name: NSView.frameDidChangeNotification, object: view)
             }
         }
         place()
+    }
+
+    // AppKit can still move the zoom button after it sends the last frame
+    // notification, for instance when window capture ends. Check the whole
+    // row once it has finished laying out the title bar.
+    @objc private func recheck() {
+        guard !recheckScheduled else { return }
+        recheckScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if self.misplaced() { self.place() }
+            self.recheckScheduled = false
+        }
     }
 
     private var buttons: [NSButton] {

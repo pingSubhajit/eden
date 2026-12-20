@@ -103,14 +103,22 @@ enum DevToolsPackage: String, CaseIterable, Identifiable {
     }
 }
 
-/// Web Inspector keeps the keys until Full is explicitly chosen. Switching
-/// back to Lite or removing Full clears that choice, even across restarts.
+/// Full is ready on first use. Its code is verified and loaded only when
+/// a tool opens. A saved empty list means the user removed the tools.
 struct DevToolsChoice: Equatable {
     private(set) var installed: Set<DevToolsPackage>
     private(set) var primary: DevToolsPackage?
     private(set) var useFull: Bool
 
     init(settings: UserDefaults, available: Set<DevToolsPackage>) {
+        if available.contains(.full), settings.object(forKey: "devtools.installed") == nil,
+           settings.object(forKey: "devtools.primary") == nil,
+           settings.object(forKey: "devtools.inspectWithFull") == nil {
+            installed = [.full]
+            primary = .full
+            useFull = true
+            return
+        }
         let installed = Set((settings.stringArray(forKey: "devtools.installed") ?? [])
             .compactMap(DevToolsPackage.init(rawValue:))).intersection(available)
         self.installed = installed

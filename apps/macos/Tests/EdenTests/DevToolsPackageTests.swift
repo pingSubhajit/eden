@@ -17,25 +17,44 @@ final class DevToolsPackageTests: XCTestCase {
         return store
     }
 
-    func testInstallNeedsExplicitInspectorChoiceAndPersistsIt() throws {
+    func testFullIsTheDefaultOnlyWhenBundled() throws {
+        let store = try settings()
+        let choice = DevToolsChoice(settings: store, available: [.lite, .full])
+        XCTAssertEqual(choice.installed, [.full])
+        XCTAssertEqual(choice.primary, .full)
+        XCTAssertTrue(choice.useFull)
+        XCTAssertNil(store.object(forKey: "devtools.installed"))
+        XCTAssertNil(DevToolsChoice(settings: store, available: [.lite]).primary)
+        XCTAssertFalse(DevToolsChoice(settings: store, available: []).useFull)
+    }
+
+    func testSavedInspectorAndRemovalSurviveRelaunch() throws {
         let store = try settings()
         let available = Set(DevToolsPackage.allCases)
         var choice = DevToolsChoice(settings: store, available: available)
-        XCTAssertNil(choice.primary)
-        XCTAssertFalse(choice.useFull)
-        choice.install(.full)
+        choice.inspectWithFull(false)
+        choice.save(to: store)
+        choice = DevToolsChoice(settings: store, available: available)
         XCTAssertEqual(choice.primary, .full)
         XCTAssertFalse(choice.useFull)
         choice.inspectWithFull(true)
         choice.save(to: store)
         XCTAssertTrue(DevToolsChoice(settings: store, available: available).useFull)
-        XCTAssertNil(DevToolsChoice(settings: store, available: [.lite]).primary)
-        XCTAssertFalse(DevToolsChoice(settings: store, available: []).useFull)
+        choice.remove(.full)
+        choice.save(to: store)
+        choice = DevToolsChoice(settings: store, available: available)
+        XCTAssertTrue(choice.installed.isEmpty)
+        XCTAssertNil(choice.primary)
+        XCTAssertFalse(choice.useFull)
     }
 
     func testSwitchAndRemovalReturnKeysToWebInspector() throws {
-        var choice = DevToolsChoice(settings: try settings(), available: [.lite, .full])
+        let store = try settings()
+        var choice = DevToolsChoice(settings: store, available: [.lite, .full])
+        choice.remove(.full)
         choice.install(.lite)
+        choice.save(to: store)
+        choice = DevToolsChoice(settings: store, available: [.lite, .full])
         choice.select(.full)
         choice.inspectWithFull(true)
         XCTAssertEqual(choice.primary, .lite)

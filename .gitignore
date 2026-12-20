@@ -5,6 +5,9 @@ build/
 *.xcuserstate
 .DS_Store
 
+# The website can also write its prerender cache at the repository root.
+/.astro/
+
 # Python's bytecode cache, left in Tests/ by the probe scripts.
 __pycache__/
 

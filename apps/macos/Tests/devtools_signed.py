@@ -11,12 +11,13 @@ def main():
         sv.launch()
         sv.page("tall")
         common = ["lighthouse", "recorder", "device"]
-        for edition in ("lite", "full"):
-            result = sv.cmd({"do": "toolPackages", "edition": edition})
+        # The first inspector shortcut must work without visiting Settings.
+        for edition in ("full", "lite"):
+            result = sv.cmd({"do": "toolPackages", "edition": edition, "useDefault": edition == "full"})
             items = common if edition == "lite" else ["devtools", "console", "pick"] + common
             assert result["items"] == items, result
             assert result["open"] and result["closed"] and result["removed"], result
-            print(edition, "installed, opened and removed")
+            print(edition, "opened and removed")
     finally:
         sv.finish()
 

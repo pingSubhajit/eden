@@ -10,7 +10,10 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
-- On Mac, install Lite or Full developer tools from Settings. Use the built-in Web Inspector by default and in private tabs.
+- During setup, the sync switch stays in place as its description changes. Only the text fades, unless Reduce Motion is on.
+- On Mac, the window buttons stay aligned when screen recording stops.
+
+- On Mac, Developer Tools Full is ready by default. Eden keeps your saved inspector choice and always uses Web Inspector in private tabs.
 
 - On Mac, choose a web inbox for email links. Drafts stay out of History, saved tabs and sync.
 - On Mac, remember which sites may open an app. Remove permissions in Settings. Private choices end with the tab.
