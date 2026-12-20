@@ -19,6 +19,7 @@ struct Page: View {
     /// The window, for a tab showing one of Eden's own pages, which are
     /// drawn here in the web page's place (see InternalPages.swift).
     var browser: Browser?
+    var transparent = false
 
     var body: some View {
         ZStack {
@@ -30,7 +31,8 @@ struct Page: View {
             // the stage was never told to take it back when it landed, and
             // the tab stayed empty. Nothing, then the page, is a change.
             if holdsPage {
-                WebStage(page: !tab.isWeb || tab.asleep || tab.floating ? nil : tab.web, corner: corner)
+                WebStage(page: !tab.isWeb || tab.asleep || tab.floating ? nil : tab.web,
+                         corner: corner, transparent: transparent && !tab.shy)
             }
 
             if let page = tab.page, let browser {
@@ -298,6 +300,7 @@ private struct HistoryList: View {
 struct WebStage: NSViewRepresentable {
     let page: NSView?
     var corner: CGFloat = 0
+    var transparent = false
 
     // The hosted page's previous bounds are not an ideal size for this layout.
     // Accept the offered room so a window can shrink around its browser chrome.
@@ -311,7 +314,7 @@ struct WebStage: NSViewRepresentable {
 
     func updateNSView(_ view: StageView, context: Context) {
         view.corner = corner
-        view.show(page)
+        view.show(page, transparent: transparent)
     }
 }
 
@@ -328,6 +331,79 @@ final class StageView: NSView {
     /// Now there is one fact and one rule: show `wanted`, and put that right on
     /// every layout. Nothing to fall out of step with.
     private weak var wanted: NSView?
+    private(set) var transparent = false
+
+    /// Only the page in front can cover a hole in the window blur. A
+    /// hidden call, a placeholder or a view lent to a video cannot.
+    var opaquePage: WKWebView? {
+        guard let page = wanted as? WKWebView, page.superview === self,
+              !page.isHidden, page.alphaValue == 1, page.fullscreenState == .notInFullscreen,
+              (page as? PageView)?.onGlass != true else { return nil }
+        return page
+    }
+
+    /// A site's text needn't follow the window appearance. In particular,
+    /// a page with no styles expects black type on white even on a dark
+    /// Mac. Put a little light or dark behind it only if the two disagree.
+    /// The site's own painted background always covers this layer.
+    static func glassPaper(lightInk: Bool, dark: Bool) -> NSColor? {
+        guard lightInk != dark else { return nil }
+        return NSColor(white: lightInk ? 0 : 1, alpha: 0.72)
+    }
+
+    private var paperTicket = 0
+
+    func matchPaper(_ page: PageView) {
+        guard page === wanted else { return }
+        paperTicket += 1
+        let ticket = paperTicket
+        guard page.onGlass else { layer?.backgroundColor = nil; return }
+        // When the window goes light, Dusk's light type can still be
+        // there until the page has taken its own colours back.
+        if page.duskGround != nil { layPaper(lightInk: true); return }
+        guard page.url != nil else { layer?.backgroundColor = nil; return }
+        page.evaluateInSearch(Self.lightInk) { [weak self, weak page] value in
+            guard let self, ticket == self.paperTicket, let page, self.wanted === page,
+                  page.superview === self, page.onGlass else { return }
+            self.layPaper(lightInk: value as? Bool ?? false)
+        }
+    }
+
+    private func layPaper(lightInk: Bool) {
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        wantsLayer = true
+        layer?.backgroundColor = Self.glassPaper(lightInk: lightInk, dark: dark)?.cgColor
+    }
+
+    /// Only the brightness of the default type comes back, in Eden's
+    /// isolated world. Use a pixel to read colours outside sRGB too.
+    private static let lightInk = #"""
+    (() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 1;
+        const pen = canvas.getContext('2d');
+        pen.fillStyle = getComputedStyle(document.body || document.documentElement).color;
+        pen.fillRect(0, 0, 1, 1);
+        const [r, g, b] = pen.getImageData(0, 0, 1, 1).data;
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b > 128;
+    })()
+    """#
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if let page = wanted as? PageView, page.onGlass { matchPaper(page) }
+    }
+
+    override func willRemoveSubview(_ subview: NSView) {
+        if let page = subview as? PageView { page.setGlass(false) }
+        if subview === wanted { GlassPanes.unsettle(window) }
+        super.willRemoveSubview(subview)
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if window !== newWindow { GlassPanes.unsettle(window) }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     /// A page on its way out to the floating window (Browser.lift), kept
     /// here unseen under the one on show until the little window takes it,
@@ -442,6 +518,7 @@ final class StageView: NSView {
     override func layout() {
         super.layout()
         settle()
+        GlassPanes.unsettle(window)
     }
 
     /// A key the page didn't use, stopped here. WebKit gives such a key back
@@ -459,7 +536,17 @@ final class StageView: NSView {
         guard wanted != nil else { return super.keyDown(with: event) }
     }
 
-    func show(_ page: NSView?) {
+    func show(_ page: NSView?, transparent: Bool = false) {
+        if page !== wanted || transparent != self.transparent {
+            GlassPanes.unsettle(window)
+            if self.transparent {
+                // A call or video can stay in this stage, unseen. Give it
+                // its paper back so selecting it again matches the new ground.
+                if let old = wanted as? PageView, old.superview === self { old.setGlass(false) }
+                layer?.backgroundColor = nil
+            }
+            self.transparent = transparent
+        }
         if let page, page === parting {
             parting = nil
             page.alphaValue = 1
@@ -550,6 +637,14 @@ final class StageView: NSView {
     }
 
     private func settle() {
+        defer {
+            // A page kept for a call or a video may still be under the
+            // front one. Never let a different tab show through its paper.
+            if let page = wanted as? PageView, page.superview === self {
+                page.setGlass(transparent && page.fullscreenState == .notInFullscreen &&
+                              !subviews.contains { $0 !== page && !$0.isHidden && $0.alphaValue > 0 })
+            }
+        }
         // A video filling the screen has its page lent to WebKit's own
         // window, with a placeholder left here in its place. The chrome
         // stepping aside lays this stage out again in that same moment, and

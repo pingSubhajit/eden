@@ -95,6 +95,7 @@ struct Greys {
     var muted = Palette.muted
     var faint = Palette.faint
     var strong = false
+    var hairline = Palette.hairline
 
     // On a colour, give each row the same step from the background as
     // on the plain ground. An opaque grey can disappear into the tint.
@@ -107,6 +108,16 @@ struct Greys {
     static let bold = Greys(wash: shade(0.10, 0.28), hover: shade(0.06, 0.16),
                             tile: shade(0.07, 0.20), pinLive: shade(0.16, 0.42),
                             muted: shade(0.66, 0.82), faint: shade(0.42, 0.62), strong: true)
+
+    /// A solid hairline reads as a white edge on a dark desktop.
+    private static let glassLine = shade(0.09, 0.10)
+    private static let strongLine = shade(0.14, 0.24)
+
+    static func glass(frame: Bool, increasedContrast: Bool) -> Greys {
+        var result = increasedContrast ? bold : frame ? tintedFrame : tintedWhite
+        result.hairline = increasedContrast ? strongLine : glassLine
+        return result
+    }
 
     private static func shade(_ light: CGFloat, _ dark: CGFloat) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
@@ -525,6 +536,7 @@ private struct PopoverGround: ViewModifier {
 /// card each, drawn by the stage that holds them (see PaneStage).
 struct CardEdge: ViewModifier {
     let on: Bool
+    var transparent = false
 
     // One shape of view, on or off: a page whose view were rebuilt as the
     // card comes and goes (Settings' page as a card, a video taking the
@@ -536,12 +548,12 @@ struct CardEdge: ViewModifier {
             .clipShape(CardShape(on: on))
             .background {
                 CardShape(on: on)
-                    .fill(on ? Palette.ground : .clear)
-                    .shadow(color: .black.opacity(on ? CardEdge.shadow : 0), radius: 6, y: 1)
+                    .fill(on && !transparent ? Palette.ground : .clear)
+                    .shadow(color: .black.opacity(on && !transparent ? CardEdge.shadow : 0), radius: 6, y: 1)
             }
             .overlay {
                 CardShape(on: on)
-                    .strokeBorder(Color.primary.opacity(on ? CardEdge.edge : 0), lineWidth: 1)
+                    .strokeBorder(Color.primary.opacity(on && !transparent ? CardEdge.edge : 0), lineWidth: 1)
                     .allowsHitTesting(false)
             }
     }

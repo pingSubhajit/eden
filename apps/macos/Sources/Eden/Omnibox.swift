@@ -269,8 +269,10 @@ struct Omnibox: View {
                 .modifier(OutsideOnly(radius: 14))
             if solid {
                 shape.fill(Palette.ground)
+            } else if browser.glassy {
+                PanelGround(glassy: true, style: browser.prefs.glassStyle, cornerRadius: 14)
             } else {
-                Blur().clipShape(shape)
+                FrostedPanel().clipShape(shape)
                 shape.fill(Palette.ground.opacity(0.86))
             }
         }
@@ -611,20 +613,6 @@ struct FittedRows<Rows: View>: View {
             }
         }
     }
-}
-
-/// What is under the panel, blurred: the page in the same window, not the
-/// desktop behind it.
-private struct Blur: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .withinWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 /// A view's drawing outside a rounded rectangle of its own size only: a

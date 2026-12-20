@@ -157,6 +157,7 @@ final class Dusk: ObservableObject {
     /// no script, observer or sheet at all. Nil when there is no picture to
     /// be had.
     static func look(at web: WKWebView, _ answer: @escaping (Bool?) -> Void) {
+        let glass = (web as? PageView)?.onGlass == true
         let config = WKSnapshotConfiguration()
         config.snapshotWidth = 48
         web.takeSnapshot(with: config) { image, _ in
@@ -168,7 +169,15 @@ final class Dusk: ObservableObject {
                 guard let context = CGContext(data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
                                               bytesPerRow: w * 4, space: srgb,
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
-                context.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+                let rect = CGRect(x: 0, y: 0, width: w, height: h)
+                // Transparent pixels read as black in the sample. Measure
+                // them over WebKit's usual paper so glass doesn't teach
+                // other windows that a plain white site is dark.
+                if glass {
+                    context.setFillColor(gray: 1, alpha: 1)
+                    context.fill(rect)
+                }
+                context.draw(cg, in: rect)
                 return true
             }
             guard drawn, w * h > 0 else { return answer(nil) }
@@ -228,7 +237,7 @@ final class Dusk: ObservableObject {
       // What a site measured is kept by the sites people visit, not by what
       // they embed.
       var native = !framed && ours() && typeof config.known === 'boolean' ? config.known : undefined;
-      var shown = false, told = null, ground = '#fff';
+      var shown = false, told = null, ground = '#fff', glass = false;
 
       // What is kept as the site made it: the pictures, and what the page
       // marks as good as one (see scan).
@@ -266,7 +275,7 @@ final class Dusk: ObservableObject {
         if (now === told) return;
         told = now;
         try {
-          webkit.messageHandlers.officeDusk.postMessage({ dark: native === true, known: native !== undefined, on: shown });
+          webkit.messageHandlers.officeDusk.postMessage({ dark: native === true, known: native !== undefined, on: shown, glass: glass });
         } catch (e) {}
       };
 
@@ -685,6 +694,7 @@ final class Dusk: ObservableObject {
       addEventListener('pageshow', function (event) { if (event.persisted) { told = null; tell(); } });
 
       window.__officeDusk = {
+        glass: function (on) { glass = on; if (paint) paint.glass(on); },
         update: function (next) { config = next; apply(); soon(); },
         // A frame: whether the page around it is darkened now.
         top: function (on) { topOn = on; apply(); soon(); },
@@ -749,7 +759,12 @@ final class DuskRelay: NSObject, WKScriptMessageHandler {
                     DuskRelay.tell(frame, on, in: web) { gone in if gone { tab.duskFrames.removeAll { $0 === frame } } }
                 }
             }
-            web.underPageBackgroundColor = on ? Dusk.underPage : nil
+            web.duskGround = on ? Dusk.underPage : nil
+            web.underPageBackgroundColor = web.onGlass ? .clear : web.duskGround
+            // A document restored from the back list may have been
+            // darkened in a different window or before Glass changed.
+            if on, web.onGlass != (said["glass"] as? Bool ?? false) { web.updateDuskGlass() }
+            web.refreshGlassPaper()
         }
     }
 

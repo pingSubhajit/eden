@@ -53,7 +53,8 @@ struct SplitStage: View {
             immersed: immersed,
             // Each page's load in the band over its own card, with the
             // pages as cards (see LoadingPill.swift).
-            pills: corner > 0 ? browser.prefs : nil
+            pills: corner > 0 ? browser.prefs : nil,
+            transparent: browser.pagesOnGlass && immersed == nil
         )
         .overlay(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {

@@ -192,6 +192,16 @@ struct SpaceLookPicker: View {
 
             section("Strength") { strengthControl }
 
+            if browser.prefs.glass {
+                section("Glass · All spaces") {
+                    VStack(alignment: .leading, spacing: 10) {
+                        let prefs = browser.prefs
+                        GlassSlider(name: "Transparency", value: Binding(get: { prefs.glassClear }, set: { prefs.glassClear = $0 }))
+                        GlassSlider(name: "Grain", value: Binding(get: { prefs.glassGrain }, set: { prefs.glassGrain = $0 }))
+                    }
+                }
+            }
+
             VStack(alignment: .leading, spacing: 12) {
                 Button {
                     withAnimation(Motion.quick) { customOpen.toggle() }
@@ -230,8 +240,9 @@ struct SpaceLookPicker: View {
     private var preview: some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         return ZStack(alignment: .bottomLeading) {
-            shape.fill(browser.asCards ? Palette.frame : Palette.ground)
-            WashLayer(wash: SpaceWash(space))
+            shape.fill(browser.glassy || browser.asCards ? Palette.frame : Palette.ground)
+            WashLayer(wash: SpaceWash(space), glass: browser.glassy)
+                .opacity(browser.glassy ? (1 - browser.prefs.glassClear) * GlassGround.mostTint : 1)
                 .clipShape(shape)
             Image(systemName: space.symbol)
                 .font(.system(size: 20, weight: .medium))
@@ -351,13 +362,15 @@ struct SpaceLookPicker: View {
             }
             .padding(2)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Palette.hover))
-            HStack {
-                Text("Grain").font(.system(size: 12)).foregroundStyle(Palette.ink)
-                Spacer()
-                Toggle("Grain", isOn: Binding(get: { gradient.grain }, set: { on in browser.editGradient(id) { $0.grain = on } }))
-                    .toggleStyle(.switch)
-                    .controlSize(.mini)
-                    .labelsHidden()
+            if !browser.glassy {
+                HStack {
+                    Text("Grain").font(.system(size: 12)).foregroundStyle(Palette.ink)
+                    Spacer()
+                    Toggle("Gradient grain", isOn: Binding(get: { gradient.grain }, set: { on in browser.editGradient(id) { $0.grain = on } }))
+                        .toggleStyle(.switch)
+                        .controlSize(.mini)
+                        .labelsHidden()
+                }
             }
         }
     }
@@ -408,10 +421,12 @@ final class SpaceLookPopover: NSObject, NSPopoverDelegate {
     private let popover = NSPopover()
     private weak var browser: Browser?
     private let before: Space
+    private let glass: (Double, Double)?
 
     private init(browser: Browser, before: Space) {
         self.browser = browser
         self.before = before
+        glass = browser.prefs.glass ? (browser.prefs.glassClear, browser.prefs.glassGrain) : nil
     }
 
     static func show(for browser: Browser, id: UUID, at anchor: NSPoint) {
@@ -440,11 +455,31 @@ final class SpaceLookPopover: NSObject, NSPopoverDelegate {
         guard let window, let picker = shown,
               window === picker.popover.contentViewController?.view.window || window === picker.browser?.window else { return false }
         picker.browser?.restoreLook(picker.before)
+        if let glass = picker.glass, let prefs = picker.browser?.prefs {
+            (prefs.glassClear, prefs.glassGrain) = glass
+        }
         picker.popover.close()
         return true
     }
 
     func popoverWillClose(_ notification: Notification) {
         if Self.shown === self { Self.shown = nil }
+    }
+}
+
+private struct GlassSlider: View {
+    let name: String
+    @Binding var value: Double
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(name)
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.ink)
+            Slider(value: $value, in: 0...1)
+                .controlSize(.small)
+                .labelsHidden()
+                .accessibilityLabel(name)
+        }
     }
 }

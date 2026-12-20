@@ -45,6 +45,7 @@ extension Browser {
         // brought out, it went for a frame, the page bare where the column
         // had been with the window's buttons over it, and slid out again.
         if folded, peeking {
+            leaveOnGlass(false)
             withAnimation(Motion.folding(out: true)) {
                 peeking = false
                 folded = false
@@ -57,7 +58,14 @@ extension Browser {
         // Going away, what a page grows into is in its own colour until
         // WebKit has drawn it there (see cover).
         if !folded { Browser.cover(shownPages) }
-        withAnimation(Motion.folding(out: folded)) { folded.toggle() }
+        setFolded(!folded)
+    }
+
+    func setFolded(_ away: Bool) {
+        let carry = away && !folded && glassy && !Motion.reduced
+        if carry || leavingOnGlass { leaveOnGlass(carry) }
+        withAnimation(Motion.folding(out: !away)) { folded = away }
+        if carry { leaveOnGlass(false, after: Motion.columnAway + 0.1) }
     }
 
     /// The pages on screen beside the column: the one in front, and the
@@ -155,6 +163,7 @@ extension Browser {
 
     /// The folded column out over the page, or back in.
     func peek(_ out: Bool) {
+        if out, leavingOnGlass { leaveOnGlass(false) }
         withAnimation(Motion.folding(out: out)) { peeking = out }
     }
 
@@ -294,17 +303,16 @@ struct Fold: View {
                 // column itself, it was drawn again from every row, icon and
                 // title on each frame of the slide, the column's full height
                 // over: in full screen, the whole screen's, and the slide
-                // lagged there. The column's own ground is opaque, so it is
-                // the same rectangle either way. It wears the window's ground, as
-                // it does beside the page's card (see CardEdge), or its
-                // own white where the page is no card.
+                // lagged there. Cast it only from the opaque ground the
+                // column wears when it peeks over the page. A solid
+                // layer behind the resting column would hide the glass.
                 // Away exactly when the lights are, which ride with it.
                 SideBar(browser: browser, prefs: prefs, onFrame: browser.asCards, onDrag: onDrag)
                     .frame(maxHeight: .infinity, alignment: .top)
                     .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { frame in
                         browser.columnFrame = frame
                     }
-                    .modifier(FoldShadow(x: onRight ? -4 : 4,
+                    .modifier(FoldShadow(ground: browser.columnGround, x: onRight ? -4 : 4,
                                          strength: browser.folded && browser.peeking ? 1 : 0))
                     .offset(x: lightsOff ? (onRight ? prefs.columnWidth : -prefs.columnWidth) : 0)
                     .allowsHitTesting(!lightsOff)
@@ -364,7 +372,7 @@ struct Fold: View {
         .onChange(of: prefs.sideHides) { _, hides in
             resetPending()
             browser.peeking = false
-            withAnimation(Motion.folding(out: !hides)) { browser.folded = hides }
+            browser.setFolded(hides)
         }
         // The address typed into a row is done with, and the pointer went
         // elsewhere while it was: the column goes the way it would have.
@@ -616,6 +624,7 @@ struct Fold: View {
 /// the column's width: the window's buttons ride in its corner by exactly
 /// that much.
 private struct FoldShadow: ViewModifier {
+    let ground: Bool
     var x: CGFloat = 0
     var strength: Double = 1
 
@@ -626,7 +635,7 @@ private struct FoldShadow: ViewModifier {
     /// blank band over the page until the slide was over.
     func body(content: Content) -> some View {
         content.background {
-            Palette.ground.shadow(color: Color.black.opacity(0.14 * strength), radius: 20, x: x)
+            if ground { Palette.ground.shadow(color: Color.black.opacity(0.14 * strength), radius: 20, x: x) }
         }
     }
 }

@@ -379,6 +379,9 @@ final class Browser: NSObject, ObservableObject {
     /// ⌘S: the column folded away, and slid out over the page for a look
     /// while it is (see Fold.swift).
     @Published var folded = false
+    @Published var leavingOnGlass = false
+    var leaveTicket = 0
+    @Published var reduceTransparency = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     @Published var peeking = false {
         // Going back in, the column still lies over the page while it
         // slides, and the page under it hears nothing until it has gone
@@ -3246,14 +3249,14 @@ final class Browser: NSObject, ObservableObject {
     /// window's to add (see ContentView.cards).
     var asCards: Bool { prefs.cards && !fullScreen }
 
-    /// Whether the window tells the Mac it is opaque. Not in full screen on
-    /// a screen faster than 60 Hz: there an opaque window let the Mac send
+    /// Glass needs a clear window. Even a solid window in full screen on
+    /// a screen faster than 60 Hz needs compositing. An opaque window let the Mac send
     /// it straight to the display at a varying rate, and the Mac's own
     /// animations froze while Eden was in front, until something floated
     /// over it. Left not opaque, it is drawn with everything else, in the
     /// same colour.
-    nonisolated static func opaqueGround(fullScreen: Bool, maxRefreshRate: Int) -> Bool {
-        !(fullScreen && maxRefreshRate > 60)
+    nonisolated static func opaqueGround(glassy: Bool = false, fullScreen: Bool, maxRefreshRate: Int) -> Bool {
+        !glassy && !(fullScreen && maxRefreshRate > 60)
     }
 
     /// The window under the views: the colour of the ground the page sits
@@ -3264,8 +3267,9 @@ final class Browser: NSObject, ObservableObject {
         guard let window else { return }
         let rate = maxRefreshRate ?? window.screen?.maximumFramesPerSecond ?? NSScreen.main?.maximumFramesPerSecond ?? 60
         let filling = fullScreen || window.styleMask.contains(.fullScreen)
-        window.isOpaque = Self.opaqueGround(fullScreen: filling, maxRefreshRate: rate)
-        window.backgroundColor = asCards ? Palette.NS.frame : Palette.NS.ground
+        let opaque = Self.opaqueGround(glassy: glassy, fullScreen: filling, maxRefreshRate: rate)
+        if window.isOpaque != opaque { window.isOpaque = opaque }
+        window.backgroundColor = glassy ? .clear : (asCards ? Palette.NS.frame : Palette.NS.ground)
     }
     /// The extension a popup window was opened for (windows.create with
     /// type "popup"), or nil for a browser window. Such a window is small,
@@ -10437,7 +10441,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             guard let self, let tab else { return done() }
             self.duskLook(tab, then: done)
         }
-        if let page = webView as? PageView { page.showFirstFrame(after: look) } else { look {} }
+        if let page = webView as? PageView {
+            page.refreshGlassPaper()
+            page.showFirstFrame(after: look)
+        } else { look {} }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -10446,6 +10453,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         SessionCookies.shared.loaded(webView.configuration.websiteDataStore)
         // A page with nothing to lay out never has a first frame. Done is
         // done, and it is shown.
+        (webView as? PageView)?.refreshGlassPaper()
         (webView as? PageView)?.showFirstFrame()
         // A peek's or a small window's page, looked at again once it is in,
         // as a tab's is below; the rest is for the row's tabs only.

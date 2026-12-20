@@ -316,8 +316,10 @@ struct WindowWash: View {
     private let from: SpaceWash
     private let ground: Color
     private let enabled: Bool
+    private let glass: Bool
 
-    init(browser: Browser, onFrame: Bool) {
+    init(browser: Browser, onFrame: Bool, glass: Bool = false) {
+        self.glass = glass
         offset = browser.spaceSwipeOffset
         width = browser.prefs.columnWidth
         from = browser.wash
@@ -331,10 +333,10 @@ struct WindowWash: View {
 
     var body: some View {
         ZStack {
-            WashLayer(wash: from)
+            WashLayer(wash: from, glass: glass)
                 .animation(Motion.quick, value: from)
             if enabled, offset.value != 0, offset.toward != from {
-                ground.overlay { WashLayer(wash: offset.toward) }
+                ground.overlay { WashLayer(wash: offset.toward, glass: glass) }
                     .compositingGroup()
                     .opacity(Self.share(offset: offset.value, width: width))
                     .transition(.opacity)
@@ -347,15 +349,19 @@ struct WindowWash: View {
 
 struct WashLayer: View {
     let wash: SpaceWash
+    /// Glass uses a single tint and grain over the whole window, even
+    /// during a swipe. Both ends of the swipe supply their full colour.
+    var glass = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let dark = scheme == .dark
         let strength = wash.strength
+        let opacity = glass ? 1 : strength.opacity(dark: dark)
         ZStack {
             switch wash.look {
             case .colour(let index):
-                Spaces.toned(index, strength, dark: dark).opacity(strength.opacity(dark: dark))
+                Spaces.toned(index, strength, dark: dark).opacity(opacity)
             case .gradient(let gradient):
                 GeometryReader { geo in
                     // In the picker there is no window coordinate space.
@@ -364,8 +370,8 @@ struct WashLayer: View {
                     let frame = CGRect(x: -room.minX, y: -room.minY, width: geo.size.width, height: geo.size.height)
                     let ends = gradient.points(frame: frame, room: room.size)
                     LinearGradient(stops: gradient.stops(strength: strength, dark: dark), startPoint: ends.start, endPoint: ends.end)
-                        .opacity(strength.opacity(dark: dark))
-                    if gradient.grain {
+                        .opacity(opacity)
+                    if !glass, gradient.grain {
                         // Start the tile at the same pixel on both sides
                         // of the seam, including with the column on the right.
                         let tile = Grain.tile
@@ -382,7 +388,7 @@ struct WashLayer: View {
                 .id(wash)
                 .transition(.opacity)
             case nil:
-                EmptyView()
+                if glass { Palette.frame }
             }
         }
     }

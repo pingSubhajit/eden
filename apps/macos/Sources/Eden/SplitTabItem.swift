@@ -41,7 +41,7 @@ struct SplitTabItem: View {
             ZStack(alignment: .top) {
                 ForEach(1..<max(1, pages.count), id: \.self) { index in
                     Rectangle()
-                        .fill(Palette.hairline)
+                        .fill(greys.hairline)
                         .frame(height: 1)
                         .padding(.horizontal, Metrics.rowInset)
                         .offset(y: CGFloat(index) * height - 0.5)
@@ -57,7 +57,7 @@ struct SplitTabItem: View {
         }
         .overlay {
             RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
-                .strokeBorder(Palette.hairline, lineWidth: 1)
+                .strokeBorder(greys.hairline, lineWidth: 1)
                 .allowsHitTesting(false)
         }
         .contentShape(RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))

@@ -19,13 +19,18 @@ final class HeldEdges: ObservableObject {
 struct SideBar: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
+    @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var spotify = SpotifyPlayer.shared
     private var spotifyHere: Bool { prefs.spotifyEnabled && spotify.showsRow }
     /// On the window's ground, beside the page's card (see CardEdge): the
     /// ground's colour and no edge of its own, the card's edge being the line.
     var onFrame = false
+    /// A hairline on the glass reads as a white border beside a dark page.
+    static func edgeLine(onFrame: Bool, onGlass: Bool) -> Bool { !onFrame && !onGlass }
+
     /// The greys for that ground, handed down to every row, pin and door.
     private var greys: Greys {
+        if !browser.columnGround { return .glass(frame: onFrame, increasedContrast: contrast == .increased) }
         let wash = browser.wash
         guard wash.look != nil else { return onFrame ? .frame : .white }
         return wash.strength == .bold ? .bold : onFrame ? .tintedFrame : .tintedWhite
@@ -200,8 +205,12 @@ struct SideBar: View {
         .onAppear { SpaceSwipe.shared.start(for: browser) }
         .background {
             ZStack {
-                onFrame ? Palette.frame : Palette.ground
-                WindowWash(browser: browser, onFrame: onFrame)
+                if browser.columnGlass {
+                    GlassGround(browser: browser, frosted: true)
+                } else if browser.columnGround {
+                    onFrame ? Palette.frame : Palette.ground
+                    WindowWash(browser: browser, onFrame: onFrame)
+                }
                 if landing { greys.hover }
                 if prefs.splitView {
                     SplitDropZone(browser: browser, tab: nil, kind: .strip)
@@ -209,7 +218,9 @@ struct SideBar: View {
             }
         }
         .overlay(alignment: innerEdge) {
-            if !onFrame { Rectangle().fill(Palette.hairline).frame(width: 1) }
+            if Self.edgeLine(onFrame: onFrame, onGlass: !browser.columnGround) {
+                Rectangle().fill(Palette.hairline).frame(width: 1)
+            }
         }
         .overlay(alignment: innerEdge) { edge }
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
@@ -2334,7 +2345,7 @@ struct KeepLine: View {
     var body: some View {
         HStack(spacing: 6) {
             Rectangle()
-                .fill(Palette.hairline)
+                .fill(greys.hairline)
                 .frame(height: 1)
             Button(action: act) {
                 HStack(spacing: 3) {
@@ -2387,6 +2398,7 @@ struct KeepLine: View {
 /// One fade shared by the tail and the word. Their visible halves never
 /// overlap, even when a hover reverses partway through the fade.
 private struct KeepLineEnd: AnimatableModifier {
+    @Environment(\.greys) private var greys
     var amount: Double
     var animatableData: Double {
         get { amount }
@@ -2403,7 +2415,7 @@ private struct KeepLineEnd: AnimatableModifier {
             .accessibilityHidden(amount <= 0.5)
             .background {
                 Rectangle()
-                    .fill(Palette.hairline)
+                    .fill(greys.hairline)
                     .frame(height: 1)
                     .padding(.leading, -6)
                     .opacity(max(0, 1 - amount * 2))

@@ -31,9 +31,17 @@ enum DuskColours {
       // --office-dusk-keep says: 1 on what is laid over a picture (see the
       // page script's frames), where dark writing on a light photo must
       // stay dark, and nothing everywhere else.
-      var curve = function (to) {
-        return function (v) { return 'oklch(from ' + v + ' calc(' + to + ' + (l - (' + to + ')) * var(--office-dusk-keep, 0)) c h / alpha)'; };
+      var curve = function (to, a) {
+        return function (v) { return 'oklch(from ' + v + ' calc(' + to + ' + (l - (' + to + ')) * var(--office-dusk-keep, 0)) c h / ' + (a || 'alpha') + ')'; };
       };
+      // Only the document and its body may lose their white paper.
+      // Never pass this choice on to a menu or header over other text.
+      var canClear = false;
+      try {
+        CSS.registerProperty({ name: '--office-dusk-solid', syntax: '<number>', inherits: false, initialValue: '1' });
+        canClear = true;
+      } catch (e) {}
+      var clearing = 'calc(alpha * max(var(--office-dusk-solid, 1), var(--office-dusk-mask, 0), var(--office-dusk-keep, 0), clamp(0, (0.93 - l) * 20, 1)))';
       // Writing: dark goes light, light stays light. Black lands at 0.87.
       var fg = 'max(0.25 + l * 0.75, 0.87 - l * 0.5)';
       // A ground: light goes dark, dark stays dark. White lands at 0.2. A
@@ -44,7 +52,7 @@ enum DuskColours {
       // any rule that gives a mask, turns its ground into writing, whichever
       // rule the colour came from.
       var bg = 'min(l, min(l * 0.8, 0.6 - l * 0.4) + c * 1.2)';
-      var BG = curve('(' + bg + ' + (' + fg + ' - ' + bg + ') * var(--office-dusk-mask, 0))');
+      var BG = curve('(' + bg + ' + (' + fg + ' - ' + bg + ') * var(--office-dusk-mask, 0))', clearing);
       var FG = curve(fg);
       // A line: between the two, so a border still shows on its ground.
       var LINE = curve('min(l * 0.9, 0.75 - l * 0.45)');
@@ -318,7 +326,8 @@ enum DuskColours {
       // A frame keeps the scheme it had: one whose document's scheme isn't
       // its frame's is given an opaque canvas, and a light frame inside a
       // page turned dark was a white box, as a site's sign-in prompt was.
-      var base = ':root { color-scheme: dark !important; } :where(iframe) { color-scheme: normal; }'
+      var base = ':root, body { --office-dusk-solid: 1; }'
+        + ':root { color-scheme: dark !important; } :where(iframe) { color-scheme: normal; }'
         + '[data-office-dusk-over] { --office-dusk-keep: 1; }'
         + 'img[data-office-dusk-icon] { filter: invert(1) hue-rotate(180deg) !important; }'
         // What paint finds, one rule a part, written once: the colour itself
@@ -526,6 +535,11 @@ enum DuskColours {
 
       // The page's scheme dark: its default colours, its form controls and
       // its scrollbars, which no rule of its own ever names.
+      var glass = false;
+      var setGlass = function (on) {
+        glass = on;
+        if (canClear && ground.cssRules.length) ground.cssRules[0].style.setProperty('--office-dusk-solid', on ? '0' : '1');
+      };
       ground.replaceSync(base);
       grounded = base;
 
@@ -614,7 +628,7 @@ enum DuskColours {
           if (anywhere(given[key].match)) text += given[key].rule;
           else delete given[key];
         });
-        if (text !== grounded) { grounded = text; ground.replaceSync(text); }
+        if (text !== grounded) { grounded = text; ground.replaceSync(text); if (glass) setGlass(true); }
       };
 
       // Watched for a while, not for the page's life: from the start until
@@ -785,6 +799,7 @@ enum DuskColours {
 
       return {
         start: start,
+        glass: setGlass,
         ready: function () { return readyAt > 0 && !over; },
         started: function () { return started; },
         showing: function () { return showing; },

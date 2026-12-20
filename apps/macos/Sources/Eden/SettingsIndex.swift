@@ -182,8 +182,25 @@ enum SettingsIndex {
               keys: ["sidebar.hides"], words: ["auto hide", "sidebar"], parent: "sidebar.position"),
         .init(id: "layout.cards", group: "window", icon: "rectangle.inset.filled",
               title: "The page as a card", detail: "A little room around the page, with rounded corners",
-              more: "Off, the page reaches the window's edges and the column is white with its hairline.",
+              more: "Off, the page reaches the edges of the window.",
               keys: ["layout.cards"], words: ["edge to edge", "rounded", "margin"], kind: .wide, parent: "sidebar.position"),
+        .init(id: "window.glass", group: "window", icon: "square.on.square.intersection.dashed",
+              title: "Glass", detail: "See what’s behind the window, blurred, through the sidebar and frame",
+              more: "Glass takes the space’s colour. With Spaces on, adjust transparency and grain in the space’s Colour menu. Glass turns off in full screen and with Reduce Transparency.",
+              keys: ["window.glass"], words: ["translucent", "transparent", "blur", "frosted", "vibrancy", "see through"]),
+        .init(id: "window.glass.pages", group: "window", icon: "doc.on.doc",
+              title: "Pages on the glass", detail: "Show glass where a page leaves its background clear",
+              more: "Most sites paint their own background. When Eden darkens a page, white backgrounds can show the glass too. Private pages stay solid.",
+              keys: ["window.glass.pages"], words: ["transparent", "see through", "extension"], parent: "window.glass"),
+        .init(id: "window.glass.style", group: "window", icon: "drop",
+              title: "Glass style", detail: "Frosted or the Mac’s Liquid Glass",
+              keys: ["window.glass.style"], words: ["liquid glass", "frosted"], parent: "window.glass"),
+        .init(id: "window.glass.clear", group: "window", icon: "circle.lefthalf.filled",
+              title: "Transparency", detail: "From tinted to clear glass",
+              keys: ["window.glass.clear"], words: ["tint", "opacity"], parent: "window.glass"),
+        .init(id: "window.glass.grain", group: "window", icon: "circle.dotted",
+              title: "Grain", detail: "A fine speckle over the glass",
+              keys: ["window.glass.grain"], words: ["noise", "texture"], parent: "window.glass"),
         .init(id: "address.paneToolbars", group: "window", icon: "rectangle.split.2x1",
               title: "A toolbar on each page in Split View", detail: "Each page has its own address bar, Back, Forward, Reload and Close buttons",
               more: "Click an address to edit it. ⌘L edits the address of the page in focus.",
@@ -579,6 +596,9 @@ enum SettingsIndex {
     /// section hides it otherwise; the find field shows it dimmed.
     @MainActor static func applies(_ item: SettingsItem, _ prefs: Preferences) -> Bool {
         switch item.id {
+        case "window.glass.pages": return prefs.glass
+        case "window.glass.style": return prefs.glass && GlassStyle.liquidAvailable
+        case "window.glass.clear", "window.glass.grain": return prefs.glass && !prefs.usesSpaces
         case "address.paneToolbars": return prefs.splitView
         case "privacy.appSites": return !prefs.appSites.isEmpty
         case "mail.default": return prefs.webmail != .none
@@ -600,8 +620,13 @@ enum SettingsIndex {
     }
 
     /// What a dimmed dependent row says instead of its own line.
-    static func needs(_ item: SettingsItem) -> String {
+    @MainActor static func needs(_ item: SettingsItem, _ prefs: Preferences? = nil) -> String {
         switch item.id {
+        case "window.glass.style" where !GlassStyle.liquidAvailable: return "Liquid Glass needs macOS 26"
+        case "window.glass.clear", "window.glass.grain":
+            if prefs?.glass == true { return "With Spaces on, in the space’s menu › Colour…" }
+            return "Only with Glass on, in Appearance › Window"
+        case "window.glass.pages", "window.glass.style": return "Only with Glass on, in Appearance › Window"
         case "address.paneToolbars": return "Only with Split View on"
         case "privacy.appSites": return "No saved choices"
         case "mail.default": return "Choose a webmail service first"

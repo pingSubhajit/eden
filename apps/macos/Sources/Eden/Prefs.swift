@@ -214,6 +214,23 @@ final class Preferences: ObservableObject {
     @Published var cards: Bool {
         didSet { store.set(cards, forKey: "layout.cards") }
     }
+    /// The sidebar and frame share one pane. Pages opt in separately.
+    @Published var glass: Bool {
+        didSet { store.set(glass, forKey: "window.glass") }
+    }
+    @Published var glassPages: Bool {
+        didSet { store.set(glassPages, forKey: "window.glass.pages") }
+    }
+    @Published var glassGrain: Double {
+        didSet { store.set(glassGrain, forKey: "window.glass.grain") }
+    }
+    @Published var glassClear: Double {
+        didSet { store.set(glassClear, forKey: "window.glass.clear") }
+    }
+    /// Frosted, the Mac's blur since Big Sur, or Liquid Glass, from macOS 26.
+    @Published var glassStyle: GlassStyle {
+        didSet { store.set(glassStyle.rawValue, forKey: "window.glass.style") }
+    }
     @Published var glyph: Glyph {
         didSet { store.set(glyph.rawValue, forKey: "glyph") }
     }
@@ -878,6 +895,11 @@ final class Preferences: ObservableObject {
         let width = store.object(forKey: "sidebar.width") as? Double ?? Double(Metrics.side)
         sideWidth = min(Metrics.sideMax, max(Metrics.sideMin, CGFloat(width)))
         cards = store.object(forKey: "layout.cards") as? Bool ?? true
+        glass = store.bool(forKey: "window.glass")
+        glassPages = store.bool(forKey: "window.glass.pages")
+        glassGrain = (store.object(forKey: "window.glass.grain") as? Double).map { min(1, max(0, $0)) } ?? 0.2
+        glassClear = (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) } ?? 0.5
+        glassStyle = store.string(forKey: "window.glass.style").flatMap(GlassStyle.init) ?? .frosted
         glyph = store.string(forKey: "glyph").flatMap(Glyph.init) ?? .icons
         engine = store.string(forKey: "search.engine").flatMap(Engine.init) ?? .standard
         customEngine = store.string(forKey: "search.custom") ?? ""
@@ -1136,6 +1158,11 @@ final class Preferences: ObservableObject {
         take(\.sidePanelWidth, "sidepanel.width", (store.object(forKey: "sidepanel.width") as? Double).map { CGFloat($0) }
             .flatMap { Preferences.sidePanelWidths.contains($0) ? $0 : nil }, or: 380)
         take(\.cards, "layout.cards", store.object(forKey: "layout.cards") as? Bool, or: true)
+        take(\.glass, store.bool(forKey: "window.glass"))
+        take(\.glassPages, store.bool(forKey: "window.glass.pages"))
+        take(\.glassGrain, "window.glass.grain", (store.object(forKey: "window.glass.grain") as? Double).map { min(1, max(0, $0)) }, or: 0.2)
+        take(\.glassClear, "window.glass.clear", (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) }, or: 0.5)
+        take(\.glassStyle, "window.glass.style", store.string(forKey: "window.glass.style").flatMap(GlassStyle.init), or: .frosted)
         take(\.glyph, "glyph", store.string(forKey: "glyph").flatMap(Glyph.init), or: .icons)
         take(\.tabsGive, "tabs.give", store.object(forKey: "tabs.give") as? Bool, or: true)
         take(\.instantMotion, store.bool(forKey: Motion.instantKey))
