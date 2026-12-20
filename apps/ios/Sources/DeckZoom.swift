@@ -121,9 +121,6 @@ final class DeckDirector {
     /// A short ease rather than the spring: Reduce Motion was on as the zoom
     /// was let go, decided once so it never changes curve half way.
     @ObservationIgnored private var eased = false
-    /// When the zoom will be felt to land, in seconds after it was let go;
-    /// nil once felt, or for a zoom ending where it began.
-    @ObservationIgnored private var landsAt: Double?
 
     /// How far a finger lifting the pill `up` points has brought the deck:
     /// point for point over Metrics.liftTravel, then giving a little.
@@ -182,7 +179,6 @@ final class DeckDirector {
         progress = 0
         phase = .following
         stage?.zoomMoved(told)
-        Feel.cross.prepare()
     }
 
     /// A card taken by a finger pulling it down: its page grows out of it.
@@ -194,15 +190,14 @@ final class DeckDirector {
         self.band = band
         phase = .following
         stage?.zoomMoved(told)
-        Feel.cross.prepare()
     }
 
-    /// The finger has brought the zoom to `progress`, felt as it passes
-    /// where letting go would commit.
+    /// The finger has brought the zoom to `progress`. Going into the deck and
+    /// back out is never felt, neither as a finger crosses where letting go
+    /// would commit nor as the zoom lands: it is a move the eye follows, and
+    /// a feel at either end only buzzed on every trip.
     func follow(_ progress: CGFloat) {
         guard phase == .following else { return }
-        let line = fromDeck ? Metrics.liftStay : Metrics.liftCommit
-        if (self.progress > line) != (progress > line) { Feel.cross.play() }
         self.progress = progress
     }
 
@@ -272,10 +267,6 @@ final class DeckDirector {
         // the whole way, whatever is left of it.
         let within = min(1, Self.near / max(abs(left), Self.near))
         length = eased ? Tokens.Motion.quick : Tokens.Motion.land.duration(velocity: share, within: within)
-        // Felt as the deck arrives or the page is back, at the end of the
-        // move, not its start; not for a lift that only goes back.
-        landsAt = (end == 1) != fromDeck ? (eased ? Self.feltEased : Self.felt) : nil
-        if landsAt != nil { Feel.land.prepare() }
         phase = .settling
         stage?.zoomMoved(told)
         guard abs(left) > Self.near else {
@@ -300,10 +291,6 @@ final class DeckDirector {
         let start = began ?? now
         began = start
         let elapsed = now - start
-        if let at = landsAt, elapsed >= at {
-            landsAt = nil
-            Feel.land.play()
-        }
         guard elapsed < length else {
             progress = to
             finish()
@@ -314,10 +301,6 @@ final class DeckDirector {
 
     private func finish() {
         stop()
-        if landsAt != nil {
-            landsAt = nil
-            Feel.land.play()
-        }
         // At either end the page is in no card: at rest, the deck's cards
         // are its own, wherever they are walked to.
         hero = nil
@@ -335,10 +318,6 @@ final class DeckDirector {
         clock = nil
     }
 
-    /// How long after letting go the landing is felt: about when the spring
-    /// looks done, well before it is quite still.
-    private static let felt = 0.26
-    private static let feltEased = 0.12
     /// How near its end, of the whole way, the spring counts as done.
     private static let near = 0.004
 

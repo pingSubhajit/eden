@@ -461,7 +461,6 @@ struct PhoneBrowser: View {
     /// The deck's +, and its empty room's New Tab: a new tab in the room
     /// shown, to be typed in, the field and the keyboard up at once.
     private func newTabFromDeck() {
-        Feel.tick.play()
         let group = director.groupID.flatMap { browser.members(of: $0).first?.group }
         let tab = browser.newTab(private: showingPrivate)
         if let group, !showingPrivate { tab.group = group }
@@ -491,7 +490,6 @@ struct PhoneBrowser: View {
                 .overlay { DownloadRing(downloads: browser.downloads) }
                 .contentShape(Circle())
         } primaryAction: {
-            Feel.tick.play()
             openTabs(tab)
         }
         .accessibilityIdentifier("tabs")

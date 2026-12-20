@@ -127,19 +127,18 @@ enum Motion {
 typealias Metrics = Tokens.Metrics
 typealias Radius = Tokens.Radius
 
-/// Eden's haptics: six, each with one meaning, so a feel says what happened
+/// Eden's haptics: five, each with one meaning, so a feel says what happened
 /// without a look. A gesture that may end in one prepares it as it begins,
-/// so it is felt the moment the gesture commits, not a beat later.
+/// so it is felt the moment the gesture commits, not a beat later. Going
+/// into the tab overview and back out is never felt.
 enum Feel {
-    /// A tap on chrome: a button, a room, a card opened or closed; and each
-    /// card passing the middle as the deck is walked.
+    /// A tap on chrome: a button, a room, a card closed; and each card
+    /// passing the middle as the deck is walked.
     case tick
     /// A hold that opens something: a menu, a preview; pinning.
     case nudge
     /// A drag passing the point where letting go commits it.
     case cross
-    /// A move let go has come to rest: the next tab in place, the page back.
-    case land
     /// Something finished: a download.
     case done
     /// Something that can't be done.
@@ -150,7 +149,6 @@ enum Feel {
         case .tick: Self.light.impactOccurred()
         case .nudge: Self.medium.impactOccurred()
         case .cross: Self.selection.selectionChanged()
-        case .land: Self.soft.impactOccurred(intensity: 0.8)
         case .done: Self.notice.notificationOccurred(.success)
         case .refuse: Self.notice.notificationOccurred(.warning)
         }
@@ -166,7 +164,6 @@ enum Feel {
         case .tick: Self.light
         case .nudge: Self.medium
         case .cross: Self.selection
-        case .land: Self.soft
         case .done, .refuse: Self.notice
         }
     }
@@ -174,7 +171,6 @@ enum Feel {
     // One of each, kept, so what `prepare` woke is what plays.
     private static let light = UIImpactFeedbackGenerator(style: .light)
     private static let medium = UIImpactFeedbackGenerator(style: .medium)
-    private static let soft = UIImpactFeedbackGenerator(style: .soft)
     private static let selection = UISelectionFeedbackGenerator()
     private static let notice = UINotificationFeedbackGenerator()
 }
