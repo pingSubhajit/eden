@@ -1537,8 +1537,10 @@ struct ContentView: View {
     /// Whether the caret is in the window's address field: its field editor
     /// answers to the field, and the field to AddressField (Omnibox.swift).
     private static func inAddressField(_ window: NSWindow) -> Bool {
-        guard let editor = window.firstResponder as? NSTextView else { return false }
-        return (editor.delegate as? NSTextField)?.delegate is AddressField.Coordinator
+        guard let editor = window.firstResponder as? NSTextView,
+              let field = editor.delegate as? NSTextField,
+              let coordinator = field.delegate as? AddressField.Coordinator else { return false }
+        return coordinator.owns(field)
     }
 
     /// Whether the tab switcher can come up: in this window, with nothing

@@ -41,11 +41,15 @@ struct Omnibox: View {
     /// The page whose pane this field stands on, with Split View on.
     var tab: Tab.ID?
 
-    init(browser: Browser, over: Bool, fitted: Bool = false, tab: Tab.ID? = nil) {
+    /// With a pane toolbar, the editor is already in the row above this page.
+    let listOnly: Bool
+
+    init(browser: Browser, over: Bool, fitted: Bool = false, tab: Tab.ID? = nil, listOnly: Bool = false) {
         self.browser = browser
         self.typing = browser.typing
         self.over = over
         self.fitted = fitted
+        self.listOnly = listOnly
         self.tab = tab
     }
 
@@ -107,6 +111,11 @@ struct Omnibox: View {
         GeometryReader { geometry in
             if let anchor {
                 anchored(anchor, in: geometry)
+            } else if listOnly {
+                // Use the page's width. Between the buttons a narrow pane
+                // has room for the field but not for a row of suggestions.
+                content(width: max(0, geometry.size.width - 16), top: 4,
+                        room: min(Layout.listMost, geometry.size.height - 20))
             } else {
                 let top = Layout.top(in: geometry.size.height)
                 // The list's room: down to 16 points from the bottom, under the
@@ -185,16 +194,18 @@ struct Omnibox: View {
 
     private func panel(room: CGFloat) -> some View {
         VStack(spacing: 0) {
-            header
+            if !listOnly { header }
             if (browser.launching || browser.active?.isBlank == true), browser.typed.isEmpty,
                browser.active?.shy != true, !browser.welcoming {
                 FirstTabOffers(browser: browser)
             }
             if listing {
-                Rectangle()
-                    .fill(Palette.hairline)
-                    .frame(height: 1)
-                    .padding(.horizontal, 12)
+                if !listOnly {
+                    Rectangle()
+                        .fill(Palette.hairline)
+                        .frame(height: 1)
+                        .padding(.horizontal, 12)
+                }
                 FittedRows(room: room, picked: pickedID, asked: browser.typed) { list }
             }
         }
@@ -319,12 +330,12 @@ struct Omnibox: View {
             if let site = browser.siteOffer {
                 SiteOfferRow(site: site)
                     .contentShape(Rectangle())
-                    .onTapGesture { _ = browser.lockSiteOffer() }
+                    .onTapGesture { if showing { _ = browser.lockSiteOffer() } }
             }
             ForEach(Array(browser.offers.enumerated()), id: \.element.id) { index, offer in
-                Row(offer: offer, picked: browser.picked == index, wide: true, context: browser.context(for: offer))
+                Row(offer: offer, picked: browser.picked == index, wide: !listOnly, context: browser.context(for: offer))
                     .contentShape(Rectangle())
-                    .onTapGesture { browser.take(offer) }
+                    .onTapGesture { if showing { browser.take(offer) } }
             }
         }
         .padding(.horizontal, Row.listInset)
@@ -640,7 +651,7 @@ private struct OutsideOnly: ViewModifier {
 }
 
 /// A site's icon when this Mac has it, or a glass.
-private struct SiteIcon: View {
+struct SiteIcon: View {
     let site: SearchSite
     var size: CGFloat = 14
     var body: some View {
@@ -730,7 +741,11 @@ struct AddressField: NSViewRepresentable {
     /// The pane's page, for a field standing on one (see Coordinator.focus).
     var tab: Tab.ID?
 
-    init(browser: Browser, tab: Tab.ID? = nil) {
+    let compact: Bool
+    private var size: CGFloat { compact ? 12 : 15.5 }
+
+    init(browser: Browser, tab: Tab.ID? = nil, compact: Bool = false) {
+        self.compact = compact
         self.browser = browser
         self.typing = browser.typing
         self.tab = tab
@@ -747,12 +762,12 @@ struct AddressField: NSViewRepresentable {
 
     func makeNSView(context: Context) -> Field {
         let field = Field()
-        Self.shown.setObject(field, forKey: browser)
+        if tab == nil || tab == browser.activeID { Self.shown.setObject(field, forKey: browser) }
         field.delegate = context.coordinator
         field.isBordered = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 15.5)
+        field.font = .systemFont(ofSize: size)
         field.textColor = Palette.NS.ink
         field.lineBreakMode = .byClipping
         field.cell?.usesSingleLineMode = true
@@ -763,7 +778,7 @@ struct AddressField: NSViewRepresentable {
         // SwiftUI picks its own colour for a placeholder, and on a pale ground
         // that colour was near-white.
         let words = Self.placeholderWords(for: browser)
-        field.placeholderAttributedString = Self.placeholder(words)
+        field.placeholderAttributedString = placeholder(words)
         field.setAccessibilityLabel(Self.accessibilityName(for: browser))
         context.coordinator.placeheld = words
         return field
@@ -791,17 +806,24 @@ struct AddressField: NSViewRepresentable {
         }
     }
 
-    private static func placeholder(_ words: String) -> NSAttributedString {
+    private func placeholder(_ words: String) -> NSAttributedString {
         NSAttributedString(
             string: words,
             attributes: [
-                .font: NSFont.systemFont(ofSize: 15.5),
+                .font: NSFont.systemFont(ofSize: size),
                 .foregroundColor: NSColor(Palette.ink.opacity(0.3)),
             ]
         )
     }
 
+    /// Even a long address must scroll inside the space between the buttons.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: Field, context: Context) -> CGSize? {
+        guard compact, let width = proposal.width, width.isFinite else { return nil }
+        return CGSize(width: max(0, width), height: proposal.height ?? field.intrinsicContentSize.height)
+    }
+
     func updateNSView(_ field: Field, context: Context) {
+        guard tab == nil || tab == browser.activeID else { return }
         let coordinator = context.coordinator
         coordinator.browser = browser
         coordinator.tab = tab
@@ -824,7 +846,7 @@ struct AddressField: NSViewRepresentable {
         let words = Self.placeholderWords(for: browser)
         if coordinator.placeheld != words {
             coordinator.placeheld = words
-            field.placeholderAttributedString = Self.placeholder(words)
+            field.placeholderAttributedString = placeholder(words)
             field.setAccessibilityLabel(Self.accessibilityName(for: browser))
             DispatchQueue.main.async { coordinator.showPlaceholder(in: field) }
         }
@@ -880,9 +902,7 @@ struct AddressField: NSViewRepresentable {
             // request reaches the field over the page just left too, in the
             // moment before it goes: answered there, the keys went with it
             // and were left to the window, which beeps at every key.
-            guard tab == nil || tab == browser.activeID else { return }
-            // One on its way out has no keys to take.
-            guard AddressField.shown.object(forKey: browser) === field else { return }
+            guard owns(field) else { return }
             guard let window = field.window else {
                 field.arrived = { [weak self, weak field] in
                     DispatchQueue.main.async {
@@ -917,7 +937,7 @@ struct AddressField: NSViewRepresentable {
         /// a new one: the field begins editing again, with the caret and
         /// whatever was selected put back where they were.
         @MainActor func showPlaceholder(in field: Field) {
-            guard let window = field.window, let editor = field.currentEditor() as? NSTextView,
+            guard owns(field), let window = field.window, let editor = field.currentEditor() as? NSTextView,
                   window.firstResponder === editor else { return }
             let selected = editor.selectedRange()
             window.makeFirstResponder(field)
@@ -928,8 +948,15 @@ struct AddressField: NSViewRepresentable {
             again.selectedRange = NSRange(location: start, length: min(selected.length, length - start))
         }
 
+        // A field leaving one pane can still have its editor for a turn.
+        // Its last keystroke must never change or submit the next pane's draft.
+        @MainActor func owns(_ control: NSControl) -> Bool {
+            browser.fieldShowing && (tab == nil || tab == browser.activeID)
+                && AddressField.shown.object(forKey: browser) === control
+        }
+
         func controlTextDidChange(_ note: Notification) {
-            guard let field = note.object as? NSTextField else { return }
+            guard let field = note.object as? NSTextField, owns(field) else { return }
             let text = field.stringValue
 
             browser.typed = text
@@ -969,6 +996,7 @@ struct AddressField: NSViewRepresentable {
             textView: NSTextView,
             doCommandBy command: Selector
         ) -> Bool {
+            guard owns(control) else { return true }
             switch command {
             case #selector(NSResponder.insertNewline(_:)):
                 browser.submit()

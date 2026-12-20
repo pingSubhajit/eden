@@ -1186,6 +1186,17 @@ final class Tab: ObservableObject, Identifiable {
     /// What the field shows for this tab, and what is copied.
     var shownURL: URL? { page?.url ?? address }
 
+    /// The toolbar and ⌘L show the same address, without any credentials.
+    var shownAddress: String { shownURL.map(Self.addressText) ?? "" }
+
+    static func addressText(_ url: URL) -> String {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.user != nil || parts.password != nil else { return url.absoluteString }
+        parts.user = nil
+        parts.password = nil
+        return parts.string ?? ""
+    }
+
     /// Go to one of Eden's own pages. `stepping`: whether the page it
     /// leaves is one Back comes back to — not for another section of the
     /// same page, which only moves the address.

@@ -33,6 +33,8 @@ struct PaneStageView: NSViewRepresentable {
     var pairing: (browser: Browser, pairing: Browser.ApplePairing)? = nil
     /// Each page's corners, as a card (see CardEdge).
     var corner: CGFloat = 0
+    /// Room for the row above each page while they fit side by side.
+    var paneHead: CGFloat = 0
     /// The page filling the screen, if one is (see SplitStage.immersed).
     var immersed: Tab.ID? = nil
     /// The settings a loading page's pill reads, with the pages as cards;
@@ -43,6 +45,7 @@ struct PaneStageView: NSViewRepresentable {
 
     func updateNSView(_ stage: PaneStage, context: Context) {
         stage.corner = corner
+        stage.paneHead = paneHead
         stage.immersedID = immersed
         stage.onCommit = commit
         stage.onFocus = focus
@@ -70,13 +73,16 @@ final class PaneStage: NSView {
             needsLayout = true
         }
     }
+    var paneHead: CGFloat = 0 {
+        didSet { if paneHead != oldValue { needsLayout = true } }
+    }
     /// The shadow under each page's card, a layer of the stage's own behind
     /// the page — never the page's, which is cut to its corners.
     private var shadows: [CALayer] = []
     var onCommit: ((UUID, [Double]) -> Void)?
     var onFocus: ((Tab) -> Void)?
-    /// Where each page is, from the top left, each time that changes — never
-    /// while the divider is being dragged.
+    /// Where each page is, from the top left. A toolbar follows its page
+    /// during a drag. Otherwise SwiftUI hears only where it came to rest.
     var onFrames: (([Tab.ID: CGRect]) -> Void)?
     /// The divider's menu.
     var onAction: ((Action) -> Void)?
@@ -443,11 +449,12 @@ final class PaneStage: NSView {
         let area = bounds
         var frames: [CGRect] = Array(repeating: .zero, count: tabs.count)
         let lines = dividers
+        let head = paired && area.height > paneHead ? paneHead : 0
         if paired {
             let widths = self.widths(room: room)
             var x: CGFloat = 0
             for index in tabs.indices {
-                frames[index] = CGRect(x: x, y: 0, width: widths[index], height: area.height)
+                frames[index] = CGRect(x: x, y: head, width: widths[index], height: area.height - head)
                 x += widths[index]
                 if index < lines.count {
                     let line = lines[index]
@@ -470,15 +477,24 @@ final class PaneStage: NSView {
             let visible = index < tabs.count && shown(index) && frame.width > 0
             slot.isHidden = !visible
             if slot.frame != frame { slot.frame = frame }
+            // The row and the page share one card and focus outline. Only
+            // the bottom of the web view rounds where a row sits above it.
+            let card = visible ? CGRect(x: frame.minX, y: 0, width: frame.width, height: area.height) : .zero
+            if corner > 0 {
+                let bottom: CACornerMask = slot.isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                                                         : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
+                let corners: CACornerMask = head > 0 ? bottom : [.layerMinXMinYCorner, .layerMaxXMinYCorner,
+                                                                 .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                if slot.layer?.maskedCorners != corners { slot.layer?.maskedCorners = corners }
+            }
             if index < shadows.count {
-                // Pages run the stage's full height, so its flip is no matter.
                 let shadow = shadows[index]
-                shadow.frame = frame
+                shadow.frame = card
                 shadow.isHidden = corner == 0 || !visible
             }
             // Only with two pages on screen does it matter which one keys go to.
             let cue = cues[index]
-            cue.frame = frame
+            cue.frame = card
             let lit = paired && index < tabs.count && tabs[index].id == focused
             if (cue.alphaValue == 1) != lit {
                 NSAnimationContext.runAnimationGroup { context in
@@ -526,7 +542,10 @@ final class PaneStage: NSView {
         if now != told {
             told = now
             let frames = now
-            DispatchQueue.main.async { [weak self] in self?.onFrames?(frames) }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.told == frames else { return }
+                self.onFrames?(frames)
+            }
         }
     }
 
@@ -547,7 +566,7 @@ final class PaneStage: NSView {
                     addSubview(host, positioned: .above, relativeTo: nil)
                 }
                 let page = frames[index]
-                let band = CGRect(x: page.minX, y: page.minY - Metrics.cardGap, width: page.width, height: Metrics.cardGap)
+                let band = CGRect(x: page.minX, y: -Metrics.cardGap, width: page.width, height: Metrics.cardGap)
                 if host.frame != band { host.frame = band }
                 kept[tab.id] = host
             }
@@ -624,6 +643,15 @@ final class PaneStage: NSView {
         // the hand.
         needsLayout = true
         layoutSubtreeIfNeeded()
+        // The toolbar is drawn from these frames. Tell it during the drag,
+        // outside layout(), without writing the split until the mouse is up.
+        if paneHead > 0 {
+            let current = placed()
+            if current != told {
+                told = current
+                onFrames?(current)
+            }
+        }
     }
 
     fileprivate func dividerEnded() {
@@ -670,6 +698,15 @@ final class PaneStage: NSView {
     fileprivate var pageCount: Int { tabs.count }
 
     fileprivate func act(_ action: Action) { onAction?(action) }
+
+    /// Leave the row to SwiftUI. The divider still takes a drag all the
+    /// way to its top, even between two toolbars.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit === self, paneHead > 0, paired, bounds.height > paneHead,
+           convert(point, from: superview).y < paneHead { return nil }
+        return hit
+    }
 
     // MARK: - a click on a page focuses it
 
