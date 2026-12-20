@@ -85,6 +85,72 @@
 [data-motion="still"] .replay {
   display: inline;
 }
+.tour-pointer {
+  position: absolute;
+  z-index: 1;
+  left: 45%;
+  top: 10%;
+  width: clamp(16px, 1.55vw, 22px);
+  overflow: visible;
+  pointer-events: none;
+  transform-origin: top left;
+  filter: drop-shadow(0 1.5px 1.5px #0005);
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+}
+.showcase[data-motion="tour"] .tour-pointer.show {
+  opacity: 1;
+}
+.scene .tour-controls .field-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+.scene .tour-hover {
+  background-color: #e4e6e6;
+  transition: background-color 100ms ease-out;
+}
+.handset .rail.tour-swiping {
+  scroll-snap-type: none;
+}
+.tour-touch {
+  position: absolute;
+  z-index: 8;
+  width: calc(37 * var(--u));
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.tour-touch::before,
+.tour-touch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+.tour-touch::before {
+  background: rgb(24 64 64 / 47%);
+  border: calc(2.55 * var(--u)) solid #fffe;
+  box-shadow: 0 1px 4px #0003, 0 0 0 1px #0002;
+  animation: touch-down 165ms ease-out;
+  transition: opacity 180ms ease-out, scale 180ms ease-out;
+}
+.tour-touch.lift::before {
+  opacity: 0;
+  scale: 1.19;
+}
+.tour-touch.ripple::after {
+  border: max(1px, calc(1.5 * var(--u))) solid #fffd;
+  box-shadow: 0 0 0 1px #0003;
+  animation: touch-ring 265ms ease-out forwards;
+}
+@keyframes touch-down {
+  from { opacity: 0; scale: 0.7; }
+  50% { opacity: 1; scale: 1.16; }
+}
+@keyframes touch-ring {
+  from { scale: 1.08; }
+  to { scale: 1.68; opacity: 0; }
+}
 @media (max-width: 820px) {
   .garden-slot {
     width: 100%;
@@ -193,7 +259,9 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .garden-control {
+  .garden-control,
+  .tour-touch,
+  .tour-pointer {
     display: none;
   }
 }

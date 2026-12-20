@@ -21,6 +21,17 @@ type Destination = Place | "phone" | undefined;
 
 export const movable = '[data-part^="pin:"],[data-part^="tab:"],[data-group]';
 
+export function copyForDrag(ghost: HTMLElement, source: HTMLElement) {
+  const box = source.getBoundingClientRect();
+  ghost.className = "carried";
+  ghost.inert = true;
+  ghost.style.width = box.width + "px";
+  ghost.style.height = box.height + "px";
+  ghost.style.fontSize = getComputedStyle(source).fontSize;
+  ghost.append(...Array.from(source.childNodes, (node) => node.cloneNode(true)));
+  return box;
+}
+
 // Offsets exclude the live translations of neighbouring rows. Measuring
 // their painted positions would move the target back under a still pointer.
 function measure(column: HTMLElement, items: Map<string, Item>) {
@@ -375,16 +386,10 @@ export function carry(
       suppress = true;
       clearHover();
       column.setPointerCapture(down.pointerId);
-      const r = hit!.getBoundingClientRect();
+      const r = copyForDrag(ghost, hit!);
       dx = down.clientX - r.x;
       dy = down.clientY - r.y;
-      ghost.className = "carried";
-      ghost.inert = true;
-      ghost.style.width = r.width + "px";
-      ghost.style.height = r.height + "px";
-      ghost.style.fontSize = getComputedStyle(hit!).fontSize;
       ghost.classList.toggle("square", isTile(origin!));
-      ghost.append(...Array.from(hit!.childNodes, (n) => n.cloneNode(true)));
       if (picked.length > 1) ghost.dataset.count = String(picked.length);
       gap.className = "carry-gap";
       gap.hidden = true;

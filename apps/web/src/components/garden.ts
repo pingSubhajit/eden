@@ -8,7 +8,7 @@ function gardenTour(stage: HTMLElement) {
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   let visible = false;
-  let timer: number | undefined;
+  let tour: AbortController | undefined;
   let fullWidth = 0;
   let fullHeight = 0;
   let windowWidth = 0;
@@ -193,22 +193,31 @@ function gardenTour(stage: HTMLElement) {
   const stop = () => {
     settle();
     stage.dataset.motion = "still";
-    window.clearTimeout(timer);
+    cancelTour();
     control.setAttribute("aria-label", "Replay animation");
   };
   function takeOver() {
     if (stage.dataset.motion === "still") return;
     settle();
     stage.dataset.motion = "manual";
-    window.clearTimeout(timer);
+    cancelTour();
+  }
+  function cancelTour() {
+    tour?.abort();
+    tour = undefined;
   }
   function schedule() {
-    window.clearTimeout(timer);
-    if (stage.dataset.motion !== "tour" || !visible || !awake()) return;
-    timer = window.setTimeout(() => {
-      stage.dispatchEvent(new Event("preview-next"));
-      schedule();
-    }, 3900);
+    if (stage.dataset.motion !== "tour") return;
+    if (!visible || !awake()) {
+      if (tour) takeOver();
+      return;
+    }
+    if (tour) return;
+    // Releasing the opening's scroll lock can bring back a wide scrollbar.
+    // Only a change from the settled width invalidates a pointer target.
+    slotWidth = slot.clientWidth;
+    tour = new AbortController();
+    stage.dispatchEvent(new CustomEvent("preview-tour", { detail: tour.signal }));
   }
   function update() {
     requestFrame();
@@ -226,8 +235,13 @@ function gardenTour(stage: HTMLElement) {
   // A cached document can otherwise resume an unfinished opening on Back.
   window.addEventListener("pagehide", () => {
     if (opening()) stop();
+    else if (tour) takeOver();
+  });
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted) update();
   });
   reduced.addEventListener("change", stop);
+  stage.addEventListener("preview-finished", takeOver);
   document.addEventListener("visibilitychange", update);
   document.addEventListener("fullscreenchange", update);
   new IntersectionObserver(([entry]) => {
@@ -236,6 +250,7 @@ function gardenTour(stage: HTMLElement) {
   }).observe(canvas);
   const fitOpening = () => {
     if (opening()) fitCamera();
+    if (tour && slot.clientWidth !== slotWidth) takeOver();
     refresh = true;
     requestFrame();
   };
@@ -253,21 +268,22 @@ function gardenTour(stage: HTMLElement) {
     stage.dataset.motion = "tour";
     schedule();
   });
-  window.addEventListener(
-    "scroll",
-    () => {
-      if (stage.dataset.motion === "tour") takeOver();
-    },
-    { passive: true },
-  );
   // Do not trap navigation behind the opening shot.
   document.addEventListener("keydown", (event) => {
+    if (tour && event.key === "Escape") takeOver();
     if (
       stage.dataset.motion === "opening" &&
       ["Tab", "Escape"].includes(event.key)
     )
       stop();
   });
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      if (tour && !stage.contains(event.target as Node)) takeOver();
+    },
+    true,
+  );
   for (const type of ["pointerdown", "focusin", "keydown", "click", "wheel"]) {
     stage.addEventListener(
       type,

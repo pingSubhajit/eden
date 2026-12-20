@@ -10,7 +10,8 @@ const catalog = new Map<string, Site>();
 for (const article of articles) {
   catalog.set(article.key, {
     title: article.title,
-    keywords: article.section,
+    keywords:
+      article.key === "field" ? article.section + " kingfisher" : article.section,
     icon:
       article.key === "garden" || article.key === "commute"
         ? article.key

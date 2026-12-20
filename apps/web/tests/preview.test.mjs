@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { moveItems } from "../src/components/preview/column.ts";
-import { deck, sidebar } from "../src/components/preview/views.ts";
+import { deck, sidebar, suggestions } from "../src/components/preview/views.ts";
 import {
   Session,
   current,
@@ -24,6 +24,32 @@ test("selecting a Mac tab keeps the sidebar rows and phone cards intact", () => 
   assert.notDeepEqual(sidebar(s, 242), rows);
   assert.notEqual(deck(s, "remote", ""), remote);
   assert.equal(deck(s, "tabs", ""), tabs);
+});
+
+test("the homepage tour finds the existing tab and preserves the guide on both devices", () => {
+  const s = new Session();
+  const chapters = () =>
+    s.windows.mac.tabs.map((t) => [t.id, t.group, current(t).key]);
+  const original = chapters();
+  const phone = s.active("phone");
+  const field = s.windows.mac.tabs.find((t) => current(t).key === "field");
+  const saturday = s.windows.mac.tabs.find((t) => current(t).key === "groups");
+  const result = suggestions(s, "mac", "kingfisher", true);
+  assert.ok(result.includes(`data-act="select" data-key="field" data-id="${field.id}"`));
+  assert.match(result, /Switch to Tab/);
+
+  s.select("mac", field.id);
+  Object.assign(current(field), { reader: true, scroll: 0.31 });
+  s.select("mac", saturday.id);
+  const sent = s.transfer("mac", saturday.id, false);
+  assert.equal(s.active("phone"), phone);
+  s.select("phone", sent.id);
+  assert.equal(current(s.active("phone")).key, "groups");
+  s.transfer("mac", field.id, true);
+  assert.deepEqual(current(s.active("phone")), current(field));
+  assert.equal(s.active("mac"), saturday);
+  assert.deepEqual(chapters(), original);
+  assert.equal(s.tab("phone", phone.id), phone);
 });
 
 test("send behind, pick up in front and resume in both directions without duplicating", () => {

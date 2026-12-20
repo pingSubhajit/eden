@@ -46,6 +46,7 @@ import { carry, movable } from "./carry.ts";
 import { rename, selection } from "./selection.ts";
 import { hoverCards } from "./hover.ts";
 import { gestures } from "./gestures.ts";
+import { runTour } from "./tour.ts";
 
 export function mount(root: HTMLElement) {
   const host = root.closest<HTMLElement>(".showcase,figure")!;
@@ -289,7 +290,7 @@ export function mount(root: HTMLElement) {
     clearTimeout(timers[d]);
     timers[d] = window.setTimeout(() => (note.hidden = true), 5500);
   }
-  function editor(d: Device, isNew: boolean) {
+  function editor(d: Device, isNew: boolean, focus = true) {
     const centered = d === "mac" && isNew;
     const l = panel(
       d,
@@ -326,8 +327,10 @@ export function mount(root: HTMLElement) {
       offers.scrollTop = 0;
     }
     update();
-    input.focus({ preventScroll: true });
-    input.select();
+    if (focus) {
+      input.focus({ preventScroll: true });
+      input.select();
+    }
     input.oninput = () => {
       if (reduced.matches) update();
       else resizeOffers(offers, update);
@@ -1178,17 +1181,27 @@ export function mount(root: HTMLElement) {
   small.addEventListener("change", () =>
     show(small.matches ? "phone" : "both"),
   );
-  host.addEventListener("preview-reset", reset);
-  host.addEventListener("preview-next", () => {
-    const d = root.dataset.view === "phone" ? "phone" : "mac";
-    const tabs = s.windows[d].tabs;
-    if (d === "phone") {
-      s.visit(
-        d,
-        essays[(essays.indexOf(focused(d).key) + 1) % essays.length],
-      );
-    } else s.select(d, tabs[(tabs.indexOf(s.active(d)) + 1) % tabs.length].id);
-    draw();
+  const pointer = host.querySelector<SVGSVGElement>(".tour-pointer");
+  host.addEventListener("preview-reset", () => {
+    pointer?.style.removeProperty("left");
+    pointer?.style.removeProperty("top");
+    reset();
+  });
+  host.addEventListener("preview-tour", async (event) => {
+    if (!pointer) return;
+    const signal = (event as CustomEvent<AbortSignal>).detail;
+    try {
+      await runTour(root, pointer, signal, {
+        search: () => editor("mac", true, false),
+        activate: (button) => handle(deviceOf(button), button.dataset.act!, button),
+        send: () => transfer("mac", s.active("mac").id, false),
+        phoneMenu: () => menu("phone", s.active("phone")),
+      });
+    } catch (error) {
+      if (!signal.aborted) throw error;
+    } finally {
+      if (!signal.aborted) host.dispatchEvent(new Event("preview-finished"));
+    }
   });
   reset();
 }
