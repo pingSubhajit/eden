@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, the window buttons stay aligned when screen recording stops.
 - On Mac, install Lite or Full developer tools from Settings. Use the built-in Web Inspector by default and in private tabs.
 
 - On Mac, choose a web inbox for email links. Drafts stay out of History, saved tabs and sync.

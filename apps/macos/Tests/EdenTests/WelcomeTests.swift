@@ -18,6 +18,31 @@ final class WelcomeTests: XCTestCase {
         XCTAssertEqual(WelcomeWindow.frame(in: small), small)
     }
 
+    func testLightsRecoverAfterTheTitleBarFinishesLayout() throws {
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
+                              styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let buttons = try [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].map {
+            try XCTUnwrap(window.standardWindowButton($0))
+        }
+        Lights.keep(window, centreX: { _ in Lights.centre.x }, moved: {})
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        let original = buttons.map { $0.frame.origin }
+
+        // When window capture ends, the last button can move after the
+        // last frame notification from AppKit.
+        buttons[2].postsFrameChangedNotifications = false
+        defer { buttons[2].postsFrameChangedNotifications = true }
+        for button in buttons {
+            button.setFrameOrigin(NSPoint(x: button.frame.minX - 10, y: button.frame.minY + 10))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertEqual(buttons.map { $0.frame.origin }, original)
+    }
+
     func testReplayRestoresTheBrowsingFrameAndAutosave() throws {
         _ = NSApplication.shared
         let screen = try XCTUnwrap(NSScreen.main)
