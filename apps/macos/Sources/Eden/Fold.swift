@@ -265,7 +265,8 @@ struct Fold: View {
             if !browser.frontFillsHere {
                 // Over the page, which keeps what it has to press there.
                 DragStrip(overPage: true)
-                    .frame(height: Fold.top)
+                    // Edge to edge, stop before the first toolbar button.
+                    .frame(height: browser.paneToolbarsShown && !browser.asCards ? PaneToolbar.topInset : Fold.top)
                     .frame(maxWidth: .infinity)
             }
             ZStack(alignment: onRight ? .trailing : .leading) {

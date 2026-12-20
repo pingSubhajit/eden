@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, each split pane can have its own address field and controls for going back, going forward, reloading and closing.
+- On Mac, switching panes keeps Back available when you follow a link from Settings to another built-in page.
+
 - On Mac, give a Space a gradient that runs across the sidebar and window frame. Pick two or three colours and adjust the angle, grain and strength.
 
 - On Mac, you can show the desktop music player in the sidebar and control playback from there.

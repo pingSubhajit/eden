@@ -5178,17 +5178,7 @@ final class Browser: NSObject, ObservableObject {
         return typed
     }
 
-    /// The address ⌘L brings up. Never a name and password written into it:
-    /// they would be on screen, and in whatever you copy from there.
-    private var shownAddress: String {
-        active?.shownURL.map { url -> String in
-            guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false), parts.user != nil || parts.password != nil
-            else { return url.absoluteString }
-            parts.user = nil
-            parts.password = nil
-            return parts.string ?? ""
-        } ?? ""
-    }
+    private var shownAddress: String { active?.shownAddress ?? "" }
 
     /// The field raised over a page put away whole, whichever key raised
     /// it, by that key pressed again. A blank tab's field is the tab, and
@@ -7849,7 +7839,9 @@ final class Browser: NSObject, ObservableObject {
     /// The video playing in `tab` into picture in picture (NativePiP).
     /// `toggle`: ⇧⌘P, which also brings one back.
     private func picture(_ tab: Tab?, quietly: Bool, toggle: Bool = false, otherwise: Tab? = nil, spaceRequest: UUID? = nil) {
-        guard let tab, !tab.isBlank, !tab.asleep, tab.web.fullscreenState == .notInFullscreen else {
+        // Asking an internal page for a web view creates one. The next
+        // internal link would discard it and lose that pane's Back history.
+        guard let tab, tab.isWeb, !tab.asleep, tab.web.fullscreenState == .notInFullscreen else {
             if let otherwise { picture(otherwise, quietly: quietly, toggle: toggle, spaceRequest: spaceRequest) }
             else if let spaceRequest { _ = spaceFloat.finish(spaceRequest) }
             return

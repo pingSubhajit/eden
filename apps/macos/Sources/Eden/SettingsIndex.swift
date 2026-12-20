@@ -176,6 +176,10 @@ enum SettingsIndex {
               title: "The page as a card", detail: "A little room around the page, with rounded corners",
               more: "Off, the page reaches the window's edges and the column is white with its hairline.",
               keys: ["layout.cards"], words: ["edge to edge", "rounded", "margin"], kind: .wide, parent: "sidebar.position"),
+        .init(id: "address.paneToolbars", group: "window", icon: "rectangle.split.2x1",
+              title: "A toolbar on each page in Split View", detail: "Each page has its own address bar, Back, Forward, Reload and Close buttons",
+              more: "Click an address to edit it. ⌘L edits the address of the page in focus.",
+              keys: ["address.paneToolbars"], words: ["pane", "split view", "toolbar", "address bar", "stop"]),
         .init(id: "sidebar.roomy", group: "tablook", icon: "textformat.size.larger",
               title: "Roomier tabs", detail: "Taller rows and larger titles in the column",
               keys: ["sidebar.roomy"], words: ["bigger", "larger", "text size", "accessibility"], parent: "sidebar.position"),
@@ -557,6 +561,7 @@ enum SettingsIndex {
     /// section hides it otherwise; the find field shows it dimmed.
     @MainActor static func applies(_ item: SettingsItem, _ prefs: Preferences) -> Bool {
         switch item.id {
+        case "address.paneToolbars": return prefs.splitView
         // Shown while on whatever the look, so it can always be turned off.
         case "pages.dusk": return prefs.look != .light || prefs.darkensPages
         case SpotifyPlayer.settingKey: return prefs.showsPlayer
@@ -577,6 +582,7 @@ enum SettingsIndex {
     /// What a dimmed dependent row says instead of its own line.
     static func needs(_ item: SettingsItem) -> String {
         switch item.id {
+        case "address.paneToolbars": return "Only with Split View on"
         case "pages.dusk": return "Only while Eden isn't set to Light"
         case SpotifyPlayer.settingKey: return "Turn on What’s playing in other tabs"
         case SpotifyRowStyle.key: return "Turn on Spotify in the sidebar"
@@ -691,6 +697,7 @@ extension SettingsIndex {
     @MainActor static func values(_ prefs: Preferences) -> [String: Any] {
         [
             "sidebar.position": prefs.sidePosition.rawValue,
+            "address.paneToolbars": prefs.paneToolbars,
             "tabs.sleep": prefs.sleepChoice.rawValue,
             "float.own": prefs.floatOwn.rawValue,
             "links.peek": prefs.peekChoice.rawValue,
@@ -715,6 +722,9 @@ extension SettingsIndex {
     /// value it doesn't know.
     @MainActor static func apply(_ id: String, _ value: Any, to prefs: Preferences) -> Bool {
         switch id {
+        case "address.paneToolbars":
+            guard let on = value as? Bool else { return false }
+            prefs.paneToolbars = on
         case "sidebar.position":
             guard let side = (value as? String).flatMap(SidebarPosition.init) else { return false }
             prefs.sidePosition = side

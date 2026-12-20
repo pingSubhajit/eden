@@ -21,6 +21,7 @@ struct SplitStage: View {
 
     var body: some View {
         let split = browser.activeSplit
+        let head = browser.paneToolbarsShown && immersed == nil ? PaneToolbar.height : 0
         let shown: [Tab] = split.map { pair in pair.tabs.compactMap { id in browser.tabs.first { $0.id == id } } }
             ?? browser.active.map { [$0] } ?? []
         // The stage alone says how big it is; what is drawn over each page
@@ -48,6 +49,7 @@ struct SplitStage: View {
             accounts: browser.suggestionShown.map { (browser, $0) },
             pairing: browser.applePairing.map { (browser, $0) },
             corner: corner,
+            paneHead: head,
             immersed: immersed,
             // Each page's load in the band over its own card, with the
             // pages as cards (see LoadingPill.swift).
@@ -57,10 +59,17 @@ struct SplitStage: View {
             ZStack(alignment: .topLeading) {
                 ForEach(shown) { tab in
                     if let frame = frames[tab.id] {
+                        let toolbar = head > 0 && frame.minY == head
                         PaneLayers(browser: browser, tab: tab, paired: shown.count > 1, width: frame.width,
-                                   hovered: hovered == tab.id, corner: corner)
+                                   toolbar: toolbar, hovered: hovered == tab.id, corner: corner)
                             .frame(width: frame.width, height: frame.height)
                             .offset(x: frame.minX, y: frame.minY)
+                        if toolbar {
+                            PaneToolbar(browser: browser, tab: tab, corner: corner)
+                                .frame(width: frame.width, height: head)
+                                .offset(x: frame.minX, y: frame.minY - head)
+                                .transaction { $0.animation = nil }
+                        }
                     }
                 }
                 // Over a page it could split, before the hand is at an edge
@@ -128,6 +137,7 @@ private struct PaneLayers: View {
     @ObservedObject var tab: Tab
     let paired: Bool
     let width: CGFloat
+    let toolbar: Bool
     var hovered = false
     /// The page's corners, for Eden's own pages drawn here (see InternalPages.swift).
     var corner: CGFloat = 0
@@ -139,7 +149,7 @@ private struct PaneLayers: View {
     /// else on screen says so.
     @ViewBuilder
     private var whose: some View {
-        if paired, !focused, hovered || browser.folded, let host = tab.address?.host(), !tab.isBlank {
+        if paired, !toolbar, !focused, hovered || browser.folded, let host = tab.address?.host(), !tab.isBlank {
             Text(host.hasPrefix("www.") ? String(host.dropFirst(4)) : host)
                 .font(.system(size: 11.5))
                 .foregroundStyle(Palette.muted)
@@ -166,7 +176,8 @@ private struct PaneLayers: View {
             // there as it goes, whichever way it goes. Raised from the
             // column's address bar, the window's own field stands over the
             // bar instead, and this one draws nothing.
-            Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id)
+            Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id,
+                    listOnly: toolbar && browser.editingPaneAddress(tab))
 
             // An empty page of a pair: the field, and the tabs already open,
             // to bring one in. Gone while something is typed, when the field's

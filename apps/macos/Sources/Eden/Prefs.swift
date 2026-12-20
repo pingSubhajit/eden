@@ -791,6 +791,10 @@ final class Preferences: ObservableObject {
     /// adds a command, so there is no switch. Still a property, for the
     /// code that asks and the tests that turn it off; never written.
     @Published var splitView = true
+    /// A row of navigation buttons and an address above each page of a split.
+    @Published var paneToolbars: Bool {
+        didSet { store.set(paneToolbars, forKey: "address.paneToolbars") }
+    }
     /// ⌃W, ⌃R, ⌃M and ⌃O on the ⌃Tab switcher's card picked, with the keys
     /// listed under the tabs (see TabSwitcher.Action).
     /// Always on since the Settings rework (Drice, 24 Oct 2026): it only
@@ -856,6 +860,7 @@ final class Preferences: ObservableObject {
         NSApplication.shared.appearance = chosen.appearance
         sidePanelWidth = min(max(CGFloat(store.object(forKey: "sidepanel.width") as? Double ?? 380),
                                  Preferences.sidePanelWidths.lowerBound), Preferences.sidePanelWidths.upperBound)
+        paneToolbars = store.bool(forKey: "address.paneToolbars")
         sidePosition = store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init) ?? .left
         sideHides = store.bool(forKey: "sidebar.hides")
         roomyTabs = store.object(forKey: "sidebar.roomy") as? Bool ?? true
@@ -1112,6 +1117,7 @@ final class Preferences: ObservableObject {
         take(\.look, "look", store.string(forKey: "look").flatMap(Look.init), or: .system)
         take(\.sidePosition, "sidebar.position", store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init),
              or: .left)
+        take(\.paneToolbars, store.bool(forKey: "address.paneToolbars"))
         take(\.sideHides, store.bool(forKey: "sidebar.hides"))
         take(\.roomyTabs, "sidebar.roomy", store.object(forKey: "sidebar.roomy") as? Bool, or: true)
         take(\.sideWidth, "sidebar.width", (store.object(forKey: "sidebar.width") as? Double).map { CGFloat($0) }
