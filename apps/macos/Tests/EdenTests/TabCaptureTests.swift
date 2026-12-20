@@ -45,7 +45,7 @@ final class TabCaptureTests: XCTestCase {
         let web = tab.web
         let otherWeb = other.web
         browser.close(tab)
-        try await ended(web)
+        try await checkClosed(tab, web)
         XCTAssertTrue(browser.tabs.contains { $0 === other })
         XCTAssertEqual(otherWeb.cameraCaptureState, .active)
         XCTAssertEqual(otherWeb.microphoneCaptureState, .active)
@@ -58,7 +58,7 @@ final class TabCaptureTests: XCTestCase {
         let web = tab.web
         XCTAssertEqual(browser.tabs.count, 1)
         browser.close(tab)
-        try await ended(web)
+        try await checkClosed(tab, web)
         XCTAssertTrue(browser.tabs.isEmpty, "no empty tab made in its place")
     }
 
@@ -67,7 +67,7 @@ final class TabCaptureTests: XCTestCase {
         tab.pin = "C"
         let web = tab.web
         browser.close(tab)
-        try await ended(web)
+        try await checkClosed(tab, web)
         XCTAssertTrue(browser.tabs.contains { $0 === tab })
         XCTAssertTrue(tab.asleep)
         XCTAssertEqual(tab.pin, "C")
@@ -77,8 +77,18 @@ final class TabCaptureTests: XCTestCase {
         let tab = try await capture()
         let web = tab.web
         browser.closeAll()
-        try await ended(web)
+        try await checkClosed(tab, web)
         XCTAssertTrue(browser.tabs.isEmpty)
+    }
+
+    func testSleepingTabEndsBothTracksWhileItsPageIsStillAlive() async throws {
+        let tab = try await capture()
+        let web = tab.web
+        // Sleep uses the same capture teardown as close, but gives the old
+        // page time to answer before WebKit closes it.
+        tab.sleep(picture: nil)
+        XCTAssertNil(tab.built)
+        try await checkTracksEnded(web)
     }
 
     func testRefusingCameraStopsOnlyMatchingSiteAndDevice() async throws {
@@ -129,7 +139,7 @@ final class TabCaptureTests: XCTestCase {
         let target = try await capture(shy: false, origin: "http://localhost")
         let web = target.web
         browser.setSitePermission(false, kind: .cameraAndMicrophone, origin: "http://localhost")
-        try await ended(web)
+        try await checkTracksEnded(web)
     }
 
     private func capture(shy: Bool = true, origin: String = "http://localhost", owner: Browser? = nil) async throws -> Tab {
@@ -166,14 +176,36 @@ final class TabCaptureTests: XCTestCase {
         try await waitUntil("stream returned") { try await web.evaluateJavaScript("window.captureResult !== 'pending'") as? Bool == true }
         let result = try await web.evaluateJavaScript("window.captureResult") as? String
         XCTAssertEqual(result, "started")
+        XCTAssertFalse(Web.closed(web))
+        let states = try await trackStates(web)
+        XCTAssertEqual(states, ["live", "live"])
         return tab
     }
 
-    private func ended(_ web: WKWebView) async throws {
-        // Retaining the old view makes teardown independent of deallocation.
+    private func checkClosed(_ tab: Tab, _ web: WKWebView) async throws {
+        // Closing a tab closes its document even while we retain the view.
+        // Only a document still open can answer a script about its tracks.
+        XCTAssertNil(tab.built)
+        guard web.responds(to: NSSelectorFromString("_close")) else {
+            return try await checkTracksEnded(web)
+        }
+        try await waitForCaptureToStop(web)
+        XCTAssertTrue(Web.closed(web))
+    }
+
+    private func waitForCaptureToStop(_ web: WKWebView) async throws {
         try await waitUntil("capture ends") { web.cameraCaptureState == .none && web.microphoneCaptureState == .none }
-        let states = try await web.evaluateJavaScript("window.captureStream.getTracks().map(track => track.readyState)") as? [String]
-        XCTAssertEqual(states?.sorted(), ["ended", "ended"])
+    }
+
+    private func checkTracksEnded(_ web: WKWebView) async throws {
+        // WebKit can keep its native capture indicators on for a few
+        // seconds after the tracks stop. Read the document first.
+        try await waitUntil("tracks end") { try await self.trackStates(web) == ["ended", "ended"] }
+        try await waitForCaptureToStop(web)
+    }
+
+    private func trackStates(_ web: WKWebView) async throws -> [String]? {
+        try await web.evaluateJavaScript("window.captureStream.getTracks().map(track => track.readyState)") as? [String]
     }
 
     private func waitUntil(_ description: String, _ condition: () async throws -> Bool) async throws {

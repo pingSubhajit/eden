@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Mac tests now check that closing a tab stops its camera and microphone without asking a closed page to run a script.
 - On Mac, stack split panes or arrange four in a grid. Pin the layout as one square, drop one tab onto another, undo a split or resize with ⌘Z, and turn on floating pane controls in Settings.
 - On Mac, turn on Glass in Appearance to see a blurred backdrop through the sidebar and frame. Pages can show it too where a site leaves its background clear.
 - On Mac, the Developer Mode hammer, F12 and ⌥⌘I use your chosen inspector. The hammer shows when that inspector is open.
