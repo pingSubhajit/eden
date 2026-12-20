@@ -56,6 +56,7 @@ final class ReduceAnimationsTests: XCTestCase {
         XCTAssertNil(Motion.glide)
         XCTAssertNil(Motion.settle)
         XCTAssertNil(Motion.quick)
+        XCTAssertNil(Motion.welcome)
         XCTAssertNil(Motion.folding(out: true))
         XCTAssertNil(Motion.folding(out: false))
         XCTAssertNil(Motion.timed(.easeOut(duration: 0.2)))
@@ -73,6 +74,7 @@ final class ReduceAnimationsTests: XCTestCase {
         XCTAssertNotNil(Motion.glide)
         XCTAssertNotNil(Motion.settle)
         XCTAssertNotNil(Motion.quick)
+        XCTAssertNotNil(Motion.welcome)
         XCTAssertNotNil(Motion.folding(out: true))
         XCTAssertNotNil(Motion.timed(.easeOut(duration: 0.2)))
         XCTAssertEqual(Motion.seconds(0.12), 0.12)
@@ -82,6 +84,7 @@ final class ReduceAnimationsTests: XCTestCase {
     func testReduceMotionAloneKeepsItsFades() {
         Motion.testReduceMotion = true
         XCTAssertTrue(Motion.reduced)
+        XCTAssertNil(Motion.welcome)
         XCTAssertNil(Motion.glide)
         XCTAssertEqual(Motion.seconds(0.12), 0.12)
         Motion.instant = true

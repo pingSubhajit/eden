@@ -287,6 +287,7 @@ struct EdenApp: App {
                     (NSApp.keyWindow ?? browser.window)?.toggleFullScreen(nil)
                 }
                 .keyboardShortcut("f", modifiers: [.control, .command])
+                .disabled(browser.welcoming)
             }
             CommandMenu("Tabs") {
                 Button("Back") { browser.back() }
@@ -857,10 +858,14 @@ struct ContentView: View {
     /// and goes (What's New).
     @ViewBuilder
     private var panels: some View {
-        if browser.welcoming {
-            WelcomePanel(browser: browser, prefs: browser.prefs)
-                .ignoresSafeArea()
+        ZStack {
+            if let step = browser.welcomeStep, !browser.welcomeWindow.leavingFullScreen {
+                WelcomePanel(browser: browser, prefs: browser.prefs, step: step, replay: browser.prefs.welcomed)
+                    .geometryGroup()
+                    .transition(.identity)
+            }
         }
+        .ignoresSafeArea()
         // What's new, once after an update (see WhatsNew.swift). Every
         // version's notes are a tab.
         if browser.newsShowing, let release = WhatsNew.current {
@@ -953,6 +958,9 @@ struct ContentView: View {
                     .ignoresSafeArea()
             }
             .overlay { field }
+            // Settings' search field must not take focus behind Replay.
+            .disabled(browser.welcoming && browser.welcomeStep != .side)
+            .accessibilityHidden(browser.welcoming && browser.welcomeStep != .side)
             .overlay { panels }
             .overlay { switcherOverlay }
             .overlay(alignment: .topTrailing) {
@@ -1022,6 +1030,7 @@ struct ContentView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didExitFullScreenNotification)) { note in
                 if let window, (note.object as? NSWindow) === window {
+                    if browser.welcoming { browser.welcomeWindow.begin(window) }
                     browser.fullScreen = window.styleMask.contains(.fullScreen)
                     browser.paintGround(window)
                 }
@@ -1046,7 +1055,6 @@ struct ContentView: View {
                 }
             }
             .onChange(of: browser.activeID) { _, _ in handBack() }
-            .animation(Motion.settle, value: browser.welcoming)
             .animation(Motion.settle, value: browser.newsShowing)
             .animation(Motion.settle, value: browser.reviewing)
             .animation(Motion.settle, value: browser.styling)
@@ -1198,6 +1206,7 @@ struct ContentView: View {
     private func setUp(_ window: NSWindow) {
         held.window = window
         dress(window)
+        if browser.welcoming { browser.welcomeWindow.begin(window) }
         if let tab = browser.active {
             WindowTitle.set(tab, in: window)
             Handoff.apply(tab, in: browser, window: window)
@@ -1251,7 +1260,8 @@ struct ContentView: View {
         // Lights.swift. Its three doors sit on the lights' line.
         let edges = self.edges
         Lights.keep(window, centreX: { window in
-            browser.prefs.sidePosition == .right
+            // The sidebar is covered until the last step of setup.
+            browser.prefs.sidePosition == .right && (!browser.welcoming || browser.welcomeStep == .side)
                 ? window.frame.width - (edges.side ?? browser.prefs.columnWidth) + Lights.centre.x
                 : Lights.centre.x
         }) { measureLights() }
@@ -1357,7 +1367,7 @@ struct ContentView: View {
             // AppKit and counted instead (see FullScreenEscape): the first
             // puts the reminder up, a second within two seconds leaves. Held
             // down, its repeats are kept and count for nothing.
-            if event.keyCode == 53, browser.prefs.escapeTwice, let window, event.window === window,
+            if event.keyCode == 53, !browser.welcoming, browser.prefs.escapeTwice, let window, event.window === window,
                window.styleMask.contains(.fullScreen) {
                 if event.isARepeat { return nil }
                 if take(event) { return nil }
@@ -1589,6 +1599,16 @@ struct ContentView: View {
             if event.keyCode == 53 { return true }
         }
 
+        // Escape can reach the window before SwiftUI's focused menu.
+        // Keep it away from the address field or blank tab behind setup.
+        if browser.welcoming, flags.isDisjoint(with: [.command, .control, .option]),
+           [53, 125, 126, 36, 76, 49].contains(event.keyCode) {
+            if event.keyCode == 53, browser.welcomePicker != nil {
+                browser.welcomePicker = nil
+                return true
+            }
+            return false
+        }
         if browser.takeListKey(event) { return true }
 
         // Escape puts the page back. On a blank tab there is no page to put

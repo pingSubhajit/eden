@@ -186,6 +186,10 @@ struct Omnibox: View {
     private func panel(room: CGFloat) -> some View {
         VStack(spacing: 0) {
             header
+            if (browser.launching || browser.active?.isBlank == true), browser.typed.isEmpty,
+               browser.active?.shy != true, !browser.welcoming {
+                FirstTabOffers(browser: browser)
+            }
             if listing {
                 Rectangle()
                     .fill(Palette.hairline)

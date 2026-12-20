@@ -306,6 +306,11 @@ enum Motion {
         reduced ? nil : light ? .easeOut(duration: 0.16) : spring(Tokens.Motion.glide)
     }
 
+    /// A page comes to rest at the window edge without bouncing past it.
+    static var welcome: Animation? {
+        reduced ? nil : light ? quick : spring(Tokens.Motion.flight)
+    }
+
     static var settle: Animation? {
         reduced ? nil : light ? .easeOut(duration: 0.16) : spring(Tokens.Motion.settle)
     }

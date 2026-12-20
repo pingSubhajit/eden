@@ -128,7 +128,7 @@ final class SpaceSwipe {
 
     /// Where the tabs are: the column.
     private func overTabs(_ event: NSEvent, in browser: Browser) -> Bool {
-        guard let window = event.window, window === browser.window else { return false }
+        guard !browser.welcoming, let window = event.window, window === browser.window else { return false }
         return browser.prefs.sidePosition == .right
             ? event.locationInWindow.x >= window.frame.width - browser.prefs.columnWidth
             : event.locationInWindow.x < browser.prefs.columnWidth

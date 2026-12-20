@@ -126,10 +126,9 @@ mv "$APP/Contents/MacOS/$NAME.sdk" "$APP/Contents/MacOS/$NAME"
 # The AppleScript dictionary (Scripting.swift): read-only, tabs' addresses
 # and titles. The plist below points to it.
 cp Eden.sdef "$APP/Contents/Resources/"
-# The painting the welcome's first page stands in front of (Welcome.swift),
-# a public-domain landscape, kept small: 2000 pixels across at JPEG 60, as
-# it is mostly veiled.
-cp ../../brand/welcome.jpg "$APP/Contents/Resources/Welcome.jpg"
+# The welcome landscapes, search marks and offline field guide plates.
+ditto ../../brand/FirstPages "$APP/Contents/Resources/FirstPages"
+cp ../web/src/pages/{terms,privacy}.md "$APP/Contents/Resources/"
 # Astheric Extra Light, the face for headings (Typeface.swift registers it
 # at launch), so it is there on a Mac that doesn't have it installed.
 ditto ../../brand/Fonts "$APP/Contents/Resources/Fonts"

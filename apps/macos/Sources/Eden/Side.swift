@@ -1517,8 +1517,12 @@ private struct PinSquare: View, Equatable {
 
     /// The colour its glow takes while it is in front: its site icon's own.
     private var accent: Color? {
-        guard prefs.glyph == .icons, let icon = tab.icon, let colour = IconAccent.of(icon) else { return nil }
+        guard prefs.glyph == .icons, let icon, let colour = IconAccent.of(icon) else { return nil }
         return Color(nsColor: colour)
+    }
+
+    private var icon: NSImage? {
+        tab.icon ?? StarterPin.all.first { $0.home == tab.address?.absoluteString }?.icon
     }
 
     /// Everything drawn inside scales off the shorter edge — the one that
@@ -1535,7 +1539,7 @@ private struct PinSquare: View, Equatable {
             } else if tab.loading {
                 // Its page on the way, as a row's ring says.
                 Ring(size: scale * 11 / 34)
-            } else if prefs.glyph == .icons, let icon = tab.icon {
+            } else if prefs.glyph == .icons, let icon {
                 // At rest or not, a pin looks the same: it is always there.
                 Mark(icon: icon, letter: tab.pin ?? "", size: scale * 16 / 34)
             } else {
