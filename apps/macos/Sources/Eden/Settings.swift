@@ -22,6 +22,7 @@ struct SettingsPanel: View {
     var tabID: UUID? = nil
     @Environment(\.asTab) private var asTab
 
+    @ObservedObject private var spotify = SpotifyPlayer.shared
     @ObservedObject private var updater = Updater.shared
     @ObservedObject private var shield = Shield.shared
     @ObservedObject private var sync = Sync.shared
@@ -415,6 +416,10 @@ struct SettingsPanel: View {
                 : Passkeys.access == .denied
                 ? "macOS was told no: System Settings › Privacy & Security › Passkeys"
                 : item.detail
+        case SpotifyPlayer.settingKey:
+            return prefs.spotifyEnabled && spotify.permission == .denied
+                ? "Allow Eden to control Spotify in System Settings › Privacy & Security › Automation"
+                : item.detail
         case "shield": return shield.trouble ?? item.detail
         case "updates.version": return versionDetail
         case "arc.import": return arcHere ? item.detail : "Arc isn't on this Mac. Bring Things Over can read an export"
@@ -513,10 +518,14 @@ struct SettingsPanel: View {
                 set: { on in withAnimation(Motion.glide) { prefs.roomyTabs = on } }
             ))
         case "sidebar.player": Switch(on: $prefs.showsPlayer)
+        case SpotifyPlayer.settingKey: Switch(on: $prefs.showsSpotifyPlayer)
+        case SpotifyRowStyle.key:
+            Segmented(options: SpotifyRowStyle.allCases.map { ($0, $0.title) }, selection: $prefs.spotifyRowStyle)
         case "glyph": Segmented(options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
         case "tabs.reading": Switch(on: $prefs.showsReading)
         case "tabs.give": Switch(on: $prefs.tabsGive)
         case "motion.light": Switch(on: $prefs.lightMotion)
+        case DownloadFlight.settingKey: Switch(on: $prefs.animatesDownloads)
         case "motion.instant": Switch(on: $prefs.instantMotion)
         case "note.split": Always()
         default: EmptyView()

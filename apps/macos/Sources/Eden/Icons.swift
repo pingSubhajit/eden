@@ -692,8 +692,9 @@ final class Favicons {
     /// Decoded and drawn into a square off the main thread — an .ico can hold
     /// a dozen sizes and take a moment to unpack. Only the kinds above, no
     /// larger than 4096 pixels a side, and decoded straight to the small size
-    /// a tab needs.
-    private static func square(_ data: Data) async -> NSImage? {
+    /// a tab needs. The album cover uses the same limits without entering
+    /// the history or its icon cache.
+    static func square(_ data: Data) async -> NSImage? {
         await Task.detached(priority: .utility) { () -> NSImage? in
             guard let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
                   let kind = CGImageSourceGetType(source) as String?, Favicons.kinds.contains(kind)

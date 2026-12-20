@@ -25,6 +25,21 @@ enum Glyph: String, CaseIterable, Identifiable {
     }
 }
 
+enum SpotifyRowStyle: String, CaseIterable, Identifiable {
+    case thin, artwork
+
+    nonisolated static let key = "sidebar.spotify.style"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .thin: return "Thin"
+        case .artwork: return "Album art"
+        }
+    }
+}
+
 /// MiddleRelay handles the middle button. Only the other choices match
 /// a link navigation by its modifiers.
 enum PeekClick: String, CaseIterable {
@@ -163,7 +178,23 @@ final class Preferences: ObservableObject {
     /// A tab playing sound out of sight shows at the foot of the sidebar,
     /// with its pause (see Player.swift). On unless turned off, as Eden comes (23 Nov 2026).
     @Published var showsPlayer: Bool {
-        didSet { store.set(showsPlayer, forKey: "sidebar.player") }
+        didSet {
+            store.set(showsPlayer, forKey: "sidebar.player")
+            SpotifyPlayer.shared.setEnabled(spotifyEnabled)
+        }
+    }
+    /// The desktop player uses the same space as the tab player. When that
+    /// space is off, stop asking Spotify for the song too.
+    var spotifyEnabled: Bool { showsPlayer && showsSpotifyPlayer }
+
+    @Published var showsSpotifyPlayer: Bool {
+        didSet {
+            store.set(showsSpotifyPlayer, forKey: SpotifyPlayer.settingKey)
+            SpotifyPlayer.shared.setEnabled(spotifyEnabled)
+        }
+    }
+    @Published var spotifyRowStyle: SpotifyRowStyle {
+        didSet { store.set(spotifyRowStyle.rawValue, forKey: SpotifyRowStyle.key) }
     }
     /// One tab's line in the column, its site's icon, and the size its
     /// title is set in.
@@ -507,6 +538,10 @@ final class Preferences: ObservableObject {
             FrameRate.mode = fastPages
         }
     }
+    /// Follow a new file from the click into Downloads (DownloadFlight.swift).
+    @Published var animatesDownloads: Bool {
+        didSet { store.set(animatesDownloads, forKey: DownloadFlight.settingKey) }
+    }
     /// Springs become a short ease-out in Low Power Mode (see Motion.light),
     /// and idle tabs sleep after Sooner's ten minutes at most (see
     /// Motion.savingPower). On unless turned off, as Eden comes (23 Nov 2026), and nothing changes until
@@ -824,6 +859,8 @@ final class Preferences: ObservableObject {
         sidePosition = store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init) ?? .left
         sideHides = store.bool(forKey: "sidebar.hides")
         roomyTabs = store.object(forKey: "sidebar.roomy") as? Bool ?? true
+        showsSpotifyPlayer = store.bool(forKey: SpotifyPlayer.settingKey)
+        spotifyRowStyle = store.string(forKey: SpotifyRowStyle.key).flatMap(SpotifyRowStyle.init(rawValue:)) ?? .thin
         showsPlayer = store.object(forKey: "sidebar.player") as? Bool ?? true
         let width = store.object(forKey: "sidebar.width") as? Double ?? Double(Metrics.side)
         sideWidth = min(Metrics.sideMax, max(Metrics.sideMin, CGFloat(width)))
@@ -994,6 +1031,7 @@ final class Preferences: ObservableObject {
             ?? .onPower
         fastPages = fast
         FrameRate.mode = fast
+        animatesDownloads = store.bool(forKey: DownloadFlight.settingKey)
         lightMotion = store.object(forKey: Motion.lightKey) as? Bool ?? true
         let instant = store.bool(forKey: Motion.instantKey)
         instantMotion = instant
@@ -1031,6 +1069,7 @@ final class Preferences: ObservableObject {
         // window shows nothing in front (see Browser.landing). The switch
         // that left a new tab after the last one is gone, and its line too.
         store.removeObject(forKey: "tabs.newAfterLast")
+        SpotifyPlayer.shared.setEnabled(spotifyEnabled)
     }
 
     /// The folder the settings file is in, watched for as long as the app
