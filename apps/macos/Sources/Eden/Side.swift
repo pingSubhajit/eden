@@ -1698,6 +1698,7 @@ private struct SideRow: View, Equatable {
     }
 
     @State private var hovering = false
+    @State private var memory: String?
     @State private var selectedOnPress = false
     @State private var pressed = false
     /// The pointer on the home's icon of a pin away from it (HomeDoor).
@@ -1810,7 +1811,7 @@ private struct SideRow: View, Equatable {
                     PopupSign(browser: browser, tab: tab, colour: colour)
                     // The page is translated (Translate.swift).
                     TranslateSign(tab: tab, colour: colour)
-                    TabTitle(label: away ? tab.pageLabel : tab.label, warning: warning, size: prefs.sideTitle, colour: colour)
+                    TabTitle(label: memory ?? (away ? tab.pageLabel : tab.label), warning: warning, size: prefs.sideTitle, colour: colour)
                         // A new title arriving as the slash comes or goes
                         // takes its place at once: it moves with the slash,
                         // and is never laid over the old one as they fade.
@@ -1927,6 +1928,7 @@ private struct SideRow: View, Equatable {
         .modifier(ModifiedTabClick { if interactive && !editing { browser.extendTabSelection(to: tab, modifiers: $0) } })
         .modifier(OptionClick { if interactive && !editing { browser.optionClick(tab) } })
         .overlay { if interactive { MiddleClick(act: close) } }
+        .tabMemoryTitle(tab, enabled: prefs.showsTabMemory && interactive && !editing, hovering: hovering, memory: $memory)
         .onHover(perform: hover)
         .tabHoverCard(tab, in: browser, enabled: interactive && !editing)
         .onAppear { if interactive { Bench.rowAppeared(tab.id, hover: hover) } }

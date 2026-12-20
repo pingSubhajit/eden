@@ -222,6 +222,12 @@ final class Preferences: ObservableObject {
     @Published var popupSites: Set<String> {
         didSet { store.set(Array(popupSites).sorted(), forKey: "privacy.popupSites") }
     }
+    @Published var showsTabMemory: Bool {
+        didSet { store.set(showsTabMemory, forKey: "tabs.memory") }
+    }
+    @Published var findCenters: Bool {
+        didSet { store.set(findCenters, forKey: "find.center") }
+    }
     /// Tabs nobody has looked at for half an hour give their page back and
     /// keep where they were. On unless turned off.
     @Published var sleepsTabs: Bool {
@@ -812,6 +818,8 @@ final class Preferences: ObservableObject {
         awakeSites = Set(store.stringArray(forKey: "tabs.awakeSites") ?? [])
         popupWindows = store.object(forKey: "tabs.popupWindows") as? Bool ?? true
         popupSites = Set(store.stringArray(forKey: "privacy.popupSites") ?? [])
+        showsTabMemory = store.bool(forKey: "tabs.memory")
+        findCenters = store.bool(forKey: "find.center")
         sleepsTabs = store.object(forKey: "tabs.sleep") as? Bool ?? true
         tabLife = TabLife(rawValue: store.integer(forKey: "tabs.close.after")) ?? .never
         sleepPace = SleepPace.chosen

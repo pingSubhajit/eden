@@ -22,8 +22,6 @@ enum Stuck {
     /// Share of one core that counts as stuck over `wait`.
     static let busy = 0.8
 
-    private static let key = "_webProcessIdentifier"
-
     static func watch(_ web: WKWebView) {
         // An extension's page runs in that extension's own process, with
         // its background page, popup and offscreen documents, none of which
@@ -54,21 +52,13 @@ enum Stuck {
     /// The WebKit process `web`'s page runs in, nil where WebKit doesn't
     /// say or the page has none.
     static func process(of web: WKWebView) -> pid_t? {
-        guard web.responds(to: NSSelectorFromString(key)),
-              let pid = web.value(forKey: key) as? Int, pid > 0 else { return nil }
-        return pid_t(pid)
+        WebProcess.id(of: web)
     }
 
     /// CPU time the process has used, in nanoseconds. The kernel counts it
     /// in Mach ticks, which on Apple silicon aren't nanoseconds.
     private static func cpu(_ pid: pid_t) -> UInt64? {
-        var usage = rusage_info_v2()
-        let read = withUnsafeMutablePointer(to: &usage) {
-            $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) {
-                proc_pid_rusage(pid, RUSAGE_INFO_V2, $0)
-            }
-        }
-        guard read == 0 else { return nil }
+        guard let usage = WebProcess.usage(pid) else { return nil }
         var base = mach_timebase_info_data_t()
         mach_timebase_info(&base)
         guard base.denom > 0 else { return nil }

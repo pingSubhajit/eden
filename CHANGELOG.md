@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, rest the pointer on a tab to see the memory its page process uses. Turn this on in View or Settings.
+- On Mac, Find can centre a match and point it out in a yellow bubble. Turn it on in Settings.
+
 - On iPhone, opening and leaving the tab overview no longer plays haptics.
 
 - The iPhone and iPad app is about 200 KB smaller because it leaves out the Mac sidebar artwork.

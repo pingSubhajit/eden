@@ -12,7 +12,7 @@ final class SettingsIndexTests: XCTestCase {
         super.setUp()
     }
 
-    private let touched = ["sidebar", "manner", "sidebar.settled", "sidebar.icons", "sidebar.foldIcons", "tabs.compact",
+    private let touched = ["tabs.memory", "find.center", "sidebar", "manner", "sidebar.settled", "sidebar.icons", "sidebar.foldIcons", "tabs.compact",
                            "toolbar.left", "sidebar.position", "tabs.sleep", SleepPace.key, "float.leave", "float.away",
                            "pins.home", "pins.peek", "links.peek", "links.peekClick", "pages.120", "pages.120.mode",
                            "swipe.history", "links.show", "float.flicks", "spaces", "pins.list", "pins.folders",
@@ -24,6 +24,23 @@ final class SettingsIndexTests: XCTestCase {
         defer { for (key, value) in saved { Store.settings.set(value, forKey: key) } }
         touched.forEach(Store.settings.removeObject(forKey:))
         body()
+    }
+
+    func testMemoryAndFindOptionsStartOffAndPersistIndependently() {
+        fresh {
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.showsTabMemory)
+            XCTAssertFalse(prefs.findCenters)
+            prefs.showsTabMemory = true
+            XCTAssertTrue(Preferences().showsTabMemory)
+            XCTAssertFalse(Preferences().findCenters)
+            prefs.findCenters = true
+            prefs.showsTabMemory = false
+            XCTAssertTrue(Preferences().findCenters)
+            XCTAssertFalse(Preferences().showsTabMemory)
+            XCTAssertTrue(SettingsIndex.find("ram").contains { $0.id == "tabs.memory" })
+            XCTAssertTrue(SettingsIndex.find("find").contains { $0.id == "find.center" })
+        }
     }
 
     func testMessageCodesDefaultOnAndRememberAnExplicitChoice() {

@@ -7,6 +7,26 @@ import WebKit
 /// `getSelection` or `RegExp` for its own swaps them in its world only.
 @MainActor
 final class PageFind {
+    struct Indicator: Equatable {
+        let rect: CGRect
+        let viewportOffset: CGPoint
+        let viewportScale: CGFloat
+        let gliding: Bool
+
+        init?(_ value: Any?) {
+            guard let box = value as? [String: Double],
+                  let x = box["x"], let y = box["y"],
+                  let width = box["width"], let height = box["height"],
+                  let offsetX = box["offsetX"], let offsetY = box["offsetY"],
+                  let scale = box["scale"],
+                  box.values.allSatisfy(\.isFinite), width > 0, height > 0, scale > 0 else { return nil }
+            rect = CGRect(x: x, y: y, width: width, height: height)
+            viewportOffset = CGPoint(x: offsetX, y: offsetY)
+            viewportScale = scale
+            gliding = box["gliding"] == 1
+        }
+    }
+
     struct Result: Equatable {
         let count: Int?
         /// One-based, as shown in the find bar.
@@ -19,6 +39,7 @@ final class PageFind {
         let wholeWordsAvailable: Bool
         let available: Bool
         let stale: Bool
+        var indicator: Indicator? = nil
     }
 
     /// Matches measured at a time. Each one is a range whose boxes are asked
@@ -36,6 +57,8 @@ final class PageFind {
         query: String,
         matchCase: Bool,
         wholeWords: Bool,
+        centers: Bool = false,
+        instant: Bool = false,
         steps: Int,
         generation: UInt64
     ) async -> Result {
@@ -52,6 +75,8 @@ final class PageFind {
                     "query": query,
                     "matchCase": matchCase,
                     "wholeWords": wholeWords,
+                    "center": centers,
+                    "instant": instant,
                     "steps": steps,
                     "limit": Self.limit,
                     "generation": NSNumber(value: generation),
@@ -95,7 +120,8 @@ final class PageFind {
                 nativeFallback: false,
                 wholeWordsAvailable: true,
                 available: true,
-                stale: false
+                stale: false,
+                indicator: Indicator(result["indicator"])
             )
         } catch {
             guard generation >= newestGeneration else { return Self.staleResult }
@@ -112,6 +138,8 @@ final class PageFind {
                     "query": "",
                     "matchCase": false,
                     "wholeWords": false,
+                    "center": false,
+                    "instant": true,
                     "steps": 0,
                     "limit": Self.limit,
                     "generation": NSNumber(value: generation),
@@ -128,6 +156,31 @@ final class PageFind {
             web.callAsyncJavaScript(Self.script, arguments: arguments, in: nil, in: Web.world) {
                 (result: Swift.Result<Any, Error>) in
                 continuation.resume(with: result)
+            }
+        }
+    }
+
+    /// Wait separately so Next can interrupt a glide. A frame may take
+    /// longer than expected, and layout may have shifted during the scroll.
+    static func settledIndicator(on web: WKWebView) async -> Indicator? {
+        let script = #"""
+        const state = globalThis.__edenPageFindState_v2;
+        const match = state?.current;
+        if (!match?.range) return null;
+        const deadline = performance.now() + 700;
+        while (state.glides.size && performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 16));
+        }
+        if (state.glides.size || state.interrupted || state.current !== match ||
+            !match.range.startContainer.isConnected) return null;
+        const rect = match.range.getBoundingClientRect(), viewport = window.visualViewport;
+        return { x: rect.left, y: rect.top, width: rect.width, height: rect.height,
+                 offsetX: viewport?.offsetLeft ?? 0, offsetY: viewport?.offsetTop ?? 0,
+                 scale: viewport?.scale ?? 1 };
+        """#
+        return await withCheckedContinuation { continuation in
+            web.callAsyncJavaScript(script, arguments: [:], in: nil, in: Web.world) { result in
+                continuation.resume(returning: Indicator(try? result.get()))
             }
         }
     }
@@ -186,7 +239,7 @@ final class PageFind {
             index: -1, matches: [], complete: true, cursor: null, expression: null,
             runs: null, current: null, savedSelections: [], painted: [], highlights: new WeakMap(),
             observers: [], documents: [], controls: [], dirty: true,
-            fieldPainters: new Map(), fieldHosts: new WeakSet()
+            fieldPainters: new Map(), fieldHosts: new WeakSet(), glides: new Map()
         };
         Object.defineProperty(globalThis, key, { value: state, configurable: true });
     }
@@ -233,6 +286,7 @@ final class PageFind {
     }
 
     function clearState() {
+        stopGlides(false);
         unmarkCurrent();
         unpaint();
         state.savedSelections = [];
@@ -676,15 +730,17 @@ final class PageFind {
 
     function mark(match) {
         unmarkCurrent();
+        let indicator = null;
         if (match.kind === "range") {
             try {
                 const selection = match.win.getSelection();
                 if (!selection) return;
                 selection.removeAllRanges();
                 selection.addRange(match.range);
-                scrollRange(match.range, match.win);
+                indicator = scrollRange(match.range, match.win);
             } catch (_) {}
         } else {
+            stopGlides(false);
             try {
                 // Selected without taking focus: the keys stay in Find, and
                 // the page's own focus and key handlers never see the match.
@@ -693,6 +749,7 @@ final class PageFind {
             } catch (_) {}
         }
         state.current = match;
+        return indicator;
     }
 
     // The selection alone is drawn pale grey while the find bar has the keys,
@@ -998,12 +1055,101 @@ final class PageFind {
         if (current?.kind === "control") state.fieldPainters.get(current.win)?.reveal(current);
     }
 
+    function stopGlides(finish) {
+        for (const stop of state.glides.values()) stop(finish);
+        state.glides.clear();
+    }
+
+    function glide(el, win, top, left) {
+        const fromTop = el.scrollTop, fromLeft = el.scrollLeft;
+        if (top === fromTop && left === fromLeft) return;
+        const move = (top, left) => el.scrollTo({ top, left, behavior: "instant" });
+        if (instant || win.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            move(top, left);
+            return;
+        }
+        const start = win.performance.now();
+        // A wheel, key or scrollbar drag gives the page back immediately.
+        // Also catch native scrollbar moves that bypass DOM pointer events.
+        function interrupt() {
+            state.interrupted = true;
+            stopGlides(false);
+        }
+        const events = ["wheel", "pointerdown", "keydown", "touchstart"];
+        for (const event of events) win.addEventListener(event, interrupt, {capture: true, passive: true});
+        function release() {
+            for (const event of events) win.removeEventListener(event, interrupt, true);
+            state.glides.delete(el);
+        }
+        let lastTop = fromTop, lastLeft = fromLeft;
+        let frame = win.requestAnimationFrame(tick);
+        function tick(now) {
+            if (el.scrollTop !== lastTop || el.scrollLeft !== lastLeft) return interrupt();
+            const time = Math.min(1, Math.max(0, (now - start) / 250));
+            const eased = 1 - (1 - time) ** 3;
+            move(fromTop + (top - fromTop) * eased, fromLeft + (left - fromLeft) * eased);
+            lastTop = el.scrollTop;
+            lastLeft = el.scrollLeft;
+            if (time < 1) frame = win.requestAnimationFrame(tick);
+            else release();
+        }
+        state.glides.set(el, finish => {
+            win.cancelAnimationFrame(frame);
+            release();
+            if (finish) move(top, left);
+        });
+    }
+
     function scrollRange(range, win) {
+        // Next measures from where the last scroll was headed.
+        stopGlides(Boolean(center));
+        state.interrupted = false;
         const target = range.startContainer;
         const element = target.nodeType === 1 ? target : target.parentElement;
+        let movedX = 0, movedY = 0;
+        const margin = 24;
+        const scroller = win.document.scrollingElement;
+
+        // An outer box sees the match where the inner boxes will leave it.
+        function centerIn(el, box, scrollsX, scrollsY, inset) {
+            const rect = range.getBoundingClientRect();
+            const left = rect.left - movedX, right = rect.right - movedX;
+            const top = rect.top - movedY, bottom = rect.bottom - movedY;
+            const fromLeft = el.scrollLeft, fromTop = el.scrollTop;
+            let toLeft = fromLeft, toTop = fromTop;
+            // WebKit puts the origin at the start edge. In a bottom-up chat,
+            // for example, older messages are at negative scrollTop values.
+            const style = win.getComputedStyle(el);
+            const vertical = style.writingMode.startsWith("vertical");
+            let inlineBack = style.direction === "rtl", blockBack = style.writingMode === "vertical-rl";
+            if (style.display.includes("flex")) {
+                if (style.flexDirection === "row-reverse") inlineBack = !inlineBack;
+                if (style.flexDirection === "column-reverse") blockBack = !blockBack;
+            }
+            const clamp = (value, extent, reverse) => reverse
+                ? Math.max(-extent, Math.min(0, value)) : Math.min(extent, Math.max(0, value));
+            if (scrollsX && (left < box.left + inset || right > box.right - inset)) {
+                const clipLeft = el === scroller ? 0 : box.left + el.clientLeft;
+                const width = el === scroller ? win.innerWidth : el.clientWidth;
+                const desired = fromLeft + (left + right) / 2 - clipLeft - width / 2;
+                const extent = Math.max(0, el.scrollWidth - el.clientWidth);
+                toLeft = clamp(desired, extent, vertical ? blockBack : inlineBack);
+            }
+            if (scrollsY && (top < box.top + inset || bottom > box.bottom - inset)) {
+                const clipTop = el === scroller ? 0 : box.top + el.clientTop;
+                const height = el === scroller ? win.innerHeight : el.clientHeight;
+                const desired = fromTop + (top + bottom) / 2 - clipTop - height / 2;
+                toTop = clamp(desired, Math.max(0, el.scrollHeight - el.clientHeight), vertical ? inlineBack : blockBack);
+            }
+            glide(el, win, toTop, toLeft);
+            movedX += toLeft - el.scrollLeft;
+            movedY += toTop - el.scrollTop;
+        }
+
         // Up the drawn tree, so out of a shadow tree through its host.
         const up = (node) => node.assignedSlot || node.parentElement || node.getRootNode().host || null;
         for (let ancestor = element; ancestor && ancestor !== win.document.documentElement; ancestor = up(ancestor)) {
+            if (center && ancestor === scroller) continue;
             try {
                 const style = win.getComputedStyle(ancestor);
                 const scrollsY = /(auto|scroll|overlay)/.test(style.overflowY)
@@ -1011,8 +1157,12 @@ final class PageFind {
                 const scrollsX = /(auto|scroll|overlay)/.test(style.overflowX)
                     && ancestor.scrollWidth > ancestor.clientWidth;
                 if (scrollsY || scrollsX) {
-                    const matchRect = range.getBoundingClientRect();
                     const box = ancestor.getBoundingClientRect();
+                    if (center) {
+                        centerIn(ancestor, box, scrollsX, scrollsY, 0);
+                        continue;
+                    }
+                    const matchRect = range.getBoundingClientRect();
                     if (scrollsY) {
                         if (matchRect.top < box.top) ancestor.scrollTop -= box.top - matchRect.top;
                         else if (matchRect.bottom > box.bottom) ancestor.scrollTop += matchRect.bottom - box.bottom;
@@ -1025,16 +1175,19 @@ final class PageFind {
             } catch (_) {}
         }
         try {
-            const rect = range.getBoundingClientRect();
-            const margin = 24;
-            const scroller = win.document.scrollingElement;
-            if (scroller && rect.top < margin) scroller.scrollTop += rect.top - margin;
-            else if (scroller && rect.bottom > win.innerHeight - margin) {
-                scroller.scrollTop += rect.bottom - win.innerHeight + margin;
-            }
-            if (scroller && rect.left < margin) scroller.scrollLeft += rect.left - margin;
-            else if (scroller && rect.right > win.innerWidth - margin) {
-                scroller.scrollLeft += rect.right - win.innerWidth + margin;
+            if (center) {
+                if (scroller) centerIn(scroller, { left: 0, top: 0, right: win.innerWidth, bottom: win.innerHeight },
+                    scroller.scrollWidth > scroller.clientWidth, scroller.scrollHeight > scroller.clientHeight, margin);
+            } else {
+                const rect = range.getBoundingClientRect();
+                if (scroller && rect.top < margin) scroller.scrollTop += rect.top - margin;
+                else if (scroller && rect.bottom > win.innerHeight - margin) {
+                    scroller.scrollTop += rect.bottom - win.innerHeight + margin;
+                }
+                if (scroller && rect.left < margin) scroller.scrollLeft += rect.left - margin;
+                else if (scroller && rect.right > win.innerWidth - margin) {
+                    scroller.scrollLeft += rect.right - win.innerWidth + margin;
+                }
             }
         } catch (_) {}
         let child = win;
@@ -1043,6 +1196,14 @@ final class PageFind {
             catch (_) {}
             child = child.parent;
         }
+        if (!center || win !== window) return null;
+        const rect = range.getBoundingClientRect();
+        const viewport = win.visualViewport;
+        return {
+            x: rect.left - movedX, y: rect.top - movedY, width: rect.width, height: rect.height,
+            offsetX: viewport?.offsetLeft ?? 0, offsetY: viewport?.offsetTop ?? 0,
+            scale: viewport?.scale ?? 1, gliding: state.glides.size ? 1 : 0
+        };
     }
 
     function sameSpec() {
@@ -1102,12 +1263,13 @@ final class PageFind {
     }
 
     if (state.matches.length === 0) {
+        stopGlides(false);
         unmarkCurrent();
         unpaint();
         state.savedSelections = [];
         state.index = -1;
         // A page too big to read through within the budget may hold
-        // it past where the walk stopped; WebKit's own find looks there.
+        // it past where the walk stopped. WebKit’s own find looks there.
         return answer(state.cut ? "cut" : "ok", 0, 0);
     }
 
@@ -1128,8 +1290,10 @@ final class PageFind {
     if (target < 0 && !state.complete) collect(Infinity);
     const total = state.matches.length;
     state.index = ((target % total) + total) % total;
-    mark(state.matches[state.index]);
+    const indicator = mark(state.matches[state.index]);
     paint();
-    return answer("ok", total, state.index + 1, !state.complete || !!state.cut);
+    const result = answer("ok", total, state.index + 1, !state.complete || !!state.cut);
+    if (indicator) result.indicator = indicator;
+    return result;
     """#
 }
