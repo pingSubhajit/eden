@@ -1,7 +1,25 @@
 import XCTest
+#if os(macOS)
+import SwiftUI
+#endif
 @testable import EdenCore
 
 final class FirstRunTests: XCTestCase {
+    #if os(macOS)
+    @MainActor
+    func testSyncNoteKeepsItsHeightWhenTheSwitchChanges() {
+        func height(_ enabled: Bool, width: CGFloat) -> CGFloat {
+            NSHostingView(rootView: WelcomeSyncNote(enabled: enabled)
+                .lineSpacing(FirstPages.leading).frame(width: width)).fittingSize.height
+        }
+        let wide = 404 - 2 * FirstPages.paperInset
+        XCTAssertGreaterThan(height(true, width: 210), height(true, width: wide))
+        for width in [wide, 210] {
+            XCTAssertEqual(height(false, width: width), height(true, width: width))
+        }
+    }
+    #endif
+
     func testLandscapeMovesLessThanItsPageAndSettlesAtTheOrigin() {
         for distance in [CGFloat(-280), -16, 0, 16, 280] {
             let horizon = distance + FirstPages.parallax(distance, enabled: true)

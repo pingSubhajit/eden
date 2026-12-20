@@ -2087,6 +2087,23 @@ final class EdenUITests: XCTestCase {
         app.buttons["welcome-next"].tap()
         XCTAssertTrue(app.buttons["welcome-engine"].waitForExistence(timeout: 5))
         shot("Welcome large text")
+        let card = all("welcome-settings-card").firstMatch
+        let sync = app.switches["welcome-sync"].firstMatch
+        let originalCard = card.frame
+        let originalSwitch = sync.frame
+        let on = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Your tabs, pins'")).firstMatch
+        let off = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Your browsing stays'")).firstMatch
+        XCTAssertTrue(on.exists)
+        XCTAssertFalse(off.exists)
+        for (visible, hidden, value) in [(off, on, "0"), (on, off, "1")] {
+            sync.switches.firstMatch.exists ? sync.switches.firstMatch.tap() : sync.tap()
+            XCTAssertEqual(sync.value as? String, value)
+            XCTAssertTrue(visible.waitForExistence(timeout: 3))
+            XCTAssertFalse(hidden.exists)
+            XCTAssertEqual(card.frame, originalCard)
+            XCTAssertEqual(sync.frame, originalSwitch)
+            if value == "0" { shot("Welcome sync off large text") }
+        }
         app.buttons["welcome-engine"].tap()
         XCTAssertTrue(app.buttons["Kagi"].waitForExistence(timeout: 5))
         shot("Engines large text")

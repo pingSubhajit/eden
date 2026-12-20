@@ -202,11 +202,15 @@ public extension View {
     func welcomePaper() -> some View {
         padding(FirstPages.paperInset)
             .frame(maxWidth: 404)
-            .background(FirstPages.paper, in: RoundedRectangle(cornerRadius: FirstPages.paperRadius, style: .continuous))
+            .background {
+                // Only the paper casts a shadow. The switches animate above it.
+                RoundedRectangle(cornerRadius: FirstPages.paperRadius, style: .continuous)
+                    .fill(FirstPages.paper)
+                    .shadow(color: .black.opacity(0.1), radius: 8, y: 3)
+            }
             .foregroundStyle(FirstPages.ink)
             .tint(FirstPages.ink)
             .environment(\.colorScheme, .light)
-            .shadow(color: .black.opacity(0.1), radius: 8, y: 3)
     }
 }
 
@@ -426,9 +430,8 @@ public struct FirstSteps: View {
                 .toggleStyle(.switch).accessibilityIdentifier("welcome-sync")
                 .controlSize(FirstPages.desktop ? .small : .regular)
                 .frame(minHeight: FirstPages.controlHeight)
-                Text(sync ? "Your tabs, pins, history and settings sync through your private iCloud. Private tabs stay on this device."
-                          : "Your browsing stays on this device. You can turn sync on later in Settings.")
-                    .font(.footnote).foregroundStyle(FirstPages.ink.opacity(0.74)).fixedSize(horizontal: false, vertical: true)
+                WelcomeSyncNote(enabled: sync)
+                    .animation(still || animation == nil ? nil : .easeInOut(duration: 0.15), value: sync)
             }
             .font(.body).welcomePaper()
             .welcomePickerCard(engines)
@@ -449,5 +452,23 @@ public struct FirstSteps: View {
                 .frame(minHeight: FirstPages.desktop ? 26 : 44)
                 .contentShape(Rectangle())
         }.buttonStyle(.plain)
+    }
+}
+
+struct WelcomeSyncNote: View {
+    let enabled: Bool
+
+    var body: some View {
+        let on = Text("Your tabs, pins, history and settings sync through your private iCloud. Private tabs stay on this device.")
+        let off = Text("Your browsing stays on this device. You can turn sync on later in Settings.")
+        // Let both descriptions wrap at the current text size. The taller
+        // one holds the switch in place, even when the other is visible.
+        ZStack(alignment: .topLeading) {
+            on.opacity(enabled ? 1 : 0)
+            off.opacity(enabled ? 0 : 1)
+        }
+        .font(.footnote).foregroundStyle(FirstPages.ink.opacity(0.74))
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityRepresentation { enabled ? on : off }
     }
 }
