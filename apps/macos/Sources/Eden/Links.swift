@@ -4,7 +4,7 @@ import AppKit
 // Links from elsewhere. A click in Mail, in Slack, in a PDF — macOS hands the
 // address to whichever app owns http, and this is how that app takes it.
 //
-// The bundle says it owns http and https (build.sh writes that into the
+// The bundle declares http, https and mailto (build.sh writes that into the
 // plist); this is the other half. Addresses can arrive before the window has
 // been built, so they wait here until the browser says it is ready for them.
 
@@ -249,7 +249,7 @@ final class Links: NSObject, NSApplicationDelegate {
         // local page in the default browser hand a file:// address over with
         // "open location", not as a file to open, and it was dropped here.
         guard let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue,
-              let url = URL(string: text), url.isFileURL || url.scheme?.lowercased().hasPrefix("http") == true
+              let url = URL(string: text), Links.takes(url)
         else { return }
         Links.take(url)
     }
@@ -260,7 +260,7 @@ final class Links: NSObject, NSApplicationDelegate {
     /// build.sh), which this used to drop without a word.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard !Store.testing else { return }
-        for url in urls where url.isFileURL || url.scheme?.lowercased().hasPrefix("http") == true {
+        for url in urls where Links.takes(url) {
             Links.take(url)
         }
     }
@@ -474,7 +474,26 @@ final class Links: NSObject, NSApplicationDelegate {
         return true
     }
 
+    static func takes(_ url: URL) -> Bool {
+        url.isFileURL || ["http", "https", "mailto"].contains(url.scheme?.lowercased() ?? "")
+    }
+
     private static func take(_ url: URL) {
+        // Resolve the mail link before any launch queue or space rule.
+        // Only the webmail page may land in a browser window.
+        if url.scheme?.lowercased() == "mailto" {
+            MainActor.assumeIsolated {
+                if Mail.webmail == .none {
+                    Mail.handToSystem(url)
+                } else if let compose = Mail.compose(for: url) {
+                    if Store.testing { Mail.seen.append("app: " + compose.absoluteString) }
+                    take(compose)
+                } else {
+                    Browsers.ensureWindow().announce("This email link is too long", look: .problem)
+                }
+            }
+            return
+        }
         if MainActor.assumeIsolated({ little(url) }) { return }
         if let deliver {
             deliver(url)
@@ -494,7 +513,9 @@ final class Links: NSObject, NSApplicationDelegate {
     private static func little(_ url: URL) -> Bool {
         // A site sent to a space opens there, with that space's sign-ins.
         if SpaceRoutes.space(for: url) != nil { return false }
-        if Shared.prefs.littleFindsTabs, goToOpen(url) { return true }
+        // A new message never reveals an existing draft or private tab
+        // merely because it started from the same email link.
+        if Shared.prefs.littleFindsTabs, !Webmail.containsDraft(url), goToOpen(url) { return true }
         // Hidden (⌘H), the app comes forward for the small window and shows
         // every window it had: the browser's came up beside it, as if the
         // link had opened twice. They are kept away, as a launch's are.
@@ -556,16 +577,23 @@ final class Links: NSObject, NSApplicationDelegate {
     /// ⌘⇧F, the Help menu, and the About page all come here: a draft, in
     /// Mail, that already knows what build this is. The person still reads
     /// it and presses send themselves — nothing here sends anything.
-    static func writeFeedback() {
+    @MainActor static func writeFeedback() {
         var text = URLComponents()
         text.scheme = "mailto"
         text.path = Brand.feedbackEmail ?? ""
         text.queryItems = [
             URLQueryItem(name: "subject", value: "Eden feedback — \(Updater.version) (\(Updater.build))"),
-            URLQueryItem(name: "body", value: "\n\n—\nSearch \(Updater.version), build \(Updater.build), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"),
+            URLQueryItem(name: "body", value: "\n\n—\nEden \(Updater.version), build \(Updater.build), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"),
         ]
         guard let url = text.url else { return }
-        NSWorkspace.shared.open(url)
+        if Mail.webmail == .none {
+            Mail.handToSystem(url)
+        } else if let compose = Mail.compose(for: url) {
+            if Store.testing { Mail.seen.append("feedback: " + compose.absoluteString) }
+            let browser = Browsers.ensureWindow()
+            browser.open(compose, foreground: true, from: browser.active)
+            comeForward()
+        }
     }
 
     // MARK: - being the browser

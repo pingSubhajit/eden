@@ -664,7 +664,7 @@ final class Sync: ObservableObject {
     /// to another page, it is that page, by the page's own title: a pin's
     /// name is its home's.
     static func page(of tab: Tab, in space: UUID) -> DeviceTabs.Page? {
-        guard !tab.shy, !tab.bench, let url = Continuity.page(tab.restAddress) else { return nil }
+        guard !tab.omitsHistory, !tab.bench, let url = Continuity.page(tab.restAddress) else { return nil }
         if tab.isHome(url) { return nil }
         let named = tab.pin == nil ? tab.name : nil
         let title = named.flatMap { $0.isEmpty ? nil : $0 } ?? tab.title

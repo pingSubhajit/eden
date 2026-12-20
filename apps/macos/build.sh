@@ -230,6 +230,12 @@ cat > "$APP/Contents/Info.plist" <<PLIST
       <key>CFBundleURLSchemes</key>
       <array><string>http</string><string>https</string></array>
     </dict>
+    <!-- Only the button in Settings asks macOS to make Eden the default. -->
+    <dict>
+      <key>CFBundleURLName</key><string>Email address</string>
+      <key>CFBundleURLSchemes</key>
+      <array><string>mailto</string></array>
+    </dict>
   </array>
   <key>CFBundleDocumentTypes</key>
   <array>

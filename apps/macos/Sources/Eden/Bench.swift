@@ -712,6 +712,11 @@ final class Bench {
                 ])
             }
 
+        case "mail":
+            guard Store.testing else { answer(["error": "mail only works on a --test run"]); return }
+            if request["action"] as? String == "feedback" { Links.writeFeedback() }
+            answer(["seen": Mail.seen, "webmail": browser.prefs.webmail.rawValue])
+
         case "windows":
             // The windows, oldest first, and what the tests do to them. Only
             // on a EDEN_PROBE run: it opens and closes windows.

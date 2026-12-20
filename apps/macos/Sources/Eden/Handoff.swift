@@ -153,7 +153,7 @@ enum Handoff {
     /// `scroll`: how far down, when it has just changed (the meter says so
     /// before it keeps the new value).
     static func apply(_ tab: Tab, in browser: Browser, window: NSWindow, scroll: Double? = nil) {
-        let address = offered(tab.restAddress, on: browser.prefs.handsOff, private: tab.shy,
+        let address = offered(tab.restAddress, on: browser.prefs.handsOff, private: tab.omitsHistory,
                               bench: tab.bench, popup: browser.isPopup)
         let title = title(name: tab.name, page: tab.title)
         let info = address == nil ? [:] : Continuity.info(scroll: scroll ?? tab.reading, reading: tab.reader,

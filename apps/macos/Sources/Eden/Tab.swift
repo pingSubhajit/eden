@@ -438,7 +438,30 @@ final class Tab: ObservableObject, Identifiable {
     /// until then (pageLabel), rather than flicking to the address between
     /// the two.
     private var lastTitle = ""
-    @Published private(set) var address: URL?
+    @Published private(set) var address: URL? {
+        willSet { noteMailPage(newValue) }
+    }
+    /// A sign-in or compose redirect can put the whole draft under a new
+    /// address. Back and Forward can revisit it long after someone typed
+    /// another address. Keep only process-local hashes for this WebKit list.
+    private var mailPages: Set<Int> = []
+    private var writingMail = false
+    private func noteMailPage(_ url: URL?) {
+        guard let url else { return }
+        if writingMail || mailPages.contains(url.hashValue) || Webmail.containsDraft(url) {
+            writingMail = true
+            mailPages.insert(url.hashValue)
+        }
+    }
+    /// A duplicate can start at the last redirect, without seeing the
+    /// original compose link. Carry only the page being copied.
+    func inheritMailPrivacy(from source: Tab, at url: URL) {
+        if source.mailPages.contains(url.hashValue) { mailPages.insert(url.hashValue) }
+    }
+
+    var omitsHistory: Bool {
+        shy || writingMail || (committed.map { mailPages.contains($0.hashValue) } ?? false)
+    }
     /// A page carried on from another device: how it is to be shown once it
     /// has come in (Browser.open(_ offer:), Elsewhere).
     var arrival: Arrival?
@@ -457,7 +480,9 @@ final class Tab: ObservableObject, Identifiable {
     /// and its certificate are still the old one's: what is said about the
     /// connection, and which passwords a sign-in box is offered, go by this
     /// one, set when the new page has arrived.
-    @Published private(set) var committed: URL?
+    @Published private(set) var committed: URL? {
+        willSet { noteMailPage(newValue) }
+    }
     /// The view has drawn its first frame; until then the peek shows its
     /// skeleton (see PeekSkeleton). True from the start on a WebKit that
     /// doesn't say when.
@@ -967,6 +992,8 @@ final class Tab: ObservableObject, Identifiable {
     /// A private tab's own Always Allow: only for as long as the tab, never
     /// written anywhere, as its Keep This Site Awake.
     var popupSites: Set<String> = []
+    /// App permissions granted in a private tab die with that tab.
+    var appSites: [String: Set<String>] = [:]
     /// Translate Page (Translate.swift): what the sign beside the title
     /// shows, the run while there is one, the frames that said they're
     /// there, a private tab's own Always Translate, and the page a tab put
@@ -1142,6 +1169,9 @@ final class Tab: ObservableObject, Identifiable {
     /// is still arriving, as `rehome` has it: the state then still holds the
     /// page being left, and the tab would come back there.
     var keepsake: Any? {
+        // Back and Forward are opaque. They can still hold the draft
+        // after the user has gone to an unrelated page in the same tab.
+        guard mailPages.isEmpty else { return nil }
         guard let built else { return memory }
         return built.isLoading ? nil : built.interactionState
     }
@@ -1211,6 +1241,8 @@ final class Tab: ObservableObject, Identifiable {
             discard()
             address = nil
             committed = nil
+            writingMail = false
+            mailPages.removeAll()
             held = nil
             pending = nil
             memory = nil
@@ -1979,6 +2011,7 @@ final class Tab: ObservableObject, Identifiable {
     }
 
     func go(to url: URL) {
+        writingMail = false
         // Sent somewhere from Eden, not by the page: yours (PinLanding).
         landing.touched()
         if let own = InternalPage(url: url) {
@@ -2267,7 +2300,7 @@ final class Tab: ObservableObject, Identifiable {
         // moves on as soon as a navigation starts, while the old page is
         // still what shows, and before the first page commits there is only
         // a blank one.
-        guard !shy, !bench, let page = committed, let built else {
+        guard !omitsHistory, !bench, let page = committed, let built else {
             done?()
             return
         }

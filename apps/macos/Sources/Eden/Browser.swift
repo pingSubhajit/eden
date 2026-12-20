@@ -4575,7 +4575,7 @@ final class Browser: NSObject, ObservableObject {
         // A tab holding an extension's sign-in answer (Tab.hold) carries its
         // code in the address: that is never written down.
         let url = tab.pending ?? tab.address
-        return !tab.shy && !tab.bench && tab.held == nil
+        return !tab.omitsHistory && !tab.bench && tab.held == nil
             && (url?.scheme?.hasPrefix("http") == true || url?.isFileURL == true || tab.page != nil
                 || url.flatMap(FieldGuide.init(url:)) != nil)
     }
@@ -5967,7 +5967,7 @@ final class Browser: NSObject, ObservableObject {
         // Eden's own pages have no address, only their eden:// one: kept
         // by that, so ⇧⌘T after closing History brings History back rather
         // than the tab closed before it.
-        guard !tab.shy, let url = tab.address ?? tab.page?.url else { return }
+        guard !tab.omitsHistory, let url = tab.address ?? tab.page?.url else { return }
         ghosts.append(Ghost(url: url, title: tab.title, titleIsOwn: tab.titleIsOwn, index: index, groupID: tab.groupID,
                             partner: partner, onLeft: onLeft, was: tab.id, batch: batching?.id,
                             kind: batching?.kind ?? .clear, muted: tab.muted,
@@ -6484,7 +6484,7 @@ final class Browser: NSObject, ObservableObject {
         let original = tabGroups[at]
         let members = tabs(in: id)
         let pages = members.filter { !$0.shy }
-            .compactMap { tab in (tab.restAddress ?? tab.address).map { (url: $0, title: tab.title, own: tab.titleIsOwn) } }
+            .compactMap { tab in (tab.restAddress ?? tab.address).map { (url: $0, source: tab) } }
             .filter { InternalPage(url: $0.url) == nil }
         guard !pages.isEmpty else { return }
         let copy = TabGroup(id: UUID(), name: original.name, collapsed: original.collapsed,
@@ -6493,8 +6493,9 @@ final class Browser: NSObject, ObservableObject {
         var place = members.last.flatMap { last in tabs.firstIndex { $0.id == last.id } }.map { $0 + 1 } ?? tabs.count
         for page in pages {
             let tab = Tab(configuration: Browser.extensionConfiguration(for: page.url) ?? Web.configuration(space: spaceID))
+            tab.inheritMailPrivacy(from: page.source, at: page.url)
             prepare(tab)
-            tab.restore(url: page.url, title: page.title, vouched: page.own)
+            tab.restore(url: page.url, title: page.source.title, vouched: page.source.titleIsOwn)
             tab.groupID = copy.id
             tabs.insert(tab, at: safeInsertionIndex(place))
             place = (tabs.firstIndex { $0.id == tab.id } ?? place) + 1
@@ -7203,11 +7204,12 @@ final class Browser: NSObject, ObservableObject {
         let page = Browser.extensionConfiguration(for: url)
         // A new tab is in this window's space, with its sign-ins — not the
         // space of whichever window is in front, when this one is behind it.
-        let tab = if let source, source.shy, page == nil {
-            Tab(shy: true, configuration: Web.configuration(shy: true, store: source.store))
+        let tab = if let source, page == nil, source.shy || (!source.store.isPersistent && Webmail.containsDraft(url)) {
+            Tab(shy: true, configuration: Web.configuration(shy: true, store: source.store.isPersistent ? nil : source.store))
         } else {
             Tab(configuration: page ?? Web.configuration(space: spaceID))
         }
+        if let source { tab.inheritMailPrivacy(from: source, at: url) }
         prepare(tab)
         // A link opened from a grouped tab joins its group, only while groups
         // are on: turned off, they sleep, and nothing new goes into one.
@@ -8252,7 +8254,7 @@ final class Browser: NSObject, ObservableObject {
             .sink { [weak self, weak tab] title in
                 // A translated title is the page's in your words, not its own:
                 // history keeps the page's (Translate.swift).
-                guard let tab, !tab.shy, tab.translator == nil, let url = tab.address else { return }
+                guard let tab, !tab.omitsHistory, tab.translator == nil, let url = tab.address else { return }
                 self?.history.retitle(url, title)
             }
             .store(in: &tab.wiring)
@@ -9444,58 +9446,109 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         webView.stopLoading()
     }
 
-    /// An address for another app — mail, a call, a meeting. The page itself
-    /// may ask, or a frame of the page's own site — Zoom's, Teams' and
-    /// Slack's "open the app" pages load it into a frame of their own from a
-    /// script — or a click inside any frame. A frame from another site that
-    /// asks on its own (an advertisement, say) is ignored. And the other app
-    /// opens only once you have said so, as in Safari — except a mail or
-    /// phone link you just clicked on, which is exactly what it says.
+    /// A click in any frame can ask. Without one, only the page or a
+    /// frame of its own site may ask, even when targeting the main frame.
     private func handOff(_ url: URL, scheme: String, action: WKNavigationAction, from webView: WKWebView) {
-        let clicked = action.navigationType == .linkActivated
         let source: WKFrameInfo? = action.sourceFrame
-        let top = webView.url?.host()?.lowercased() ?? ""
-        let asker = source?.securityOrigin.host.lowercased() ?? ""
-        let ownSite = source?.isMainFrame == true
-            || (!top.isEmpty && !asker.isEmpty && Vault.registrable(asker) == Vault.registrable(top))
-        // No target frame is a new window asked for: the frame asking is
-        // judged, as for any other frame. A frame of another site just
-        // clicked in, or one on a page just clicked on, is asking for you:
-        // an online office suite's document, in a frame of another site,
-        // hands "Open in desktop app" over from a script a moment after the
-        // click, and it was dropped without a word. It is asked about, as
-        // any other app's link is.
-        let clickedIn = source.map { frame in
-            popupTab(for: webView)?.popupGesture.takeHandOff(origin: PopupGesture.origin(frame)) ?? false
-        } ?? false
-        guard action.targetFrame?.isMainFrame ?? false || clicked || ownSite || clickedIn else {
+        guard let page = popupTab(for: webView), let frame = source else { return }
+        let origin = frame.securityOrigin
+        // Small windows and peeks have no Tab.committed. Only trust
+        // their current history item, never a provisional destination.
+        let top = page.committed ?? webView.backForwardList.currentItem?.url
+        let host = origin.host.lowercased()
+        let topSite = BlockedPopups.site(of: top)
+        let own = frame.isMainFrame || (topSite != nil && topSite == BlockedPopups.site(scheme: origin.protocol, host: host))
+        let gesture = page.popupGesture.takeHandOff(origin: PopupGesture.origin(frame), allowPageClick: !own)
+        guard own || gesture else {
             if Store.testing { Browser.handedOff.append("\(scheme): ignored") }
             return
         }
-        guard let app = NSWorkspace.shared.urlForApplication(toOpen: url) else {
+
+        // linkActivated also covers a script clicking an anchor. The
+        // isolated gesture relay must have seen a real interaction too.
+        let clicked = gesture && own && action.navigationType == .linkActivated
+        let asker = host.isEmpty ? "This page" : host
+        if scheme == "mailto", Mail.webmail != .none {
+            guard let compose = Mail.compose(for: url) else {
+                announce("This email link is too long", look: .problem)
+                return
+            }
+            if clicked {
+                openCompose(compose, beside: page)
+            } else if Store.testing {
+                Browser.handedOff.append("mailto: asked")
+            } else {
+                let service = Mail.webmail
+                askToOpen(from: webView, page: page, title: "Write an email in “\(service.title)”?",
+                          detail: "\(asker) wants to start an email.", button: "Write") { browser, page, _ in
+                    guard Mail.webmail == service else { return }
+                    browser.openCompose(compose, beside: page)
+                }
+            }
+            return
+        }
+
+        // Resolve mail before checking the permission. Eden itself may
+        // still be the default after the webmail setting was turned off.
+        let handler = scheme == "mailto" ? Mail.otherMailApp(for: url) : NSWorkspace.shared.urlForApplication(toOpen: url)
+        guard let app = handler else {
             if Store.testing { Browser.handedOff.append("\(scheme): no app") }
             return
         }
-        // A test run can't show the question (see Dialogs): it says it would.
+        let site = AppSites.site(top: top, frameScheme: origin.protocol, frameHost: host)
+        let appID = AppSites.id(of: app)
+        let allowed = gesture && appAllowed(appID, site: site, in: page)
+        let direct = clicked && ["mailto", "tel"].contains(scheme)
         if Store.testing {
-            Browser.handedOff.append("\(scheme): asked")
+            let action = allowed ? "allowed" : direct ? "direct" : "asked"
+            Browser.handedOff.append("\(scheme): " + action)
             return
         }
-        if clicked, ["mailto", "tel"].contains(scheme) {
-            NSWorkspace.shared.open(url)
+
+        // Open exactly the app named in the question, even if another
+        // handler takes over this scheme while the sheet is up.
+        if allowed || direct {
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
             return
         }
         let name = FileManager.default.displayName(atPath: app.path).replacingOccurrences(of: ".app", with: "")
-        // Over its own tab only, as a page's own questions are (see ask).
-        ask(from: webView, show: { _ in
+        let offer = appID == nil ? nil : site.map { AppSites.offer(site: $0, app: name, shy: page.privateAppChoices) }
+        askToOpen(from: webView, page: page, title: "Open “\(name)”?", detail: "\(asker) wants to open \(name).",
+                  button: "Open", offer: offer) { browser, page, remember in
+            guard AppSites.id(of: app) == appID, scheme != "mailto" || Mail.webmail == .none else { return }
+            if remember, let site, let appID {
+                browser.allowApp(appID, site: site, in: page)
+            }
+            NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+        }
+    }
+
+    /// Held questions follow a tab to another window. A new document
+    /// must never inherit the old document's question or its answer.
+    private func askToOpen(from webView: WKWebView, page: Tab, title: String, detail: String,
+                           button: String, offer: String? = nil,
+                           open: @escaping (Browser, Tab, Bool) -> Void) {
+        let generation = page.documentGeneration
+        let load = page.loadGeneration
+        let item = webView.backForwardList.currentItem
+        ask(from: webView, show: { [weak webView, weak page] browser in
+            guard let webView, let page, page.documentGeneration == generation, page.loadGeneration == load,
+                  browser.popupTab(for: webView) === page, webView.backForwardList.currentItem === item else { return }
             let alert = NSAlert()
-            alert.messageText = "Open \u{201C}\(name)\u{201D}?"
-            alert.informativeText = "\(webView.url?.host() ?? "This page") wants to open \(name)."
-            alert.addButton(withTitle: "Open")
+            alert.messageText = title
+            alert.informativeText = detail
+            alert.addButton(withTitle: button)
             alert.addButton(withTitle: "Cancel")
-            Dialogs.show(alert, over: webView) { answer in
-                guard answer == .alertFirstButtonReturn else { return }
-                NSWorkspace.shared.open(url)
+            if let offer {
+                alert.showsSuppressionButton = true
+                alert.suppressionButton?.title = offer
+                alert.suppressionButton?.state = .off
+            }
+            Dialogs.show(alert, over: webView) { [weak browser, weak page, weak webView] answer in
+                guard answer == .alertFirstButtonReturn, let browser, let page, let webView,
+                      page.documentGeneration == generation, page.loadGeneration == load,
+                      browser.popupTab(for: webView) === page, webView.backForwardList.currentItem === item else { return }
+                open(browser, page, alert.suppressionButton?.state == .on)
             }
         }, drop: {})
     }
@@ -10421,13 +10474,13 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // be turned on a moment later, and a tab that then has to wait for a
         // fetch looks broken.
         Favicons.shared.fetch(for: tab)
-        guard !tab.shy, !tab.bench else { return }
+        guard !tab.omitsHistory, !tab.bench else { return }
         history.record(url, title: tab.title)
         // An address you typed that sent you to another site is kept too,
         // so its first letters finish it next time: otherwise only the site
         // it went to was ever in History, and the name you know it by never
         // finished again.
-        if let typed, typed.load == tab.loadGeneration, Date().timeIntervalSince(typed.at) < 30,
+        if let typed, !Webmail.containsDraft(typed.url), typed.load == tab.loadGeneration, Date().timeIntervalSince(typed.at) < 30,
            History.stripped(typed.url.host() ?? "") != History.stripped(url.host() ?? "") {
             history.record(typed.url, title: tab.title)
         }

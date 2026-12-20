@@ -109,6 +109,14 @@ enum SettingsIndex {
         .init(id: "general.default", group: "browser", icon: "link.badge.plus",
               title: "Open links from other apps", detail: "Make Eden the browser Mail, Slack and the rest send links to",
               words: ["default browser"]),
+        .init(id: "mail.webmail", group: "browser", icon: "envelope",
+              title: "Email links open in", detail: "Webmail puts the recipients and message in the page address",
+              more: "The service you pick receives the draft when you open an email link or use Send Feedback. A private tab opens the draft in another private tab. Choosing “Your mail app” leaves the macOS default unchanged. If Eden is still the default, it passes email links to another mail app.",
+              keys: ["mail.webmail"], words: ["email", "mailto", "gmail", "mail", "outlook", "fastmail", "proton", "webmail", "compose"]),
+        .init(id: "mail.default", group: "browser", icon: "envelope.badge",
+              title: "Open email links from other apps", detail: "Write in your chosen webmail from anywhere on this Mac",
+              more: "macOS asks you to confirm. To switch back, pick a different default email reader in Mail › Settings › General.",
+              words: ["email", "mailto", "webmail", "default email", "handler"], parent: "mail.webmail"),
         .init(id: "general.welcome", group: "browser", icon: "door.left.hand.open",
               title: "Welcome to Eden", detail: "Go through setup again without closing your tabs",
               words: ["onboarding", "replay", "tour", "setup"]),
@@ -433,6 +441,10 @@ enum SettingsIndex {
         .init(id: "privacy.forget", group: "permissions", icon: "arrow.uturn.backward.circle",
               title: "Camera, microphone, location and notifications", detail: "What each site was allowed or refused",
               words: ["permissions", "camera", "microphone", "location", "reset"]),
+        .init(id: "privacy.appSites", group: "permissions", icon: "arrow.up.forward.app",
+              title: "Sites allowed to open apps", detail: "Remove a choice to ask again next time",
+              more: "Each choice covers one site and one app. Private tabs ask separately and forget their choices when you close them.",
+              keys: ["privacy.appSites"], words: ["external apps", "permissions", "open links", "always allow"]),
         .init(id: "clear.history", group: "clear", icon: "clock.arrow.circlepath",
               title: "History", detail: "Choose how far back to clear", words: ["clear history", "hour", "today", "week", "time range"]),
         .init(id: "clear.cookies", group: "clear", icon: "person.crop.circle.badge.xmark",
@@ -562,6 +574,8 @@ enum SettingsIndex {
     @MainActor static func applies(_ item: SettingsItem, _ prefs: Preferences) -> Bool {
         switch item.id {
         case "address.paneToolbars": return prefs.splitView
+        case "privacy.appSites": return !prefs.appSites.isEmpty
+        case "mail.default": return prefs.webmail != .none
         // Shown while on whatever the look, so it can always be turned off.
         case "pages.dusk": return prefs.look != .light || prefs.darkensPages
         case SpotifyPlayer.settingKey: return prefs.showsPlayer
@@ -583,6 +597,8 @@ enum SettingsIndex {
     static func needs(_ item: SettingsItem) -> String {
         switch item.id {
         case "address.paneToolbars": return "Only with Split View on"
+        case "privacy.appSites": return "No saved choices"
+        case "mail.default": return "Choose a webmail service first"
         case "pages.dusk": return "Only while Eden isn't set to Light"
         case SpotifyPlayer.settingKey: return "Turn on What’s playing in other tabs"
         case SpotifyRowStyle.key: return "Turn on Spotify in the sidebar"

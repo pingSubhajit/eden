@@ -67,8 +67,11 @@ struct PopupGesture {
     /// dropped as an ad asking on its own. Never after a click in another of
     /// the page's frames. Once per interaction, and apart from the one
     /// window it grants (take()).
-    mutating func takeHandOff(origin: String?, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
-        guard recorded, origin != nil, self.origin == origin || onPage,
+    /// A click on the page can let another frame ask a question, but
+    /// only a click in the asking origin can skip that question.
+    mutating func takeHandOff(origin: String?, allowPageClick: Bool = true,
+                              now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
+        guard recorded, origin != nil, self.origin == origin || (allowPageClick && onPage),
               !handed, now >= time, now - time <= 5 else { return false }
         handed = true
         return true
