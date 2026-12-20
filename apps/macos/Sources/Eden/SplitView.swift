@@ -189,7 +189,8 @@ private struct PaneLayers: View {
         .overlay {
             // Over the page the link is on, focused or not.
             if browser.prefs.showsLinks {
-                LinkBubble(status: browser.linkStatus, page: paired ? tab.built : nil)
+                LinkBubble(status: browser.linkStatus, page: paired ? tab.built : nil,
+                           downloadEdge: browser.downloadEdge)
             }
         }
         // The accounts under a sign-in box are the stage's (PaneStage.showAccounts):

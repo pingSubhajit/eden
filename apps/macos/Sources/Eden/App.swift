@@ -675,7 +675,9 @@ struct ContentView: View {
         } else if let tab = browser.active {
             Page(tab: tab, corner: cards ? Metrics.cardRadius : 0, browser: browser)
                 .overlay {
-                    if browser.prefs.showsLinks { LinkBubble(status: browser.linkStatus) }
+                    if browser.prefs.showsLinks {
+                        LinkBubble(status: browser.linkStatus, downloadEdge: browser.downloadEdge)
+                    }
                 }
                 .overlay(alignment: .bottomTrailing) { DevBar(browser: browser, tab: tab).id(tab.id) }
                 .overlay(alignment: .topTrailing) {
@@ -965,6 +967,11 @@ struct ContentView: View {
                     // From the window's own top edge, as the page is:
                     // the title bar's band is page too.
                     .ignoresSafeArea()
+            }
+            .overlay {
+                if browser.prefs.animatesDownloads || browser.flight != nil || browser.downloadsEdge {
+                    DownloadFlightLayer(browser: browser, fetches: browser.fetches, onRight: sideOnRight)
+                }
             }
             .overlay { field }
             // Settings' search field must not take focus behind Replay.
@@ -1313,13 +1320,15 @@ struct ContentView: View {
         ContentView.monitors[id] = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
             if event.type != .keyDown, event.type != .flagsChanged {
                 guard let window, event.window === window else { return event }
-                // A click on the tab switcher, in this window only (see
-                // Browser.clickTabSwitcher), turned into the top-left
-                // coordinates SwiftUI's frames are in.
-                guard event.type == .leftMouseDown, let height = window.contentView?.bounds.height
-                else { return event }
+                guard event.type != .otherMouseDown, let height = window.contentView?.bounds.height else { return event }
                 let at = event.locationInWindow
-                return browser.clickTabSwitcher(at: CGPoint(x: at.x, y: height - at.y)) ? nil : event
+                let point = CGPoint(x: at.x, y: height - at.y)
+                if event.type == .leftMouseDown, browser.clickTabSwitcher(at: point) { return nil }
+                // The context menu can start a download too, at the right click.
+                if browser.prefs.animatesDownloads {
+                    browser.lastPress = DownloadFlight.Press(at: point, time: CACurrentMediaTime())
+                }
+                return event
             }
             // Every window has a monitor, and every monitor hears every key:
             // each takes only its own window's, and the one in front takes

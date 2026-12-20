@@ -342,8 +342,10 @@ final class Fetches: ObservableObject {
     @Published private(set) var showing = false
     /// How far the running ones are, together; nil while none says its size.
     @Published private(set) var fraction: Double?
-    /// Everything finished, and the circle says so for a moment before it goes.
-    @Published private(set) var done = false
+    /// A finish time lets the sidebar and the edge button share a check
+    /// even when a small file arrives before the first draw.
+    @Published private(set) var finishedAt: ContinuousClock.Instant?
+    var done: Bool { finishedAt != nil }
     /// How many downloads have begun, for the button's pulse. A resume or a
     /// retry is the same download going on, asked for from its own row, and
     /// isn't counted. A private one is: it puts up the same circle.
@@ -492,7 +494,7 @@ final class Fetches: ObservableObject {
         running[ObjectIdentifier(download)] = item
         leaving?.cancel()
         leaving = nil
-        done = false
+        finishedAt = nil
         showing = true
         item.watch = download.progress.observe(\.fractionCompleted) { [weak self] _, _ in
             DispatchQueue.main.async { self?.measureSoon() }
@@ -714,16 +716,16 @@ final class Fetches: ObservableObject {
         guard running.isEmpty else { return measure() }
         guard succeeded else {
             showing = false
-            done = false
+            finishedAt = nil
             fraction = nil
             return
         }
         fraction = 1
-        done = true
+        finishedAt = .now
         let work = DispatchWorkItem { [weak self] in
             guard let self, running.isEmpty else { return }
             showing = false
-            done = false
+            finishedAt = nil
             fraction = nil
         }
         leaving = work
@@ -834,61 +836,91 @@ struct FetchDoor: View {
         // button: an arrow at rest, the circle while a file comes in.
         if Self.shows(fetches, prefs, hanging: browser.downloadsHanging) {
             Button { browser.showDownloads(toggles: true) } label: {
-                ZStack {
-                    if !fetches.showing {
-                        Image(systemName: "arrow.down.circle")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(hovering ? Palette.ink.opacity(0.7) : Palette.muted)
-                            .transition(.opacity)
-                    } else if fetches.done {
-                        Image(systemName: "arrow.down")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Palette.ink.opacity(0.75))
-                            .transition(.opacity)
-                    } else if let fraction = fetches.fraction {
-                        Circle()
-                            .stroke(Palette.muted.opacity(0.3), lineWidth: 1.5)
-                        Circle()
-                            .trim(from: 0, to: max(0.02, fraction))
-                            .stroke(Palette.ink.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                            .rotationEffect(.degrees(-90))
-                            .animation(.easeOut(duration: 0.2), value: fraction)
-                    } else {
-                        // No size given: turning, on Core Animation's time.
-                        Ring(size: 12)
-                    }
-                }
-                .frame(width: 12, height: 12)
-                // A quick file's ring is gone before anyone looks, and people
-                // click again. A timeline rather than a state set and set back:
-                // it rests at 1 however it ends, a second download only takes
-                // over from where the first has got to, and nothing runs after.
-                // Only the count changing starts it, and the button that a
-                // download brings in sees no change: it has its scale-in alone.
-                .keyframeAnimator(initialValue: CGFloat(1), trigger: fetches.started) { icon, scale in
-                    icon.scaleEffect(scale)
-                } keyframes: { _ in
-                    let pulse = Self.pulse(reduced: Motion.reduced, light: Motion.light)
-                    CubicKeyframe(pulse.peak, duration: pulse.up)
-                    CubicKeyframe(1, duration: pulse.down)
-                }
-                .frame(width: 26, height: 26)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(hovering ? Palette.hover : .clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                FetchGlyph(browser: browser, fetches: fetches,
+                           rest: hovering ? Palette.ink.opacity(0.7) : Palette.muted,
+                           check: prefs.animatesDownloads && !Motion.reduced)
+                    .frame(width: 26, height: 26)
+                    .background(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .fill(hovering ? Palette.hover : .clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain)
             .onHover { hovering = $0 }
             .help("Downloads (⇧⌘J)")
-            .background(ButtonSpot { spot.view = $0; if browser.downloadsHanging { float(true) } })
+            .background(ButtonSpot { view in
+                spot.view = view
+                browser.downloadsButton = view
+                if browser.downloadsHanging { float(true) }
+            })
             .onChange(of: browser.downloadsHanging) { _, on in float(on) }
-            .onDisappear { DownloadsFloat.hide(for: browser) }
-            .transition(.scale(scale: 0.6).combined(with: .opacity))
-            .animation(Motion.quick, value: fetches.done)
+            .onDisappear {
+                DownloadsFloat.hide(for: browser)
+                if browser.downloadsButton === spot.view { browser.downloadsButton = nil }
+            }
+            .transition(Motion.reduced ? .identity : .scale(scale: 0.6).combined(with: .opacity))
             .animation(Motion.quick, value: fetches.showing)
             .animation(Motion.quick, value: hovering)
+        }
+    }
+}
+
+/// Shared by the sidebar and the temporary button at the window's edge.
+struct FetchGlyph: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var fetches: Fetches
+    var rest: Color = Palette.muted
+    let check: Bool
+    @State private var checked: ContinuousClock.Instant?
+
+    var body: some View {
+        ZStack {
+            if !fetches.showing {
+                Image(systemName: "arrow.down.circle")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(rest)
+                    .transition(.opacity)
+            } else if let end = fetches.finishedAt {
+                if check && checked != end {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Palette.ink.opacity(0.75))
+                        .transition(.opacity)
+                } else {
+                    Image(systemName: "arrow.down")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.ink.opacity(0.75))
+                        .transition(.opacity)
+                }
+            } else if let fraction = fetches.fraction {
+                Circle()
+                    .stroke(Palette.muted.opacity(0.3), lineWidth: 1.5)
+                Circle()
+                    .trim(from: 0, to: max(0.02, fraction))
+                    .stroke(Palette.ink.opacity(0.7), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .animation(Motion.reduced ? nil : .easeOut(duration: 0.2), value: fraction)
+            } else {
+                Ring(size: 12)
+            }
+        }
+        .frame(width: 12, height: 12)
+        // Other windows pulse at once. Here the count catches up at landing.
+        .keyframeAnimator(initialValue: CGFloat(1), trigger: browser.flight?.previousBeat ?? fetches.started) { icon, scale in
+            icon.scaleEffect(scale)
+        } keyframes: { _ in
+            let pulse = FetchDoor.pulse(reduced: Motion.reduced, light: Motion.light)
+            CubicKeyframe(pulse.peak, duration: pulse.up)
+            CubicKeyframe(1, duration: pulse.down)
+        }
+        .animation(Motion.quick, value: fetches.done)
+        .animation(Motion.quick, value: fetches.showing)
+        .task(id: check ? fetches.finishedAt : nil) {
+            guard check, let end = fetches.finishedAt else { return }
+            try? await Task.sleep(until: end + .seconds(DownloadFlight.check), clock: .continuous)
+            guard !Task.isCancelled else { return }
+            withAnimation(Motion.reduced ? nil : .easeOut(duration: DownloadFlight.checkFade)) { checked = end }
         }
     }
 }

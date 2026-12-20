@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, you can show the desktop music player in the sidebar and control playback from there.
+- On Mac, an optional animation follows a file to Downloads. A folded sidebar shows progress at the window edge.
+
 - On Mac, a failed page shows what went wrong, how to retry and how to go back.
 - On Mac, optional Wi-Fi checks can open the network sign-in page in a private tab.
 

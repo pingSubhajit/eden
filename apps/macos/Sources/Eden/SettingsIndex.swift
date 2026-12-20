@@ -183,6 +183,16 @@ enum SettingsIndex {
               title: "What's playing in other tabs", detail: "At the foot of the sidebar, to pause it, play it again or go to it",
               more: "A tab playing sound while you're on another one shows above the sidebar's foot.",
               keys: ["sidebar.player"], words: ["media", "music", "now playing", "pause", "player", "sound", "audio"], parent: "sidebar.position"),
+        .init(id: SpotifyPlayer.settingKey, group: "tablook", icon: "music.note",
+              title: "Spotify in the sidebar", detail: "Show the song playing in the Spotify app at the foot of the sidebar",
+              more: "Pause, play, skip or go back. Click the song to bring Spotify forward. macOS asks to let Eden control Spotify when the app is open. Eden doesn’t connect to your Spotify account.",
+              keys: [SpotifyPlayer.settingKey], words: ["music", "now playing", "song", "track", "player", "pause", "play", "automation"],
+              parent: "sidebar.player"),
+        .init(id: SpotifyRowStyle.key, group: "tablook", icon: "rectangle.portrait",
+              title: "Spotify row", detail: "One thin line, or two lines with the album cover",
+              more: "Album art fetches the cover from Spotify’s image server. Thin shows the song and artist beside the app icon.",
+              keys: [SpotifyRowStyle.key], words: ["album art", "artwork", "cover", "thin", "compact"],
+              kind: .wide, parent: SpotifyPlayer.settingKey),
         .init(id: "glyph", group: "tablook", icon: "app",
               title: "Tabs show", detail: "Beside the title, and on a pinned square",
               keys: ["glyph"], words: ["favicon", "icons", "letters"]),
@@ -196,6 +206,10 @@ enum SettingsIndex {
               title: "Save power in Low Power Mode", detail: "Simpler motion while saving power or running hot; idle tabs sleep sooner in Low Power Mode",
               more: "In Low Power Mode, or while the Mac runs hot. Pages are left as they are.",
               keys: [Motion.lightKey], words: ["battery", "animations", "motion"]),
+        .init(id: DownloadFlight.settingKey, group: "motion", icon: "arrow.down.circle",
+              title: "Animate downloads", detail: "The file icon flies from your click into Downloads. A check appears when it’s saved.",
+              more: "With the sidebar hidden, the icon lands at the window’s edge. Reduce Motion and Reduce animations skip this effect.",
+              keys: [DownloadFlight.settingKey], words: ["finder", "animation", "fly", "checkmark", "motion"]),
         .init(id: "motion.instant", group: "motion", icon: "bolt",
               title: "Reduce animations", detail: "Switching tabs, spaces and panels happens at once, without sliding or fading",
               more: "For Eden alone, whatever Reduce Motion in System Settings says. The tab ⌘1–⌘9 picks is lit at once, and the page shows at once.",
@@ -542,6 +556,8 @@ enum SettingsIndex {
         switch item.id {
         // Shown while on whatever the look, so it can always be turned off.
         case "pages.dusk": return prefs.look != .light || prefs.darkensPages
+        case SpotifyPlayer.settingKey: return prefs.showsPlayer
+        case SpotifyRowStyle.key: return prefs.spotifyEnabled
         case "inspector.dark": return prefs.look != .dark
         case "passwords.apple.save":
             if #available(macOS 15.4, *) { return prefs.applePasswords }
@@ -559,6 +575,8 @@ enum SettingsIndex {
     static func needs(_ item: SettingsItem) -> String {
         switch item.id {
         case "pages.dusk": return "Only while Eden isn't set to Light"
+        case SpotifyPlayer.settingKey: return "Turn on What’s playing in other tabs"
+        case SpotifyRowStyle.key: return "Turn on Spotify in the sidebar"
         case "inspector.dark": return "Only while Eden isn't set to Dark"
         case "passwords.apple.save": return "Requires Apple Passwords on macOS 15.4 or later"
         case "profiles.oneWindow": return "Only with more than one profile"

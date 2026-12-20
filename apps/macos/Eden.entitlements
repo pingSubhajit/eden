@@ -12,5 +12,7 @@
   <!-- Your own card in Contacts, for filling in forms (MeCard.swift), once
        you turn it on. -->
   <key>com.apple.security.personal-information.addressbook</key><true/>
+  <!-- The optional sidebar player controls Spotify after macOS asks for consent. -->
+  <key>com.apple.security.automation.apple-events</key><true/>
 </dict>
 </plist>

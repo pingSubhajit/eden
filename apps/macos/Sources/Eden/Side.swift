@@ -19,6 +19,8 @@ final class HeldEdges: ObservableObject {
 struct SideBar: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
+    @ObservedObject private var spotify = SpotifyPlayer.shared
+    private var spotifyHere: Bool { prefs.spotifyEnabled && spotify.showsRow }
     /// On the window's ground, beside the page's card (see CardEdge): the
     /// ground's colour and no edge of its own, the card's edge being the line.
     var onFrame = false
@@ -155,13 +157,21 @@ struct SideBar: View {
             }
             .padding(.horizontal, 10)
             // Clear of the foot, which sits over the sidebar's bottom edge,
-            // and of what plays in another tab, over the foot.
-            .padding(.bottom, footHeight + (browser.player == nil ? 0 : rowHeight + SideBar.playerGap))
+            // and of both players above it.
+            .padding(.bottom, footHeight
+                     + (browser.player == nil ? 0 : rowHeight + SideBar.playerGap)
+                     + (spotifyHere ? SpotifyRow.height(prefs: prefs) + SideBar.playerGap : 0))
 
             VStack(spacing: 0) {
                 Spacer()
                 if let tab = browser.player {
                     PlayerRow(browser: browser, prefs: prefs, tab: tab)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, SideBar.playerGap)
+                        .transition(.opacity)
+                }
+                if spotifyHere {
+                    SpotifyRow(prefs: prefs, player: spotify)
                         .padding(.horizontal, 10)
                         .padding(.bottom, SideBar.playerGap)
                         .transition(.opacity)
@@ -201,6 +211,8 @@ struct SideBar: View {
         }
         .animation(Motion.quick, value: landing)
         .animation(Motion.quick, value: browser.player?.id)
+        .animation(Motion.quick, value: spotifyHere)
+        .animation(Motion.quick, value: prefs.spotifyRowStyle)
         .animation(Motion.glide, value: browser.activeID)
         .animation(Motion.glide, value: browser.editingTab)
         .animation(Motion.settle, value: browser.tabs.map(\.id))

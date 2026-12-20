@@ -2769,6 +2769,12 @@ final class Browser: NSObject, ObservableObject {
     var announcement: String? { toasts.current?.text }
     /// Downloads while they happen (see Fetching.swift).
     let fetches = Shared.fetches
+    /// The list and progress are shared, but only the window that got the
+    /// click draws the file on its way to Downloads.
+    var lastPress: DownloadFlight.Press?
+    weak var downloadsButton: NSView?
+    @Published var flight: DownloadTrip?
+    @Published var downloadsEdge = false
 
     // MARK: - one set of tab actions
 
@@ -9865,6 +9871,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             download.cancel { _ in }
             return
         }
+        if entry == nil { launchFlight(for: download) }
         // A true resume may continue the preserved target without asking its
         // delegate for a destination again. Publish Finder progress as soon
         // as the resumed WKDownload is attached; `going` coalesces a later

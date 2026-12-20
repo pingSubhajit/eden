@@ -287,6 +287,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <string>Websites you visit can ask for your location. Eden asks you each time a site does, unless you choose Always allow for it; Settings › Privacy forgets those choices.</string>
   <key>NSLocationWhenInUseUsageDescription</key>
   <string>Websites you visit can ask for your location. Eden asks you each time a site does, unless you choose Always allow for it; Settings › Privacy forgets those choices.</string>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Eden needs permission to show the current song and control playback in Spotify from the sidebar.</string>
   <key>NSDownloadsFolderUsageDescription</key>
   <string>Files you download are saved to your Downloads folder.</string>
   <!-- Only once you turn on Settings › Passwords › Fill in your contact

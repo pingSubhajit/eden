@@ -123,6 +123,8 @@ struct LinkBubble: View {
     /// With two pages up, the one this bubble stands over: it shows only a
     /// link on that page.
     var page: NSView? = nil
+    /// Leave the corner to the temporary Downloads button while folded.
+    var downloadEdge: Edge? = nil
 
     var body: some View {
         GeometryReader { space in
@@ -146,6 +148,8 @@ struct LinkBubble: View {
                         if !status.onRight { Spacer(minLength: 0) }
                     }
                     .padding(.horizontal, 10)
+                    .padding(downloadEdge == .trailing ? .trailing : .leading,
+                             downloadEdge == nil ? 0 : DownloadFlight.edgeRoom)
                     .padding(.bottom, 10)
                 }
                 .transition(.opacity)
