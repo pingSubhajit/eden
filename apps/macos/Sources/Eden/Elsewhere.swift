@@ -474,7 +474,7 @@ private struct ElsewhereRow: View {
                     .modifier(OpenHereDot(on: openHere, size: prefs.sideMark))
                 Text(title)
                     .font(.system(size: prefs.sideTitle))
-                    .foregroundStyle(hovering ? Palette.ink.opacity(0.7) : Palette.muted)
+                    .foregroundStyle(hovering ? Palette.ink.opacity(0.7) : greys.muted)
                     .lineLimit(1)
                     .fadesOut(title)
                 Spacer(minLength: 0)

@@ -25,7 +25,11 @@ struct SideBar: View {
     /// ground's colour and no edge of its own, the card's edge being the line.
     var onFrame = false
     /// The greys for that ground, handed down to every row, pin and door.
-    private var greys: Greys { onFrame ? .frame : .white }
+    private var greys: Greys {
+        let wash = browser.wash
+        guard wash.look != nil else { return onFrame ? .frame : .white }
+        return wash.strength == .bold ? .bold : onFrame ? .tintedFrame : .tintedWhite
+    }
 
 
     @State private var landing = false
@@ -196,7 +200,9 @@ struct SideBar: View {
         .onAppear { SpaceSwipe.shared.start(for: browser) }
         .background {
             ZStack {
-                landing ? greys.hover : onFrame ? Palette.frame : Palette.ground
+                onFrame ? Palette.frame : Palette.ground
+                WindowWash(browser: browser, onFrame: onFrame)
+                if landing { greys.hover }
                 if prefs.splitView {
                     SplitDropZone(browser: browser, tab: nil, kind: .strip)
                 }
@@ -1557,7 +1563,7 @@ private struct PinSquare: View, Equatable {
             } else {
                 Text(tab.pin ?? "")
                     .font(.system(size: scale * 12 / 34, weight: .medium))
-                    .foregroundStyle(live ? Palette.ink : Palette.muted)
+                    .foregroundStyle(live ? Palette.ink : greys.muted)
             }
         }
         .frame(width: scale * 16 / 34, height: scale * 16 / 34)
@@ -2019,7 +2025,7 @@ private struct SideRow: View, Equatable {
     private var slash: some View {
         Text("/")
             .font(.system(size: prefs.sideTitle))
-            .foregroundStyle(Palette.faint)
+            .foregroundStyle(greys.faint)
             .frame(width: Self.slashWidth)
             .frame(width: away ? Self.slashPlace : 0, alignment: .trailing)
             .clipped()
@@ -2050,7 +2056,7 @@ private struct SideRow: View, Equatable {
 
     private var colour: Color {
         if live { return Palette.ink }
-        let colour = hovering ? Palette.ink.opacity(0.7) : Palette.muted
+        let colour = hovering ? Palette.ink.opacity(0.7) : greys.muted
         return putAway ? colour.opacity(0.45) : colour
     }
 }
@@ -2201,7 +2207,7 @@ struct Quiet: View {
                 }
                 Spacer(minLength: 0)
             }
-            .foregroundStyle(lit ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : Palette.faint)
+            .foregroundStyle(lit ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : greys.faint)
             .padding(.leading, Metrics.rowInset)
             .frame(height: height)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -2310,6 +2316,7 @@ extension View {
 struct KeepLine: View {
     /// The bench sends the same hover changes without moving the real pointer.
     static let benchHover = Notification.Name("KeepLine.benchHover")
+    @Environment(\.greys) private var greys
     static let height: CGFloat = 18
     /// How many are drawn, for the bench (`columnscroll`). Test runs only.
     @MainActor static var drawn = 0
@@ -2336,7 +2343,7 @@ struct KeepLine: View {
                     Text("Clear")
                         .font(.system(size: 11))
                 }
-                .foregroundStyle(onClear ? Palette.ink : Palette.muted)
+                .foregroundStyle(onClear ? Palette.ink : greys.muted)
                 .frame(height: KeepLine.height)
                 .contentShape(Rectangle())
             }
@@ -2477,7 +2484,7 @@ struct Door: View {
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(on ? Palette.ink : (hovering ? Palette.ink.opacity(0.7) : Palette.muted))
+                .foregroundStyle(on ? Palette.ink : (hovering ? Palette.ink.opacity(0.7) : greys.muted))
                 .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)

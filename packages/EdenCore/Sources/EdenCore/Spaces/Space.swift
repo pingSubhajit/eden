@@ -24,9 +24,13 @@ public struct Space: Codable, Identifiable, Equatable, Sendable {
     /// The profile it belongs to; nil for Personal, which every space from
     /// before profiles is in.
     public var profile: UUID?
+    /// A gradient takes the place of the colour without losing it.
+    public var gradient: SpaceGradient?
+    public var strength: SpaceStrength?
 
     public init(id: UUID, name: String, colour: Int, icon: String? = nil, sharesSignIns: Bool? = nil,
-                downloads: String? = nil, profile: UUID? = nil) {
+                downloads: String? = nil, profile: UUID? = nil,
+                gradient: SpaceGradient? = nil, strength: SpaceStrength? = nil) {
         self.id = id
         self.name = name
         self.colour = colour
@@ -34,6 +38,8 @@ public struct Space: Codable, Identifiable, Equatable, Sendable {
         self.sharesSignIns = sharesSignIns
         self.downloads = downloads
         self.profile = profile
+        self.gradient = gradient
+        self.strength = strength
     }
 
     /// The Personal profile's id, the profile every space from before

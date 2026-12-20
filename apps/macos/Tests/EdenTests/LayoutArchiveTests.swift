@@ -61,7 +61,8 @@ final class LayoutArchiveTests: XCTestCase {
         let existingSpaces = Spaces.read()
         let existingPins = Pins.defs(Space.firstID)
         let existingRow = try? Data(contentsOf: Store.file("session.json"))
-        let away = Space(id: UUID(), name: "Away", colour: 3, icon: "book", sharesSignIns: false, downloads: "/private")
+        let away = Space(id: UUID(), name: "Away", colour: 3, icon: "book", sharesSignIns: false, downloads: "/private",
+                         gradient: SpaceGradient(colours: ["#125577", "#AACCEE"], angle: 225, grain: true), strength: .rich)
         let kept = TabGroup(id: UUID(), name: "Saved", collapsed: true, colour: .rose, icon: .symbol("leaf.fill"))
         let open = TabGroup(id: UUID(), name: "Reading", collapsed: false, colour: .sky)
         let shared = pin("Shared")
@@ -103,6 +104,8 @@ final class LayoutArchiveTests: XCTestCase {
             XCTAssertNil(space.downloads)
             XCTAssertEqual(space.icon, "book")
             XCTAssertEqual(space.colour, 3)
+            XCTAssertEqual(space.gradient, away.gradient)
+            XCTAssertEqual(space.strength, away.strength)
             let saved = try XCTUnwrap(Pins.groups(space.id).first)
             XCTAssertTrue(saved.collapsed)
             XCTAssertEqual(saved.colour, .rose)

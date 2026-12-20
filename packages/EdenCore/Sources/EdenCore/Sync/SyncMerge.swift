@@ -256,6 +256,39 @@ public enum SyncItems {
 
     public static func spaceKey(_ id: UUID) -> String { "space:" + id.uuidString }
 
+    // Separate items leave the space itself readable and unchanged on
+    // older devices. Renaming it there leaves its appearance alone.
+    public static func gradientKey(_ id: UUID) -> String { "gradient:" + id.uuidString }
+    public static func strengthKey(_ id: UUID) -> String { "strength:" + id.uuidString }
+
+    public static func appearanceSpace(_ key: String) -> UUID? {
+        guard key.hasPrefix("gradient:") || key.hasPrefix("strength:"),
+              let id = UUID(uuidString: String(key.dropFirst(9))),
+              key == gradientKey(id) || key == strengthKey(id) else { return nil }
+        return id
+    }
+
+    private static func gradient(_ text: String) -> SpaceGradient? {
+        guard let value = SyncMerge.value(SpaceGradient.self, text), value.syncable else { return nil }
+        return value
+    }
+
+    private static func strength(_ text: String) -> SpaceStrength? {
+        SyncMerge.value(String.self, text).flatMap(SpaceStrength.init(rawValue:))
+    }
+
+    /// A build that didn't draw gradients may already have carried these
+    /// items in its replica. Take them in before the first comparison, so
+    /// their absence in an old file isn't taken for a request to clear them.
+    public static func adoptingSpaceLooks(_ agreed: [String: String], in local: [Space]) -> [Space] {
+        local.map { space in
+            var next = space
+            if next.gradient == nil { next.gradient = agreed[gradientKey(space.id)].flatMap(gradient) }
+            if next.strength == nil { next.strength = agreed[strengthKey(space.id)].flatMap(strength) }
+            return next
+        }
+    }
+
     /// One profile's spaces, as items. Whether a space has sign-ins of its
     /// own is what was agreed when it was first synced (`base`), never
     /// changed after: a store can't change under a space's open tabs.
@@ -266,6 +299,14 @@ public enum SyncItems {
             let synced = SyncedSpace(name: space.name, colour: space.colour, icon: space.icon,
                                      sharesSignIns: agreed.map(\.sharesSignIns) ?? space.sharesSignIns)
             out[spaceKey(space.id)] = SyncMerge.text(synced)
+            if let value = space.gradient, value.syncable {
+                let key = gradientKey(space.id)
+                // Keep any fields a newer build added until this one edits it.
+                out[key] = base[key].flatMap(gradient) == value ? base[key] : SyncMerge.text(value)
+            }
+            if let value = space.strength, value != .subtle {
+                out[strengthKey(space.id)] = SyncMerge.text(value)
+            }
         }
         if !list.isEmpty { out[spacesOrder] = SyncMerge.text(list.map(\.id.uuidString)) }
         return out
@@ -297,6 +338,8 @@ public enum SyncItems {
                 space.name = synced.name
                 space.colour = synced.colour
                 space.icon = synced.icon
+                space.gradient = live[gradientKey(id)].flatMap(gradient)
+                space.strength = live[strengthKey(id)].flatMap(strength)
                 if !local.contains(where: { $0.id == id }) { space.sharesSignIns = synced.sharesSignIns }
             }
             if space.name.isEmpty { space.name = "Space" }
@@ -669,6 +712,8 @@ public enum SyncItems {
     /// here and so deleted everywhere.
     public static func understood(_ key: String, _ text: String) -> Bool {
         if key.hasPrefix("space:") { return SyncMerge.value(SyncedSpace.self, text) != nil }
+        if key.hasPrefix("gradient:") { return appearanceSpace(key) != nil && gradient(text) != nil }
+        if key.hasPrefix("strength:") { return appearanceSpace(key) != nil && strength(text) != nil }
         if key.hasPrefix("pin:") { return SyncMerge.value(SyncedPin.self, text) != nil }
         if key.hasPrefix("bm:") { return SyncMerge.value(SyncedBookmark.self, text) != nil }
         if key.hasPrefix("folder:") { return SyncMerge.value(SyncedPinFolder.self, text) != nil }

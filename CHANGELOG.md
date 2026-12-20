@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, give a Space a gradient that runs across the sidebar and window frame. Pick two or three colours and adjust the angle, grain and strength.
+
 - On Mac, you can show the desktop music player in the sidebar and control playback from there.
 - On Mac, an optional animation follows a file to Downloads. A folded sidebar shows progress at the window edge.
 

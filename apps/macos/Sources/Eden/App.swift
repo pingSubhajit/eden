@@ -605,6 +605,9 @@ struct ContentView: View {
             // Otherwise the ground the page's card and the column sit on (see
             // CardEdge).
             (fullscreenTab != nil ? Color.black : cards ? Palette.frame : Palette.ground)
+                .overlay {
+                    if cards { WindowWash(browser: browser, onFrame: true) }
+                }
 
             // One stage, always. It starts beside the column, not behind
             // it — a page sliding beneath floating chrome is a browser
@@ -954,6 +957,7 @@ struct ContentView: View {
                     Fold(browser: browser, prefs: browser.prefs, onDrag: { [edges] in edges.side = $0 })
                 }
             }
+            .coordinateSpace(name: WindowWash.coordinates)
             .overlay(alignment: .bottom) { bars }
             // The window's passing messages, dropping in at the top (Toasts).
             .overlay(alignment: .top) { ToastHost(browser.toasts) }
@@ -1339,6 +1343,8 @@ struct ContentView: View {
             // in the window behind it, ⌘W close a tab there, and a key typed
             // while this window's field is on its way be held for it.
             if Launcher.owns(event.window) { return event }
+            // Escape belongs to the picker before anything behind it.
+            if event.type == .keyDown, event.keyCode == 53, SpaceLookPopover.cancel(in: event.window) { return nil }
             guard mine(event) else { return event }
             guard event.type == .keyDown else {
                 let held = browser.prefs.showsTabShortcuts && event.modifierFlags.contains(.command)

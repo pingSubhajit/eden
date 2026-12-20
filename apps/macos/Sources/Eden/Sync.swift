@@ -25,7 +25,7 @@ import os
 //     device alone — here the ordinary tabs of the Personal profile's
 //     windows, never a shy (private) tab, a pop-up's, one the bench drives,
 //     or a page that isn't on the web.
-//   "profile-<id>" (ProfileScope): a profile's spaces (name, colour, icon,
+//   "profile-<id>" (ProfileScope): a profile's spaces (name, appearance,
 //     order, whether it has sign-ins of its own — never the sign-ins
 //     themselves, its cookies, tabs or downloads folder), pins and their
 //     folders (the kept groups), bookmarks and history. Personal is the same
@@ -877,6 +877,10 @@ final class ProfileScope: SyncScope {
     /// Out of step, the folders were taken in this pass with what else it
     /// was given (apply), so the pass's end needn't take them in again.
     private var tookIn = false
+    /// A fetch can bring the gradient before its space. Until the space
+    /// itself is in the replica, an absent gradient here is no deletion.
+    private var agreedLooks = Set<String>()
+    var looksKey: String { "sync.spaceLooks." + profile.id.uuidString }
 
     func snapshot(agreed: [String: String]) -> [String: String] {
         snapshot(agreed: agreed, entries: [:])
@@ -886,7 +890,18 @@ final class ProfileScope: SyncScope {
         // The kept groups read first: a file found lost or damaged as they
         // are read takes the fingerprint away (Sync.foldersLost).
         Pins.load()
-        let spaces = recoverCopies(agreed, entries: entries, local: Spaces.read(profile: profile.id))
+        var spaces = recoverCopies(agreed, entries: entries, local: Spaces.read(profile: profile.id))
+        agreedLooks = Set(agreed.keys.filter { key in
+            guard let id = SyncItems.appearanceSpace(key), let text = agreed[SyncItems.spaceKey(id)] else { return false }
+            return SyncMerge.value(SyncedSpace.self, text) != nil
+        })
+        if !Store.settings.bool(forKey: looksKey) {
+            let adopted = SyncItems.adoptingSpaceLooks(agreed, in: spaces)
+            let mark = Disk.mark()
+            if adopted != spaces { Spaces.write(adopted, profile: profile.id) }
+            if Disk.drain(since: mark) { Store.settings.set(true, forKey: looksKey) }
+            spaces = adopted
+        }
         Pins.recover(agreed, in: spaces.map(\.id), profile: profile.id)
         folderStep = PinFolderSync(agreed: agreed, kept: Store.settings.string(forKey: Sync.foldersKey(profile.id)),
                                    localSpaces: spaces.map(\.id))
@@ -944,6 +959,7 @@ final class ProfileScope: SyncScope {
     }
 
     func owns(_ key: String, _ text: String) -> Bool {
+        if SyncItems.appearanceSpace(key) != nil { return agreedLooks.contains(key) && SyncItems.understood(key, text) }
         if SyncItems.isPinFolderItem(key) { return folderStep.owns(key, text) }
         if key.hasPrefix("pin:") || key.hasPrefix("order:pins:") || key.hasPrefix("title:pin:") {
             return folderStep.ownsPin(key, text)
