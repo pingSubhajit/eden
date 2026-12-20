@@ -349,6 +349,15 @@ final class Preferences: ObservableObject {
             PrivacySignal.on = sendsPrivacySignal
         }
     }
+    /// A choice made in Eden on this Mac. Store carries older defaults
+    /// over on first launch, so give this consent its own key.
+    nonisolated static let captivePortalKey = "eden.network.captivePortal"
+    @Published var detectsCaptivePortals: Bool {
+        didSet {
+            store.set(detectsCaptivePortals, forKey: Self.captivePortalKey)
+            CaptivePortal.shared.setEnabled(detectsCaptivePortals)
+        }
+    }
     /// Ad-click IDs taken off links before the page loads (see
     /// Privacy.swift). On unless turned off.
     @Published var removesClickIDs: Bool {
@@ -857,6 +866,7 @@ final class Preferences: ObservableObject {
         let signals = store.object(forKey: "privacy.gpc") as? Bool ?? true
         sendsPrivacySignal = signals
         PrivacySignal.on = signals
+        detectsCaptivePortals = store.bool(forKey: Self.captivePortalKey)
         let removes = store.object(forKey: "privacy.clickIDs") as? Bool ?? true
         removesClickIDs = removes
         ClickIDs.on = removes

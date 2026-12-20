@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, a failed page shows what went wrong, how to retry and how to go back.
+- On Mac, optional Wi-Fi checks can open the network sign-in page in a private tab.
+
 - On Mac, Developer Mode puts the full address, Web Inspector and cache controls in a floating bar.
 - On Mac, you can set a middle click to open links in Peek.
 

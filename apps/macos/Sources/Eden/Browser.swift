@@ -3309,6 +3309,7 @@ final class Browser: NSObject, ObservableObject {
             Shield.shared.enabled = prefs.shielded
             Shield.shared.compile()
             _ = BrowserProxy.shared
+            CaptivePortal.shared.setEnabled(prefs.detectsCaptivePortals)
             CustomFilters.shared.start { ProxyNetwork.stamp($0) }
             // What a write cut short by the last run left (Disk.sweep).
             Disk.sweep()
@@ -7352,6 +7353,20 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
+    /// A network's sign-in belongs in a store of its own, even when a
+    /// blank private tab is already open.
+    func openLogin(_ url: URL) -> Tab {
+        let tab = Tab(shy: true)
+        prepare(tab)
+        tabs.insert(tab, at: placeForNew())
+        tab.go(to: url)
+        leaving()
+        activeID = tab.id
+        editing = false
+        typed = ""
+        return tab
+    }
+
     /// ⌘⇧N. A tab that keeps nothing — its own cookies, its own sign-ins, no
     /// history, and no place in tomorrow's session.
     func newShyTab() {
@@ -10285,6 +10300,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             return
         }
         tab.didCommit()
+        CaptivePortal.shared.pageArrived(in: tab)
         // Dark pages: a view that has drawn before, now on a site not
         // measured yet (a link followed from a results page), is held unseen
         // again until its first frame has been looked at, as a new view is.
@@ -10459,12 +10475,19 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // as in Safari, while the video plays. Answered as a failure, it
         // covered the playing video with "The page didn't load".
         guard !(nsError.domain == "WebKitErrorDomain" && code == 204) else { return }
+        let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
+        if let tab, nsError.domain == NSURLErrorDomain {
+            // WebKit can report declining the challenge as an auth error
+            // instead of a cancellation. Keep the reason we already showed.
+            if tab.failure == CaptivePortal.message, failing == nil || failing == tab.failedAt,
+               code == NSURLErrorUserCancelledAuthentication || PortalProbe.tlsCodes.contains(code) { return }
+            CaptivePortal.shared.pageFailed(in: tab, at: failing ?? tab.address, code: code)
+        }
         if arrived {
             tab?.failure = message(for: code)
         } else if let tab, tab.askedForm, tab.built?.backForwardList.currentItem == nil {
             formWentNowhere(tab)
         } else if let tab {
-            let failing = nsError.userInfo[NSURLErrorFailingURLErrorKey] as? URL
             // A site that couldn't be found may be there a moment later:
             // tried again by itself, and said honestly (DNSRetry).
             if DNSRetryPolicy.isLookupFailure(code), let url = failing ?? tab.address {
@@ -10474,6 +10497,17 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             } else {
                 tab.failedToArrive(message(for: code), at: failing)
             }
+        }
+    }
+
+    /// Cancelling a certificate challenge can leave only a cancellation,
+    /// which fail ignores. Keep the same Back and form rules as a failed load.
+    func blockedByPortal(_ tab: Tab, at address: URL) {
+        tab.uncover()
+        if tab.askedForm, tab.built?.backForwardList.currentItem == nil {
+            formWentNowhere(tab)
+        } else {
+            tab.failedToArrive(CaptivePortal.message, at: address)
         }
     }
 
@@ -10487,7 +10521,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             return "The site took too long to answer."
         case NSURLErrorCannotConnectToHost:
             return "The site refused the connection."
-        case NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateUntrusted:
+        case let code where PortalProbe.tlsCodes.contains(code):
             return "The connection isn't secure."
         default:
             return "The page didn't load."

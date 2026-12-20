@@ -343,6 +343,37 @@ extension Browser {
             completionHandler(.performDefaultHandling, nil)
             return
         }
+        // A gateway may be presenting its own certificate for this site.
+        // Never grant trust on that basis or remember a refusal against the
+        // real site. The login page itself still gets the usual warning.
+        let portal = CaptivePortal.shared
+        if !isPopup, portal.shouldConfirm(host, in: tab), let address = tab.address ?? tab.pending {
+            let load = tab.loadGeneration
+            let document = tab.documentGeneration
+            Task { @MainActor [weak self, weak tab] in
+                let intercepted = await portal.confirm()
+                guard let self, let tab, self.tab(for: webView) === tab,
+                      tab.loadGeneration == load, tab.documentGeneration == document,
+                      (tab.address ?? tab.pending) == address else {
+                    return completionHandler(.cancelAuthenticationChallenge, nil)
+                }
+                if intercepted, portal.mayBeIntercepted(host) {
+                    if webView.isLoading { self.blockedByPortal(tab, at: address) }
+                    completionHandler(.cancelAuthenticationChallenge, nil)
+                } else {
+                    self.askAboutCertificate(excuse, in: tab, webView: webView, trust: trust, completionHandler)
+                }
+            }
+            return
+        }
+        askAboutCertificate(excuse, in: tab, webView: webView, trust: trust, completionHandler)
+    }
+
+    private func askAboutCertificate(
+        _ excuse: CertificateExcuse, in tab: Tab, webView: WKWebView, trust: SecTrust,
+        _ completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let host = excuse.host
         // One question for all the page's connections meeting this
         // certificate at once (TrustAnswers): this one waits on it if it is
         // up already, or takes the answer given a moment ago.
