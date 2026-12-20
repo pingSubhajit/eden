@@ -288,7 +288,7 @@ private struct SplitTabHalf: View {
                 if tab.shy {
                     Image(systemName: "eye.slash")
                         .font(.system(size: 9))
-                        .foregroundStyle(Palette.muted)
+                        .foregroundStyle(greys.muted)
                 }
                 // A peek it holds, up or waiting, as a row marks it.
                 if browser.peekPage(for: tab) != nil { PeekMark() }
@@ -297,12 +297,12 @@ private struct SplitTabHalf: View {
                 // The page is asking something, over its half of the stage.
                 if browser.paneQuestions.contains(where: { $0.tab == tab.id }) {
                     Circle()
-                        .fill(Palette.muted)
+                        .fill(greys.muted)
                         .frame(width: 5, height: 5)
                         .accessibilityLabel("Asking a question")
                 }
                 TabTitle(label: memory ?? title, warning: warning, size: prefs.sideTitle,
-                         colour: focused ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : Palette.muted)
+                         colour: focused ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : greys.muted)
             }
         }
     }

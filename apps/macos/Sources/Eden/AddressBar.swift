@@ -79,7 +79,7 @@ struct AddressBar: View {
         } else {
             Text("Enter a web address")
                 .font(.system(size: prefs.sideTitle, weight: .medium))
-                .foregroundStyle(Palette.muted)
+                .foregroundStyle(greys.muted)
                 .lineLimit(1)
         }
     }

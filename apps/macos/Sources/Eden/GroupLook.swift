@@ -187,6 +187,7 @@ enum GroupLook {
 
 /// The surface around a group's heading and tabs.
 struct GroupSurface: ViewModifier {
+    @Environment(\.greys) private var greys
     let colour: GroupColour
     /// Folded with nothing showing under its heading.
     var folded = false
@@ -205,7 +206,9 @@ struct GroupSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: GroupLook.radius, style: .continuous)
         content
             .padding(GroupLook.inset)
-            .environment(\.greys, colour.greys)
+            // On a bold space the group's grey titles can match the
+            // ground. Keep the sidebar's contrast over the group's tint.
+            .environment(\.greys, greys.strong ? greys : colour.greys)
             // Under the pointer the tint is there at once, as a tab's is;
             // folding or unfolding, it goes with the fold. Lit, it fades.
             .background {
@@ -302,21 +305,23 @@ struct GroupLabel<Icon: View, Title: View, End: View>: View {
 /// under the pointer), and the chevron straight after it: pointing on while
 /// folded, down while open.
 struct GroupName: View {
+    @Environment(\.greys) private var greys
     let name: String
     let ink: Color
     let collapsed: Bool
     let size: CGFloat
 
     var body: some View {
+        let title = greys.strong ? Palette.ink : ink
         Text(name)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(ink)
+            .foregroundStyle(title)
             .lineLimit(1)
             .fadesOut(name)
             .layoutPriority(1)
         Image(systemName: "chevron.right")
             .font(.system(size: 8.5, weight: .bold))
-            .foregroundStyle(ink.opacity(0.7))
+            .foregroundStyle(title.opacity(0.7))
             .rotationEffect(.degrees(collapsed ? 0 : 90))
             .accessibilityHidden(true)
     }

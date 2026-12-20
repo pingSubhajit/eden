@@ -35,6 +35,7 @@ final class PinSyncTests: XCTestCase {
         Spaces.write([], profile: profile.id)
         Store.settings.set(orderKept, forKey: "spaces.orderKept")
         Store.settings.removeObject(forKey: Sync.foldersKey(profile.id))
+        Store.settings.removeObject(forKey: scope.looksKey)
         Disk.drain()
     }
 
@@ -46,6 +47,40 @@ final class PinSyncTests: XCTestCase {
             _ = server.save(full(key), entry, over: server.item(full(key))?.tag)
         }
         await sync.refresh()
+    }
+
+    func testGradientBeforeItsSpaceSurvivesThenClearsOnAnotherPass() async throws {
+        let space = Space(id: UUID(), name: "Away", colour: 2, profile: profile.id)
+        let gradient = SpaceGradient(colours: ["#BB3333", "#99CC99"], angle: 225, grain: true)
+        let key = SyncItems.gradientKey(space.id), strength = SyncItems.strengthKey(space.id)
+        let text = try XCTUnwrap(SyncMerge.text(gradient))
+        await receive([key: text, strength: #""rich""#])
+        await sync.refresh()
+        XCTAssertEqual(server.value(full(key)), text)
+        XCTAssertEqual(server.value(full(strength)), #""rich""#)
+        await receive(SyncItems.spaces([home, space]))
+        let saved = try XCTUnwrap(Spaces.read(profile: profile.id).first { $0.id == space.id })
+        XCTAssertEqual(saved.gradient, gradient)
+        XCTAssertEqual(saved.strength, .rich)
+        Spaces.write([home, space], profile: profile.id)
+        await sync.refresh()
+        XCTAssertNil(server.value(full(key)))
+        XCTAssertNil(server.value(full(strength)))
+        XCTAssertEqual(Spaces.read(profile: profile.id).last, space)
+    }
+
+    func testUpgradeTakesInAnAlreadyCarriedLookOnlyOnce() throws {
+        var coloured = home
+        coloured.gradient = SpaceGradient.presets[0].gradient
+        coloured.strength = .bold
+        let agreed = SyncItems.spaces([coloured])
+        let key = SyncItems.gradientKey(home.id)
+        Store.settings.removeObject(forKey: scope.looksKey)
+        XCTAssertEqual(scope.snapshot(agreed: agreed)[key], agreed[key])
+        XCTAssertEqual(Spaces.read(profile: profile.id), [coloured])
+        Spaces.write([home], profile: profile.id)
+        XCTAssertNil(scope.snapshot(agreed: agreed)[key])
+        XCTAssertTrue(scope.owns(key, try XCTUnwrap(agreed[key])))
     }
 
     func testPinsWaitForTheirSpaceThenFollowItsDeletion() async {

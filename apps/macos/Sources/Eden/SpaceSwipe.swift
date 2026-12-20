@@ -97,6 +97,7 @@ final class SpaceSwipe {
         let width = browser.prefs.columnWidth
         browser.spaceStep = step
         resting = Date().addingTimeInterval(SpaceSwipe.rest)
+        browser.spaceSwipeOffset.toward = SpaceWash(Spaces.known[space])
         carry(browser, to: CGFloat(-step) * width) {
             var still = Transaction()
             still.disablesAnimations = true
@@ -108,6 +109,8 @@ final class SpaceSwipe {
             self.browser = next
             next.spaceStep = step
             guard !Motion.reduced else { return }
+            // The other window has already faded to this space.
+            next.spaceSwipeOffset.toward = next.wash
             withTransaction(still) { next.spaceSwipe = CGFloat(step) * width }
             withAnimation(.easeOut(duration: 0.22)) { next.spaceSwipe = 0 }
         }
@@ -217,7 +220,10 @@ final class SpaceSwipe {
             axis = abs(gathered.width) > abs(gathered.height) * 1.5 ? .across : .along
         }
         guard axis == .across else { return false }
-        browser.spaceSwipe = resisted(gathered.width, in: browser)
+        let distance = resisted(gathered.width, in: browser)
+        let side = distance > 0 ? 1 : distance < 0 ? -1 : 0
+        if side != browser.spaceSwipeSide { browser.spaceSwipeOffset.toward = browser.washToward(side) }
+        browser.spaceSwipe = distance
         return true
     }
 
@@ -265,6 +271,8 @@ final class SpaceSwipe {
         let away: CGFloat = target > here ? -1 : 1
         browser.spaceStep = target > here ? 1 : -1
         resting = Date().addingTimeInterval(SpaceSwipe.rest)
+        // New Space from the menu can skip over several coloured spaces.
+        browser.spaceSwipeOffset.toward = SpaceWash(browser.spaces.indices.contains(target) ? browser.spaces[target] : nil)
         carry(browser, to: away * width) {
             var still = Transaction()
             still.disablesAnimations = true
@@ -410,6 +418,9 @@ struct NewSpaceCard: View {
 
 /// How far a swipe between spaces has carried the rows (`Browser.spaceSwipe`).
 final class SwipeOffset: ObservableObject {
+    // Resolve the neighbour once per direction, outside the drawing path.
+    // Looking up the next profile can involve a read of spaces.json.
+    var toward = SpaceWash()
     @Published var value: CGFloat = 0
 }
 

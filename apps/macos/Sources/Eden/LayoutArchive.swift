@@ -18,6 +18,8 @@ struct LayoutArchive: Codable {
     private struct SavedSpace: Codable {
         let name: String
         let colour: Int
+        let gradient: SpaceGradient?
+        let strength: SpaceStrength?
         let icon: String
         let sharesSignIns: Bool
         let pins: [PinDef]
@@ -106,7 +108,8 @@ struct LayoutArchive: Codable {
                     .filter { web($0.home) && !sharedIDs.contains($0.id) }
                 for i in pins.indices where pins[i].group.map(known.contains) != true { pins[i].group = nil }
                 let row = gather(sessions, own: pins, shared: shared)
-                return SavedSpace(name: space.name, colour: space.tintIndex ?? 0, icon: space.symbol,
+                return SavedSpace(name: space.name, colour: space.tintIndex ?? 0,
+                                  gradient: space.gradient, strength: space.strength, icon: space.symbol,
                                   sharesSignIns: space.id == profile.home || space.sharesSignIns == true,
                                   pins: pins, kept: kept, row: row)
             }
@@ -317,7 +320,7 @@ struct LayoutArchive: Codable {
             var sessions: [UUID: Session.Shape] = [:]
             for saved in profile.spaces {
                 let space = Space(id: UUID(), name: saved.name, colour: saved.colour, icon: saved.icon,
-                                  sharesSignIns: saved.sharesSignIns)
+                                  sharesSignIns: saved.sharesSignIns, gradient: saved.gradient, strength: saved.strength)
                 spaces.append(space)
                 let kept = Self.copyGroups(saved.kept)
                 groups[space.id] = kept.groups

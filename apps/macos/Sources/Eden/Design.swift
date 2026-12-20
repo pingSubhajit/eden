@@ -92,6 +92,28 @@ struct Greys {
     let hover: Color
     let tile: Color
     let pinLive: Color
+    var muted = Palette.muted
+    var faint = Palette.faint
+    var strong = false
+
+    // On a colour, give each row the same step from the background as
+    // on the plain ground. An opaque grey can disappear into the tint.
+    static let tintedWhite = Greys(wash: shade(0.063, 0.073), hover: shade(0.035, 0.045),
+                                   tile: shade(0.063, 0.073).opacity(0.55), pinLive: shade(0.10, 0.112),
+                                   muted: shade(0.45, 0.5281), faint: shade(0.17, 0.236))
+    static let tintedFrame = Greys(wash: shade(0.0628, 0.0865), hover: shade(0.0419, 0.0595),
+                                   tile: shade(0.0314, 0.0432), pinLive: shade(0.0995, 0.1243),
+                                   muted: shade(0.4241, 0.5459), faint: shade(0.1309, 0.2649))
+    static let bold = Greys(wash: shade(0.10, 0.28), hover: shade(0.06, 0.16),
+                            tile: shade(0.07, 0.20), pinLive: shade(0.16, 0.42),
+                            muted: shade(0.66, 0.82), faint: shade(0.42, 0.62), strong: true)
+
+    private static func shade(_ light: CGFloat, _ dark: CGFloat) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                ? NSColor(white: 1, alpha: dark) : NSColor(white: 0, alpha: light)
+        })
+    }
 
     static let white = Greys(wash: Palette.wash, hover: Palette.hover,
                              tile: Palette.wash.opacity(0.55), pinLive: Palette.pinLive)

@@ -21,7 +21,10 @@ import WebKit
 extension Space {
     /// Its colour, or nil for none — an index out of range from a newer
     /// Eden included.
-    var tint: Color? { tintIndex.map { Spaces.colours[$0] } }
+    var tint: Color? {
+        if let gradient, gradient.usable { return gradient.lead }
+        return tintIndex.map { Spaces.colours[$0] }
+    }
 }
 
 enum Spaces {
@@ -501,10 +504,38 @@ extension Browser {
         Spaces.write(spaces, profile: profileID)
     }
 
-    func setSpaceColour(_ id: UUID, to colour: Int) {
-        guard let at = spaces.firstIndex(where: { $0.id == id }), SpaceAppearance.colours.indices.contains(colour) else { return }
-        spaces[at].colour = colour
+    /// Save a whole choice at once. Other windows and sync hear only the
+    /// finished change, including when Escape restores the original look.
+    func changeLook(_ id: UUID, _ change: (inout Space) -> Void) {
+        guard let at = spaces.firstIndex(where: { $0.id == id }) else { return }
+        var next = spaces[at]
+        change(&next)
+        guard next != spaces[at] else { return }
+        spaces[at] = next
         Spaces.write(spaces, profile: profileID)
+    }
+
+    func setSpaceColour(_ id: UUID, to colour: Int) {
+        guard SpaceAppearance.colours.indices.contains(colour) else { return }
+        changeLook(id) {
+            $0.colour = colour
+            $0.gradient = nil
+            if colour == 0 { $0.strength = nil }
+        }
+    }
+
+    func setSpaceGradient(_ id: UUID, to gradient: SpaceGradient?) {
+        changeLook(id) { space in
+            space.gradient = gradient.flatMap {
+                guard $0.usable else { return nil }
+                return SpaceGradient(colours: $0.stopsInUse, angle: $0.angle, grain: $0.grain)
+            }
+            if space.gradient == nil && space.tintIndex == nil { space.strength = nil }
+        }
+    }
+
+    func setSpaceStrength(_ id: UUID, to strength: SpaceStrength) {
+        changeLook(id) { $0.strength = strength == .subtle ? nil : strength }
     }
 
     func setSpaceDownloads(_ id: UUID, to folder: URL?) {
@@ -659,7 +690,10 @@ struct SpaceDot: View {
     private var symbol: String { browser.makingSpace ? "plus" : browser.space.symbol }
     private var key: String { browser.makingSpace ? "new" : "\(browser.spaceID.uuidString)-\(browser.space.symbol)" }
     /// The space's colour, if it has one; none while a new one is being made.
-    private var tint: Color? { browser.makingSpace ? nil : browser.space.tint }
+    private var tint: Color? {
+        guard !browser.makingSpace else { return nil }
+        return browser.space.washStrength == .bold && browser.space.look != nil ? Palette.ink : browser.space.tint
+    }
 
     var body: some View {
         Button { SpaceMenu.show(for: browser) } label: {
@@ -685,7 +719,7 @@ struct SpaceDot: View {
         // A right-click, or a ⌃-click, opens the same menu, as on a group.
         .overlay { GroupMenuArea { SpaceMenu.menu(for: browser) } }
         .onHover { hovering = $0 }
-        .animation(Motion.quick, value: browser.space.colour)
+        .animation(Motion.quick, value: browser.wash)
         .help("\(browser.space.name) — ⌃1–⌃9, or two fingers sideways over the tabs, to switch")
         .onChange(of: key) { _, now in
             let symbol = symbol
@@ -720,28 +754,10 @@ enum SpaceMenu {
     }
 
     /// A space's icon for the menu, in its colour if it has one.
-    private static func image(_ symbol: String, colour: Int) -> NSImage? {
-        let plain = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-        guard colour > 0, SpaceAppearance.colours.indices.contains(colour) else { return plain }
-        return plain?.withSymbolConfiguration(.init(paletteColors: [NSColor(Spaces.colours[colour])]))
-    }
-
-    /// A dot of the colour for the Colour menu; an empty ring for none.
-    private static func swatch(_ colour: Int) -> NSImage {
-        let image = NSImage(size: NSSize(width: 12, height: 12), flipped: false) { rect in
-            let dot = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
-            if colour > 0, SpaceAppearance.colours.indices.contains(colour) {
-                NSColor(Spaces.colours[colour]).setFill()
-                dot.fill()
-            } else {
-                NSColor.secondaryLabelColor.setStroke()
-                dot.lineWidth = 1
-                dot.stroke()
-            }
-            return true
-        }
-        image.accessibilityDescription = SpaceAppearance.colourNames.indices.contains(colour) ? SpaceAppearance.colourNames[colour] : nil
-        return image
+    private static func image(_ space: Space) -> NSImage? {
+        let plain = NSImage(systemSymbolName: space.symbol, accessibilityDescription: nil)
+        guard let tint = space.tint else { return plain }
+        return plain?.withSymbolConfiguration(.init(paletteColors: [NSColor(tint)]))
     }
 
     static func show(for browser: Browser) {
@@ -769,7 +785,7 @@ enum SpaceMenu {
                 // The key it has as things stand (Settings › Shortcuts), as
                 // the menu bar's Spaces menu shows it: ⌃1–⌃9 unless changed.
                 if index < 9 { entry.shortcut("spaces.\(index + 1)") }
-                entry.image = image(space.symbol, colour: space.colour)
+                entry.image = image(space)
                 menu.addItem(entry)
                 index += 1
             }
@@ -799,18 +815,10 @@ enum SpaceMenu {
         let icon = NSMenuItem(title: "Icon", action: nil, keyEquivalent: "")
         icon.submenu = icons
         menu.addItem(icon)
-        let colours = NSMenu()
-        for (index, name) in SpaceAppearance.colourNames.enumerated() {
-            let choice = item(name, checked: here.colour == index || (index == 0 && here.tint == nil)) {
-                browser.setSpaceColour(here.id, to: index)
-            }
-            choice.image = swatch(index)
-            colours.addItem(choice)
-            if index == 0 { colours.addItem(.separator()) }
-        }
-        let colour = NSMenuItem(title: "Colour", action: nil, keyEquivalent: "")
-        colour.submenu = colours
-        menu.addItem(colour)
+        let anchor = NSEvent.mouseLocation
+        menu.addItem(item("Colour…") {
+            DispatchQueue.main.async { SpaceLookPopover.show(for: browser, id: here.id, at: anchor) }
+        })
         let signIns = NSMenuItem(title: "Sign-ins", action: nil, keyEquivalent: "")
         let choices = NSMenu()
         choices.autoenablesItems = false
