@@ -8,6 +8,7 @@ struct ShortcutsPage: View {
     @ObservedObject var browser: Browser
     @ObservedObject var store: ShortcutStore
     @ObservedObject var prefs: Preferences
+    @ObservedObject private var packages = DevToolsPackages.shared
 
     @State private var hunt = ""
     @FocusState private var hunting: Bool
@@ -24,6 +25,7 @@ struct ShortcutsPage: View {
         guard !words.isEmpty else { return true }
         let key = store.key(for: command.id)?.display ?? ""
         return command.title.localizedCaseInsensitiveContains(words)
+            || (command.id == "view.inspector" && Command.inspectorNames.localizedCaseInsensitiveContains(words))
             || key.localizedCaseInsensitiveContains(words.replacingOccurrences(of: " ", with: ""))
     }
 
@@ -40,7 +42,7 @@ struct ShortcutsPage: View {
                     Card {
                         ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                             if index > 0 { Rule() }
-                            Line(command.title) {
+                            Line(command.title(for: packages.choice.defaultInspector)) {
                                 KeyBox(browser: browser, store: store, id: command.id)
                             }
                             .contextMenu {

@@ -156,6 +156,7 @@ struct DevBar: View {
     let browser: Browser
     @ObservedObject var tab: Tab
     @ObservedObject private var mode = DevMode.shared
+    @ObservedObject private var packages = DevToolsPackages.shared
     /// For Settings' switch for local sites.
     @ObservedObject private var prefs = Shared.prefs
 
@@ -165,12 +166,14 @@ struct DevBar: View {
     /// comes at once, without the wait.
     @State private var tipShown = false
     @State private var copied = false
-    /// Web Inspector can also open or close outside the bar.
-    @State private var inspectorOpen = false
-    /// A click just set the hammer's state; the poll leaves it be until this
-    /// moment, so the tile turns at once like the cache's and never flickers
-    /// back while WebKit is still opening or closing the inspector.
-    @State private var inspectorHoldUntil = Date.distantPast
+    /// The package tells us when its dock opens or closes. WebKit doesn't,
+    /// so only its own inspector needs watching.
+    private struct NativeWatch: Equatable {
+        let tab: Tab.ID
+        let pressed: Date
+    }
+    @State private var nativeOpen: Tab.ID?
+    @State private var lastPress = Date.distantPast
 
     var body: some View {
         // The page that is on screen, never one only on its way: the bar
@@ -178,6 +181,10 @@ struct DevBar: View {
         if let url = tab.restAddress, mode.isOn(url, shy: tab.shy) {
             let noCache = mode.skipsCache(url)
             let spin = mode.reloadSpins[tab.id]
+            let inspector = packages.choice.inspector(for: tab)
+            let inspectorOpen = inspector == .full
+                ? tab.built.map { packages.loadedPrimary?.inspecting(webView: $0) == true } ?? false
+                : nativeOpen == tab.id
             HStack(spacing: 1) {
                 badge
                 address(url)
@@ -186,13 +193,14 @@ struct DevBar: View {
                     .frame(width: 1, height: 16)
                     .padding(.horizontal, 4)
                 tool(.inspector, symbol: "hammer", activeSymbol: "hammer.fill",
-                     title: inspectorOpen ? "Close Web Inspector" : "Web Inspector",
+                     title: inspectorOpen ? "Close \(inspector.rawValue)" : inspector.rawValue,
                      detail: inspectorOpen ? "Put the inspector away"
                                            : "Inspect elements, styles and scripts",
                      keys: "view.inspector", on: inspectorOpen) {
-                    inspectorOpen.toggle()
-                    inspectorHoldUntil = Date().addingTimeInterval(0.8)
-                    browser.toggleWebInspector(on: tab)
+                    browser.toggleInspector(on: tab)
+                    if inspector == .web {
+                        lastPress = Date()
+                    }
                 }
                 tool(.reload, symbol: "arrow.clockwise", title: "Reload Ignoring Cache",
                      detail: "Load once fresh from the server", keys: "view.reloadOrigin",
@@ -247,18 +255,14 @@ struct DevBar: View {
                 guard !Task.isCancelled else { return }
                 copied = false
             }
-            .task(id: tab.id) {
-                // WebKit does not announce its inspector opening or closing,
-                // and it can be put away from its own corner, so look while
-                // the bar is up and light the hammer as soon as it changes.
+            .task(id: inspector == .web ? NativeWatch(tab: tab.id, pressed: lastPress) : nil) {
+                guard inspector == .web else { return }
                 while !Task.isCancelled {
                     let open = tab.built.map { Browser.webInspectorOpen(on: $0) } ?? false
-                    if Date() >= inspectorHoldUntil, open != inspectorOpen {
-                        inspectorOpen = open
-                    }
+                    if open != (nativeOpen == tab.id) { nativeOpen = open ? tab.id : nil }
                     // Quick right after a click, while WebKit opens or
                     // closes it; at rest a look a second, not a busy loop.
-                    let settling = Date() < inspectorHoldUntil.addingTimeInterval(1)
+                    let settling = Date().timeIntervalSince(lastPress) < 1
                     try? await Task.sleep(for: .milliseconds(settling ? 100 : 1000))
                 }
             }

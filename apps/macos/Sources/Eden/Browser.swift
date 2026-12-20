@@ -8503,8 +8503,8 @@ final class Browser: NSObject, ObservableObject {
         if let near = AddressCommand.near(typed, in: self) { list.append(.command(near)) }
         // The menus' commands and Settings' pages, as Arc's Command Bar has
         // them: under the rest, never the row Return takes.
-        if !list.isEmpty { list += AddressCommand.listed(typed, in: self).map(Suggestion.command) }
-        if !list.isEmpty { list += AddressCommand.extensions(typed, in: self).map(Suggestion.command) }
+        if !list.isEmpty { list += AddressCommand.listed(typed, in: self).map { .command($0, for: active) } }
+        if !list.isEmpty { list += AddressCommand.extensions(typed, in: self).map { .command($0) } }
         // Neither a page already open nor a command has an address to
         // complete towards. And with a command on top, Return runs it: a
         // grey ending in the field ("history" finishing as history.com)

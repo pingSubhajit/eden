@@ -8,12 +8,12 @@ struct DeveloperMenu: View {
 
     var body: some View {
         let eligible = DevToolsPackages.eligiblePage(browser.active) != nil
-        let full = eligible && packages.choice.useFull
+        let inspector = packages.choice.inspector(for: browser.active)
         let page = browser.active?.isWeb == true
         if eligible, packages.choice.primary == .full {
             InspectorPicker(browser: browser)
         }
-        Button(full ? "Developer Tools" : "Web Inspector") { browser.toggleInspector() }
+        Button(inspector.rawValue) { browser.toggleInspector() }
             .shortcut("view.inspector")
             .disabled(!page)
         Button("JavaScript Console") { browser.showConsole() }
@@ -22,7 +22,7 @@ struct DeveloperMenu: View {
         Button("Inspect Element") { browser.inspectElement() }
             .shortcut("view.inspect")
             .disabled(!page)
-        if full {
+        if inspector == .full {
             Button("Web Inspector") { browser.toggleWebInspector() }.disabled(!page)
         }
         if let package = packages.choice.primary {

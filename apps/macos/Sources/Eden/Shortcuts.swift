@@ -165,6 +165,13 @@ struct Command: Identifiable {
     static func named(_ id: String) -> Command? { byID[id] }
     private static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
 
+    static let inspectorNames = "web inspector developer tools devtools"
+
+    /// Only the inspector command needs to look up a name.
+    func title(for inspector: @autoclosure () -> DevToolsChoice.Inspector) -> String {
+        id == "view.inspector" ? inspector().rawValue : title
+    }
+
     /// The same commands, keys and order as the menus (see App.swift).
     static let all: [Command] = [
         Command("app.settings", "Settings…", .app, KeyCombo(",")) { $0.tuning = true },
@@ -218,7 +225,7 @@ struct Command: Identifiable {
         Command("view.developerMode", "Developer Mode", .view, KeyCombo("i", shift: true, option: true)) {
             $0.toggleDeveloperMode()
         },
-        Command("view.inspector", "Web Inspector", .view, KeyCombo("i", option: true)) { $0.toggleInspector() },
+        Command("view.inspector", "Inspector", .view, KeyCombo("i", option: true)) { $0.toggleInspector() },
         Command("view.console", "JavaScript Console", .view, KeyCombo("j", option: true)) { $0.showConsole() },
         Command("view.inspect", "Inspect Element", .view, KeyCombo("c", option: true)) { $0.inspectElement() },
 
@@ -458,7 +465,7 @@ final class ShortcutStore: ObservableObject {
     /// or an extension's.
     func owner(of combo: KeyCombo, except id: String) -> (id: String, title: String)? {
         if let command = Command.all.first(where: { $0.id != id && key(for: $0.id) == combo }) {
-            return (command.id, command.title)
+            return (command.id, command.title(for: DevToolsPackages.shared.choice.defaultInspector))
         }
         if #available(macOS 15.4, *),
            let other = extensionCommands().first(where: { $0.id != id && key(for: $0.id) == combo }) {

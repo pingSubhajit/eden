@@ -1738,6 +1738,20 @@ final class Bench {
             }
             answer(reply)
 
+        case "inspectorState":
+            // Check the result of a key press without loading a package ourselves.
+            guard Store.testing, Store.settingsSuite != nil, let web = browser.active?.built else {
+                answer(["error": "Choose a test page"])
+                return
+            }
+            let packages = DevToolsPackages.shared
+            if let full = request["useFull"] as? Bool {
+                packages.setInspector(full: full, in: browser)
+            }
+            answer(["loaded": packages.loadedPrimary != nil,
+                    "full": packages.loadedPrimary?.inspecting(webView: web) == true,
+                    "native": Browser.webInspectorOpen(on: web)])
+
         case "toolPackages":
             // Only a signed app can exercise the package boundary. Run the
             // same install, open and remove actions in the probe's own world.

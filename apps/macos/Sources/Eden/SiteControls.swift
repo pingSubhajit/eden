@@ -578,7 +578,7 @@ private struct SiteSettings: View {
             let on = mode.isOn(tab)
             SettingLine(symbol: "chevron.left.forwardslash.chevron.right", title: "Developer Mode",
                         state: on ? "On" : "Off", on: on,
-                        help: "Show the full address, Web Inspector and reload tools for this site") {
+                        help: "Show the full address, your chosen inspector and reload tools for this site") {
                 mode.toggle(tab)
             } accessory: {
                 if let key = ShortcutStore.shared.key(for: "view.developerMode") {

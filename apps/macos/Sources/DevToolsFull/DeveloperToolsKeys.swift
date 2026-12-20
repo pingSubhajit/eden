@@ -305,7 +305,7 @@ enum DeveloperToolsKeys {
         }
         guard event.type == .keyDown else { return false }
         let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        // F12 opens and closes DevTools from anywhere in the window, as in Chrome.
+        // The page handles its own F12, including user-assigned shortcuts.
         if event.keyCode == DeveloperToolsKeyRouting.f12, flags.isEmpty {
             return toggleWithF12(event)
         }
@@ -383,11 +383,11 @@ enum DeveloperToolsKeys {
         window.makeFirstResponder(clicked)
     }
 
-    /// F12 in DevTools closes it; on the page, FullPlugin.keyDown opens it.
+    /// F12 inside the tools closes them.
     @MainActor private static func toggleWithF12(_ event: NSEvent) -> Bool {
         guard let host = host(of: event.window?.firstResponder) ?? DeveloperToolsWindow.shared.host(in: event.window),
               host.context != nil else { return false }
-        DeveloperTools.shared.close()
+        if !event.isARepeat { DeveloperTools.shared.close() }
         return true
     }
 }

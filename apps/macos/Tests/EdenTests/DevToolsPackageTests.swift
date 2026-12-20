@@ -77,6 +77,7 @@ final class DevToolsPackageTests: XCTestCase {
     func testPrivateTabsAlwaysUseWebInspector() throws {
         _ = NSApplication.shared
         let url = try XCTUnwrap(URL(string: "https://example.test/private?value=1"))
+        var choice = DevToolsChoice(settings: try settings(), available: [.full])
         for (shy, persistent) in [(true, false), (true, true), (false, false), (false, true)] {
             let configuration = WKWebViewConfiguration()
             if !persistent { configuration.websiteDataStore = .nonPersistent() }
@@ -84,12 +85,47 @@ final class DevToolsPackageTests: XCTestCase {
             defer { tab.close() }
             tab.setAddressOptimistically(url)
             XCTAssertNil(DevToolsPackages.eligiblePage(tab))
+            XCTAssertEqual(choice.inspector(for: tab), .web)
+            XCTAssertNil(tab.built, "Looking up the label must not wake a page")
             let web = tab.web
             if !shy && persistent {
                 XCTAssertTrue(DevToolsPackages.eligiblePage(tab) === web)
+                XCTAssertEqual(choice.inspector(for: tab), .full)
+                choice.inspectWithFull(false)
+                XCTAssertEqual(choice.inspector(for: tab), .web)
+                choice.inspectWithFull(true)
+                XCTAssertEqual(choice.inspector(for: tab), .full)
             } else {
                 XCTAssertNil(DevToolsPackages.eligiblePage(tab))
+                XCTAssertEqual(choice.inspector(for: tab), .web)
             }
+        }
+    }
+
+    @MainActor
+    func testShortcutNameUsesTheSavedChoiceEvenWithoutAnInspectablePage() throws {
+        let shortcut = try XCTUnwrap(Command.named("view.inspector"))
+        var choice = DevToolsChoice(settings: try settings(), available: [.full])
+        XCTAssertEqual(choice.inspector(for: nil), .web)
+        XCTAssertEqual(shortcut.title(for: choice.defaultInspector), "Developer Tools")
+        choice.inspectWithFull(false)
+        XCTAssertEqual(shortcut.title(for: choice.defaultInspector), "Web Inspector")
+    }
+
+    @MainActor
+    func testInspectorNamesFindTheSameCommandOnAPrivatePage() throws {
+        _ = NSApplication.shared
+        let browser = Browser(record: WindowRecord())
+        defer { browser.closeAll() }
+        browser.newShyTab()
+        let command = AddressCommand.menu("view.inspector")
+        XCTAssertFalse(command.available(in: browser))
+        let tab = try XCTUnwrap(browser.active)
+        tab.setAddressOptimistically(try XCTUnwrap(URL(string: "https://example.test/")))
+        for word in ["web inspector", "developer tools", "devtools"] {
+            let offers = browser.placeOffers(for: word).offers
+            let row = try XCTUnwrap(offers.first { $0.command == command }, word)
+            XCTAssertEqual(row.key, "Web Inspector")
         }
     }
 
