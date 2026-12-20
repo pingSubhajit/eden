@@ -9751,7 +9751,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     ) {
         // What the page says its frames may do with passkeys, for one that
         // asks to sign in (Passkeys.delegates), kept once the page shows.
-        if response.isForMainFrame { Passkeys.note(response.response, in: webView) }
+        if response.isForMainFrame {
+            Passkeys.note(response.response, in: webView)
+            DevToolsPackages.heard(response.response, for: webView)
+        }
         // An answer with nothing in it, no address and no type: WebKit hands
         // one over when a page that came past the site's service worker is
         // moved to a new process as it arrives, as happens when the worker

@@ -104,7 +104,7 @@ MINIMUM="14.0"
 # 0.41 ms either way, measured interleaved on 1.0.4 (27 Sep 2026).
 SWIFTFLAGS=(-c "$CONFIG" --arch "$ARCH")
 [ "$CONFIG" = "release" ] && SWIFTFLAGS+=(-Xswiftc -Osize)
-swift build "${SWIFTFLAGS[@]}"
+swift build "${SWIFTFLAGS[@]}" --product Eden
 BINARY="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)/Eden"
 [ "$(lipo -archs "$BINARY")" = "$ARCH" ] || { echo "$BINARY is not a $ARCH binary" >&2; exit 1; }
 
@@ -356,12 +356,55 @@ for cert in plistlib.loads(sys.stdin.buffer.read())["DeveloperCertificates"]:
   [ -z "$IDENTITY" ] && { echo "icloud: no certificate of the profile's in the keychain" >&2; exit 1; }
   echo "icloud: development profile embedded"
 fi
-if [ -n "$IDENTITY" ]; then
-  codesign --force --deep --timestamp --options runtime \
+# Optional tools are installed in place. Only the two bundles made here
+# can load. Sign them before the app so its signed plist can pin each
+# executable and its signature. Never pass the app's entitlements on.
+bundle_devtools() {
+  local PRODUCT="DevTools$1" IDENT="com.subhajit.eden.beta.devtools.$2"
+  local LIB="${BINARY%/*}/lib$PRODUCT.dylib" BUNDLE="$APP/Contents/PlugIns/$PRODUCT.bundle"
+  local EXECUTABLE="$BUNDLE/Contents/MacOS/$PRODUCT" HASH
+  swift build "${SWIFTFLAGS[@]}" --product "$PRODUCT"
+  [ "$(lipo -archs "$LIB")" = "$ARCH" ] || { echo "$LIB is not a $ARCH library" >&2; exit 1; }
+  mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
+  cp "$LIB" "$EXECUTABLE"
+  if [ "$CONFIG" = "release" ]; then
+    strip -x "$EXECUTABLE"
+  fi
+  cp ../../LICENSE LICENSE.devtools "$BUNDLE/Contents/Resources/"
+  cat > "$BUNDLE/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>$IDENT</string>
+  <key>CFBundleExecutable</key><string>$PRODUCT</string>
+  <key>CFBundleName</key><string>$PRODUCT</string>
+  <key>CFBundlePackageType</key><string>BNDL</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
+  <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>LSMinimumSystemVersion</key><string>$MINIMUM</string>
+  <key>NSPrincipalClass</key><string>Eden$PRODUCT</string>
+  <key>EdenDevToolsAPI</key><integer>1</integer>
+</dict>
+</plist>
+PLIST
+  codesign --force --timestamp --options runtime --identifier "$IDENT" --sign "$IDENTITY" "$BUNDLE"
+  codesign --verify --strict --all-architectures \
+    -R="anchor apple generic and identifier \"$IDENT\" and certificate leaf[subject.OU] = \"HMJX9736KN\"" "$BUNDLE"
+  HASH="$(shasum -a 256 "$EXECUTABLE")"
+  plutil -insert "Eden${PRODUCT}SHA256" -string "${HASH%% *}" "$APP/Contents/Info.plist"
+}
+
+if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
+  bundle_devtools Lite lite
+  bundle_devtools Full full
+  codesign --force --timestamp --options runtime \
     --entitlements "$ENTITLEMENTS" \
     --sign "$IDENTITY" "$APP"
+  codesign --verify --deep --strict --all-architectures "$APP"
   echo "signed as: $IDENTITY"
 else
+  echo "developer tools omitted from ad-hoc build"
   # A build that cannot sign at all is not a build: `|| true` here let one
   # through as though it had finished, leaving a bundle that would not open.
   # set -e stops it now, with codesign's own words above.

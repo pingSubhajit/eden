@@ -275,6 +275,7 @@ extension Browser {
         // Asleep, a tab lets its peek go (see sleep): not while the peek is
         // in the middle of something either.
         if let peek = peekPage(for: tab), let reason = busy(peek) { return "its peek, \(reason)" }
+        if DevToolsPackages.busy(tab) { return "a developer tool is open" }
         if keepsAwake(tab) { return "kept awake for this site" }
         if tab.noisy { return "playing sound" }
         if tab.floating || floating == tab.id || pictured == tab.id { return "its video is out" }
