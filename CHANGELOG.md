@@ -10,6 +10,17 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Set up Eden once. With iCloud sync on, your next device offers to resume a recent page or open a new tab.
+- Two illustrated guides open after setup, behind any link you arrived with. They work offline and stay in your session.
+- Replay setup in Settings without reopening the guides or resetting your pins.
+- On Mac, setup opens in a centered window and restores your browsing size when you finish. Replaying it keeps the text in place.
+- Choose what to import on Mac. Switching profiles keeps the controls in place, and going back keeps your place in setup.
+- The first Mac sidebar starts with three removable squares for mail, calendar and chat.
+- Search engines and browser profiles open in a menu over the setup card. A checkmark shows the current choice.
+- Swipe between welcome pages or use the buttons. The scenery moves more slowly than the controls and stays still with Reduce Motion.
+- Setup and guide text fits each device. Headings stay readable in short windows, and the welcome page links to the terms and privacy policy offline.
+- On iPhone, the first guide stays covered until the page has drawn.
+
 - The Privacy Policy and Terms of Use have illustrated covers, a section index that follows you as you read, and a print view.
 
 - Answers on the homepage and Downloads now slide closed in WebKit instead of snapping shut. They still open and close instantly with Reduce Motion.
