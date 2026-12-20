@@ -63,6 +63,34 @@ export function setupFeatures(section: HTMLElement) {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)");
   const takeOver = autoplay(cards, reduced);
 
+  let frame = 0;
+  const stopGlide = () => cancelAnimationFrame(frame);
+  section.addEventListener("pointerdown", stopGlide);
+  section.addEventListener("wheel", stopGlide, { passive: true });
+  section.addEventListener("focusin", stopGlide);
+  reduced.addEventListener("change", stopGlide);
+
+  const glide = (speed: number) => {
+    // Slow placement should stop exactly where the mouse lets go.
+    const threshold = 0.4; // pixels per millisecond
+    const velocity = Math.min(Math.abs(speed), 2.4);
+    if (reduced.matches || velocity <= threshold) return;
+    const left = strip.scrollLeft;
+    const room = speed > 0 ? strip.scrollWidth - strip.clientWidth - left : left;
+    // A cubic ease-out starts at three times its average speed. Match the
+    // release speed and shorten the glide near either end of the row.
+    const duration = Math.min(280, (velocity - threshold) * 200, 3 * room / velocity);
+    if (duration < 16) return;
+    const distance = Math.sign(speed) * velocity * duration / 3;
+    const start = performance.now();
+    const advance = (now: number) => {
+      const t = Math.max(0, Math.min(1, (now - start) / duration));
+      strip.scrollLeft = left + distance * (1 - (1 - t) ** 3);
+      if (t < 1) frame = requestAnimationFrame(advance);
+    };
+    frame = requestAnimationFrame(advance);
+  };
+
   const update = () => {
     const end = strip.scrollWidth - strip.clientWidth;
     controls.hidden = end <= 1;
@@ -70,10 +98,11 @@ export function setupFeatures(section: HTMLElement) {
     next.disabled = strip.scrollLeft >= end - 1;
   };
   const go = (left: number) => {
+    stopGlide();
     strip.scrollTo({ left, behavior: reduced.matches ? "instant" : "smooth" });
   };
-  // Card widths are fractional and the last stop is often a partial
-  // step. Measure each snap point instead of adding up rounded widths.
+  // Only explicit navigation aligns cards. Measure their actual positions
+  // because widths are fractional and the last step can be partial.
   const position = (card: HTMLButtonElement) =>
     card.getBoundingClientRect().left - cards[0].getBoundingClientRect().left;
   const step = (direction: number) => {
@@ -101,37 +130,69 @@ export function setupFeatures(section: HTMLElement) {
     go(position(cards[i]));
   });
 
-  // Keep touch and trackpad gestures native. A mouse drag should end at
-  // a card boundary without also pressing the demo under the pointer.
-  let drag: { x: number; left: number; moving: boolean } | undefined;
+  // Touch and trackpad scrolling already have their own momentum.
+  type Drag = {
+    id: number;
+    x: number;
+    left: number;
+    end: number;
+    time: number;
+    speed: number;
+    moving: boolean;
+  };
+  let drag: Drag | undefined;
   let mousePress = false;
   strip.addEventListener("pointerdown", (event) => {
     mousePress = event.pointerType === "mouse";
-    if (mousePress && event.button === 0)
-      drag = { x: event.clientX, left: strip.scrollLeft, moving: false };
+    if (!mousePress || event.button !== 0) return;
+    // A grab also interrupts smooth scrolling from the arrow buttons.
+    const left = strip.scrollLeft;
+    strip.scrollTo({ left, behavior: "instant" });
+    drag = {
+      id: event.pointerId,
+      x: event.clientX,
+      left,
+      end: strip.scrollWidth - strip.clientWidth,
+      time: event.timeStamp,
+      speed: 0,
+      moving: false,
+    };
   });
   strip.addEventListener("pointermove", (event) => {
-    if (!drag || !event.buttons) return;
+    if (drag?.id !== event.pointerId || !(event.buttons & 1)) return;
     const diff = drag.x - event.clientX;
     if (!drag.moving && Math.abs(diff) < 5) return;
     if (!drag.moving) {
       endHover();
       strip.setPointerCapture(event.pointerId);
-      strip.style.scrollSnapType = "none";
       strip.style.cursor = "grabbing";
       drag.moving = true;
     }
-    strip.scrollLeft = drag.left + diff;
+    // Reading scrollLeft back on every move accumulates rounding errors.
+    // Clamp here so a reversal at the edge takes effect immediately.
+    drag.left = Math.max(0, Math.min(drag.end, drag.left + diff));
+    strip.scrollLeft = drag.left;
+    // Average out uneven mouse samples, but discard the old direction
+    // immediately when the user reverses or pauses.
+    const dt = Math.max(1, event.timeStamp - drag.time);
+    if (diff * drag.speed < 0 || dt > 80) drag.speed = 0;
+    drag.speed += (diff / dt - drag.speed) * (1 - Math.exp(-dt / 32));
+    drag.time = event.timeStamp;
+    drag.x = event.clientX;
   });
-  const release = () => {
+  const release = (event: PointerEvent) => {
+    if (drag?.id !== event.pointerId) return;
+    if (event.type === "pointerup" && drag.moving) {
+      const idle = event.timeStamp - drag.time;
+      if (idle < 80) glide(drag.speed * Math.min(1, (80 - idle) / 60));
+    }
     drag = undefined;
     strip.style.removeProperty("cursor");
-    strip.style.removeProperty("scroll-snap-type");
   };
   strip.addEventListener("lostpointercapture", release);
   strip.addEventListener("pointerup", release);
   strip.addEventListener("pointercancel", release);
-  strip.addEventListener("pointerleave", () => { if (!drag?.moving) release(); });
+  strip.addEventListener("pointerleave", (event) => { if (!drag?.moving) release(event); });
 
   // A short pause keeps the cards in between still when the pointer
   // crosses the row. A swipe or a mouse drag should only move the row.

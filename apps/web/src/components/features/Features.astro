@@ -106,24 +106,27 @@ import Shortcut from "./Shortcut.astro";
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
-    scroll-snap-type: x mandatory;
     scroll-padding-inline: var(--margin);
     padding: 6px var(--margin);
     margin-block: -6px;
+    user-select: none;
+    -webkit-user-select: none;
   }
   ul::-webkit-scrollbar { display: none; }
   li {
     position: relative;
     flex: 0 0 min(82vw, clamp(310px, 25.8vw, 390px));
-    scroll-snap-align: start;
+  }
+  /* Keep swipe paging on touch screens without a mouse or trackpad. */
+  @media (pointer: coarse) and (not (any-pointer: fine)) {
+    ul { scroll-snap-type: x mandatory; }
+    li { scroll-snap-align: start; }
   }
   .study {
     width: 100%;
     text-align: left;
     display: block;
     cursor: inherit;
-    user-select: none;
-    -webkit-user-select: none;
     -webkit-tap-highlight-color: transparent;
   }
   /* Keep the caption in the hit area even when read separately from the demo. */
