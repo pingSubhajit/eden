@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, choose a web inbox for email links. Drafts stay out of History, saved tabs and sync.
+- On Mac, remember which sites may open an app. Remove permissions in Settings. Private choices end with the tab.
+
 - On Mac, each split pane can have its own address field and controls for going back, going forward, reloading and closing.
 - On Mac, switching panes keeps Back available when you follow a link from Settings to another built-in page.
 

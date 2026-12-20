@@ -269,6 +269,14 @@ final class Preferences: ObservableObject {
     @Published var findCenters: Bool {
         didSet { store.set(findCenters, forKey: "find.center") }
     }
+    /// Only the site and the app's bundle ID stay on this Mac.
+    @Published var appSites: [String: Set<String>] {
+        didSet { store.set(appSites.mapValues { $0.sorted() }, forKey: "privacy.appSites") }
+    }
+    /// Choosing a webmail doesn't change the Mac's default email reader.
+    @Published var webmail: Webmail {
+        didSet { store.set(webmail.rawValue, forKey: "mail.webmail") }
+    }
     /// Tabs nobody has looked at for half an hour give their page back and
     /// keep where they were. On unless turned off.
     @Published var sleepsTabs: Bool {
@@ -883,6 +891,9 @@ final class Preferences: ObservableObject {
         popupSites = Set(store.stringArray(forKey: "privacy.popupSites") ?? [])
         showsTabMemory = store.bool(forKey: "tabs.memory")
         findCenters = store.bool(forKey: "find.center")
+        appSites = (store.dictionary(forKey: "privacy.appSites") as? [String: [String]])?
+            .mapValues { Set($0) }.filter { !$0.value.isEmpty } ?? [:]
+        webmail = store.string(forKey: "mail.webmail").flatMap(Webmail.init(rawValue:)) ?? .none
         sleepsTabs = store.object(forKey: "tabs.sleep") as? Bool ?? true
         tabLife = TabLife(rawValue: store.integer(forKey: "tabs.close.after")) ?? .never
         sleepPace = SleepPace.chosen
