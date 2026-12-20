@@ -1851,6 +1851,14 @@ struct ContentView: View {
             if ShortcutStore.shared.isFreed(combo) { return false }
         }
 
+        // A page's F12 follows the inspector choice even on first use.
+        // A key assigned in Shortcuts has already had its turn above.
+        if event.keyCode == 111, flags.intersection([.command, .option, .control, .shift]).isEmpty,
+           let window, event.window === window, browser.active?.isWeb == true {
+            if !event.isARepeat { browser.toggleInspector() }
+            return true
+        }
+
         // A shortcut an extension registered — ⌥⇧D, ⌃⇧Y — before ours, since
         // none of ours use those. Never one of ours, nor one of the Mac's:
         // those an extension doesn't get (see ShortcutStore.adopt).

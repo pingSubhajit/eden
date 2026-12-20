@@ -110,9 +110,10 @@ final class DevToolsPackages: ObservableObject {
     /// tabs always use Web Inspector. An extension's shared controller also
     /// cannot safely take per-tab scripts.
     static func eligiblePage(_ tab: Tab?) -> WKWebView? {
-        guard let tab, !tab.shy, tab.isWeb, tab.page == nil, let web = tab.built,
-              web.configuration.websiteDataStore.isPersistent else { return nil }
-        if #available(macOS 15.4, *), web.configuration.userContentController === Extensions.pages { return nil }
+        guard let tab, !tab.shy, tab.isWeb, tab.page == nil, let web = tab.built else { return nil }
+        let configuration = web.configuration
+        guard configuration.websiteDataStore.isPersistent else { return nil }
+        if #available(macOS 15.4, *), configuration.userContentController === Extensions.pages { return nil }
         return web
     }
 
@@ -174,10 +175,6 @@ final class DevToolsPackages: ObservableObject {
 
     static func keyDown(_ event: NSEvent, in browser: Browser) -> Bool {
         guard let plugin = shared.loadedPrimary, let tab = browser.active, let web = eligiblePage(tab) else { return false }
-        if event.keyCode == 111 {
-            guard event.window === browser.window else { return false }
-            shared.tabs.setObject(tab, forKey: web)
-        }
         return plugin.keyDown(event, webView: web)
     }
 

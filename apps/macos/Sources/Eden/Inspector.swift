@@ -18,11 +18,33 @@ import WebKit
 // of this file, and a WebKit that does not answer keeps the inspector as it
 // came.
 
+extension DevToolsChoice {
+    enum Inspector: String {
+        case full = "Developer Tools"
+        case web = "Web Inspector"
+    }
+
+    /// Settings edits the shortcut for all pages, even though Settings itself
+    /// cannot be inspected.
+    var defaultInspector: Inspector { useFull ? .full : .web }
+
+    @MainActor
+    func inspector(for tab: Tab?) -> Inspector {
+        defaultInspector == .full && DevToolsPackages.eligiblePage(tab) != nil ? .full : .web
+    }
+}
+
 extension Browser {
     /// ⌥⌘I: the inspector, or put away if it is up.
-    func toggleInspector() {
+    func toggleInspector(on target: Tab? = nil) {
+        // Each split pane has a hammer. The dock follows the focused page.
+        if let target {
+            guard target.isWeb, visibleTabIDs.contains(target.id) else { return }
+            if target !== active { focusPane(target) }
+            guard target === active else { return }
+        }
         if DevToolsPackages.shared.take("devtools", in: self) { return }
-        toggleWebInspector()
+        toggleWebInspector(on: target)
     }
 
     /// Web Inspector itself, even with a developer tools package that

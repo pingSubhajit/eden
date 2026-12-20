@@ -125,6 +125,13 @@ enum AddressCommand: Equatable {
         }
     }
 
+    func title(for tab: Tab?) -> String {
+        if case .menu(let id) = self, let command = Command.named(id) {
+            return command.title(for: DevToolsPackages.shared.choice.inspector(for: tab))
+        }
+        return title
+    }
+
     /// The menu command that does the same, whose key the row shows.
     var commandID: String? {
         switch self {
@@ -239,12 +246,13 @@ enum AddressCommand: Equatable {
     /// Those the menu greys out without a web page in front.
     private static let needsPage: Set<String> = [
         "file.share", "file.savePage", "file.exportPDF", "file.print", "edit.copyCleanLink", "view.reader",
+        "view.inspector", "view.console", "view.inspect",
         "view.summarize", "view.ask", "tabs.duplicate", "tabs.copyAddress", "tabs.copyMarkdown", "tabs.pinRow",
     ]
     /// More words for a few, the ones other browsers use.
     private static let alsoCalled: [String: String] = [
         "view.reader": "reader view", "tabs.mute": "mute", "view.float": "picture in picture pip",
-        "view.inspector": "devtools developer tools", "view.hide": "zapper",
+        "view.inspector": Command.inspectorNames, "view.hide": "zapper",
         "view.style": "boost css", "view.developerMode": "dev localhost cache inspector",
         // Pins are where pages are kept (#6): "bookmark" finds ⌘D.
         "tabs.pinRow": "bookmark this page",
@@ -288,10 +296,11 @@ enum AddressCommand: Equatable {
         let taken = Set([matching(needle, in: browser), near(needle, in: browser)].compactMap { $0?.commandID })
         let candidates = Command.all.map { AddressCommand.menu($0.id) }
             + SettingsPanel.Page.allCases.map { AddressCommand.page($0) }
+        let active = browser.active
         var first: [AddressCommand] = [], rest: [AddressCommand] = []
         for candidate in candidates {
             if let id = candidate.commandID, taken.contains(id) { continue }
-            let name = candidate.title.lowercased().replacingOccurrences(of: "…", with: "")
+            let name = candidate.title(for: active).lowercased().replacingOccurrences(of: "…", with: "")
             let extra = candidate.commandID.flatMap { alsoCalled[$0] } ?? ""
             let words = (name + " " + extra).split(separator: " ")
             guard asked.allSatisfy({ typed in words.contains { $0.hasPrefix(typed) } }),
@@ -307,8 +316,8 @@ extension Suggestion {
     /// *a* URL to carry; `take` and `submit` read the kind first and never
     /// follow this one.
     @MainActor
-    static func command(_ command: AddressCommand) -> Suggestion {
-        Suggestion(key: command.title, title: "", url: URL(string: "about:blank")!, kind: .command(command.suggested))
+    static func command(_ command: AddressCommand, for tab: Tab? = nil) -> Suggestion {
+        Suggestion(key: command.title(for: tab), title: "", url: URL(string: "about:blank")!, kind: .command(command.suggested))
     }
 
     /// The command this row runs, when it is a command's.

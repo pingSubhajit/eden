@@ -485,7 +485,7 @@ enum SettingsIndex {
               title: "What's new", detail: "Every version's notes, newest first", words: ["release notes", "changelog"]),
         .init(id: "developer.local", group: "developer", icon: "chevron.left.forwardslash.chevron.right",
               title: "Developer Mode for local sites", detail: "Show the full address and tools on local pages such as localhost and .test",
-              more: "The bar lets you open Web Inspector, reload once without the cache or skip the cache on every reload until you quit. Use the site controls or View › Developer Mode to turn it on or off for any site. Eden remembers that choice.",
+              more: "The bar lets you open your chosen inspector, reload once without the cache or skip the cache on every reload until you quit. Use the site controls or View › Developer Mode to turn it on or off for any site. Eden remembers that choice.",
               keys: [DevMode.localKey, DevMode.sitesKey],
               words: ["dev mode", "127.0.0.1", "dev server", "full url", "disable cache", "hard reload", "devtools"]),
         .init(id: "devtools", group: "developer", icon: "hammer",

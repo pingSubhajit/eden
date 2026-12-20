@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, the Developer Mode hammer, F12 and ⌥⌘I use your chosen inspector. The hammer shows when that inspector is open.
 - Drag the homepage feature cards to any position. A quick flick glides to a stop unless Reduce Motion is on.
 - During setup, the sync switch stays in place as its description changes. Only the text fades, unless Reduce Motion is on.
 - On Mac, the window buttons stay aligned when screen recording stops.

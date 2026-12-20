@@ -164,16 +164,7 @@ public final class FullPlugin: NSObject, EdenDevToolsPlugin, DevToolsOwner {
     }
 
     public func keyDown(_ event: NSEvent, webView: WKWebView) -> Bool {
-        guard accepts(webView) else { return false }
-        let flags = event.modifierFlags.intersection([.command, .shift, .option, .control])
-        // F12 on the page, as in Chrome; in the tools it closes them
-        // (DeveloperToolsKeys).
-        if event.keyCode == DeveloperToolsKeyRouting.f12, flags.isEmpty,
-           DeveloperToolsKeys.host(of: event.window?.firstResponder) == nil {
-            open("devtools", webView: webView)
-            return true
-        }
-        guard DeveloperTools.shared.session != nil else { return false }
+        guard DeveloperTools.shared.session != nil, accepts(webView) else { return false }
         return DeveloperToolsKeys.takeFirst(event)
     }
 
