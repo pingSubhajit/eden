@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, the sidebar music player now shows the album cover, song, artist and playback controls for the web player as well as the desktop app.
+
 - Mac tests now check that closing a tab stops its camera and microphone without asking a closed page to run a script.
 - The homepage demo shows how to find an open tab, send a page to iPhone and pick up where you left off in Reading Mode. It plays once and stops when you take over.
 - On Mac, stack split panes or arrange four in a grid. Pin the layout as one square, drop one tab onto another, undo a split or resize with ⌘Z, and turn on floating pane controls in Settings.

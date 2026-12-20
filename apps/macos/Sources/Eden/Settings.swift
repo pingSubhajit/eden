@@ -431,7 +431,7 @@ struct SettingsPanel: View {
                 : item.detail
         case SpotifyPlayer.settingKey:
             return prefs.spotifyEnabled && spotify.permission == .denied
-                ? "Allow Eden to control Spotify in System Settings › Privacy & Security › Automation"
+                ? "For the desktop app, allow Eden to control Spotify in System Settings › Privacy & Security › Automation"
                 : item.detail
         case "shield": return shield.trouble ?? item.detail
         case "updates.version": return versionDetail
