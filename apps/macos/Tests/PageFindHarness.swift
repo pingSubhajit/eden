@@ -134,6 +134,7 @@ private final class PageFindHarness: NSObject, NSApplicationDelegate {
         _ query: String,
         matchCase: Bool = false,
         wholeWords: Bool = false,
+        centers: Bool = false,
         forward: Bool = true
     ) async -> PageFind.Result {
         let nextSpec = Spec(query: query, matchCase: matchCase, wholeWords: wholeWords)
@@ -147,6 +148,7 @@ private final class PageFindHarness: NSObject, NSApplicationDelegate {
             query: query,
             matchCase: matchCase,
             wholeWords: wholeWords,
+            centers: centers,
             steps: fresh ? 0 : (forward ? 1 : -1),
             generation: generation
         )
@@ -230,6 +232,7 @@ private final class PageFindHarness: NSObject, NSApplicationDelegate {
         await checkStaleRequestsAndClear()
         await checkHorizontalHitScrollsIntoView()
         await checkLongHitScrollsIntoView()
+        await checkCenteredRangeScrolling()
         await checkCutWalkFallsBackToWebKit()
     }
 
@@ -863,6 +866,147 @@ private final class PageFindHarness: NSObject, NSApplicationDelegate {
                   "The selected range is visible within one CSS pixel in the horizontal container")
         } else {
             check(false, "The horizontal hit has a measurable rectangle")
+        }
+    }
+
+    private func checkCenteredRangeScrolling() async {
+        _ = await clear()
+        _ = try? await evaluate("""
+        document.body.innerHTML = `
+          <div style="position:relative;height:53vh">
+            <div id="center-box" style="position:absolute;top:40px;left:20px;width:260px;height:220px;overflow:auto">
+              <div style="position:relative;width:1800px;height:2000px">
+                <span style="position:absolute;top:1400px;left:1000px">boxhop</span>
+              </div>
+            </div>
+            <span style="position:absolute;top:130px;left:310px">shorthop longhop</span>
+          </div>
+          <div style="position:relative;height:5300vh">
+            <span id="short-hop" style="position:absolute;top:300vh">shorthop</span>
+            <span id="long-hop" style="position:absolute;top:5000vh">longhop</span>
+            <span style="position:absolute;top:5010vh">longhop</span>
+          </div>`;
+        """)
+
+        _ = await update("shorthop")
+        let ordinaryNext = await update("shorthop")
+        check(ordinaryNext.found && ordinaryNext.indicator == nil,
+              "Find with centering off answers without indicator geometry")
+        _ = await clear()
+        let viewportHeight = (try? await evaluate("innerHeight")) as? Double
+
+        for (query, target, count) in [("shorthop", "#short-hop", 2), ("longhop", "#long-hop", 3)] {
+            _ = try? await evaluate("window.scrollTo(0, 0)")
+            let expected = (try? await evaluate("""
+            (() => {
+              const rect = document.querySelector('\(target)').getBoundingClientRect();
+              return (rect.top + rect.bottom - innerHeight) / 2;
+            })()
+            """)) as? Double
+            let first = await update(query, centers: true)
+            expect(first, count: count, index: 1, "Centered find starts at the first \(query) match")
+            let next = await update(query, centers: true)
+            expect(next, count: count, index: 2, "Centered find advances to the off-screen \(query) match")
+            check(next.indicator.flatMap { indicator in
+                viewportHeight.map { abs(indicator.rect.midY - $0 / 2) <= 2 }
+            } == true, "Centered Next answers with the \(query) match's rectangle at the glide destination")
+
+            try? await Task.sleep(for: .milliseconds(60))
+            let early = (try? await evaluate("window.scrollY")) as? Double
+            check(early.flatMap { position in expected.map { position < $0 - 2 } } == true,
+                  "The \(query) scroll is still in progress at about 60 ms")
+
+            try? await Task.sleep(for: .milliseconds(340))
+            let settled = (try? await evaluate("window.scrollY")) as? Double
+            check(settled.flatMap { position in expected.map { abs(position - $0) <= 2 } } == true,
+                  "The \(query) scroll reaches its final position by about 400 ms (got \(settled ?? -1), expected \(expected ?? -1))")
+            let centered = (try? await evaluate("""
+            (() => {
+              const rect = getSelection().getRangeAt(0).getBoundingClientRect();
+              return Math.abs((rect.top + rect.bottom - innerHeight) / 2) <= innerHeight * 0.15;
+            })()
+            """)) as? Bool
+            check(centered == true, "The \(query) match lands near the middle of the viewport")
+
+            if query == "longhop" {
+                let visible = await update(query, centers: true)
+                expect(visible, count: count, index: 3, "Next selects the already visible match")
+                try? await Task.sleep(for: .milliseconds(300))
+                let afterVisible = (try? await evaluate("window.scrollY")) as? Double
+                check(settled != nil && afterVisible == settled, "An already visible match leaves the page in place")
+            }
+        }
+
+        _ = try? await evaluate("window.scrollTo(0, 0)")
+        let box = await update("boxhop", centers: true)
+        expect(box, count: 1, index: 1, "Centered find reaches text in an overflow box")
+        try? await Task.sleep(for: .milliseconds(400))
+        let offsets = (try? await evaluate("""
+        (() => {
+          const box = document.querySelector('#center-box');
+          const port = box.getBoundingClientRect();
+          const rect = getSelection().getRangeAt(0).getBoundingClientRect();
+          return [(rect.top + rect.bottom - box.clientHeight) / 2 - port.top - box.clientTop,
+                  (rect.left + rect.right - box.clientWidth) / 2 - port.left - box.clientLeft,
+                  window.scrollY];
+        })()
+        """)) as? [Double] ?? []
+        check(offsets.count == 3 && abs(offsets[0]) <= 2 && abs(offsets[1]) <= 2 && offsets[2] == 0,
+              "The match centers on both axes inside the box and leaves the page in place (offsets \(offsets))")
+
+        _ = await update("longhop", centers: true)
+        _ = await update("longhop", centers: true)
+        let rapidNext = await update("longhop", centers: true)
+        expect(rapidNext, count: 3, index: 3, "Rapid Next selects the match beside the glide's destination")
+        let ahead = (try? await evaluate("""
+        (() => {
+          const rect = document.querySelector('#long-hop').getBoundingClientRect();
+          return Math.abs((rect.top + rect.bottom - innerHeight) / 2) <= 2;
+        })()
+        """)) as? Bool
+        check(ahead == true, "Rapid Next reads visibility from where the prior glide was headed")
+
+        _ = try? await evaluate("""
+        window.scrollTo(0, 0);
+        document.body.innerHTML = '<div dir="rtl" id="rtl" style="width:250px;overflow:auto;white-space:nowrap">' +
+            '<span style="display:inline-block;width:1500px"></span><span id="hit">rtlword</span>' +
+            '<span style="display:inline-block;width:500px"></span></div>';
+        """)
+        _ = await update("rtlword", centers: true)
+        let settled = await PageFind.settledIndicator(on: web)
+        let reached = try? await evaluate("""
+        (() => {
+            const box = document.getElementById('rtl'), target = document.getElementById('hit').getBoundingClientRect();
+            return box.scrollLeft < 0 && Math.abs((target.left + target.right) / 2 -
+                box.getBoundingClientRect().left - box.clientWidth / 2) < 2;
+        })()
+        """) as? Bool
+        check(reached == true && settled != nil, "Find reaches a match in a right-to-left scroller")
+
+        _ = try? await evaluate("""
+        document.body.innerHTML = '<div id="chat" style="display:flex;flex-direction:column-reverse;height:200px;overflow:auto">' +
+            '<div style="flex:none;height:1050px"></div><div id="older" style="flex:none">chatword</div>' +
+            '<div style="flex:none;height:450px"></div></div>';
+        """)
+        _ = await update("chatword", centers: true)
+        let chat = await PageFind.settledIndicator(on: web)
+        let visible = try? await evaluate("""
+        (() => {
+            const box = document.getElementById('chat'), target = document.getElementById('older').getBoundingClientRect();
+            return box.scrollTop < 0 && Math.abs((target.top + target.bottom) / 2 -
+                box.getBoundingClientRect().top - box.clientHeight / 2) < 2;
+        })()
+        """) as? Bool
+        check(visible == true && chat != nil, "Find reaches older messages in a bottom-up chat")
+
+        _ = try? await evaluate("document.body.innerHTML = '<p style=\"margin-top:4000px\">cancelword</p>'; window.scrollTo(0, 0)")
+        let moving = await update("cancelword", centers: true)
+        if moving.indicator?.gliding == true {
+            _ = try? await evaluate("window.dispatchEvent(new WheelEvent('wheel')); window.scrollTo(0, 100)")
+            let cancelled = await PageFind.settledIndicator(on: web)
+            try? await Task.sleep(for: .milliseconds(320))
+            let actual = try? await evaluate("window.scrollY") as? Double
+            check(cancelled == nil && actual == 100, "A wheel gesture interrupts the glide and its indicator")
         }
     }
 

@@ -120,6 +120,7 @@ private struct SplitTabHalf: View {
     let interactive: Bool
     @Binding var hovered: Tab.ID?
     @State private var selectedOnPress = false
+    @State private var memory: String?
     /// The button down on it: it gives, as a row does (Give).
     @State private var pressed = false
 
@@ -173,6 +174,7 @@ private struct SplitTabHalf: View {
             .overlay {
                 if interactive { MiddleClick { browser.closeTab(tab) } }
             }
+            .tabMemoryTitle(tab, enabled: prefs.showsTabMemory && interactive && !editing, hovering: hovering, memory: $memory)
             .onHover { over in
                 if over { hovered = tab.id }
                 else if hovered == tab.id { hovered = nil }
@@ -299,7 +301,7 @@ private struct SplitTabHalf: View {
                         .frame(width: 5, height: 5)
                         .accessibilityLabel("Asking a question")
                 }
-                TabTitle(label: title, warning: warning, size: prefs.sideTitle,
+                TabTitle(label: memory ?? title, warning: warning, size: prefs.sideTitle,
                          colour: focused ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : Palette.muted)
             }
         }
