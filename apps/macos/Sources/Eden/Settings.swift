@@ -782,6 +782,8 @@ struct SettingsPanel: View {
     @ViewBuilder
     private func after(_ item: SettingsItem, searched: Bool) -> some View {
         switch item.id {
+        case "devtools":
+            DevToolsPackageList(browser: browser).under()
         case "search.engine":
             if prefs.engine == .custom { templateField($prefs.customEngine) }
         case "search.shift":

@@ -252,7 +252,7 @@ struct DevBar: View {
                 // and it can be put away from its own corner, so look while
                 // the bar is up and light the hammer as soon as it changes.
                 while !Task.isCancelled {
-                    let open = tab.built.map { browser.webInspectorOpen(on: $0) } ?? false
+                    let open = tab.built.map { Browser.webInspectorOpen(on: $0) } ?? false
                     if Date() >= inspectorHoldUntil, open != inspectorOpen {
                         inspectorOpen = open
                     }

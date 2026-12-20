@@ -1740,6 +1740,7 @@ final class Tab: ObservableObject, Identifiable {
         if let style = SiteStyles.shared.script(for: url ?? pageAddress) {
             add(style, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }
+        scripts += DevToolsPackages.scripts(for: self)
         // The same scripts as the document before's, the usual case, are
         // left where they are: taken out and put back, every one was sent to
         // the page's process again on every link followed.
@@ -1747,6 +1748,8 @@ final class Tab: ObservableObject, Identifiable {
         controller.removeAllUserScripts()
         scripts.forEach(controller.addUserScript)
     }
+
+    func rearm() { arm(hiding: veils) }
 
     /// The same stylesheet, for the page that is already up.
     func applyVeils(_ css: String) {
@@ -2977,6 +2980,7 @@ final class Tab: ObservableObject, Identifiable {
         // What the player paused went with the page: nothing to play again.
         stilled = false
         guard let web = built else { return }
+        DevToolsPackages.unload(web)
         (delegate as? Browser)?.cancelDisplay(for: web)
         built = nil
         // A process too busy to hear the view go would outlive it.
@@ -3442,6 +3446,7 @@ final class PageView: WKWebView, NSTextContent {
         // View menu. Handed on, and then the coat, if one was asked for.
         if let item = menu.items.first(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierInspectElement" }) {
             inspectItem = (item.target, item.action)
+            inspectPoint = convert(event.locationInWindow, from: nil)
             item.target = self
             item.action = #selector(inspectFromPage(_:))
         }
@@ -3495,11 +3500,18 @@ final class PageView: WKWebView, NSTextContent {
 
     /// WebKit's Inspect Element, handed on so the inspector's coat follows.
     private var inspectItem: (target: AnyObject?, action: Selector?) = (nil, nil)
+    /// Where the menu was opened, for a developer tools package that
+    /// inspects (DevToolsPackages.inspect).
+    private var inspectPoint: NSPoint?
 
     @objc private func inspectFromPage(_ item: NSMenuItem) {
-        guard let action = inspectItem.action else { return }
-        NSApp.sendAction(action, to: inspectItem.target, from: item)
-        browser?.dressInspector(of: self)
+        if let point = inspectPoint, let browser, DevToolsPackages.inspect(at: point, in: self, browser: browser) { return }
+        let target = inspectItem.target, action = inspectItem.action
+        DevToolsPackages.yieldInspector(self) { [weak self] in
+            guard let self, let action else { return }
+            NSApp.sendAction(action, to: target, from: item)
+            self.browser?.dressInspector(of: self)
+        }
     }
 
     /// WebKit's Open Link in New Window, handed on once the tab it makes is

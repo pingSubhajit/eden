@@ -273,16 +273,7 @@ struct EdenApp: App {
                     .shortcut("view.actualSize")
                     .disabled(browser.active == nil)
                 Divider()
-                // The Web Inspector, on the keys Chrome and Arc use (see Inspector.swift).
-                Button("Web Inspector") { browser.toggleInspector() }
-                    .shortcut("view.inspector")
-                    .disabled(!(browser.active?.isWeb ?? false))
-                Button("JavaScript Console") { browser.showConsole() }
-                    .shortcut("view.console")
-                    .disabled(!(browser.active?.isWeb ?? false))
-                Button("Inspect Element") { browser.inspectElement() }
-                    .shortcut("view.inspect")
-                    .disabled(!(browser.active?.isWeb ?? false))
+                DeveloperMenu(browser: browser)
                 Button("Developer Mode") { browser.toggleDeveloperMode() }
                     .shortcut("view.developerMode")
                     .disabled(!browser.canToggleDeveloperMode)
@@ -623,6 +614,7 @@ struct ContentView: View {
             // top and on the column's side in the room (see chrome). Two pages
             // side by side are a card each (see PaneStage).
             stage
+                .modifier(DevToolsStage(browser: browser))
                 // Nothing in front, Split View or not, is one card of plain
                 // ground, as the page's would be (see stage).
                 .modifier(CardEdge(on: cards && (!browser.prefs.splitView || browser.active == nil)))
@@ -1356,6 +1348,7 @@ struct ContentView: View {
                 }
                 return event
             }
+            if DevToolsPackages.keyDown(event, in: browser) { return nil }
             // Escape on a page filling the screen is WebKit's, which leaves
             // on the first one, as Safari does. Its window isn't a browser's,
             // so the key came here first and put away what was left up in

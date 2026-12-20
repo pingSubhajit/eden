@@ -131,6 +131,7 @@ final class Links: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        DevToolsPackages.shared.shutdown()
         // Every window, and windows.json (see Windows.swift).
         Browsers.flush()
         // And the pins or downloads list saved a moment ago, still on
