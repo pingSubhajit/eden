@@ -1745,13 +1745,18 @@ final class Bench {
                   let raw = request["edition"] as? String, let edition = DevToolsPackage(rawValue: raw)
             else { answer(["error": "Choose a package and a test page"]); return }
             let packages = DevToolsPackages.shared
-            packages.install(edition)
-            guard packages.choice.primary == edition, packages.open("device", in: browser),
-                  let tools = packages.loadedPrimary else {
+            let useDefault = request["useDefault"] as? Bool == true
+            if useDefault {
+                browser.toggleInspector()
+            } else {
+                packages.install(edition)
+                packages.open("device", in: browser)
+            }
+            guard packages.choice.primary == edition, let tools = packages.loadedPrimary else {
                 answer(["error": packages.failures[edition] ?? "Could not open the tools"])
                 return
             }
-            let open = tools.isOpen(webView: web)
+            let open = useDefault ? tools.inspecting(webView: web) : tools.isOpen(webView: web)
             let items = tools.menuItems().compactMap { $0["id"] }
             packages.remove(edition)
             answer(["open": open, "items": items, "closed": !tools.isOpen(webView: web),
