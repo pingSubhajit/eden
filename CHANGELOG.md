@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The iPhone and iPad app is about 200 KB smaller because it leaves out the Mac sidebar artwork.
 - Set up Eden once. With iCloud sync on, your next device offers to resume a recent page or open a new tab.
 - Two illustrated guides open after setup, behind any link you arrived with. They work offline and stay in your session.
 - Replay setup in Settings without reopening the guides or resetting your pins.

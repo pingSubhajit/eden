@@ -9,6 +9,15 @@ import UIKit
 /// sizes, and the greys follow the appearance they are drawn in.
 @MainActor
 struct DesignTests {
+    @Test func welcomeArtLeavesOutTheMacSidebar() throws {
+        let folder = try #require(Bundle.main.resourceURL).appendingPathComponent("FirstPages")
+        let files = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let scenes = ["dawn.jpg", "balloons.jpg", "cable.jpg"]
+        let guides = ["commute.svg", "field.svg", "garden.svg"]
+        let logos = Engine.allCases.filter { $0 != .custom }.map { $0.rawValue + ".png" }
+        #expect(Set(files) == Set(scenes + guides + logos))
+    }
+
     @Test func chromeTextStopsGrowingAtItsCap() {
         let capped = ChromeType.pointSize(.body, at: ChromeType.cap)
         #expect(ChromeType.pointSize(.body, at: .accessibility5) == capped)

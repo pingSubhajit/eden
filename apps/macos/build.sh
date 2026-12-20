@@ -126,8 +126,8 @@ mv "$APP/Contents/MacOS/$NAME.sdk" "$APP/Contents/MacOS/$NAME"
 # The AppleScript dictionary (Scripting.swift): read-only, tabs' addresses
 # and titles. The plist below points to it.
 cp Eden.sdef "$APP/Contents/Resources/"
-# The welcome landscapes, search marks and offline field guide plates.
-ditto ../../brand/FirstPages "$APP/Contents/Resources/FirstPages"
+# Only the Mac needs the sidebar landscape and starter pin icons.
+ditto ../../brand/FirstPages ../../brand/macos/FirstPages "$APP/Contents/Resources/FirstPages"
 cp ../web/src/pages/{terms,privacy}.md "$APP/Contents/Resources/"
 # Astheric Extra Light, the face for headings (Typeface.swift registers it
 # at launch), so it is there on a Mac that doesn't have it installed.
