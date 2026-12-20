@@ -457,6 +457,8 @@ struct SettingsPanel: View {
                     }
                 }
             }
+        case "general.welcome":
+            Pill("Replay…") { browser.welcoming = true }
         case "general.import":
             // Coming from another browser, now or any time later: the same
             // page as File › Bring Things Over… and the Welcome's.

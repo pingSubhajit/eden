@@ -222,7 +222,7 @@ enum Browsers {
         let fullScreen = !popup && frame == nil && front?.window?.styleMask.contains(.fullScreen) == true
         let size = popup ? NSSize(width: 480, height: 600)
             : fullScreen ? NSSize(width: 1180, height: 780)
-            : front?.window?.frame.size ?? NSSize(width: 1180, height: 780)
+            : front?.welcomeWindow.browsingFrame?.size ?? front?.window?.frame.size ?? NSSize(width: 1180, height: 780)
         let window = NSWindow(
             contentRect: NSRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
@@ -507,7 +507,9 @@ enum Browsers {
     static func record(of browser: Browser, rows: Bool, keeping: Bool = false) -> WindowRecord {
         var record = browser.record
         record.space = browser.spaceID
-        if let window = browser.window { record.frame = NSStringFromRect(window.frame) }
+        if let window = browser.window {
+            record.frame = NSStringFromRect(browser.welcomeWindow.browsingFrame ?? window.frame)
+        }
         if rows { record.rows = browser.allRows(keeping: keeping) }
         record.merge = browser.mergeID
         record.tucked = browser.tucked ? true : nil

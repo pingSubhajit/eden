@@ -13,6 +13,18 @@ import SwiftUI
 /// asks once for that browser's key, if it keeps one.
 struct ImportPanel: View {
     @ObservedObject var browser: Browser
+    struct Welcome {
+        let back: () -> Void
+        let next: () -> Void
+    }
+    var welcome: Welcome? = nil
+    @State private var confirmingPasswords = false
+    @State private var bookmarkFile: URL?
+    @State private var needsFolder: Chromium.Source?
+    @State private var safari = false
+    @State private var scan = 0
+    @State private var pendingProfile: String?
+    @State private var icons: [String: Image] = [:]
 
     @State private var sources: [ImportSource] = []
     @State private var unreadable: [Chromium.Unavailable] = []
@@ -90,6 +102,14 @@ struct ImportPanel: View {
     }
 
     var body: some View {
+        if let welcome {
+            firstImport(welcome)
+        } else {
+            regular
+        }
+    }
+
+    private var regular: some View {
         Plate("Bring things over", width: 580, close: { browser.bringingIn = nil }) {
             // As tall as it needs to be, and scrolling past what the window
             // can hold: many browsers, or a small window.
@@ -241,7 +261,9 @@ struct ImportPanel: View {
                 DispatchQueue.main.async {
                     guard found else {
                         looking = false
-                        folderError = "No browser profile was found in \(folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")). Choose the folder that contains Default or Profile 1."
+                        folderError = welcome == nil
+                            ? "No browser profile was found in \(folder.path.replacingOccurrences(of: NSHomeDirectory(), with: "~")). Choose the folder that contains Default or Profile 1."
+                            : "No profile found. Choose the folder containing Default or Profile 1."
                         return
                     }
                     Chromium.useForSession(folder, for: source)
@@ -249,7 +271,8 @@ struct ImportPanel: View {
                     previews = [:]
                     profiles = [:]
                     usual = [:]
-                    look()
+                    if welcome != nil { chosen = [:] }
+                    look(preferred: welcome == nil ? nil : source.name)
                 }
             }
         }
@@ -404,13 +427,16 @@ struct ImportPanel: View {
 
     /// Every browser on this Mac, its profiles and what each holds, found
     /// off the main thread.
-    private func look() {
-        let wanted = browser.bringingIn ?? ""
+    private func look(preferred: String? = nil) {
+        let wanted = preferred ?? browser.bringingIn ?? ""
+        scan += 1
+        let current = scan
         DispatchQueue.global(qos: .userInitiated).async {
             let found = ImportSource.installed()
             let missing = Chromium.unreadable()
             let lists = found.map { ($0.id, $0.profiles, $0.usual) }
             DispatchQueue.main.async {
+                guard scan == current else { return }
                 sources = found
                 unreadable = missing
                 for (id, list, most) in lists {
@@ -418,26 +444,64 @@ struct ImportPanel: View {
                     usual[id] = most
                 }
                 pick = found.first { $0.name == wanted } ?? found.first
+                if welcome != nil {
+                    let browsers = found + missing.map { ImportSource.chromium($0.source) }
+                    for source in browsers {
+                        let app = switch source {
+                        case .chromium(let browser): browser.app
+                        case .mozilla(let browser): browser.name + ".app"
+                        }
+                        if icons[app] == nil { icons[app] = appIcon(app) }
+                    }
+                    if ImportSource.safari { icons["Safari.app"] = appIcon("Safari.app") }
+                    needsFolder = pick == nil ? missing.first?.source : nil
+                    safari = false
+                    wantsPasswords = false
+                }
                 looking = false
-                found.forEach(count)
+                found.forEach { count($0) }
             }
         }
     }
 
     /// What a browser holds in the profile chosen for it, unless counted
     /// already.
-    private func count(_ source: ImportSource) {
-        let profile = profile(of: source)
+    private func count(_ source: ImportSource, selecting: String? = nil) {
+        let profile = selecting ?? profile(of: source)
         let key = key(source, profile)
-        guard previews[key] == nil else { return }
+        if let selecting {
+            pendingProfile = key
+            if previews[key] != nil {
+                show(source, profile: selecting)
+                return
+            }
+            // Swap the name and counts together for a quick read. Only a
+            // slower profile needs a loading state between the two.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                if pendingProfile == key { show(source, profile: selecting) }
+            }
+        } else if previews[key] != nil { return }
+        let current = scan
         DispatchQueue.global(qos: .userInitiated).async {
             let preview = source.preview(profile: profile)
             let arc = source.arcCounts(profile: profile)
             DispatchQueue.main.async {
+                guard scan == current else { return }
                 if let arc { arcCounts[key] = arc }
                 previews[key] = preview
+                if let selecting, pendingProfile == key { show(source, profile: selecting) }
             }
         }
+    }
+
+    private func show(_ source: ImportSource, profile: String) {
+        pendingProfile = nil
+        pick = source
+        chosen[source.id] = profile
+        needsFolder = nil
+        safari = false
+        folderError = nil
+        wantsPasswords = false
     }
 
     // MARK: - bringing
@@ -551,6 +615,303 @@ struct ImportPanel: View {
             .onTapGesture(perform: pick)
             .onHover { hovering = $0 }
             .animation(Motion.quick, value: hovering)
+        }
+    }
+}
+
+/// Keep the same order across profiles. Empty categories don't offer a
+/// switch, and only a source that can supply passwords can ask for a key.
+enum WelcomeImport {
+    enum Kind { case tabs, bookmarks, history, passwords }
+
+    struct Option: Identifiable {
+        let id: Kind
+        let title: String
+        let symbol: String
+        let count: Int
+    }
+
+    static func options(_ preview: ImportSource.Preview?, passwords: Bool) -> [Option] {
+        guard let preview else { return [] }
+        return [
+            Option(id: .tabs, title: "Open tabs and groups", symbol: "rectangle.on.rectangle", count: preview.session.tabs),
+            Option(id: .bookmarks, title: "Bookmarks and folders", symbol: "pin", count: preview.bookmarks),
+            Option(id: .history, title: "History", symbol: "clock", count: preview.places),
+            Option(id: .passwords, title: "Passwords", symbol: "key", count: passwords ? preview.passwords : 0)
+        ].filter { $0.count > 0 }
+    }
+}
+
+// The shorter first-run view uses the same counts, profile selection and
+// import jobs as Settings. Nothing is read from the keychain for a preview.
+private extension ImportPanel {
+    func firstImport(_ flow: Welcome) -> some View {
+        let detail = brought != nil || bringing || bookmarkFile != nil || confirmingPasswords
+        let picker = sourcePicker
+        // Move the two full pages. Clipping to the shorter receipt would
+        // cut the switches off while they're still moving out.
+        return ZStack {
+            if detail {
+                WelcomeLayout(nil, back: bringing ? nil : {
+                    confirmingPasswords = false
+                    bookmarkFile = nil
+                    brought = nil
+                }) { compact in
+                    importDetail(flow, compact: compact)
+                }
+                .transition(.move(edge: .trailing))
+            } else {
+                WelcomeLayout(nil, back: flow.back) { compact in
+                    importChoices(flow, picker: picker, compact: compact)
+                }
+                .welcomePickerMenu(picker)
+                .transition(.move(edge: .leading))
+            }
+        }
+        .clipped()
+        .welcomeLandscape(.cable, detail: detail)
+        .animation(Motion.welcome, value: detail)
+        .onAppear {
+            wantsPasswords = false
+            wantsArc = false
+            wantsTabs = true
+            look()
+        }
+    }
+
+    func importDetail(_ flow: Welcome, compact: Bool) -> some View {
+        VStack(spacing: FirstPages.spacing(compact: compact)) {
+            if let brought {
+                heading("Your pages")
+                VStack(alignment: .leading, spacing: 12) {
+                    ForEach(brought, id: \.self) { item in
+                        Label(item.text, systemImage: item.ok ? "checkmark.circle" : "exclamationmark.circle")
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }.font(.body).welcomePaper()
+                WelcomeButton("Continue", action: flow.next)
+                    .padding(.bottom, FirstPages.secondarySpace)
+            } else if bringing {
+                heading("Importing your pages")
+                ProgressView().controlSize(.small)
+                    .padding(.bottom, FirstPages.secondarySpace)
+            } else if let file = bookmarkFile {
+                heading("Import bookmarks")
+                VStack(spacing: FirstPages.actionSpacing) {
+                    Label(file.lastPathComponent, systemImage: "doc").font(.headline)
+                    Text("Eden keeps your folders and adds the pages as pins.").font(.body)
+                }.welcomePaper()
+                VStack(spacing: FirstPages.actionSpacing) {
+                    WelcomeButton("Import bookmarks") {
+                        bringing = true
+                        Task {
+                            let result = await browser.takeFile(file)
+                            brought = [Said(ok: !result.cancelled && result.bookmarks + result.already > 0, text: result.said)]
+                            bookmarkFile = nil
+                            bringing = false
+                        }
+                    }
+                    secondary("Cancel") { bookmarkFile = nil }
+                }
+            } else if confirmingPasswords, let pick {
+                heading("Import passwords?")
+                Text("Eden saves passwords in your Mac keychain. macOS may ask you to unlock them for \(pick.name).")
+                    .multilineTextAlignment(.center).font(.body).welcomePaper()
+                VStack(spacing: FirstPages.actionSpacing) {
+                    WelcomeButton("Allow and import") {
+                        confirmingPasswords = false
+                        bring(from: pick)
+                    }
+                    secondary("Cancel") { confirmingPasswords = false }
+                }
+            }
+        }
+    }
+
+    func heading(_ title: String) -> some View {
+        Text(title).displayFont(30).multilineTextAlignment(.center)
+            .accessibilityAddTraits(.isHeader)
+    }
+
+    func secondary(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).font(.body).padding(.horizontal, 10).frame(minHeight: 26)
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+
+    func importChoices(_ flow: Welcome, picker: WelcomePicker<Source>, compact: Bool) -> some View {
+        let preview = pick.flatMap { previews[key($0, profile(of: $0))] }
+        let options = WelcomeImport.options(preview, passwords: pick?.importsPasswords == true)
+        return VStack(spacing: FirstPages.spacing(compact: compact)) {
+            heading("Bring your pages with you")
+            VStack(spacing: 0) {
+                picker.button
+                    .disabled(looking)
+                    .padding(.bottom, 9)
+                Divider()
+                // The source and action never move while a profile is counted.
+                // Only this space changes, even for an empty or locked source.
+                Group {
+                    if looking || (pick != nil && preview == nil) {
+                        ProgressView().controlSize(.small).accessibilityLabel("Checking profiles")
+                    } else if let needsFolder {
+                        Text(folderError ?? "Choose the \(needsFolder.name) data folder to let Eden read its profiles.")
+                    } else if safari {
+                        Text("Export your bookmarks as HTML from Safari, then choose the file here.")
+                    } else if pick == nil {
+                        Text("Choose an HTML bookmarks file exported from your browser.")
+                    } else if options.isEmpty {
+                        Text("There’s nothing to import from this profile.")
+                    } else {
+                        VStack(spacing: 0) {
+                            ForEach(options) { option in
+                                firstOption(option)
+                                    .frame(maxHeight: compact ? 40 : 48)
+                                    .overlay(alignment: .top) {
+                                        if option.id != options.first?.id { Divider() }
+                                    }
+                            }
+                        }
+                    }
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .frame(height: compact ? 120 : 144)
+            }
+            .font(.body).welcomePaper()
+            .welcomePickerCard(picker)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("welcome-import-card")
+            VStack(spacing: FirstPages.actionSpacing) {
+                importAction(options)
+                    .allowsHitTesting(pendingProfile == nil)
+                    .accessibilityHidden(pendingProfile != nil)
+                    .accessibilityIdentifier("welcome-import-action")
+                secondary("Start fresh", action: flow.next)
+                    .accessibilityIdentifier("welcome-import-skip")
+            }
+        }
+    }
+
+    @ViewBuilder func importAction(_ options: [WelcomeImport.Option]) -> some View {
+        if let needsFolder {
+            WelcomeButton("Choose folder…") { if pendingProfile == nil { chooseFolder(for: needsFolder) } }
+                .disabled(looking)
+        } else if let pick {
+            let passwords = wantsPasswords && options.contains { $0.id == .passwords }
+            WelcomeButton(passwords ? "Continue to Keychain" : "Import from \(pick.name)") {
+                guard pendingProfile == nil else { return }
+                if passwords { confirmingPasswords = true }
+                else { bring(from: pick) }
+            }
+            .disabled(looking || !options.contains { selection($0.id).wrappedValue })
+        } else {
+            WelcomeButton(looking ? "Looking for browsers…" : "Choose bookmarks file…", action: chooseBookmarks)
+                .disabled(looking)
+        }
+    }
+
+    func selection(_ kind: WelcomeImport.Kind) -> Binding<Bool> {
+        switch kind {
+        case .tabs: $wantsTabs
+        case .bookmarks: $wantsBookmarks
+        case .history: $wantsHistory
+        case .passwords: $wantsPasswords
+        }
+    }
+
+    func firstOption(_ option: WelcomeImport.Option) -> some View {
+        Toggle(isOn: selection(option.id)) {
+            HStack(spacing: 10) {
+                Image(systemName: option.symbol).frame(width: 18)
+                Text(option.title)
+                Spacer()
+                Text(option.count.formatted()).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+        .toggleStyle(.switch).controlSize(.small)
+        .accessibilityLabel("\(option.title), \(option.count.formatted())")
+    }
+
+    enum Source: Hashable {
+        case profile(ImportSource, ImportSource.Profile)
+        case folder(Chromium.Source)
+        case safari, file, scanning
+    }
+
+    var sourcePicker: WelcomePicker<Source> {
+        var choices = sources.flatMap { item in
+            (profiles[item.id] ?? []).map { Source.profile(item, $0) }
+        }
+        choices += unreadable.map { .folder($0.source) }
+        if icons["Safari.app"] != nil { choices.append(.safari) }
+        choices.append(.file)
+        let current: Source
+        if looking { current = .scanning }
+        else if let pick, let profile = profiles[pick.id]?.first(where: { $0.id == profile(of: pick) }) {
+            current = .profile(pick, profile)
+        } else if let needsFolder { current = .folder(needsFolder) }
+        else { current = safari ? .safari : .file }
+        return WelcomePicker("Browser", symbol: "globe", identifier: "welcome-source",
+                             choices: choices, selected: current, choosing: browser.choosing(in: .bring),
+                             animation: Motion.welcome, name: sourceName, icon: sourceIcon, select: selectSource)
+    }
+
+    func sourceName(_ choice: Source) -> String {
+        switch choice {
+        case .profile(let source, let profile): source.name + " · " + profile.name
+        case .folder(let source):
+            unreadable.contains { $0.source == source && $0.partial } ? "More \(source.name) profiles…" : source.name
+        case .safari: "Safari"
+        case .file: "Bookmarks file…"
+        case .scanning: "Looking on this Mac…"
+        }
+    }
+
+    func selectSource(_ choice: Source) {
+        pendingProfile = nil
+        switch choice {
+        case .profile(let item, let profile):
+            if item != pick || profile.id != self.profile(of: item) {
+                count(item, selecting: profile.id)
+            }
+        case .folder, .safari:
+            pick = nil
+            folderError = nil
+            safari = choice == .safari
+            if case .folder(let source) = choice { needsFolder = source }
+            else { needsFolder = nil }
+        case .file: chooseBookmarks()
+        case .scanning: break
+        }
+    }
+
+    func sourceIcon(_ choice: Source) -> Image {
+        let fallback = Image(systemName: "globe")
+        switch choice {
+        case .profile(.chromium(let browser), _), .folder(let browser): return icons[browser.app] ?? fallback
+        case .profile(.mozilla(let browser), _): return icons[browser.name + ".app"] ?? fallback
+        case .safari: return icons["Safari.app"] ?? fallback
+        case .file: return Image(systemName: "doc")
+        case .scanning: return fallback
+        }
+    }
+
+    func appIcon(_ app: String) -> Image? {
+        let paths = ["/Applications", NSHomeDirectory() + "/Applications"].map { $0 + "/" + app }
+        guard let path = paths.first(where: { FileManager.default.fileExists(atPath: $0) }) else { return nil }
+        return Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+    }
+
+    func chooseBookmarks() {
+        guard pendingProfile == nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.html]
+        panel.message = "Choose a bookmarks file exported as HTML."
+        panel.prompt = "Choose"
+        panel.begin { answer in
+            if answer == .OK { bookmarkFile = panel.url }
         }
     }
 }

@@ -107,6 +107,8 @@ enum SyncSettings {
 final class Sync: ObservableObject {
     static let shared = Sync()
 
+    /// The last app scope included the completed welcome.
+    @Published private(set) var setupKnown = false
     /// Whether sync is on: the switch, on unless turned off.
     @Published private(set) var on: Bool { didSet { tellPresence() } }
     /// Where sync is, for Settings.
@@ -329,6 +331,7 @@ final class Sync: ObservableObject {
     }
 
     private func end() {
+        setupKnown = false
         frontPicture = nil
         handoffChecks?.cancel()
         handoffChecks = nil
@@ -483,6 +486,8 @@ final class Sync: ObservableObject {
     /// After each pass: the asks written are only carried from now on; the
     /// asks of this Mac done; and the other devices' tabs shown.
     fileprivate func settled(_ live: [String: String]) {
+        let known = FirstRun.known(live)
+        if setupKnown != known { setupKnown = known }
         asks = asks.filter { live[$0.key] == nil }
         heardAskItems = live.filter { SyncItems.isAsk($0.key) }
         heardAsks = Set(heardAskItems.keys)
@@ -813,6 +818,7 @@ final class AppScope: SyncScope {
 
     func snapshot(agreed: [String: String]) -> [String: String] {
         var items = SyncSettings.items(Shared.prefs)
+        FirstRun.record(finished: Shared.prefs.welcomed, agreed: agreed, in: &items)
         let tabs = Sync.openTabs(device: sync.device, agreed: agreed[own])
         sync.shareFront(tabs.frontPage, closed: tabs.closed)
         items.merge(SyncItems.tabs(tabs)) { mine, _ in mine }
@@ -830,6 +836,7 @@ final class AppScope: SyncScope {
     /// Asks of this Mac, to close a page or open one, are this Mac's too:
     /// never written by it, they are deleted everywhere once acted on.
     func owns(_ key: String, _ text: String) -> Bool {
+        if key == FirstRun.completion { return false }
         if key.hasPrefix("set:"), SyncSettings.carried.contains(String(key.dropFirst(4))) { return false }
         return SyncItems.understood(key, text) || key == own || SyncItems.asks(key, of: sync.device)
     }

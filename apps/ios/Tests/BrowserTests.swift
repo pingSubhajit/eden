@@ -84,6 +84,33 @@ struct BrowserTests {
                        sessionFile: session)
     }
 
+    @Test func firstGuidesStayBehindAnIncomingLinkAndRestoreWithIt() throws {
+        let file = folder.appendingPathComponent("welcome.json")
+        let app = browser(session: file)
+        let url = try #require(URL(string: "https://example.org/article"))
+        app.openExternal(url)
+        app.openFieldGuide(inFront: false)
+        #expect(app.active?.url == url)
+        #expect(app.tabs.map(\.url) == [url, FieldGuide.train.url, FieldGuide.devices.url])
+        app.flush()
+        let restored = browser(session: file)
+        #expect(restored.active?.url == url)
+        #expect(restored.tabs.map(\.url) == app.tabs.map(\.url))
+    }
+
+    @Test func aSyncedWelcomeIsKnownEvenWithNoTabs() {
+        let app = browser()
+        let sync = Syncing(browser: app)
+        let scope = AppScope(syncing: sync, browser: app)
+        let live = [FirstRun.completion: "true"]
+        scope.settled(live)
+        #expect(sync.setupKnown)
+        #expect(sync.otherTabs.isEmpty)
+        #expect(FirstRun.known(scope.snapshot(agreed: live)))
+        sync.turnOff()
+        #expect(!sync.setupKnown)
+    }
+
     @Test func settingsSearchUsesTheSameRowsAndAllWords() {
         let rows = SettingGroup.all.flatMap(\.rows).map(\.id)
         #expect(Set(rows) == Set(PhoneSetting.allCases))

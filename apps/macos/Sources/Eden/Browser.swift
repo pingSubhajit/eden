@@ -243,8 +243,24 @@ final class Browser: NSObject, ObservableObject {
         get { pageTab(.settings) != nil }
         set { if newValue { show(InternalPage(.settings, settingsPage.rawValue)) } else { putAway(.settings) } }
     }
-    /// The first-launch walk-through, over everything. Also from the menu.
-    @Published var welcoming = false
+    let welcomeWindow = WelcomeWindow()
+    @Published var welcomePicker: WelcomePanel.Step?
+    @Published var welcomeStep: WelcomePanel.Step? {
+        didSet {
+            if oldValue != welcomeStep, welcomePicker != nil { welcomePicker = nil }
+            if let window, (oldValue == nil) != (welcomeStep == nil) {
+                if welcoming { welcomeWindow.begin(window) }
+                else { welcomeWindow.end(window) }
+            }
+            Lights.refreshIfMoved(window)
+        }
+    }
+    var welcoming: Bool {
+        get { welcomeStep != nil }
+        set {
+            if newValue != welcoming { welcomeStep = newValue ? .intro : nil }
+        }
+    }
     /// What's new, once after an update (see WhatsNew.swift).
     @Published var newsShowing = false
     /// Every version's notes: Settings › About › What's New…, in a tab.
@@ -4544,7 +4560,8 @@ final class Browser: NSObject, ObservableObject {
         // code in the address: that is never written down.
         let url = tab.pending ?? tab.address
         return !tab.shy && !tab.bench && tab.held == nil
-            && (url?.scheme?.hasPrefix("http") == true || url?.isFileURL == true || tab.page != nil)
+            && (url?.scheme?.hasPrefix("http") == true || url?.isFileURL == true || tab.page != nil
+                || url.flatMap(FieldGuide.init(url:)) != nil)
     }
 
     /// Another space's row. Its groups are the ones in its own file, the
@@ -9320,7 +9337,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
 
         // chrome-extension: an extension's own pages — options, a side
         // panel, a tab it opened. WebKit serves them; nothing else here does.
-        if ["http", "https", "file", "about", "data", "blob", "chrome-extension", "webkit-extension"].contains(scheme) {
+        if FieldGuide(url: url) != nil ||
+            ["http", "https", "file", "about", "data", "blob", "chrome-extension", "webkit-extension"].contains(scheme) {
             decisionHandler(.allow)
         } else if #available(macOS 15.4, *), scheme == ExtensionSandbox.scheme, action.targetFrame?.isMainFrame == false {
             // An extension page's frame on one of its sandbox pages: served

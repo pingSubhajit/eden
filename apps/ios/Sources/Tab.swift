@@ -210,6 +210,7 @@ final class Tab: NSObject, Identifiable {
     /// The same, with `store`: a space's own, say (WebsiteStores).
     static func configuration(store: WKWebsiteDataStore) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
+        configuration.setURLSchemeHandler(GuidePages(), forURLScheme: FieldGuide.scheme)
         configuration.websiteDataStore = store
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = .audio
@@ -269,6 +270,17 @@ final class Tab: NSObject, Identifiable {
     /// Returning to a page can renew a sign-in without a navigation.
     func resumeSessionChecks() {
         if let built { SessionCookies.shared.active(built.configuration.websiteDataStore) }
+    }
+
+    /// A finished request can still be several frames ahead of the screen.
+    /// Wait for a single pixel from the next paint before lifting a cover.
+    @MainActor
+    func waitForPaint() async {
+        guard let built, built.window != nil, !built.bounds.isEmpty else { return }
+        let config = WKSnapshotConfiguration()
+        config.rect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        config.afterScreenUpdates = true
+        _ = try? await built.takeSnapshot(configuration: config)
     }
 
     /// Whether the page has been made yet.
@@ -934,7 +946,7 @@ extension Tab: WKNavigationDelegate {
         // to that app, as in Safari: only a link tapped in the page itself,
         // never a page or a frame sending itself there, and only once you say
         // so, since whatever the address carries goes to that app.
-        if !["http", "https", "about", "data", "blob"].contains(scheme) {
+        if FieldGuide(url: url) == nil && !["http", "https", "about", "data", "blob"].contains(scheme) {
             let tapped = navigationAction.navigationType == .linkActivated
                 && (navigationAction.targetFrame?.isMainFrame ?? true)
             // Not canOpenURL: it says no to any scheme the app doesn't list,

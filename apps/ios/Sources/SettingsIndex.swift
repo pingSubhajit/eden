@@ -142,7 +142,7 @@ struct SettingGroup: Identifiable {
                   more: "Applies to Continue and Last closed on this iPhone. Your list of tabs still syncs. Local previews stay available.", keywords: "pictures screenshots")
         ]),
         SettingGroup(.about, "Eden", [
-            .init(.welcome, "door.left.hand.open", "Welcome to Eden", "Take the tour again."),
+            .init(.welcome, "door.left.hand.open", "Welcome to Eden", "Go through setup again without closing your tabs.", keywords: "onboarding replay tour"),
             .init(.version, "info.circle", "Version", "Installed on this iPhone.", keywords: "build number")
         ]),
         SettingGroup(.about, "Support", [

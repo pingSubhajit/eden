@@ -170,6 +170,8 @@ struct AddressPill: View {
                 Group {
                     if tab.isLoading {
                         LoadingRing()
+                    } else if FieldGuide(url: url) != nil {
+                        Logomark().frame(width: Metrics.pillIcon, height: Metrics.pillIcon)
                     } else if url.scheme == "http" {
                         // Plain http always says so.
                         Image(systemName: "exclamationmark.triangle.fill")
@@ -333,6 +335,7 @@ extension Address {
     /// that has no page.
     static func label(for tab: Tab?, empty: String = "Search or enter address") -> String {
         guard let url = tab?.url else { return empty }
+        if FieldGuide(url: url) != nil { return "Eden Field Guide" }
         if let host = url.host(), !host.isEmpty { return Address.withoutWWW(host) }
         return Address.pretty(url)
     }

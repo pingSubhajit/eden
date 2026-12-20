@@ -88,6 +88,7 @@ enum Web {
     /// out of a private page is still signed in to whatever that page was.
     static func configuration(shy: Bool = false, space: UUID? = nil, store: WKWebsiteDataStore? = nil) -> WKWebViewConfiguration {
         let config = WKWebViewConfiguration()
+        config.setURLSchemeHandler(GuidePages(), forURLScheme: FieldGuide.scheme)
         // The real store, not the ephemeral one: staying signed in between
         // launches is the difference between a browser and a preview pane. A
         // shy tab gets its own store, which exists only while it does — its own

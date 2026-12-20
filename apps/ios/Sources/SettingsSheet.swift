@@ -209,7 +209,7 @@ private struct SettingRow: View {
         .disabled((line.id == .manageSpaces || line.id == .external) && !settings.usesSpaces)
         .opacity((line.id == .manageSpaces || line.id == .external) && !settings.usesSpaces ? 0.45 : 1)
         .sheet(isPresented: $showingSpaces) { SpacesSheet(browser: browser) }
-        .fullScreenCover(isPresented: $showingWelcome) { Welcome(browser: browser) { showingWelcome = false } }
+        .fullScreenCover(isPresented: $showingWelcome) { Welcome(browser: browser, replay: true) { showingWelcome = false } }
     }
 
     private func open() {

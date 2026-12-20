@@ -241,16 +241,32 @@ private struct HandoffOffer: View {
 /// The browser, laid out for the width it has: the iPhone's bar at the
 /// bottom, or the iPad's sidebar. Handoff is handled here for both.
 struct RootView: View {
-    @AppStorage("welcome.seen", store: Store.settings) private var welcomed = false
+    @AppStorage(FirstRun.seen, store: Store.settings) private var welcomed = false
     let browser: Browser
     @Environment(\.horizontalSizeClass) private var width
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var needsWelcome: Bool {
+        !welcomed && (!Store.testing || ProcessInfo.processInfo.environment["EDEN_WELCOME"] == "1")
+    }
 
     var body: some View {
         Group {
             if browser.privateLocked {
                 PrivateLock(browser: browser)
             } else {
-                pages
+                // First launch starts on the landscape. Presenting it as a
+                // sheet first flashed the empty address bar underneath.
+                ZStack {
+                    if needsWelcome {
+                        Welcome(browser: browser) { welcomed = true }
+                            .transition(.move(edge: .bottom))
+                            .zIndex(1)
+                    } else {
+                        pages.transition(.identity)
+                    }
+                }
+                .animation(reduceMotion ? nil : Motion.flight, value: needsWelcome)
             }
         }
         .tint(Palette.ink)
@@ -272,11 +288,6 @@ struct RootView: View {
             }
         }
         .overlay { LinkPreview(browser: browser) }
-        .fullScreenCover(isPresented: Binding(get: {
-            !welcomed && (!Store.testing || ProcessInfo.processInfo.environment["EDEN_WELCOME"] == "1")
-        }, set: { if !$0 { welcomed = true } })) {
-            Welcome(browser: browser) { welcomed = true }
-        }
         .background { HandoffOffer(browser: browser) }
     }
 

@@ -99,6 +99,7 @@ struct StartPage: View {
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("private-note")
         } else {
+            FirstTabOffers(browser: browser)
             elsewhere
             let pending = browser.pendingBookmarks
             if !pending.isEmpty {
