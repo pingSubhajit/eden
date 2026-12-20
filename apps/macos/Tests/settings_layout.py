@@ -92,12 +92,15 @@ def case_reachable(t):
     found = settings(find="video")["found"]
     t.ok("results carry section and group", found and all(i["page"] and i["groupTitle"] for i in found), found)
     t.ok("…in Browsing › Video", any(i["page"] == "browsing" and i["groupTitle"] == "Video" for i in found))
-    shown = [i for i in items if not i["findOnly"]]
-    # About fifty rows when Settings was put in sections; about ninety-five
-    # by this repo's first commit (5e92327, 18 Nov 2026) as features came
-    # with their own, and 86 since the Mac became sidebar-only (#30). A row
-    # count well past that is Settings sprawling again, worth a look.
+    # Count what the sections show in this profile. Find also knows about
+    # controls that only appear after their parent is switched on.
+    shown = every["shown"]
     t.ok("about ninety rows in the sections", 75 <= len(shown) <= 100, len(shown))
+    glass = {i["id"] for i in items if i["parent"] == "window.glass"}
+    t.ok("Glass has four dependent controls", glass == {
+        "window.glass.pages", "window.glass.style", "window.glass.clear", "window.glass.grain"
+    }, glass)
+    t.ok("only the Glass switch appears at first", "window.glass" in shown and glass.isdisjoint(shown), shown)
     t.ok("ten sections", len(every["pages"]) == 10, every["pages"])
     # Old addresses land in the new sections.
     sv.cmd({"do": "ui", "show": "eden://settings/shortcuts"}); time.sleep(0.6)

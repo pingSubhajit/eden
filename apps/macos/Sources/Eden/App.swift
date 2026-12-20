@@ -569,6 +569,8 @@ private final class WeakWindow {
 }
 
 struct ContentView: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var scheme
     @ObservedObject var browser: Browser
 
     /// Its window, held weakly: the window holds this view's state, and
@@ -595,10 +597,15 @@ struct ContentView: View {
             // that survives the transition is not a white band across the top.
             // Otherwise the ground the page's card and the column sit on (see
             // CardEdge).
-            (fullscreenTab != nil ? Color.black : cards ? Palette.frame : Palette.ground)
-                .overlay {
-                    if cards { WindowWash(browser: browser, onFrame: true) }
-                }
+            if fullscreenTab != nil {
+                Color.black
+            } else if browser.glassy {
+                GlassGround(browser: browser)
+            } else if cards {
+                Palette.frame.overlay { WindowWash(browser: browser, onFrame: true) }
+            } else {
+                Palette.ground
+            }
 
             // One stage, always. It starts beside the column, not behind
             // it — a page sliding beneath floating chrome is a browser
@@ -617,7 +624,10 @@ struct ContentView: View {
                 .modifier(DevToolsStage(browser: browser))
                 // Nothing in front, Split View or not, is one card of plain
                 // ground, as the page's would be (see stage).
-                .modifier(CardEdge(on: cards && (!browser.prefs.splitView || browser.active == nil)))
+                .modifier(CardEdge(on: cards && (!browser.prefs.splitView || browser.active == nil),
+                                   transparent: browser.pagesOnGlass))
+                .background(browser.glassy && !browser.pagesOnGlass && !cards && fullscreenTab == nil
+                            ? Palette.ground : Color.clear)
                 // The band of window above the card, with a pill in it while
                 // the page in front loads (see LoadingPill.swift). Only with
                 // the page as a card: without one, the page reaches the
@@ -668,7 +678,8 @@ struct ContentView: View {
         if browser.prefs.splitView, browser.active != nil {
             SplitStage(browser: browser, corner: cards ? Metrics.cardRadius : 0, immersed: fullscreenTab?.id)
         } else if let tab = browser.active {
-            Page(tab: tab, corner: cards ? Metrics.cardRadius : 0, browser: browser)
+            Page(tab: tab, corner: cards ? Metrics.cardRadius : 0, browser: browser,
+                 transparent: browser.pagesOnGlass && fullscreenTab == nil)
                 .overlay {
                     if browser.prefs.showsLinks {
                         LinkBubble(status: browser.linkStatus, downloadEdge: browser.downloadEdge)
@@ -776,6 +787,7 @@ struct ContentView: View {
     /// still at its old size, which gives up the room once the slide is over.
     /// A column being dragged wider or narrower is followed as it goes.
     private func make(room new: CGSize, after old: CGSize) {
+        GlassPanes.unsettle(window)
         let now = roomed
         // Given already, with the chrome itself (see `immersing`).
         if now == new {
@@ -787,7 +799,10 @@ struct ContentView: View {
         let floor = Metrics.cardGap
         let arriving = (old.width <= floor && new.width > floor, old.height <= floor && new.height > floor)
         var at = now
-        if !arriving.0 { at.width = new.width }
+        // On the right the page stays put while the sidebar arrives.
+        // Give the glass its room now, or the web page shows behind the
+        // labels until the delayed resize.
+        if !arriving.0 || (sideOnRight && browser.glassy) { at.width = new.width }
         if !arriving.1 { at.height = new.height }
         roomTicket += 1
         var still = Transaction()
@@ -919,6 +934,7 @@ struct ContentView: View {
             switcher: browser.tabSwitcher,
             tab: { [browser] id in browser.tabs.first { $0.id == id } ?? LittleWindow.holding(id)?.tab },
             current: browser.activeID,
+            glassy: browser.glassy,
             pick: { [browser] id in browser.commitTabSwitch(picking: id) }
         )
     }
@@ -986,9 +1002,15 @@ struct ContentView: View {
             .background(windowSetup)
             // The ground the page's card sits on, or the page's own, and
             // whether the window is opaque, which full screen changes.
+            .onChange(of: reduceTransparency, initial: true) { _, solid in
+                if browser.reduceTransparency != solid { browser.reduceTransparency = solid }
+            }
+            .onChange(of: scheme) { _, _ in browser.paintGround(window) }
+            .onChange(of: browser.glassy) { _, _ in browser.paintGround(window) }
             .onChange(of: browser.asCards) { _, _ in browser.paintGround(window) }
             .onChange(of: browser.fullScreen) { _, _ in browser.paintGround(window) }
             .onChange(of: browser.prefs.sidePosition) { _, _ in
+                GlassPanes.unsettle(window)
                 DispatchQueue.main.async { Lights.refresh(window); measureLights() }
             }
             .onChange(of: browser.prefs.columnWidth) { _, _ in

@@ -345,7 +345,7 @@ struct SettingsPanel: View {
         return SettingRow(
             icon: item.icon,
             title: shortcuts.relabel(title(of: item)),
-            detail: shortcuts.relabel(counts ? detail(of: item) : SettingsIndex.needs(item)),
+            detail: shortcuts.relabel(counts ? detail(of: item) : SettingsIndex.needs(item, prefs)),
             more: counts ? item.more.map(shortcuts.relabel) : nil,
             wide: item.kind == .wide,
             lit: lit == item.id
@@ -404,6 +404,10 @@ struct SettingsPanel: View {
 
     private func detail(of item: SettingsItem) -> String {
         switch item.id {
+        case "window.glass" where prefs.glass && browser.reduceTransparency:
+            return "Paused while Reduce Transparency is on"
+        case "window.glass" where prefs.glass && browser.fullScreen:
+            return "Paused in full screen"
         case "general.default":
             return isDefault ? "Eden is the default browser on this Mac" : item.detail
         case "mail.default":
@@ -548,6 +552,14 @@ struct SettingsPanel: View {
                         get: { prefs.cards },
                         set: { on in withAnimation(Motion.glide) { prefs.cards = on } }
                      ))
+        case "window.glass": Switch(on: $prefs.glass)
+        case "window.glass.pages": Switch(on: $prefs.glassPages)
+        case "window.glass.style":
+            Segmented(options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
+        case "window.glass.clear":
+            Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Transparency")
+        case "window.glass.grain":
+            Slider(value: $prefs.glassGrain, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Grain")
         case "address.paneToolbars": Switch(on: $prefs.paneToolbars)
         case "sidebar.roomy":
             Switch(on: Binding(

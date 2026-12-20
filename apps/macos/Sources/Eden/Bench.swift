@@ -1731,6 +1731,9 @@ final class Bench {
                 reply["found"] = SettingsIndex.find(words).map(SettingsIndex.describe)
             } else {
                 reply["items"] = SettingsIndex.items.map(SettingsIndex.describe)
+                reply["shown"] = SettingsIndex.items.filter {
+                    !$0.findOnly && SettingsIndex.applies($0, browser.prefs)
+                }.map(\.id)
                 reply["pages"] = SettingsPanel.Page.blocks.flatMap { $0 }.map(\.rawValue)
                 // Whether this build offers updates at all: off, their rows
                 // aren't listed (SettingsIndex.offered).

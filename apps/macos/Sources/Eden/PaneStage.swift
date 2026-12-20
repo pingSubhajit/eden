@@ -40,11 +40,13 @@ struct PaneStageView: NSViewRepresentable {
     /// The settings a loading page's pill reads, with the pages as cards;
     /// nil, no pills.
     var pills: Preferences? = nil
+    var transparent = false
 
     func makeNSView(context: Context) -> PaneStage { PaneStage() }
 
     func updateNSView(_ stage: PaneStage, context: Context) {
         stage.corner = corner
+        stage.transparent = transparent
         stage.paneHead = paneHead
         stage.immersedID = immersed
         stage.onCommit = commit
@@ -76,6 +78,16 @@ final class PaneStage: NSView {
     var paneHead: CGFloat = 0 {
         didSet { if paneHead != oldValue { needsLayout = true } }
     }
+    /// Keep the slots and their focus cues. Only the solid ground and
+    /// the shadow layers behind them would cover the glass.
+    var transparent = false {
+        didSet {
+            guard transparent != oldValue else { return }
+            paint()
+            needsLayout = true
+        }
+    }
+
     /// The shadow under each page's card, a layer of the stage's own behind
     /// the page — never the page's, which is cut to its corners.
     private var shadows: [CALayer] = []
@@ -238,7 +250,7 @@ final class PaneStage: NSView {
     }
 
     override func updateLayer() {
-        layer?.backgroundColor = Palette.NS.ground.cgColor
+        paint()
     }
 
     // MARK: - what is shown
@@ -352,13 +364,13 @@ final class PaneStage: NSView {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let edge = NSColor.labelColor.withAlphaComponent(CardEdge.edge).cgColor
             let ground = Palette.NS.ground.cgColor
-            layer?.backgroundColor = card ? NSColor.clear.cgColor : ground
+            layer?.backgroundColor = card || transparent ? NSColor.clear.cgColor : ground
             for slot in slots {
-                slot.layer?.borderWidth = card ? 1 : 0
+                slot.layer?.borderWidth = card && !transparent ? 1 : 0
                 slot.layer?.borderColor = edge
             }
             for shadow in shadows {
-                shadow.isHidden = !card
+                shadow.isHidden = !card || transparent
                 shadow.backgroundColor = ground
                 shadow.cornerRadius = corner
                 shadow.cornerCurve = .continuous
@@ -379,10 +391,11 @@ final class PaneStage: NSView {
         while fed.count < slots.count { fed.append(nil) }
         for (index, slot) in slots.enumerated() {
             let wanted = index < tabs.count && shown(index) ? page(tabs[index]) : nil
+            let clear = transparent && wanted != nil && !tabs[index].shy
             let id = wanted.map(ObjectIdentifier.init)
-            guard fed[index] != id else { continue }
+            guard fed[index] != id || slot.transparent != clear else { continue }
             fed[index] = id
-            slot.show(wanted)
+            slot.show(wanted, transparent: clear)
         }
     }
 
@@ -490,7 +503,7 @@ final class PaneStage: NSView {
             if index < shadows.count {
                 let shadow = shadows[index]
                 shadow.frame = card
-                shadow.isHidden = corner == 0 || !visible
+                shadow.isHidden = transparent || corner == 0 || !visible
             }
             // Only with two pages on screen does it matter which one keys go to.
             let cue = cues[index]

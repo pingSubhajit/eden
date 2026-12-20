@@ -505,6 +505,8 @@ final class Tab: ObservableObject, Identifiable {
         codeFieldID = nil
         built?.clearMessageCodeHint()
         documentGeneration &+= 1
+        // A fresh document has yet to say whether Dusk is colouring it.
+        built?.duskGround = nil
         // The frames typed in were the old document's.
         built?.draftFrames.removeAll()
         owesName = true
@@ -3244,6 +3246,31 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
 
 /// A web view that reads the two-finger swipe for itself.
 final class PageView: WKWebView, NSTextContent {
+    /// The page belongs to its stage only while on show. In another
+    /// window, or a peek or floating player, it takes its paper back.
+    private(set) var onGlass = false
+    var duskGround: NSColor?
+
+    func setGlass(_ clear: Bool) {
+        guard clear != onGlass else { return }
+        let set = NSSelectorFromString("_setDrawsBackground:")
+        guard responds(to: set) else { return }
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(method(for: set), to: Setter.self)(self, set, !clear)
+        onGlass = clear
+        underPageBackgroundColor = clear ? .clear : duskGround
+        if duskGround != nil { updateDuskGlass() }
+        (superview as? StageView)?.matchPaper(self)
+    }
+
+    func updateDuskGlass() {
+        evaluateInSearch("window.__officeDusk?.glass(\(onGlass))")
+    }
+
+    func refreshGlassPaper() {
+        if onGlass { (superview as? StageView)?.matchPaper(self) }
+    }
+
     // WKWebView is itself the AppKit text-input client while a DOM input is
     // focused. Annotate that responder; never move the caret to a second field.
     private var requestedContentType: NSTextContentType?

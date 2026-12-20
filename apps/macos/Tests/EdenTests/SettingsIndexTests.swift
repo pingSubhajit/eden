@@ -12,7 +12,8 @@ final class SettingsIndexTests: XCTestCase {
         super.setUp()
     }
 
-    private let touched = ["tabs.memory", "find.center", "sidebar", "manner", "sidebar.settled", "sidebar.icons", "sidebar.foldIcons", "tabs.compact",
+    private let touched = ["window.glass", "window.glass.pages", "window.glass.style", "window.glass.grain", "window.glass.clear",
+                           "tabs.memory", "find.center", "sidebar", "manner", "sidebar.settled", "sidebar.icons", "sidebar.foldIcons", "tabs.compact",
                            "toolbar.left", "sidebar.position", "tabs.sleep", SleepPace.key, "float.leave", "float.away",
                            "pins.home", "pins.peek", "links.peek", "links.peekClick", "pages.120", "pages.120.mode",
                            "swipe.history", "links.show", "float.flicks", "spaces", "pins.list", "pins.folders",
@@ -72,6 +73,68 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertEqual(row.page, .passwords)
             XCTAssertEqual(row.parent, "passwords.apple")
             XCTAssertTrue(SettingsIndex.find("save apple passwords").contains { $0.id == id })
+        }
+    }
+
+    func testGlassIsOptInAndFollowsSettingsChanges() {
+        fresh {
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.glass)
+            XCTAssertFalse(prefs.glassPages)
+            XCTAssertEqual(prefs.glassStyle, .frosted)
+            XCTAssertEqual(prefs.glassClear, 0.5)
+            XCTAssertEqual(prefs.glassGrain, 0.2)
+            prefs.glassPages = true
+            prefs.glassStyle = .liquid
+            prefs.glassGrain = 0.4
+            prefs.glassClear = 0.8
+            let saved = Preferences()
+            XCTAssertFalse(saved.glass)
+            XCTAssertTrue(saved.glassPages)
+            XCTAssertEqual(saved.glassStyle, .liquid)
+            XCTAssertEqual(saved.glassGrain, 0.4)
+            XCTAssertEqual(saved.glassClear, 0.8)
+            Store.settings.set(true, forKey: "window.glass")
+            Store.settings.set(false, forKey: "window.glass.pages")
+            Store.settings.set(-1.0, forKey: "window.glass.grain")
+            Store.settings.set(2.0, forKey: "window.glass.clear")
+            Store.settings.set("future", forKey: "window.glass.style")
+            prefs.reread()
+            XCTAssertTrue(prefs.glass)
+            XCTAssertFalse(prefs.glassPages)
+            XCTAssertEqual(prefs.glassGrain, 0)
+            XCTAssertEqual(prefs.glassClear, 1)
+            XCTAssertEqual(prefs.glassStyle, .liquid)
+            XCTAssertEqual(Preferences().glassStyle, .frosted)
+            Store.settings.removeObject(forKey: "window.glass.style")
+            prefs.reread()
+            XCTAssertEqual(prefs.glassStyle, .frosted)
+        }
+    }
+
+    func testGlassLinesDimmedSayWhatTheyNeed() throws {
+        let pages = try XCTUnwrap(SettingsIndex.item("window.glass.pages"))
+        let style = try XCTUnwrap(SettingsIndex.item("window.glass.style"))
+        let amounts = try ["window.glass.clear", "window.glass.grain"].map { try XCTUnwrap(SettingsIndex.item($0)) }
+        XCTAssertTrue(SettingsIndex.find("transparent page").contains { $0.id == pages.id })
+        XCTAssertTrue(SettingsIndex.find("grain").contains { $0.id == "window.glass.grain" })
+        fresh {
+            let prefs = Preferences()
+            XCTAssertFalse(SettingsIndex.applies(pages, prefs))
+            XCTAssertFalse(SettingsIndex.applies(style, prefs))
+            for row in amounts {
+                prefs.usesSpaces = true
+                prefs.glass = false
+                XCTAssertFalse(SettingsIndex.applies(row, prefs))
+                XCTAssertEqual(SettingsIndex.needs(row, prefs), "Only with Glass on, in Appearance › Window")
+                prefs.glass = true
+                XCTAssertFalse(SettingsIndex.applies(row, prefs))
+                XCTAssertTrue(SettingsIndex.needs(row, prefs).contains("Colour"))
+                prefs.usesSpaces = false
+                XCTAssertTrue(SettingsIndex.applies(row, prefs))
+            }
+            XCTAssertTrue(SettingsIndex.applies(pages, prefs))
+            XCTAssertEqual(SettingsIndex.applies(style, prefs), GlassStyle.liquidAvailable)
         }
     }
 
