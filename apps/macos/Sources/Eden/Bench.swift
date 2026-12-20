@@ -4084,11 +4084,11 @@ final class Bench {
                 return
             }
             let side = request["side"] as? String ?? "left"
-            guard side == "left" || side == "right" else {
-                answer(["error": "split pair side must be left or right"])
+            guard let edge = TabSplit.Edge(rawValue: side) else {
+                answer(["error": "split pair side must be left, right, top or bottom"])
                 return
             }
-            browser.pair(dragged, with: target, onLeft: side == "left")
+            browser.pair(dragged, with: target, on: edge, whole: request["whole"] as? Bool ?? false)
             reply()
 
         case "focus", "select":
@@ -4227,7 +4227,12 @@ final class Bench {
             guard let root = browser.window?.contentView?.superview, let found = stage(in: root) else {
                 answer(["error": "no split stage in this window"]); return
             }
-            reply(["motion": found.motionNow, "dividers": found.dividerFrames])
+            if let index = request["drag"] as? Int, let to = request["to"] as? [Double], to.count == 2 {
+                found.dragDivider(index, to: CGPoint(x: to[0], y: to[1]))
+                found.layoutSubtreeIfNeeded()
+            }
+            reply(["motion": found.motionNow, "dividers": found.dividerFrames, "pages": found.pageFrames,
+                   "stage": [Double(found.bounds.width), Double(found.bounds.height)]])
         case "pose":
             // A card as a page's question would put up, with no page waiting
             // on it: a page that asks is held by WebKit until it is answered,
@@ -4260,8 +4265,33 @@ final class Bench {
             guard let pair = request["split"] as? String, let id = UUID(uuidString: pair),
                   let sizes = request["sizes"] as? [Double]
             else { answer(["error": "split sizes needs split UUID and sizes"]); return }
-            browser.setSplitSizes(id, sizes)
+            browser.setSplitSizes(id, sizes, across: request["across"] as? [Double])
             reply()
+        case "moveIn":
+            // A page's capsule › Move Left (by -1) or Move Right (by 1).
+            guard let page = tab(), let step = request["by"] as? Int else { answer(["error": "split moveIn needs id and by"]); return }
+            browser.moveInSplit(page, by: step)
+            reply()
+        case "hover":
+            // The pointer come to rest over the middle of this page, as the
+            // stage hears it move there; with no id, gone from the pages.
+            // Handed to the stage itself: a hidden window passes no moves on.
+            func stage(in view: NSView) -> PaneStage? {
+                if let stage = view as? PaneStage { return stage }
+                for sub in view.subviews { if let found = stage(in: sub) { return found } }
+                return nil
+            }
+            guard let window = browser.window, let root = window.contentView?.superview, let found = stage(in: root) else {
+                answer(["error": "no split stage in this window"]); return
+            }
+            let page = tab()
+            let point = page?.built.map { web in web.convert(NSPoint(x: web.bounds.midX, y: web.bounds.midY), to: nil) } ?? .zero
+            guard let event = NSEvent.mouseEvent(
+                with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0
+            ) else { answer(["error": "split hover made no event"]); return }
+            if page == nil { found.mouseExited(with: event) } else { found.mouseMoved(with: event) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { reply() }
         case "swap": browser.swapSplit(); reply()
         case "even": browser.evenSplit(); reply()
         case "closeBoth": browser.closeSplit(); reply()
@@ -4371,6 +4401,8 @@ final class Bench {
                     "fraction": pair.fraction,
                     "tabs": pair.tabs.map { short($0) },
                     "sizes": pair.sizes,
+                    "lanes": pair.lanes,
+                    "across": pair.across,
                     "axis": pair.axis.rawValue,
                     "focused": short(pair.focused),
                 ] as [String: Any]

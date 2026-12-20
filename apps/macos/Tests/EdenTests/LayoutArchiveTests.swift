@@ -56,6 +56,46 @@ final class LayoutArchiveTests: XCTestCase {
         }
     }
 
+    func testLayoutKeepsPinShapeAndRemovesOnlyTheUnsafePageFromAGrid() throws {
+        let existing = Profiles.shared.list
+        defer {
+            for profile in Profiles.shared.list where !existing.contains(profile) { Profiles.shared.delete(profile.id) }
+            Disk.drain()
+        }
+        let id = UUID()
+        var a = pin("A"), b = pin("B")
+        a.pair = id
+        b.pair = id
+        a.shape = .init(axis: .vertical, lanes: [1, 1], sizes: [0.4, 0.6], across: [1, 1])
+        let pinned = Session.Split(tabs: [0, 1], axis: .vertical, sizes: [0.4, 0.6], focused: 0)
+        let grid = Session.Split(tabs: [2, 3, 4, 5], sizes: [0.5, 0.5], focused: 5,
+                                 lanes: [2, 2], across: [0.5, 0.5, 0.25, 0.75])
+        let hidden = Session.Entry(url: "file:///private/hidden", title: "hidden")
+        let row = Session.Shape(tabs: [entry(a), entry(b), page("one"), hidden, page("two"), page("three")],
+                                active: 5, splits: [pinned, grid])
+        let archive = try LayoutArchive.capture(files: [
+            "spaces.json": SpacesFile.encode([Space.first()]),
+            "pins.json": PinsFile.encode(.init(bySpace: [Space.firstID: [a, b]], sharedByProfile: [:])),
+            "session.json": JSONEncoder().encode(row)
+        ])
+        let data = try JSONEncoder().encode(archive)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("hidden"))
+        let restored = try XCTUnwrap(JSONDecoder().decode(LayoutArchive.self, from: data).restore().first)
+        let pins = Pins.defs(restored.home)
+        let fresh = try XCTUnwrap(pins.first?.pair)
+        XCTAssertNotEqual(fresh, id)
+        XCTAssertEqual(pins.compactMap(\.pair), [fresh, fresh])
+        XCTAssertEqual(pins.first?.shape, a.shape)
+        let saved = Session.read(space: restored.home)
+        XCTAssertEqual(saved.active, 4)
+        XCTAssertEqual(saved.splits.count, 1)
+        let remaining = try XCTUnwrap(saved.splits.first)
+        XCTAssertEqual(remaining.tabs, [2, 3, 4])
+        XCTAssertEqual(remaining.focused, 4)
+        XCTAssertEqual(remaining.lanes, [1, 2])
+        XCTAssertEqual(remaining.across, [1, 0.25, 0.75])
+    }
+
     func testRestoreTwiceMakesIndependentCopiesWithMovedHomeAndFreshLinks() throws {
         let existing = Profiles.shared.list
         let existingSpaces = Spaces.read()

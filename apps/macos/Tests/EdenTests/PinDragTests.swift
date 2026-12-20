@@ -103,15 +103,17 @@ final class PinDragTests: XCTestCase {
         XCTAssertNil(t[0].home)
     }
 
-    func testAPairIsNotPinnedByADrag() {
+    func testAPairIsPinnedWholeByADrag() {
         let browser = makeBrowser(count: 4)
         let t = browser.tabs
         browser.prefs.splitView = true
         browser.pair(t[2], with: t[1], onLeft: false)
-        XCTAssertFalse(browser.pinsByDrag(t[1]))
-        XCTAssertFalse(browser.square(t[1], at: 0))
-        XCTAssertFalse(browser.move(t[1], to: ColumnPlace(area: .kept)), "nor as a row: a pinned row is one page")
-        XCTAssertNil(t[1].pin)
+        XCTAssertTrue(browser.pinsByDrag(t[1]))
+        XCTAssertTrue(browser.square(t[1], at: 0))
+        XCTAssertEqual(browser.squarePins.map(\.id), [t[1].id])
+        XCTAssertTrue(browser.move(t[1], to: ColumnPlace(area: .kept)))
+        XCTAssertTrue(t[1].listed && t[2].listed)
+        XCTAssertEqual(browser.keptItems().count, 1)
         XCTAssertNotNil(browser.split(for: t[1]), "the pair stays a pair")
     }
 
@@ -252,7 +254,7 @@ final class PinDragTests: XCTestCase {
         XCTAssertEqual(browser.squarePins.map(\.id), [t[3], t[0]].map(\.id))
     }
 
-    func testAPairRowGetsNoPlaceInTheGrid() async throws {
+    func testAPairRowGetsOnePlaceInTheGrid() async throws {
         let browser = makeBrowser(count: 4)
         let t = browser.tabs
         browser.prefs.splitView = true
@@ -265,10 +267,11 @@ final class PinDragTests: XCTestCase {
             point(x: 70, y: Metrics.columnTop + 30, in: window),
             point(x: 70, y: Metrics.columnTop + 17, in: window),
         ], in: window)
-        XCTAssertNil(t[1].pin)
-        XCTAssertNil(t[2].pin)
-        XCTAssertNotNil(browser.split(for: t[1]))
-        XCTAssertEqual(browser.pinnedCount, 1)
+        XCTAssertNotNil(t[1].pin)
+        XCTAssertNotNil(t[2].pin)
+        XCTAssertNotNil(browser.pinnedPair(of: t[1]))
+        XCTAssertEqual(browser.pinnedCount, 3)
+        XCTAssertEqual(browser.squarePins.count, 2)
     }
 
     // MARK: - helpers
@@ -368,18 +371,18 @@ final class PinDragTests: XCTestCase {
             try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
         }
         let room = Shared.prefs.sideWidth - 20
-        for (name, rows) in [("row-over-grid", false), ("pin-over-rows", false), ("row-over-pinned-rows", true), ("first-pin", false), ("pair-refused", false)] {
+        for (name, rows) in [("row-over-grid", false), ("pin-over-rows", false), ("row-over-pinned-rows", true), ("first-pin", false), ("pair-pinned", false)] {
             let browser = makeBrowser(count: 5, rows: rows)
             let t = browser.tabs
-            if name == "pair-refused" { browser.prefs.splitView = true; browser.pair(t[3], with: t[2], onLeft: false) }
+            if name == "pair-pinned" { browser.prefs.splitView = true; browser.pair(t[3], with: t[2], onLeft: false) }
             if name != "first-pin" { browser.pin(t[0]); browser.pin(t[1], listed: rows) }
             browser.select(t[4])
             let window = makeWindow(browser)
             try await settle()
             var last: NSPoint
             switch name {
-            case "row-over-grid", "pair-refused":
-                last = try await carry(from: point(x: 70, y: rowsTop + 14 + (name == "pair-refused" ? 0 : 30), in: window), through: [
+            case "row-over-grid", "pair-pinned":
+                last = try await carry(from: point(x: 70, y: rowsTop + 14 + (name == "pair-pinned" ? 0 : 30), in: window), through: [
                     point(x: 10 + room / 2, y: Metrics.columnTop + 30, in: window), point(x: 10 + room / 2, y: Metrics.columnTop + 17, in: window)], in: window)
             case "pin-over-rows":
                 last = try await carry(from: point(x: 10 + room / 6, y: Metrics.columnTop + 17, in: window), through: [

@@ -816,6 +816,9 @@ final class Preferences: ObservableObject {
     /// adds a command, so there is no switch. Still a property, for the
     /// code that asks and the tests that turn it off; never written.
     @Published var splitView = true
+    @Published var splitControls: Bool {
+        didSet { store.set(splitControls, forKey: "split.controls") }
+    }
     /// A row of navigation buttons and an address above each page of a split.
     @Published var paneToolbars: Bool {
         didSet { store.set(paneToolbars, forKey: "address.paneToolbars") }
@@ -885,6 +888,7 @@ final class Preferences: ObservableObject {
         NSApplication.shared.appearance = chosen.appearance
         sidePanelWidth = min(max(CGFloat(store.object(forKey: "sidepanel.width") as? Double ?? 380),
                                  Preferences.sidePanelWidths.lowerBound), Preferences.sidePanelWidths.upperBound)
+        splitControls = store.bool(forKey: "split.controls")
         paneToolbars = store.bool(forKey: "address.paneToolbars")
         sidePosition = store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init) ?? .left
         sideHides = store.bool(forKey: "sidebar.hides")
@@ -1150,6 +1154,7 @@ final class Preferences: ObservableObject {
         take(\.look, "look", store.string(forKey: "look").flatMap(Look.init), or: .system)
         take(\.sidePosition, "sidebar.position", store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init),
              or: .left)
+        take(\.splitControls, store.bool(forKey: "split.controls"))
         take(\.paneToolbars, store.bool(forKey: "address.paneToolbars"))
         take(\.sideHides, store.bool(forKey: "sidebar.hides"))
         take(\.roomyTabs, "sidebar.roomy", store.object(forKey: "sidebar.roomy") as? Bool, or: true)

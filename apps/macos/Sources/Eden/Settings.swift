@@ -560,6 +560,7 @@ struct SettingsPanel: View {
             Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Transparency")
         case "window.glass.grain":
             Slider(value: $prefs.glassGrain, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Grain")
+        case "split.controls": Switch(on: $prefs.splitControls)
         case "address.paneToolbars": Switch(on: $prefs.paneToolbars)
         case "sidebar.roomy":
             Switch(on: Binding(

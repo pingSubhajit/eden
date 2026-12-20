@@ -205,6 +205,10 @@ enum SettingsIndex {
               title: "A toolbar on each page in Split View", detail: "Each page has its own address bar, Back, Forward, Reload and Close buttons",
               more: "Click an address to edit it. ⌘L edits the address of the page in focus.",
               keys: ["address.paneToolbars"], words: ["pane", "split view", "toolbar", "address bar", "stop"]),
+        .init(id: "split.controls", group: "window", icon: "cursorarrow",
+              title: "Controls over a page in Split View", detail: "Move, separate or close the page under the pointer",
+              more: "Shown when the pages don’t have their own toolbars.",
+              keys: ["split.controls"], words: ["pane", "split view", "hover", "detach"]),
         .init(id: "sidebar.roomy", group: "tablook", icon: "textformat.size.larger",
               title: "Roomier tabs", detail: "Taller rows and larger titles in the column",
               keys: ["sidebar.roomy"], words: ["bigger", "larger", "text size", "accessibility"], parent: "sidebar.position"),
@@ -599,7 +603,7 @@ enum SettingsIndex {
         case "window.glass.pages": return prefs.glass
         case "window.glass.style": return prefs.glass && GlassStyle.liquidAvailable
         case "window.glass.clear", "window.glass.grain": return prefs.glass && !prefs.usesSpaces
-        case "address.paneToolbars": return prefs.splitView
+        case "address.paneToolbars", "split.controls": return prefs.splitView
         case "privacy.appSites": return !prefs.appSites.isEmpty
         case "mail.default": return prefs.webmail != .none
         // Shown while on whatever the look, so it can always be turned off.
@@ -627,7 +631,7 @@ enum SettingsIndex {
             if prefs?.glass == true { return "With Spaces on, in the space’s menu › Colour…" }
             return "Only with Glass on, in Appearance › Window"
         case "window.glass.pages", "window.glass.style": return "Only with Glass on, in Appearance › Window"
-        case "address.paneToolbars": return "Only with Split View on"
+        case "address.paneToolbars", "split.controls": return "Only with Split View on"
         case "privacy.appSites": return "No saved choices"
         case "mail.default": return "Choose a webmail service first"
         case "pages.dusk": return "Only while Eden isn't set to Light"
@@ -744,7 +748,7 @@ extension SettingsIndex {
     @MainActor static func values(_ prefs: Preferences) -> [String: Any] {
         [
             "sidebar.position": prefs.sidePosition.rawValue,
-            "address.paneToolbars": prefs.paneToolbars,
+            "address.paneToolbars": prefs.paneToolbars, "split.controls": prefs.splitControls,
             "tabs.sleep": prefs.sleepChoice.rawValue,
             "float.own": prefs.floatOwn.rawValue,
             "links.peek": prefs.peekChoice.rawValue,
@@ -769,6 +773,9 @@ extension SettingsIndex {
     /// value it doesn't know.
     @MainActor static func apply(_ id: String, _ value: Any, to prefs: Preferences) -> Bool {
         switch id {
+        case "split.controls":
+            guard let on = value as? Bool else { return false }
+            prefs.splitControls = on
         case "address.paneToolbars":
             guard let on = value as? Bool else { return false }
             prefs.paneToolbars = on

@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, stack split panes or arrange four in a grid. Pin the layout as one square, drop one tab onto another, undo a split or resize with ⌘Z, and turn on floating pane controls in Settings.
 - On Mac, turn on Glass in Appearance to see a blurred backdrop through the sidebar and frame. Pages can show it too where a site leaves its background clear.
 - On Mac, the Developer Mode hammer, F12 and ⌥⌘I use your chosen inspector. The hammer shows when that inspector is open.
 - Drag the homepage feature cards to any position. A quick flick glides to a stop unless Reduce Motion is on.

@@ -88,7 +88,7 @@ extension Browser {
     /// and the empty ones after the group before them. A folded group whose
     /// rows are held as data stands where it stood (HeldPins.swift).
     func keptItems() -> [SideItem] {
-        keptItems(listedPins, space: spaceID)
+        keptItems(listedPins.filter(standsInRow), space: spaceID)
     }
 
     /// The same for any space's rows and kept groups: another space's,
@@ -113,7 +113,7 @@ extension Browser {
     /// The kept area's lines as drawn, a folded group showing only the tab
     /// in front, if it is one of its own.
     func keptLines() -> [ColumnLine<Tab>] {
-        let front = activeID
+        let front = activeSplit?.left ?? activeID
         return ColumnTree.lines(keptItems(), showing: { $0.id == front })
     }
 
@@ -190,7 +190,7 @@ extension Browser {
 
     /// This space's own kept items, without the tabs `leaving`.
     private func ownKeptItems(without leaving: Set<Tab.ID> = []) -> [SideItem] {
-        ownItems(tabs.filter { fitsKeptGroup($0) && !leaving.contains($0.id) }, space: spaceID)
+        ownItems(tabs.filter { fitsKeptGroup($0) && standsInRow($0) && !leaving.contains($0.id) }, space: spaceID)
     }
 
     /// The rows every space shows, which stand at the head of the kept area.
@@ -218,9 +218,16 @@ extension Browser {
     /// kept when their order changed; the pins are left for the caller to
     /// write, with the rest of what it changed (writeSession).
     private func applyKept(_ items: [SideItem]) {
+        // A pinned split occupies one place in the column. Expand it only
+        // when assigning the group and writing the physical row.
         let flat = ColumnTree.flattened(items)
+        let own = expandingPairs(flat.members.map(\.member))
+        for (tab, group) in flat.members {
+            if let pair = split(for: tab) {
+                for page in own where pair.contains(page.id) { page.keptGroupID = group }
+            }
+        }
         for (tab, group) in flat.members where tab.keptGroupID != group { tab.keptGroupID = group }
-        let own = flat.members.map(\.member)
         let ids = Set(own.map(\.id))
         let pinned = tabs.filter { $0.pin != nil && !$0.shy && !ids.contains($0.id) }
         let loose = tabs.filter { ($0.pin == nil || $0.shy) && !ids.contains($0.id) }
@@ -243,8 +250,8 @@ extension Browser {
 
     /// Whether `tab` can go to `place`, the one rule the column's carry asks
     /// before the rows part for it and the move asks again: above the line,
-    /// anything that can be pinned — not a private tab, nor a pair, unless
-    /// `detaching` one half of it, a page on its own — and a pin every
+    /// anything that can be pinned, a split only if it can go whole or
+    /// `detaching` one page of it, and a pin every
     /// space shows, square or row, only at the top level, among the rows
     /// every space shows at its head (move clamps it there); into a kept
     /// group, one that is there. Below it, anything; into an open group, one that
@@ -254,7 +261,7 @@ extension Browser {
         switch place.area {
         case .kept:
             if tab.pin == nil {
-                guard canPin(tab), detaching || split(for: tab) == nil else { return false }
+                guard canPin(tab), detaching || split(for: tab) == nil || pinnableSplit(tab) != nil else { return false }
             } else if tab.everywhere {
                 guard place.group == nil else { return false }
             }
@@ -290,9 +297,8 @@ extension Browser {
     /// A tab put at `place`, in whichever area it is now: above the line it
     /// is pinned as a row there (a square becomes one), below it unpinned
     /// there, as Unpin does — a row every space shows leaves them all. A
-    /// pair goes whole below the line, and only `detaching` one half of it
-    /// above. Its page, its history and whether it is asleep stay as they
-    /// are. False, and nothing changed, for a place it can't go (takes).
+    /// pair goes whole unless `detaching` one page. Its page, history and
+    /// sleep stay as they are. False for a place it can't go (takes).
     @discardableResult
     func move(_ tab: Tab, to place: ColumnPlace, detaching: Bool = false) -> Bool {
         guard takes(tab, at: place, detaching: detaching) else { return false }
@@ -309,20 +315,26 @@ extension Browser {
                 }
                 return moveEverywhereRow(tab, to: place.index)
             }
-            if tab.pin == nil {
-                leaveSplit(tab)
-                makePin(tab, listed: true)
-            } else if !tab.listed {
-                if editingPin == tab.id { editingPin = nil }
-                tab.listed = true
+            if detaching { leaveSplit(tab) }
+            let members = carried(with: tab, picked: false)
+            guard let first = members.first else { return false }
+            for member in members {
+                if member.pin == nil {
+                    makePin(member, listed: true)
+                } else if !member.listed {
+                    if editingPin == member.id { editingPin = nil }
+                    member.listed = true
+                }
             }
             let index = place.group == nil ? place.index.map { $0 - everywhereRows.count } : place.index
-            applyKept(Browser.inserting([tab], into: place.group, at: index, in: ownKeptItems(without: [tab.id])))
+            applyKept(Browser.inserting([first], into: place.group, at: index, in: ownKeptItems(without: [first.id])))
             writeSession(now: true)
             return true
         case .open:
+            if detaching, tab.pin != nil { leaveSplit(tab) }
             if tab.pin != nil { unpin(tab) }
-            placeOpen(tab, group: place.group, index: place.index, detaching: detaching)
+            let first = detaching ? tab : (carried(with: tab, picked: false).first ?? tab)
+            placeOpen(first, group: place.group, index: place.index, detaching: detaching)
             writeSession(now: true)
             return true
         }
@@ -349,15 +361,18 @@ extension Browser {
             if let folder { showHeld(group: folder) }
             guard tabs.contains(where: { $0 === tab }), let anchor = tabs.first(where: { $0.id == target }), anchor !== tab,
                   fitsKeptGroup(anchor) else { return false }
+            let moving = split(for: tab)?.left ?? tab.id
+            let landing = split(for: anchor)?.left ?? anchor.id
+            guard moving != landing else { return false }
             let group = keptGroup(of: anchor)
             let index: Int
             if let group {
-                let members = members(ofGroup: group).filter { $0 !== tab }
-                guard let at = members.firstIndex(where: { $0 === anchor }) else { return false }
+                let members = members(ofGroup: group).filter { $0.id != moving && standsInRow($0) }
+                guard let at = members.firstIndex(where: { $0.id == landing }) else { return false }
                 index = at + (forward ? 1 : 0)
             } else {
-                let items = ownKeptItems(without: [tab.id])
-                guard let at = items.firstIndex(where: { $0.id == .tab(anchor.id) }) else { return false }
+                let items = ownKeptItems(without: [moving])
+                guard let at = items.firstIndex(where: { $0.id == .tab(landing) }) else { return false }
                 index = everywhereRows.count + at + (forward ? 1 : 0)
             }
             let moved = move(tab, to: ColumnPlace(area: .kept, group: group, index: index))
@@ -386,8 +401,8 @@ extension Browser {
     /// Several tabs, picked together, put at `place` as one, in their order:
     /// above the line pinned rows there, whatever they were — a row moved,
     /// a square made one, a tab pinned — and under it tabs there, pins
-    /// unpinned. Those that can't go (takes) stay where they are: above
-    /// the line, no pair. `carried`, the one in hand: its own place in the
+    /// unpinned. Those that can't go (takes) stay where they are.
+    /// `carried`, the one in hand: its own place in the
     /// run was closed while it was carried, so `place.index` counts the run
     /// without it. They land in front of what stood there, the first place
     /// from it that stays, or at the end.
@@ -413,7 +428,6 @@ extension Browser {
             if !own.isEmpty {
                 for tab in own {
                     if tab.pin == nil {
-                        leaveSplit(tab)
                         makePin(tab, listed: true)
                     } else if !tab.listed {
                         if editingPin == tab.id { editingPin = nil }
@@ -430,7 +444,7 @@ extension Browser {
                     // space's own.
                     return items.firstIndex { $0.id == anchor.id } ?? 0
                 }
-                applyKept(Browser.inserting(own, into: place.group, at: index, in: items))
+                applyKept(Browser.inserting(own.filter(standsInRow), into: place.group, at: index, in: items))
             }
             // Each at the same place, the last first: they stand in order.
             for tab in shared.reversed() {
@@ -487,7 +501,7 @@ extension Browser {
         guard !going.isEmpty else { return false }
         let ids = Set(going.map(\.id))
         // Where they land, found before anything moves.
-        let squares = tabs.filter { $0.pin != nil && !$0.listed && $0.id != tab.id }
+        let squares = squarePins.filter { $0.id != tab.id }
         let anchor = squares.indices.contains(slot) ? squares[slot...].first { !ids.contains($0.id) } : nil
         for each in going {
             if each.pin == nil { pin(each, listed: false) } else if each.listed { setListed(each, false) }
@@ -574,12 +588,12 @@ extension Browser {
         }.filter(stays)
         if let group, let at = items.firstIndex(where: { $0.group?.id == group }), case .group(let held, var members) = items[at] {
             let place = members.firstIndex { SideItemID.tab($0.id) == anchor.id }.map { down ? $0 + 1 : $0 } ?? members.count
-            members.insert(contentsOf: moving, at: min(max(place, 0), members.count))
+            members.insert(contentsOf: moving.filter(standsInRow), at: min(max(place, 0), members.count))
             items[at] = .group(held, members)
         } else {
             // Past a row every space shows: the head of this space's own.
             let place = items.firstIndex { $0.id == anchor.id }.map { down ? $0 + 1 : $0 } ?? 0
-            items.insert(contentsOf: moving.map(SideItem.tab), at: min(max(place, 0), items.count))
+            items.insert(contentsOf: moving.filter(standsInRow).map(SideItem.tab), at: min(max(place, 0), items.count))
         }
         objectWillChange.send()
         applyKept(items)
@@ -633,7 +647,7 @@ extension Browser {
             if to != from { moveItem(.tab(tab.id), to: to) }
         } else {
             let loose = displayedTabs.filter { $0.pin == nil }.count
-            moveDisplayedTab(tab, to: min(pinnedCount + max(index ?? loose, 0), displayedTabs.count - 1))
+            moveDisplayedTab(tab, to: min(displayedPinCount + max(index ?? loose, 0), displayedTabs.count - 1))
         }
     }
 
@@ -692,7 +706,6 @@ extension Browser {
         // here and in every other window of the space.
         saveKeptGroups(keptGroups.filter { $0.id != id } + [group])
         for tab in members {
-            leaveSplit(tab)
             // Out of the open group, which goes with its last tab.
             makePin(tab, listed: true)
             tab.keptGroupID = id

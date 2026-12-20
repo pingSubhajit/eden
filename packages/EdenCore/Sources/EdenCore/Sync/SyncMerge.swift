@@ -417,7 +417,8 @@ public enum SyncItems {
                     ?? mine?.title ?? pin.home
                 let folder = live[pinFolderKey(id)].flatMap { SyncMerge.value(String.self, $0) }.flatMap(UUID.init(uuidString:))
                 return PinDef(id: id, letter: pin.letter, home: pin.home, title: title, name: pin.name, listed: pin.listed,
-                              group: pin.listed == true ? folder.flatMap { folders.contains($0) ? $0 : nil } : nil)
+                              group: pin.listed == true ? folder.flatMap { folders.contains($0) ? $0 : nil } : nil,
+                              pair: mine?.pair, shape: mine?.shape)
             }
         }
         let everyShared = defs(sharedSpace, fallback: localShared)

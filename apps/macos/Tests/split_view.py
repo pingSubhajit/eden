@@ -291,7 +291,11 @@ def case_slice1b(t):
     t.ok("its about:blank entry is dropped", not any(e["blank"] for e in st["tabs"]), [e["url"] for e in st["tabs"]])
     c = page("c")
     cmd({"do": "pin", "id": c}); sp("select", id=c); st = sp("start")
-    t.ok("pin: split with a copy, pin kept out of the pair", not any(c in p["tabs"] for p in st["splits"]) and cmd({"do": "pin", "id": c, "home": True})["pin"] != "")
+    pin, = st["pins"]
+    home = cmd({"do": "pin", "id": pin, "home": True})
+    t.ok("pin: the open page joins the split, the pin stays home",
+         any(c in p["tabs"] for p in st["splits"]) and not any(pin in p["tabs"] for p in st["splits"])
+         and home["pin"] != "" and home["home"] == f"{BASE}/c", (pin, st["splits"], home))
     sp("dismiss")
     st = sp("group", id=y); g = st["groups"][-1]["id"]
     gid = dict(zip([e["id"] for e in st["tabs"]], st["groupIDs"]))
@@ -427,20 +431,26 @@ def case_slice5a(t):
     setup(splitView=True, spaces=True); launch()
     m = page("mail"); a = page("apple-apple"); b = page("apple-apple-apple"); x = page("x")
     cmd({"do": "pin", "id": m})
-    # ⌥⌘N on a pin: a copy of its page and an empty page; the pin stays
-    sp("select", id=m); st = sp("start"); time.sleep(0.6); st = sp("state")
+    # The open document goes into the split. Its pin stays at home.
+    sp("select", id=m)
+    ev(m, "window.__draft = 'unsaved'")
+    sp("start"); time.sleep(0.6); st = sp("state")
     p = st["splits"][-1]
-    t.ok("⌥⌘N on a pin: the pin stays pinned, out of the pair", m in st["pins"] and m not in p["tabs"], (st["pins"], p))
-    t.ok("…its page is in the pair as a tab of its own", url(st, p["tabs"][0]).endswith("/mail"), url(st, p["tabs"][0]))
+    pin, = st["pins"]
+    t.ok("⌥⌘N on a pin: its home stays pinned outside the pair",
+         pin not in p["tabs"] and url(st, pin) == f"{BASE}/mail", (pin, p))
+    t.ok("…its page keeps unsaved work", p["tabs"][0] == m and ev(m, "window.__draft") == "unsaved", p)
     sp("dismiss")
-    # dragging a tab onto a pin's page: a copy, pin untouched
-    sp("select", id=m); st = sp("pair", id=x, **{"with": m}, side="right"); time.sleep(0.6); st = sp("state")
+    # Drag onto the pin again, not the loose page from the first split.
+    sp("select", id=pin); sp("pair", id=x, **{"with": pin}, side="right"); time.sleep(0.6); st = sp("state")
     p = [q for q in st["splits"] if x in q["tabs"]][0]
-    t.ok("a tab onto a pin's page: pair with a copy, pin kept", m in st["pins"] and m not in p["tabs"] and url(st, p["tabs"][0]).endswith("/mail"), (st["pins"], p))
-    copy = p["tabs"][0]
+    kept, = st["pins"]
+    t.ok("a tab onto a pin's page: pair with the live page, home kept",
+         p["tabs"] == [pin, x] and kept not in p["tabs"] and url(st, pin) == url(st, kept) == f"{BASE}/mail",
+         (kept, p))
     # Close Other Tabs keeps the partner
     st = sp("closeOthers", id=x)
-    t.ok("Close Other Tabs keeps the other page of the pair", x in order(st) and copy in order(st) and a not in order(st) and b not in order(st), order(st))
+    t.ok("Close Other Tabs keeps the other page of the pair", x in order(st) and pin in order(st) and a not in order(st) and b not in order(st), order(st))
     # find keeps its needle across pages
     a = page("apple-apple"); b = page("apple-apple-apple")
     sp("select", id=a); sp("pair", id=b, **{"with": a}, side="right"); sp("focus", id=a); time.sleep(0.8)

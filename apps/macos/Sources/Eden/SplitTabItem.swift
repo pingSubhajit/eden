@@ -183,11 +183,7 @@ private struct SplitTabHalf: View {
             .contextMenu {
                 if interactive { TabMenu(browser: browser, tab: tab, close: { browser.closeTab(tab) }) }
             }
-            .background {
-                if interactive && browser.prefs.splitView {
-                    SplitDropZone(browser: browser, tab: tab, kind: .strip)
-                }
-            }
+            .modifier(SplitDropMarks(browser: browser, tab: tab, on: interactive && browser.prefs.splitView))
     }
 
     var body: some View {

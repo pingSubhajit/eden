@@ -27,6 +27,20 @@ final class PinFolderSyncTests: XCTestCase {
         SyncItems.applyPins(live, spaces: [space], local: [space: local], localShared: []).bySpace[space] ?? []
     }
 
+    func testSplitLayoutStaysOnTheDeviceThatPinnedIt() throws {
+        var left = square("A"), right = square("B")
+        let live = items([left, right], [])
+        let id = UUID()
+        left.pair = id
+        right.pair = id
+        left.shape = .init(axis: .vertical, lanes: [1, 1], sizes: [0.4, 0.6], across: [1, 1])
+        let local = [left, right]
+        XCTAssertEqual(try JSONDecoder().decode([PinDef].self, from: JSONEncoder().encode(local)), local)
+        XCTAssertEqual(items(local, []), live)
+        XCTAssertEqual(applied(live, local: local), local)
+        XCTAssertTrue(applied(live).allSatisfy { $0.pair == nil && $0.shape == nil })
+    }
+
     func testRecoveryKeepsNewFoldersButNotDeletedFoldersOrMemberships() {
         let gone = PinFolder(name: "Gone"), kept = PinFolder(name: "Kept"), new = PinFolder(name: "New")
         let a = row("A", in: gone.id), b = row("B", in: kept.id), c = row("C", in: new.id)
