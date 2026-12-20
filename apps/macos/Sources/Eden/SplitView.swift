@@ -196,6 +196,7 @@ private struct PaneLayers: View {
         // drawn here, they were under the page. So is Apple Passwords' code card
         // (PaneStage.showPairing).
         .overlay(alignment: .topTrailing) { whose }
+        .overlay(alignment: .bottomTrailing) { DevBar(browser: browser, tab: tab) }
         .animation(Motion.quick, value: hovered)
         .background { SplitDropZone(browser: browser, tab: tab, kind: .stage) }
         .accessibilityElement(children: .contain)

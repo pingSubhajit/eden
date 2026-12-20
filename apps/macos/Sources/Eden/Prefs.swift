@@ -25,15 +25,19 @@ enum Glyph: String, CaseIterable, Identifiable {
     }
 }
 
-/// Peek uses modified left clicks, leaving plain clicks and Control-click alone.
+/// MiddleRelay handles the middle button. Only the other choices match
+/// a link navigation by its modifiers.
 enum PeekClick: String, CaseIterable {
-    case shift, optionShift, optionCommand
+    case shift, optionShift, optionCommand, middle
+
+    var modified: Bool { self != .middle }
 
     var title: String {
         switch self {
         case .shift: return "Shift-click"
         case .optionShift: return "Option-Shift-click"
         case .optionCommand: return "Option-Command-click"
+        case .middle: return "Middle-click"
         }
     }
 
@@ -42,6 +46,7 @@ enum PeekClick: String, CaseIterable {
         case .shift: return .shift
         case .optionShift: return [.option, .shift]
         case .optionCommand: return [.option, .command]
+        case .middle: return []
         }
     }
 }
@@ -105,6 +110,11 @@ enum SidebarPosition: String, CaseIterable, Identifiable {
 @MainActor
 final class Preferences: ObservableObject {
     private let store = Store.settings
+
+    /// Show the tools on local sites unless the site has its own choice.
+    @Published var developerLocal: Bool {
+        didSet { store.set(developerLocal, forKey: DevMode.localKey) }
+    }
 
     /// A local socket a script can drive the browser through, in tabs of its
     /// own. Off unless asked for — in Settings, which is also what leaves
@@ -503,7 +513,7 @@ final class Preferences: ObservableObject {
             Motion.instant = instantMotion
         }
     }
-    /// The modifier chosen in Settings › Shortcuts; Shift-click by default.
+    /// The click chosen in Settings › Keyboard & Mouse. Shift-click by default.
     @Published var peekClick: PeekClick {
         didSet { store.set(peekClick.rawValue, forKey: "links.peekClick") }
     }
@@ -780,6 +790,8 @@ final class Preferences: ObservableObject {
 
     init() {
         Preferences.keepSyncedBefore(in: store)
+        // Tests serve ordinary pages on loopback.
+        developerLocal = store.object(forKey: DevMode.localKey) as? Bool ?? !Store.testing
         // Carried over from when there were four ways of holding the browser
         // and this was one of them.
         // The Mac's own unless asked otherwise — a Mac in dark mode expects

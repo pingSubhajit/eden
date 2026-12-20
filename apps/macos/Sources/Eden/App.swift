@@ -283,6 +283,9 @@ struct EdenApp: App {
                 Button("Inspect Element") { browser.inspectElement() }
                     .shortcut("view.inspect")
                     .disabled(!(browser.active?.isWeb ?? false))
+                Button("Developer Mode") { browser.toggleDeveloperMode() }
+                    .shortcut("view.developerMode")
+                    .disabled(!browser.canToggleDeveloperMode)
                 // The system's own item, which replacing the toolbar group
                 // above took with it: ⌃⌘F did nothing. The key is the Mac's,
                 // never offered in Settings › Shortcuts.
@@ -674,6 +677,7 @@ struct ContentView: View {
                 .overlay {
                     if browser.prefs.showsLinks { LinkBubble(status: browser.linkStatus) }
                 }
+                .overlay(alignment: .bottomTrailing) { DevBar(browser: browser, tab: tab).id(tab.id) }
                 .overlay(alignment: .topTrailing) {
                     if browser.finding {
                         FindBar(browser: browser)
@@ -1817,6 +1821,7 @@ struct ContentView: View {
                 if Command.archive.contains(command.id), browser.prefs.tabLife == .never { return false }
                 if Command.capture.contains(command.id), !browser.prefs.capturesPages { return false }
                 if Command.styles.contains(command.id), !browser.canEditSiteStyle { return false }
+                if command.id == "view.developerMode", !browser.canToggleDeveloperMode { return false }
                 // An arrow the text system uses moves the caret, whichever
                 // command wears it — Back on ⌘←, or anything else on ⌘↑ or
                 // ⌥→. The menu wears the same key, so it is taken off for

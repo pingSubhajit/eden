@@ -1,5 +1,6 @@
 import EdenCore
 import AppKit
+import JavaScriptCore
 import SwiftUI
 import WebKit
 import XCTest
@@ -286,7 +287,7 @@ final class ShortcutTests: XCTestCase {
             }
         }
 
-        for choice in PeekClick.allCases {
+        for choice in PeekClick.allCases where choice.modified {
             browser.prefs.peekClick = choice
             let result = await policy(choice.flags)
             XCTAssertEqual(result, .cancel)
@@ -315,6 +316,102 @@ final class ShortcutTests: XCTestCase {
         let disabled = await policy([.option, .shift])
         XCTAssertEqual(disabled, Browser.staying(.allow))
         XCTAssertNil(browser.peekTab)
+
+        browser.prefs.peekChoice = .middle
+        let plain = await policy([])
+        XCTAssertEqual(plain, Browser.staying(.allow), "The middle button has no modifier flags. A plain click must still navigate.")
+        XCTAssertNil(browser.peekTab)
+    }
+
+    func testMiddleRelayKeepsCommandAndShiftDistinct() throws {
+        let js = try XCTUnwrap(JSContext())
+        js.evaluateScript("""
+        var listeners = {}, clicks = [], later = [];
+        var location = { protocol: 'https:', href: 'https://example.org/' };
+        var window = {
+          addEventListener(name, listen) { listeners[name] = listen; },
+          webkit: { messageHandlers: { \(MiddleRelay.name): { postMessage(m) { clicks.push(m.click); } } } }
+        };
+        function setTimeout(f) { later.push(f); }
+        function send(button, shift, trusted, cancelled, extra = {}) {
+          const link = { tagName: 'A', href: 'https://example.org/page', hasAttribute() { return false; } };
+          const event = { button, shiftKey: shift, metaKey: button === 0, isTrusted: trusted, ...extra,
+                          composedPath() { return [link]; }, preventDefault() {}, stopImmediatePropagation() {} };
+          listeners[button === 1 ? 'auxclick' : 'click'](event);
+          event.defaultPrevented = cancelled;
+          later.splice(0).forEach(f => f());
+        }
+        """)
+        js.evaluateScript(MiddleRelay.watch)
+        XCTAssertNil(js.exception?.toString())
+        js.evaluateScript("""
+        send(1, false, true, false);
+        send(1, true, true, false);
+        send(0, false, true, false);
+        send(0, true, true, false);
+        send(1, false, false, false);
+        send(1, false, true, true);
+        for (const key of ['metaKey', 'ctrlKey', 'altKey']) send(1, false, true, false, { [key]: true });
+        """)
+        XCTAssertNil(js.exception?.toString())
+        let expected: [Eden.Tab.LinkClick] = [.middle, .shiftMiddle, .command, .shiftCommand,
+                                             .modifiedMiddle, .modifiedMiddle, .modifiedMiddle]
+        XCTAssertEqual(js.evaluateScript("clicks")?.toArray() as? [String], expected.map(\.rawValue))
+    }
+
+    func testOnlyChosenMiddleClickPeeks() throws {
+        _ = NSApplication.shared
+        let server = try LocalDownloadServer(size: 0)
+        defer { server.stop() }
+        let browser = Browser(record: WindowRecord())
+        let tab = browser.benchOpen(server.url("page"), shy: true)
+        browser.activeID = tab.id
+        let peeks = browser.prefs.peeksLinks, click = browser.prefs.peekClick
+        defer {
+            browser.closeAll()
+            browser.prefs.peeksLinks = peeks
+            browser.prefs.peekClick = click
+        }
+        _ = tab.web
+        let relay = try XCTUnwrap(tab.onLinkClick)
+        let target = server.url("page").appending(queryItems: [.init(name: "link", value: "1")])
+        let count = browser.tabs.count
+        browser.prefs.peekChoice = .middle
+        XCTAssertFalse(browser.middlePeeks(try XCTUnwrap(URL(string: "about:blank")), from: tab))
+        tab.popupGesture.record(origin: nil, kind: "middle", mainFrame: true)
+        relay(tab, target, .middle)
+        let peek = try XCTUnwrap(browser.peekTab)
+        XCTAssertTrue(peek.shy)
+        XCTAssertEqual(peek.address, target)
+        XCTAssertEqual(browser.peekFrom, tab.id)
+        XCTAssertEqual(browser.tabs.count, count)
+        XCTAssertTrue(tab.popupGesture.spent(), "The page cannot open a second window for this click")
+        let next = server.url("page").appending(queryItems: [.init(name: "link", value: "2")])
+        peek.onLinkClick?(peek, next, .middle)
+        XCTAssertEqual(browser.peekTab?.address, next)
+        XCTAssertEqual(browser.peekFrom, tab.id)
+        browser.closePeek()
+
+        relay(tab, target, .command)
+        XCTAssertNil(browser.peekTab)
+        XCTAssertEqual(browser.tabs.count, count + 1)
+        XCTAssertTrue(browser.active === tab)
+        browser.prefs.peekChoice = .shift
+        relay(tab, target, .middle)
+        XCTAssertNil(browser.peekTab)
+        XCTAssertEqual(browser.tabs.count, count + 2)
+        XCTAssertTrue(browser.active === tab)
+        browser.prefs.peekChoice = .off
+        relay(tab, target, .middle)
+        XCTAssertNil(browser.peekTab)
+        XCTAssertEqual(browser.tabs.count, count + 3)
+        browser.prefs.peekChoice = .middle
+        relay(tab, target, .shiftMiddle)
+        XCTAssertNil(browser.peekTab)
+        XCTAssertEqual(browser.tabs.count, count + 4)
+        XCTAssertFalse(browser.active === tab)
+        XCTAssertEqual(browser.active?.address, target)
+        XCTAssertEqual(browser.active?.shy, true)
     }
 
     /// An extension's manifest "Ctrl" is ⌘ on a Mac. When Eden has the ⌘

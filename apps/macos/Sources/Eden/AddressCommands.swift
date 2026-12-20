@@ -245,7 +245,7 @@ enum AddressCommand: Equatable {
     private static let alsoCalled: [String: String] = [
         "view.reader": "reader view", "tabs.mute": "mute", "view.float": "picture in picture pip",
         "view.inspector": "devtools developer tools", "view.hide": "zapper",
-        "view.style": "boost css",
+        "view.style": "boost css", "view.developerMode": "dev localhost cache inspector",
         // Pins are where pages are kept (#6): "bookmark" finds ⌘D.
         "tabs.pinRow": "bookmark this page",
     ]
@@ -264,6 +264,7 @@ enum AddressCommand: Equatable {
         if Command.archive.contains(id), prefs.tabLife == .never { return false }
         if Command.capture.contains(id), !prefs.capturesPages { return false }
         if Command.styles.contains(id), !browser.canEditSiteStyle { return false }
+        if id == "view.developerMode" { return browser.canToggleDeveloperMode }
         if id == "view.sitePanel", !prefs.sitesInPanel { return false }
         if id == "view.foldGroups", !browser.canFoldAllGroups { return false }
         if id == "view.unfoldGroups", !browser.canUnfoldAllGroups { return false }
