@@ -21,6 +21,7 @@ struct SideBar: View {
     @ObservedObject var prefs: Preferences
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var spotify = SpotifyPlayer.shared
+    @State private var tabPlayerHeight: CGFloat?
     private var spotifyHere: Bool { prefs.spotifyEnabled && spotify.showsRow }
     /// On the window's ground, beside the page's card (see CardEdge): the
     /// ground's colour and no edge of its own, the card's edge being the line.
@@ -168,13 +169,14 @@ struct SideBar: View {
             // Clear of the foot, which sits over the sidebar's bottom edge,
             // and of both players above it.
             .padding(.bottom, footHeight
-                     + (browser.player == nil ? 0 : rowHeight + SideBar.playerGap)
+                     + (browser.player == nil ? 0 : (tabPlayerHeight ?? rowHeight) + SideBar.playerGap)
                      + (spotifyHere ? SpotifyRow.height(prefs: prefs) + SideBar.playerGap : 0))
 
             VStack(spacing: 0) {
                 Spacer()
                 if let tab = browser.player {
                     PlayerRow(browser: browser, prefs: prefs, tab: tab)
+                        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { tabPlayerHeight = $0 }
                         .padding(.horizontal, 10)
                         .padding(.bottom, SideBar.playerGap)
                         .transition(.opacity)

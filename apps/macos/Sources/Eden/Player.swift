@@ -5,10 +5,8 @@ import SwiftUI
 // stays, with its play and a cross to put it away, until it plays again,
 // its page goes or the tab sleeps.
 //
-// Off unless turned on in Settings › Appearance › Tabs. Off, nothing of it
-// reaches a page: the pause
-// is two lines of script run in Eden's world when it is pressed, and
-// never before.
+// The ordinary row only runs script on a click. With the Spotify setting
+// on, its web player also reads the current song while the row is shown.
 //
 // For the newest tab to make a sound that is out of sight: not the page on
 // screen, nor the other page of a pair on screen, nor one out in the
@@ -84,11 +82,72 @@ extension Browser {
 /// The row itself, above the doors at the foot of the sidebar. A card's
 /// hairline rather than a tab's ground, so it never reads as one more tab.
 struct PlayerRow: View {
-    @Environment(\.greys) private var greys
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     @ObservedObject var tab: Tab
 
+    var body: some View {
+        if prefs.spotifyEnabled && SpotifyTab.accepts(tab) {
+            SpotifyTabRow(browser: browser, prefs: prefs, tab: tab)
+                .id(tab.id)
+        } else {
+            PlainPlayerRow(browser: browser, prefs: prefs, tab: tab)
+        }
+    }
+}
+
+private struct SpotifyTabRow: View {
+    @ObservedObject var browser: Browser
+    @ObservedObject var prefs: Preferences
+    @ObservedObject var tab: Tab
+    @State private var song: SpotifyTab?
+    @State private var hidden: SpotifyTrack?
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let song {
+                if song.track != hidden {
+                    SpotifyCard(prefs: prefs, track: song.track, icon: tab.icon, paused: tab.stilled,
+                                canGoBack: song.previous, canGoForward: song.next,
+                                destination: "Go to the tab", activate: { browser.select(tab) },
+                                close: close, send: send)
+                }
+            } else {
+                PlainPlayerRow(browser: browser, prefs: prefs, tab: tab)
+            }
+        }
+        .task {
+            while !Task.isCancelled, prefs.spotifyEnabled, browser.player === tab {
+                let latest = await SpotifyTab.read(tab)
+                guard !Task.isCancelled else { return }
+                if latest != song {
+                    if latest?.track != hidden { hidden = nil }
+                    song = latest
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+    }
+
+    private func close() {
+        if tab.stilled { tab.stilled = false } else { hidden = song?.track }
+    }
+
+    private func send(_ command: SpotifyCommand) {
+        guard browser.player === tab, prefs.spotifyEnabled else { return }
+        switch command {
+        case .play: tab.playAgain()
+        case .pause where song?.hasToggle != true: tab.still()
+        default: SpotifyTab.send(command, to: tab)
+        }
+    }
+}
+
+private struct PlainPlayerRow: View {
+    @Environment(\.greys) private var greys
+    @ObservedObject var browser: Browser
+    @ObservedObject var prefs: Preferences
+    @ObservedObject var tab: Tab
     @State private var hovering = false
 
     var body: some View {

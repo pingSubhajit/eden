@@ -886,7 +886,12 @@ final class Tab: ObservableObject, Identifiable {
     var playingVideo = false
     /// Paused from the player at the foot of the sidebar or from the tab's
     /// hover card, to be played again from either (see Player.swift).
-    @Published var stilled = false
+    @Published var stilled = false {
+        didSet { if !stilled { pausedWithSpotify = false } }
+    }
+    /// A pause through the web player's toggle, shared by the sidebar and
+    /// the hover card. Cleared on sound, dismissal or navigation.
+    var pausedWithSpotify = false
     /// Darkened by Eden, as its page last said (see Dusk.swift).
     @Published var dusked = false
     /// What the page measured: true, dark by itself; nil, not yet measured.
@@ -2918,6 +2923,10 @@ final class Tab: ObservableObject, Identifiable {
     /// The player's play: what its pause stopped, playing again.
     func playAgain() {
         guard stilled, let built else { return }
+        if pausedWithSpotify {
+            SpotifyTab.send(.play, to: self)
+            return
+        }
         for frame in media.frames {
             built.evaluateJavaScript(Player.again, in: frame, in: Web.world) { _ in }
         }

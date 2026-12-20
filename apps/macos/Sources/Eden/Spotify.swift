@@ -14,7 +14,7 @@ import SwiftUI
 struct SpotifyTrack: Equatable {
     let title: String
     let artist: String
-    /// The track's album cover, as Spotify's Apple event gives it (usually
+    /// The track's album cover, from the app or web player (usually
     /// https, sometimes a spotify:image: URI). Nil or unloadable: the row
     /// keeps its music-note placeholder.
     let artworkURL: String?
@@ -440,26 +440,10 @@ final class SpotifyPlayer: ObservableObject {
     }
 }
 
-/// The Spotify app's row at the foot of the sidebar, in one of two looks:
-/// thin like the tab rows, or taller with the album cover and the song and
-/// artist on two lines. A card's hairline like PlayerRow's, so it reads as
-/// a player and not as a tab; its previous, pause/play and next act on the
-/// Spotify app, and the rest of the row brings it forward.
+/// The desktop player owns its own controls even when a tab is playing too.
 struct SpotifyRow: View {
-    @Environment(\.greys) private var greys
     @ObservedObject var prefs: Preferences
     @ObservedObject var player: SpotifyPlayer
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private var reduced: Bool { reduceMotion || prefs.instantMotion }
-
-    @State private var hovering = false
-    /// Each line of the taller row slides only under its own pointer, not
-    /// whenever the whole card is hovered.
-    @State private var hoveringTitle = false
-    @State private var hoveringArtist = false
-    /// The thin row's one line slides under its pointer too.
-    @State private var hoveringLabel = false
 
     private static let icon: NSImage? = {
         guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: SpotifyBridge.bundleID) else { return nil }
@@ -473,6 +457,47 @@ struct SpotifyRow: View {
         case .artwork: return prefs.roomyTabs ? 50 : 44
         }
     }
+
+    var body: some View {
+        if let track = player.track {
+            SpotifyCard(prefs: prefs, track: track, icon: Self.icon, paused: player.pausedFromHere,
+                        destination: "Go to Spotify", activate: player.activate, close: player.close) { command in
+                switch command {
+                case .previous: player.previousFromRow()
+                case .next: player.nextFromRow()
+                case .play: player.playFromRow()
+                case .pause: player.pauseFromRow()
+                }
+            }
+        }
+    }
+}
+
+/// The two players share a look, but each controls only its own source.
+struct SpotifyCard: View {
+    @Environment(\.greys) private var greys
+    @ObservedObject var prefs: Preferences
+    let track: SpotifyTrack
+    let icon: NSImage?
+    let paused: Bool
+    var canGoBack = true
+    var canGoForward = true
+    let destination: String
+    let activate: () -> Void
+    let close: () -> Void
+    let send: (SpotifyCommand) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var reduced: Bool { reduceMotion || prefs.instantMotion }
+
+    @State private var hovering = false
+    /// Each line of the taller row slides only under its own pointer, not
+    /// whenever the whole card is hovered.
+    @State private var hoveringTitle = false
+    @State private var hoveringArtist = false
+    /// The thin row's one line slides under its pointer too.
+    @State private var hoveringLabel = false
 
     /// The cover's side: 4 points inside the row above and below.
     private var coverSide: CGFloat { prefs.roomyTabs ? 42 : 36 }
@@ -494,7 +519,7 @@ struct SpotifyRow: View {
         }
         .padding(.leading, leadingInset)
         .padding(.trailing, trailingInset)
-        .frame(height: Self.height(prefs: prefs))
+        .frame(height: SpotifyRow.height(prefs: prefs))
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
@@ -511,25 +536,25 @@ struct SpotifyRow: View {
                 .offset(x: 7, y: -7)
         }
         .contentShape(RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
-        .onTapGesture { player.activate() }
+        .onTapGesture { activate() }
         .onHover { hovering = $0 }
-        .help("Go to Spotify")
+        .help(destination)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(player.label)
-        .accessibilityAction(named: "Go to Spotify") { player.activate() }
-        .accessibilityAction(named: "Close") { player.close() }
+        .accessibilityLabel(track.label)
+        .accessibilityAction(named: Text(destination)) { activate() }
+        .accessibilityAction(named: "Close") { close() }
         .animation(Motion.quick, value: hovering)
-        .animation(Motion.quick, value: player.pausedFromHere)
+        .animation(Motion.quick, value: paused)
     }
 
     private var artworkLine: some View {
         HStack(spacing: Metrics.rowSpacing) {
-            SpotifyArtworkView(urlString: player.track?.artworkURL, side: coverSide)
+            SpotifyArtworkView(urlString: track.artworkURL, side: coverSide)
             VStack(alignment: .leading, spacing: 2) {
-                MarqueeText(text: player.track?.title ?? player.label, size: prefs.sideTitle,
+                MarqueeText(text: track.title, size: prefs.sideTitle,
                             weight: .medium, colour: titleColour, hovering: hoveringTitle, reduced: reduced)
                     .onHover { hoveringTitle = $0 }
-                MarqueeText(text: player.track?.artist ?? "",
+                MarqueeText(text: track.artist,
                             size: max(10.5, prefs.sideTitle - 1.5),
                             colour: artistColour, hovering: hoveringArtist, reduced: reduced)
                     .onHover { hoveringArtist = $0 }
@@ -541,8 +566,8 @@ struct SpotifyRow: View {
 
     private var thinLine: some View {
         HStack(spacing: Metrics.rowSpacing) {
-            Mark(icon: Self.icon, letter: "S", size: prefs.sideMark)
-            MarqueeText(text: player.label, size: prefs.sideTitle,
+            Mark(icon: icon, letter: "S", size: prefs.sideMark)
+            MarqueeText(text: track.label, size: prefs.sideTitle,
                         colour: titleColour, hovering: hoveringLabel, reduced: reduced)
                 .onHover { hoveringLabel = $0 }
                 .frame(minWidth: 48, maxWidth: .infinity)
@@ -552,7 +577,7 @@ struct SpotifyRow: View {
 
     private var compactLine: some View {
         HStack(spacing: 0) {
-            Mark(icon: Self.icon, letter: "S", size: prefs.sideMark)
+            Mark(icon: icon, letter: "S", size: prefs.sideMark)
             Spacer(minLength: 4)
             transport
         }
@@ -563,20 +588,22 @@ struct SpotifyRow: View {
         // Paused from the row, the close badge stays in sight with the play
         // button: closing is then the way to dismiss the paused card, not
         // moving the pointer away. Playing, it follows the pointer as before.
-        if hovering || player.pausedFromHere {
-            SpotifyCloseBadge { player.close() }
+        if hovering || paused {
+            SpotifyCloseBadge { close() }
                 .transition(Motion.reduced ? .identity : .scale(scale: 0.9).combined(with: .opacity))
         }
     }
 
     private var transport: some View {
         HStack(spacing: 1) {
-            SpotifyControlButton(symbol: "backward.fill", help: "Previous") { player.previousFromRow() }
-            SpotifyControlButton(symbol: player.pausedFromHere ? "play.fill" : "pause.fill",
-                                 help: player.pausedFromHere ? "Play" : "Pause") {
-                if player.pausedFromHere { player.playFromRow() } else { player.pauseFromRow() }
+            SpotifyControlButton(symbol: "backward.fill", help: "Previous") { send(.previous) }
+                .disabled(!canGoBack).opacity(canGoBack ? 1 : 0.4)
+            SpotifyControlButton(symbol: paused ? "play.fill" : "pause.fill",
+                                 help: paused ? "Play" : "Pause") {
+                send(paused ? .play : .pause)
             }
-            SpotifyControlButton(symbol: "forward.fill", help: "Next") { player.nextFromRow() }
+            SpotifyControlButton(symbol: "forward.fill", help: "Next") { send(.next) }
+                .disabled(!canGoForward).opacity(canGoForward ? 1 : 0.4)
         }
     }
 }
@@ -680,9 +707,8 @@ private struct SpotifyArtworkView: View {
     }
 }
 
-/// Album covers fetched from the address Spotify's scripting dictionary
-/// gives for the track. One fetch per address at a time, cached in memory;
-/// a missing, failed or non-web address simply leaves the placeholder.
+/// Album covers from the web player or the app. One fetch per address at
+/// a time, cached in memory. Missing covers leave the placeholder.
 @MainActor
 final class SpotifyArtwork {
     static let shared = SpotifyArtwork()
