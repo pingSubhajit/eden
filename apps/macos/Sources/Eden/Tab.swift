@@ -926,11 +926,13 @@ final class Tab: ObservableObject, Identifiable {
     var onSearch: ((Tab, String) -> Void)?
     /// "Add to Eden" was pressed on the Chrome Web Store page this tab shows.
     var onStoreAdd: ((Tab) -> Void)?
-    /// The middle button was let go over a link. The browser opens it in a
-    /// tab of its own beside this one, without leaving the page you are on.
-    /// ⌘-click on a link the page would have kept for itself: the same,
-    /// in front when ⇧ was held too (see MiddleRelay).
-    var onMiddleClick: ((Tab, URL, Bool) -> Void)?
+    /// Only a plain middle click can be a peek. Both buttons with ⇧ open
+    /// in front, so the relay keeps the button as well as the modifier.
+    enum LinkClick: String {
+        case middle, modifiedMiddle, shiftMiddle, command, shiftCommand
+        var foreground: Bool { self == .shiftMiddle || self == .shiftCommand }
+    }
+    var onLinkClick: ((Tab, URL, LinkClick) -> Void)?
     /// A page on this Mac's link to another file, clicked: here, or in a
     /// tab of its own for target="_blank" (see MiddleRelay).
     var onFileLink: ((Tab, URL, Bool) -> Void)?
@@ -2712,6 +2714,7 @@ final class Tab: ObservableObject, Identifiable {
         // Out of sight, in its turn (LoadTurns).
         nextLoad()
         let again = address.flatMap { hollow || $0.isFileURL ? $0 : nil }
+        let fromOrigin = fromOrigin || DevMode.shared.skipsCache(pageAddress)
         loadInTurn(web, token: loadGeneration) { _, view in
             if let again {
                 view.openNow(again)
@@ -3046,8 +3049,7 @@ final class AudioWatch: NSObject {
 
 /// The middle button on a link, as the page reports it.
 ///
-/// A middle-click on a link opens it beside the tab you are on, in every
-/// other browser, and WebKit leaves that to the browser: it tells the page
+/// A middle-click on a link opens a tab or a peek. WebKit tells the page
 /// about the click and hands this app no navigation action for it at all, the
 /// way it does for ⌘-click (and where it does report a button, it answers
 /// with a mask — 1 left, 2 right, 4 middle — so a check for the middle button
@@ -3085,7 +3087,11 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
         var href = link(e);
         if (!href) return;
         setTimeout(function () {
-          if (!e.defaultPrevented) window.webkit.messageHandlers.officeMiddle.postMessage({ href: href });
+          if (!e.defaultPrevented) {
+            var modified = e.metaKey || e.ctrlKey || e.altKey;
+            var click = e.shiftKey ? 'shiftMiddle' : modified ? 'modifiedMiddle' : 'middle';
+            window.webkit.messageHandlers.officeMiddle.postMessage({ href: href, click: click });
+          }
         }, 0);
       }, true);
       // ⌘-click on a link: a tab of its own, whatever the page does with
@@ -3104,7 +3110,7 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
         if (href.split('#')[0] === location.href.split('#')[0]) return;
         e.preventDefault();
         e.stopImmediatePropagation();
-        window.webkit.messageHandlers.officeMiddle.postMessage({ href: href, front: e.shiftKey });
+        window.webkit.messageHandlers.officeMiddle.postMessage({ href: href, click: e.shiftKey ? 'shiftCommand' : 'command' });
       }, true);
       // A page on this Mac linking to another file. WebKit lets a file page
       // read only its own folder, and drops a click on a link out of it
@@ -3175,15 +3181,15 @@ final class MiddleRelay: NSObject, WKScriptMessageHandler {
         }
         guard let body = message.body as? [String: Any],
               message.frameInfo.isMainFrame,
+              let name = body["click"] as? String, let click = Tab.LinkClick(rawValue: name),
               let href = body["href"] as? String,
               let url = URL(string: href),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https"
         else { return }
-        let front = body["front"] as? Bool ?? false
         MainActor.assumeIsolated { [weak self] in
             guard let self, let tab else { return }
-            tab.onMiddleClick?(tab, url, front)
+            tab.onLinkClick?(tab, url, click)
         }
     }
 }

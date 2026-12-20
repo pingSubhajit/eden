@@ -202,6 +202,14 @@ final class SettingsIndexTests: XCTestCase {
             prefs.peekChoice = .optionCommand
             XCTAssertEqual(Store.settings.object(forKey: "links.peek") as? Bool, true)
             XCTAssertEqual(Store.settings.string(forKey: "links.peekClick"), "optionCommand")
+            XCTAssertTrue(SettingsIndex.find("middle click").contains { $0.id == "links.peek" })
+            XCTAssertTrue(SettingsIndex.apply("links.peek", "middle", to: prefs))
+            XCTAssertEqual(Preferences().peekChoice, .middle)
+            XCTAssertEqual(prefs.peekChoice.title, "Middle-click")
+            prefs.peekChoice = .off
+            let reopened = Preferences()
+            XCTAssertEqual(reopened.peekChoice, .off)
+            XCTAssertEqual(reopened.peekClick, .middle)
         }
     }
 

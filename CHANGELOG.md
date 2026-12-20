@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, Developer Mode puts the full address, Web Inspector and cache controls in a floating bar.
+- On Mac, you can set a middle click to open links in Peek.
+
 - On Mac, rest the pointer on a tab to see the memory its page process uses. Turn this on in View or Settings.
 - On Mac, Find can centre a match and point it out in a yellow bubble. Turn it on in Settings.
 

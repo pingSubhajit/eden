@@ -21,13 +21,23 @@ import WebKit
 extension Browser {
     /// ⌥⌘I: the inspector, or put away if it is up.
     func toggleInspector() {
-        guard let inspector = inspector() else { return }
+        guard let active else { return }
+        toggleWebInspector(on: active)
+    }
+
+    /// A bar in Split View belongs to its own page, even before it has focus.
+    func toggleWebInspector(on tab: Tab) {
+        guard tab.isWeb, let inspector = inspector(of: tab.web) else { return }
         if asks(inspector, "isVisible") {
             send(inspector, "close")
         } else {
             send(inspector, "show")
             watch(inspector, tries: 12)
         }
+    }
+
+    func webInspectorOpen(on web: WKWebView) -> Bool {
+        inspector(of: web).map { asks($0, "isVisible") } ?? false
     }
 
     /// ⌥⌘J: the inspector, at its console.

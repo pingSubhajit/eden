@@ -422,7 +422,7 @@ enum SettingsIndex {
         .init(id: "links.peek", group: "mouse", icon: "eye",
               title: "Peek at a link", detail: "Its page opens in a panel over the one you're reading",
               more: "Escape puts it away; the other button keeps it as a tab. Each tab keeps its own peek, back when you return to the tab.",
-              keys: ["links.peek", "links.peekClick"], words: ["preview", "shift click", "peek", "keep peek", "switch tabs"]),
+              keys: ["links.peek", "links.peekClick"], words: ["preview", "shift click", "middle click", "middle-click", "peek", "keep peek", "switch tabs"]),
         .init(id: "autoscroll", group: "mouse", icon: "arrow.up.and.down.circle",
               title: "Scroll with the middle button", detail: "Click the wheel, then move the mouse to scroll, as on Windows",
               keys: ["autoscroll"], words: ["middle click", "autoscroll", "wheel"]),
@@ -449,6 +449,11 @@ enum SettingsIndex {
               title: "Found something wrong?", detail: "Opens a draft with the version already in it", words: ["bug", "feedback", "report"]),
         .init(id: "about.notes", group: "updates", icon: "sparkles",
               title: "What's new", detail: "Every version's notes, newest first", words: ["release notes", "changelog"]),
+        .init(id: "developer.local", group: "developer", icon: "chevron.left.forwardslash.chevron.right",
+              title: "Developer Mode for local sites", detail: "Show the full address and tools on local pages such as localhost and .test",
+              more: "The bar lets you open Web Inspector, reload once without the cache or skip the cache on every reload until you quit. Use the site controls or View › Developer Mode to turn it on or off for any site. Eden remembers that choice.",
+              keys: [DevMode.localKey, DevMode.sitesKey],
+              words: ["dev mode", "127.0.0.1", "dev server", "full url", "disable cache", "hard reload", "devtools"]),
         .init(id: "bench", group: "developer", icon: "terminal",
               title: "Let a script drive Eden", detail: "A local socket for testing; its tabs never take over",
               more: "Its tabs open beside yours with a flask on them. See ./bench.",
@@ -592,9 +597,9 @@ enum FloatOwn: String, CaseIterable, Identifiable {
 /// Peek at a link: Off, or the click that does it. `links.peek` and
 /// `links.peekClick`.
 enum PeekChoice: String, CaseIterable, Identifiable {
-    case off, shift, optionShift, optionCommand
+    case off, shift, optionShift, optionCommand, middle
     var id: String { rawValue }
-    var title: String { self == .off ? "Off" : click!.title }
+    var title: String { click?.title ?? "Off" }
     var click: PeekClick? { PeekClick(rawValue: rawValue) }
 }
 

@@ -1,13 +1,13 @@
 import SwiftUI
 import WebKit
 
-// A peek at a link, Arc's way: a modified click opens its page in a panel
+// A peek at a link: the chosen click opens its page in a panel
 // over the one you are reading, which stays where it was underneath. Escape,
 // a click beside the panel or its cross puts it away; its other button keeps
 // it, as a tab beside this one, loaded as it is.
 //
-// Settings › General turns peeking off; Settings › Shortcuts chooses the
-// click, Shift-click unless changed.
+// Settings › Keyboard & Mouse chooses the click or turns peeking off.
+// Shift-click unless changed.
 //
 // The page is a tab of its own, only not in the row: keeping it is moving
 // it there, with nothing loaded twice.
@@ -193,7 +193,21 @@ extension Browser {
         if let waiting = waitingPeeks.removeValue(forKey: tab.id) { letGo(waiting.page) }
     }
 
-    /// A modified click on a link, from a tab in the row.
+    /// A plain middle click from MiddleRelay. Eden keeps one panel per
+    /// tab, so a link in the panel itself goes into that panel's history.
+    func middlePeeks(_ url: URL, from tab: Tab) -> Bool {
+        guard prefs.peeksLinks, prefs.peekClick == .middle, Self.peekable(url) else { return false }
+        if peekInFront {
+            guard tab === peekTab else { return false }
+            tab.go(to: url)
+        } else {
+            guard tabs.contains(where: { $0 === tab }) else { return false }
+            peek(url, from: tab)
+        }
+        return true
+    }
+
+    /// A link from a tab in the row.
     func peek(_ url: URL, from tab: Tab) {
         makeRoomForPeek(over: tab)
         if tab.pin != nil, let host = url.host()?.lowercased() { tab.peeked = (Vault.registrable(host), Date()) }

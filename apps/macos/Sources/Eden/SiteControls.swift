@@ -509,6 +509,8 @@ private struct SiteSettings: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject var tab: Tab
 
+    @ObservedObject private var mode = DevMode.shared
+
     /// The page's address, when it is a website's.
     private var web: URL? {
         guard let url = tab.pageAddress, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return nil }
@@ -570,6 +572,21 @@ private struct SiteSettings: View {
                         help: tab.shy ? "Only in this private tab, until it closes. Uses more memory."
                             : "Prevents sleep and automatic closure, even when memory is low. You can still close the tab.") {
                 browser.keepAwake(!on, for: tab)
+            }
+        }
+        if DevMode.host(of: web) != nil {
+            let on = mode.isOn(tab)
+            SettingLine(symbol: "chevron.left.forwardslash.chevron.right", title: "Developer Mode",
+                        state: on ? "On" : "Off", on: on,
+                        help: "Show the full address, Web Inspector and reload tools for this site") {
+                mode.toggle(tab)
+            } accessory: {
+                if let key = ShortcutStore.shared.key(for: "view.developerMode") {
+                    Text(key.display)
+                        .font(SiteControlsMetrics.state)
+                        .foregroundStyle(Palette.muted)
+                        .allowsHitTesting(false)
+                }
             }
         }
         // The page's size, remembered for the site (see Tab.rememberZoom):

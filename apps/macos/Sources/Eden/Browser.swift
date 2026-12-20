@@ -8140,10 +8140,9 @@ final class Browser: NSObject, ObservableObject {
             self.open(url, foreground: true, from: tab)
         }
         tab.onStoreAdd = { [weak self] tab in self?.addFromStore(tab) }
-        // The middle button on a link opens it beside the tab you are on, as
-        // it does in every other browser (see MiddleRelay).
-        // From a private tab, the new one is private too, as for ⌘-click.
-        tab.onMiddleClick = { [weak self] tab, url, front in self?.openClicked(url, foreground: front, from: tab, view: tab.built) }
+        tab.onLinkClick = { [weak self] tab, url, click in
+            self?.openClicked(url, foreground: click.foreground, from: tab, view: tab.built, middle: click == .middle)
+        }
         tab.onCross = { [weak self] tab, url in self?.replace(tab, going: url) }
         tab.onFileLink = { [weak self] tab, url, blank in
             if blank { self?.open(url, foreground: true, from: tab) } else { tab.go(to: url) }
@@ -9274,8 +9273,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // button is answered).
         //
         // Should a WebKit ever hand one over for the middle button after all,
-        // it is cancelled: MiddleRelay has already opened the link in a tab of
-        // its own, and letting this one through would take the page there too.
+        // cancel it. MiddleRelay already handled the link.
         if action.navigationType == .linkActivated, action.buttonNumber == 4 {
             decisionHandler(.cancel)
             return
@@ -9285,6 +9283,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // a link just goes.
         if prefs.peeksLinks, action.navigationType == .linkActivated,
            ["http", "https"].contains(scheme),
+           prefs.peekClick.modified,
            action.modifierFlags.intersection([.shift, .command, .option, .control]) == prefs.peekClick.flags,
            let from = tab(for: webView), !peekInFront {
             decisionHandler(.cancel)
@@ -9643,7 +9642,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// opened a window for that click, it is the tab — put where the click
     /// asked, behind unless ⇧ was held — and no second one opens. Otherwise
     /// the click is spent, and a window.open after it gets nothing.
-    private func openClicked(_ url: URL, foreground: Bool, from source: Tab?, view: WKWebView?) {
+    private func openClicked(_ url: URL, foreground: Bool, from source: Tab?, view: WKWebView?, middle: Bool = false) {
         let opener = view.flatMap { popupTab(for: $0) }
         if let made = opener?.popupGesture.claim(),
            let tab = Browsers.all.lazy.flatMap(\.tabs).first(where: { $0.id == made }) {
@@ -9670,6 +9669,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             }
             return
         }
+        // Claim the gesture first so a page script and the relay cannot
+        // open both a tab and a peek for the same click.
+        if middle, let source, middlePeeks(url, from: source) { return }
         // To a site Settings sends to another space: there, in front.
         if sendToSpace(url, from: source) { return }
         open(url, foreground: foreground, from: source, mayWait: true, link: true)
