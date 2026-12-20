@@ -26,7 +26,7 @@ final class FollowFileTests: XCTestCase {
         XCTAssertEqual(read, [
             "look", "sidePosition", "sideHides", "roomyTabs", "sideWidth",
             "sidePanelWidth", "cards", "glyph", "tabsGive", "showsTabShortcuts", "alwaysShowsDownloads",
-            "instantMotion", "paneToolbars", "glass", "glassPages", "glassStyle", "glassClear", "glassGrain",
+            "instantMotion", "paneToolbars", "splitControls", "glass", "glassPages", "glassStyle", "glassClear", "glassGrain",
         ])
     }
 

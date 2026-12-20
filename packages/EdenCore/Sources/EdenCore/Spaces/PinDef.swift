@@ -23,13 +23,33 @@ public struct PinDef: Codable, Equatable, Sendable {
     /// reads it as the folder it was before groups were kept.
     public var group: UUID? = nil
 
+    /// A split pinned on this device. Only its first pin carries the layout.
+    /// The page addresses stay on their own pins, never in the layout.
+    public var pair: UUID? = nil
+    public var shape: SplitShape? = nil
+
+    public struct SplitShape: Codable, Equatable, Sendable {
+        public enum Axis: String, Codable, Sendable { case horizontal, vertical }
+        public var axis: Axis
+        public var lanes: [Int]
+        public var sizes: [Double]
+        public var across: [Double]
+
+        public init(axis: Axis, lanes: [Int], sizes: [Double], across: [Double]) {
+            self.axis = axis
+            self.lanes = lanes
+            self.sizes = sizes
+            self.across = across
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case id, letter, home, title, name, listed
+        case id, letter, home, title, name, listed, pair, shape
         case group = "folder"
     }
 
     public init(id: UUID, letter: String, home: String, title: String, name: String? = nil,
-                listed: Bool? = nil, group: UUID? = nil) {
+                listed: Bool? = nil, group: UUID? = nil, pair: UUID? = nil, shape: SplitShape? = nil) {
         self.id = id
         self.letter = letter
         self.home = home
@@ -37,6 +57,8 @@ public struct PinDef: Codable, Equatable, Sendable {
         self.name = name
         self.listed = listed
         self.group = group
+        self.pair = pair
+        self.shape = shape
     }
 }
 

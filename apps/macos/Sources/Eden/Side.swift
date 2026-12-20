@@ -470,7 +470,7 @@ struct SideBar: View {
     /// one's (ColumnLayout, `column`) so the two read as one column while
     /// they pass — and nothing to press until it is the one on screen.
     private func preview(_ row: Parked, space: UUID) -> some View {
-        let pins = row.tabs.filter { $0.pin != nil && !$0.listed }
+        let pins = row.tabs.filter { $0.pin != nil && !$0.listed && stands($0, in: row) }
         let cells = pinCells(pins.count)
         return VStack(alignment: .leading, spacing: 0) {
             if !pins.isEmpty {
@@ -478,7 +478,7 @@ struct SideBar: View {
                     PinGrid(cells: cells) {
                         ForEach(Array(pins.enumerated()), id: \.element.id) { index, tab in
                             PinSquare(browser: browser, prefs: prefs, tab: tab, live: tab.id == row.active, width: cells[index].width, height: cells[index].height,
-                                      interactive: false)
+                                      interactive: false, parked: row)
                         }
                     }
                 }
@@ -494,15 +494,20 @@ struct SideBar: View {
         .allowsHitTesting(false)
     }
 
+    private func stands(_ tab: Tab, in row: Parked) -> Bool {
+        !prefs.splitView || !row.splits.contains { $0.left != tab.id && $0.contains(tab.id) }
+    }
+
     /// Another space's column under its squares, laid out as it was left:
     /// its rows in their kept groups, its tabs and its groups, each folded
     /// group showing only the tab in front, if it is one of its own.
     private func parkedLayout(_ row: Parked, space: UUID) -> ColumnLayout<Tab> {
-        let listed = row.tabs.filter { $0.pin != nil && $0.listed }
+        let listed = row.tabs.filter { $0.pin != nil && $0.listed && stands($0, in: row) }
         let groups = Pins.groups(space)
         let kept = browser.keptItems(listed, space: space).map { item -> SideItem in
             guard case .group(let group, let members) = item, group.collapsed else { return item }
-            return .group(group, members.filter { $0.id == row.active })
+            let front = prefs.splitView ? row.active.flatMap { id in row.splits.first { $0.contains(id) }?.left } : nil
+            return .group(group, members.filter { $0.id == (front ?? row.active) })
         }
         let open = row.drawnItems(groupsOn: prefs.usesTabGroups, splitView: prefs.splitView).map { item -> SideItem in
             switch item {
@@ -699,7 +704,7 @@ struct SideBar: View {
                                      cross: { squareOverRows(tab, $0) },
                                      land: { squareLand(tab, $0) },
                                      keep: { let order = browser.pinOrder; return { browser.putBack(order) } },
-                                     back: PressBack(browser: browser, pin: tab)) { browser.move(tab, to: $0) })
+                                     back: PressBack(browser: browser, pin: tab)) { browser.moveDisplayedTab(tab, to: $0) })
             }
             if let ghost, let tab = crossingTab {
                 PinGhost(tab: tab, width: all[ghost].width, height: all[ghost].height)
@@ -905,8 +910,8 @@ struct SideBar: View {
     /// A tab's row, at the top of an area or in a group, above the line or
     /// under it: carried along its own run, the others making way, or out
     /// of it, the run it is over parting for it (`carrying`). Only a tab
-    /// under the line is a pair's or can leave the window (TabDrag, TabLift):
-    /// a pin is one page, and stays.
+    /// under the line can leave the window (TabDrag, TabLift). A pinned
+    /// split travels as one row.
     @ViewBuilder
     private func tabRow(_ row: ColumnLayout<Tab>.Row, run: ColumnRun, index: Int, steps: [CGFloat], drawn: Drawn) -> some View {
         let tab = row.member
@@ -1015,7 +1020,7 @@ struct SideBar: View {
             } else if prefs.usesTabGroups {
                 browser.moveItem(.tab(tab.id), to: index)
             } else {
-                browser.moveDisplayedTab(tab, to: index + browser.pinnedCount)
+                browser.moveDisplayedTab(tab, to: index + browser.displayedPinCount)
             }
         case .kept:
             browser.moveKept(carrying: tab, in: run.group, to: index)
@@ -1329,7 +1334,7 @@ struct SideBar: View {
 
     /// Where among the squares `tab` would land with the hand at `point`
     /// (the column's space): nil off the grid, or for what it won't take —
-    /// a pair, a private tab, a square already there.
+    /// a private tab, a split with a draft, a square already there.
     private func squareSlot(for tab: Tab, at point: CGPoint) -> Int? {
         let squares = browser.squarePins.filter { $0.id != tab.id }
         let gridShown = !squares.isEmpty || ghostSquare != nil
@@ -1514,13 +1519,21 @@ private struct PinSquare: View, Equatable {
     private let peek: Tab?
     /// Pressed and pointed at: not in another space's column passing by.
     private let interactive: Bool
+    private let pair: TabSplit?
+    private let pages: [Tab]
 
     init(browser: Browser, prefs: Preferences, tab: Tab, live: Bool,
-         width: CGFloat = 34, height: CGFloat = 34, interactive: Bool = true) {
+         width: CGFloat = 34, height: CGFloat = 34, interactive: Bool = true, parked: Parked? = nil) {
         self.browser = browser
         self.prefs = prefs
         self.tab = tab
-        self.live = live
+        let splits = parked?.splits ?? browser.splits
+        let pair = prefs.splitView ? splits.first { $0.left == tab.id } : nil
+        self.pair = pair
+        let row = parked?.tabs ?? browser.tabs
+        pages = pair?.tabs.compactMap { id in row.first { $0.id == id } } ?? []
+        let front = interactive ? browser.liveID : parked?.active
+        self.live = live || front.map { pair?.contains($0) == true } == true
         self.width = width
         self.height = height
         self.interactive = interactive
@@ -1532,7 +1545,7 @@ private struct PinSquare: View, Equatable {
 
     static func == (a: PinSquare, b: PinSquare) -> Bool {
         a.browser === b.browser && a.prefs === b.prefs && a.tab === b.tab && a.live == b.live && a.width == b.width && a.height == b.height
-            && a.interactive == b.interactive && a.lettering == b.lettering && a.selected == b.selected
+            && a.pair == b.pair && a.interactive == b.interactive && a.lettering == b.lettering && a.selected == b.selected
             && a.pickedAmongOthers == b.pickedAmongOthers && a.peek === b.peek
     }
 
@@ -1565,6 +1578,9 @@ private struct PinSquare: View, Equatable {
                 PinField(browser: browser, tab: tab)
             } else if let number = shortcutNumbers[tab.id] {
                 TabShortcutNumber(number: number)
+            } else if let pair {
+                PairSquareIcons(split: pair, tabs: pages, scale: scale, icons: prefs.glyph == .icons)
+                    .frame(width: width * 0.8, height: height * 0.8)
             } else if tab.loading {
                 // Its page on the way, as a row's ring says.
                 Ring(size: scale * 11 / 34)
@@ -1619,12 +1635,12 @@ private struct PinSquare: View, Equatable {
         .modifier(TabPress(enabled: !lettering && !pickedAmongOthers, active: live, selected: $selectedOnPress,
                            pressing: $pressed) {
             browser.clearTabSelection()
-            browser.select(tab)
+            browser.select(browser.entry(tab))
         })
         .modifier(OneClick(double: live) {
             guard !selectedOnPress, TabClick.flags.intersection([.command, .shift, .option]).isEmpty else { return }
             browser.clearTabSelection()
-            if live { browser.goHome(tab) } else { browser.select(tab) }
+            if live { browser.goHome(tab) } else { browser.select(browser.entry(tab)) }
         })
         .modifier(ModifiedTabClick { browser.extendTabSelection(to: tab, modifiers: $0) })
         .modifier(OptionClick { if !lettering { browser.optionClick(tab) } })
@@ -1639,7 +1655,7 @@ private struct PinSquare: View, Equatable {
         .modifier(TabAccessibility(label: tab.label, live: live, open: lettering, closing: closeMark.name) {
             guard interactive else { return }
             browser.clearTabSelection()
-            browser.select(tab)
+            browser.select(browser.entry(tab))
         } close: {
             guard interactive else { return }
             if closeMark == .delete { browser.deletePin(tab) } else { browser.close(tab) }
@@ -1648,6 +1664,49 @@ private struct PinSquare: View, Equatable {
         })
         .animation(nil, value: hovering)
         .transition(.scale(scale: 0.8).combined(with: .opacity))
+    }
+}
+
+/// The icons of a split pinned whole, in one square: each page's where the
+/// page stands in the split, side by side or stacked, as the split is laid.
+private struct PairSquareIcons: View {
+    let split: TabSplit
+    let tabs: [Tab]
+    let scale: CGFloat
+    let icons: Bool
+
+    /// Laid evenly: a square is too small for the shares to mean much.
+    private var even: TabSplit {
+        var even = split
+        even.makeEven()
+        return even
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let laid = even.geometry(in: geo.size, gutter: scale * 2 / 34)
+            let side = min(scale * (tabs.count > 2 ? 11 : 14) / 34,
+                           laid.pages.map { min($0.width, $0.height) }.min() ?? 0)
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(tabs.enumerated()), id: \.element.id) { index, tab in
+                    if index < laid.pages.count {
+                        PairSquareIcon(tab: tab, size: side, icons: icons)
+                            .frame(width: side, height: side)
+                            .position(x: laid.pages[index].midX, y: laid.pages[index].midY)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private struct PairSquareIcon: View {
+    @ObservedObject var tab: Tab
+    let size: CGFloat
+    let icons: Bool
+
+    var body: some View {
+        Mark(icon: icons ? tab.icon : nil, letter: tab.pin ?? tab.monogram, size: size)
     }
 }
 
@@ -1963,11 +2022,7 @@ private struct SideRow: View, Equatable {
         .onAppear { if interactive { Bench.rowAppeared(tab.id, hover: hover) } }
         .onDisappear { if interactive { Bench.rowDisappeared(tab.id) } }
         .contextMenu { if interactive { TabMenu(browser: browser, tab: tab, close: close) } }
-        .background {
-            if interactive && prefs.splitView {
-                SplitDropZone(browser: browser, tab: tab, kind: .strip)
-            }
-        }
+        .modifier(SplitDropMarks(browser: browser, tab: tab, on: interactive && prefs.splitView))
     }
 
     private func hover(_ over: Bool) { hovering = over }

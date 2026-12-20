@@ -97,6 +97,7 @@ struct Carried: ViewModifier {
     let move: (Int) -> Void
 
     @State private var held = false
+    @State private var merging = false
     @State private var from = 0
     /// Where in the row its leading edge was when it was picked up.
     @State private var start: CGFloat = 0
@@ -163,7 +164,7 @@ struct Carried: ViewModifier {
             .transaction { if held { $0.animation = nil } }
             .zIndex(held ? 1 : 0)
             .shadow(color: .black.opacity(held ? 0.14 : 0), radius: 12, y: 4)
-            .opacity(held && (faded || lifted) ? 0.4 : 1)
+            .opacity(held && merging ? 0 : held && (faded || lifted) ? 0.4 : 1)
             .gesture(
                 DragGesture(minimumDistance: 5, coordinateSpace: .named(space))
                     .updating($carrying) { _, carrying, _ in carrying = true }
@@ -186,7 +187,7 @@ struct Carried: ViewModifier {
                         var splitting = false
                         if let browser, let tab, browser.prefs.splitView {
                             splitting = TabDrag.shared.update(browser: browser, tab: tab,
-                                                              translation: value.translation)
+                                                              translation: value.translation, column: true)
                         }
                         // After the update, which works out the half of a
                         // pair that was picked up.
@@ -220,7 +221,13 @@ struct Carried: ViewModifier {
                             // rather than moving along the row as it goes.
                             return
                         }
-                        let target = Carried.slot(at: start + travel, carrying: index, in: steps)
+                        let target: Int
+                        if browser?.prefs.splitView == true, tab?.pin == nil {
+                            let grab = origin.map { value.startLocation.y - $0 } ?? length / 2
+                            target = Carried.slot(pointer: start + grab + travel, carrying: index, in: steps)
+                        } else {
+                            target = Carried.slot(at: start + travel, carrying: index, in: steps)
+                        }
                         if target != index {
                             reordered = true
                             withAnimation(Motion.settle) { move(target) }
@@ -236,15 +243,34 @@ struct Carried: ViewModifier {
                             // Asked while the drag still knows which half
                             // of a pair is carried: finishing forgets it.
                             if TabDrag.shared.cancelledID != tab.id { askOnceMore(at: value.location) }
+                            let waiting = TabDrag.shared.waitingToMerge
                             let finished = TabDrag.shared.finish(browser: browser, tab: tab)
                             let source = finished.source
                             // Let go over the pins, or out of them: theirs,
                             // before anything else here.
                             let cancelled: Bool
                             if case .cancelled = finished.drop { cancelled = true } else { cancelled = false }
-                            if land?(cancelled ? nil : value.location) != true {
+                            let splits: Bool
+                            switch finished.drop {
+                            case .onto, .stage: splits = true
+                            default: splits = false
+                            }
+                            if splits {
+                                _ = land?(nil)
+                                // Undo must see the order at pick-up, before
+                                // the other rows made way for the drag.
+                                if reordered { giveBack() }
+                            }
+                            if splits || land?(cancelled ? nil : value.location) != true {
                                 switch finished.drop {
-                                case .stage(let target, let onLeft):
+                                case .stage(let target, let edge):
+                                    if let pair = browser.split(for: source), !pair.contains(target.id) {
+                                        browser.dropGroup(source, onto: target, on: edge)
+                                    } else {
+                                        browser.pair(source, with: target, on: edge,
+                                                     whole: browser.dropsOnWholeSplit(source, onto: target))
+                                    }
+                                case .onto(let target, let onLeft):
                                     browser.pair(source, with: target, onLeft: onLeft)
                                 case .strip(let target):
                                     // Into the gap open for it: where it was
@@ -264,7 +290,12 @@ struct Carried: ViewModifier {
                                 case .outside:
                                     if placed?(CarriedDrop(row: tab, source: source, detaching: false,
                                                            drawn: origin.map { $0 + travel }, point: value.location)) == true { break }
-                                    _ = browser.dragOut(source, at: finished.point)
+                                    if waiting {
+                                        let slot = Carried.slot(at: start + travel, carrying: index, in: steps)
+                                        if slot != index { withAnimation(Motion.settle) { move(slot) } }
+                                    } else {
+                                        _ = browser.dragOut(source, at: finished.point)
+                                    }
                                 case .cancelled:
                                     if reordered { giveBack() }
                                 }
@@ -295,6 +326,13 @@ struct Carried: ViewModifier {
             // Its row gone with the button still down, by closing it or by
             // the drop itself: nothing here will hear the rest of the drag.
             .onDisappear { if lifted { TabLift.shared.put() } }
+            .onReceive(TabMerge.shared.$shown) { shown in
+                guard held || merging else { return }
+                let now = held && shown != nil && shown?.sourceID == (tab.flatMap { TabDrag.shared.source(of: $0)?.id } ?? tab?.id)
+                if now != merging {
+                    merging = now
+                }
+            }
             .onReceive(TabDrag.shared.$cancelledID) { id in
                 guard id == tab?.id, held else { return }
                 escape()
@@ -356,6 +394,26 @@ struct Carried: ViewModifier {
             slot += 1
         }
         while slot > 0, edge < before - others[slot - 1] / 2 {
+            slot -= 1
+            before -= others[slot]
+        }
+        return slot
+    }
+
+    /// Pass a row only beyond the middle where a hold would split it.
+    static func slot(pointer: CGFloat, carrying index: Int, in steps: [CGFloat]) -> Int {
+        guard steps.indices.contains(index) else { return index }
+        var others = steps
+        let own = others.remove(at: index)
+        let through = 0.5 + TabDrag.ontoShare
+        var slot = index
+        // Where the carried item's place starts, among the others.
+        var before = leading(of: slot, in: others)
+        while slot < others.count, pointer > before + own + others[slot] * through {
+            before += others[slot]
+            slot += 1
+        }
+        while slot > 0, pointer < before - others[slot - 1] * through {
             slot -= 1
             before -= others[slot]
         }

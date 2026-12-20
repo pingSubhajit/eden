@@ -336,13 +336,14 @@ struct EdenApp: App {
                 }
                 if let tab = browser.active {
                     if tab.pin == nil {
-                        Button("Pin Tab") { browser.pin(browser.frontTabs, listed: false) }
+                        let whole = browser.pinnableSplit(tab) != nil
+                        Button(whole ? "Pin Split View" : "Pin Tab") { browser.pin(browser.frontTabs, listed: false) }
                             .shortcut("tabs.pin")
-                            .disabled(!tab.isWeb || tab.shy)
+                            .disabled(!tab.isWeb || !browser.canPin(tab))
                         // ⌘D, as in Arc: the way a page is kept (#6).
-                        Button("Pin Tab as Row") { browser.togglePinRow() }
+                        Button(whole ? "Pin Split View as Row" : "Pin Tab as Row") { browser.togglePinRow() }
                             .shortcut("tabs.pinRow")
-                            .disabled(!tab.isWeb || tab.shy)
+                            .disabled(!tab.isWeb || !browser.canPin(tab))
                     } else {
                         Button(tab.listed ? "Show Pin as Square" : "Show Pin as Row") { browser.setListed(tab, !tab.listed) }
                         if !tab.listed {
@@ -353,8 +354,10 @@ struct EdenApp: App {
                         // tabs that aren't pins, ⌘D pins them instead
                         // (togglePinRow).
                         if browser.frontTabs.allSatisfy({ $0.pin != nil }) {
-                            Button("Unpin Tab") { browser.unpin(browser.frontTabs) }
-                                .shortcut(!tab.listed && shortcuts.key(for: "tabs.pin") != nil ? "tabs.pin" : "tabs.pinRow")
+                            Button(browser.pinnedPair(of: tab) == nil ? "Unpin Tab" : "Unpin Split View") {
+                                browser.unpin(browser.frontTabs)
+                            }
+                            .shortcut(!tab.listed && shortcuts.key(for: "tabs.pin") != nil ? "tabs.pin" : "tabs.pinRow")
                         } else {
                             Button("Pin Tab as Row") { browser.togglePinRow() }
                                 .shortcut("tabs.pinRow")
@@ -1338,6 +1341,7 @@ struct ContentView: View {
         ContentView.monitors[id] = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
             if event.type != .keyDown, event.type != .flagsChanged {
                 guard let window, event.window === window else { return event }
+                browser.forgetSplitUndo()
                 guard event.type != .otherMouseDown, let height = window.contentView?.bounds.height else { return event }
                 let at = event.locationInWindow
                 let point = CGPoint(x: at.x, y: height - at.y)
@@ -1369,6 +1373,9 @@ struct ContentView: View {
                     browser.commitTabSwitch()
                 }
                 return event
+            }
+            if event.shortcutCharacters != "z" || event.modifierFlags.intersection([.command, .shift, .control, .option]) != .command {
+                browser.forgetSplitUndo()
             }
             if DevToolsPackages.keyDown(event, in: browser) { return nil }
             // Escape on a page filling the screen is WebKit's, which leaves
@@ -2016,10 +2023,14 @@ struct ContentView: View {
         case "u" where shifted:
             browser.reviewing.toggle()
         case "z" where !shifted:
-            // While pointing, the last thing hidden comes back. Otherwise
-            // ⌘Z is the page's: ⇧⌘T is what brings a tab back.
-            guard browser.veiling else { return false }
-            browser.undoHiding()
+            if browser.veiling {
+                browser.undoHiding()
+            } else {
+                // The web page had first refusal. A click or a keystroke
+                // since the change has already cleared this step.
+                guard let window, event.window === window, browser.canUndoMove else { return false }
+                browser.undoMove()
+            }
         // ⌘+ arrives as "=" or "+" depending on the keyboard; both mean bigger.
         case "=", "+":
             browser.zoom(by: 1.1)

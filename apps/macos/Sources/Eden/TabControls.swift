@@ -199,10 +199,11 @@ struct TabMenu: View {
             }
         }
         if tab.pin == nil {
-            Button("Pin") { browser.pin(tabs, listed: false) }
-                .disabled(!tab.isWeb || tab.shy)
-            Button("Pin as Row") { browser.pin(tabs, listed: true) }
-                .disabled(!tab.isWeb || tab.shy)
+            let whole = browser.pinnableSplit(tab) != nil
+            Button(whole ? "Pin Split View" : "Pin") { browser.pin(tabs, listed: false) }
+                .disabled(!tab.isWeb || !browser.canPin(tab))
+            Button(whole ? "Pin Split View as Row" : "Pin as Row") { browser.pin(tabs, listed: true) }
+                .disabled(!tab.isWeb || !browser.canPin(tab))
         } else {
             Button(tab.listed ? "Show as Square" : "Show as Row") { browser.setListed(tab, !tab.listed) }
             // A row of this space's own into a kept group, a new one or one
@@ -234,15 +235,16 @@ struct TabMenu: View {
             }
             Button("Replace Pinned Page with Current URL") { browser.rehome(tab) }
                 .disabled(!tab.isWeb || tab.home.map { Browser.samePage($0, tab.address) } ?? false)
-            if browser.prefs.showsSharedPins {
+            if browser.prefs.showsSharedPins, browser.pinnedPair(of: tab) == nil {
                 Button(tab.everywhere ? "Only in This Space" : "Keep in Every Space") {
                     if tab.everywhere { browser.keepHere(tab) } else { browser.shareEverywhere(tab) }
                 }
             }
-            Button("Unpin") { browser.unpin(tabs) }
+            let whole = browser.pinnedPair(of: tab) != nil
+            Button(whole ? "Unpin Split View" : "Unpin") { browser.unpin(tabs) }
             // Away for good in one go, where Unpin, finding the row and its
             // × took three (#834); ⇧⌘T brings it back a pin.
-            Button("Delete") { browser.deletePin(tab) }
+            Button(whole ? "Delete Pinned Split View" : "Delete") { browser.deletePin(tab) }
         }
         // A shared pin is in every space already: nowhere to move it.
         if browser.prefs.usesSpaces, !tab.bench, !tab.everywhere,

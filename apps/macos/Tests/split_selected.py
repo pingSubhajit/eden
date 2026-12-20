@@ -141,15 +141,20 @@ def case_pins_private_off(t):
     sv.setup(splitView=True, **{"tabs.groups": False}, **sv.IN_ORDER); sv.launch()
     p = sv.page("p"); a = sv.page("a"); b = sv.page("b")
     sv.cmd({"do": "pin", "id": p})
+    mark(p, "unsaved")
+    before = web(state(), p)
     sv.sp("select", id=b)
     st = pick(p, a)
     t.ok("pin and a tab: pair on offer", st["pickedPair"] == [p, a], st["pickedPair"])
     st = sv.sp("pairPicked", id=a)
-    t.ok("pin and a tab: the pin stays out of the pair", not any(p in x for x in pairs(st)), pairs(st))
-    copy = [x["id"] for x in st["tabs"] if x["url"].endswith("/p") and x["id"] != p]
-    t.ok("pin and a tab: its page goes in on the left, beside a", copy and pairs(st) == [[copy[0], a]], (pairs(st), copy))
+    kept = st["pins"]
+    t.ok("pin and a tab: one pin stays at home, outside the pair",
+         len(kept) == 1 and sv.url(st, kept[0]) == f"{sv.BASE}/p" and all(kept[0] not in x for x in pairs(st)),
+         (kept, pairs(st)))
+    t.ok("pin and a tab: its live page goes on the left, beside a",
+         pairs(st) == [[p, a]] and web(st, p) == before and marked(p) == "unsaved", pairs(st))
     o = sv.order(st)
-    t.ok("pin and a tab: the pair is where a was", copy and o.index(copy[0]) + 1 == o.index(a) and o.index(b) == o.index(a) + 1, o)
+    t.ok("pin and a tab: the pair is where a was", o.index(p) + 1 == o.index(a) and o.index(b) == o.index(a) + 1, o)
     t.ok("pin and a tab: a has the keys, the selection cleared", st["activeID"] == a and st["selected"] == [], (st["activeID"], st["selected"]))
 
     # A private tab and an ordinary one never share a pair.

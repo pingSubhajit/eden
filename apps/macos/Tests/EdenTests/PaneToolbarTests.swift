@@ -205,6 +205,54 @@ final class PaneToolbarTests: XCTestCase {
         }
     }
 
+    func testHoverButtonsAreOptionalAndSeparateFromToolbars() throws {
+        let key = "split.controls"
+        let old = Store.settings.object(forKey: key)
+        defer { Store.settings.set(old, forKey: key) }
+        Store.settings.removeObject(forKey: key)
+        let prefs = Preferences()
+        let bars = prefs.paneToolbars
+        XCTAssertFalse(prefs.splitControls)
+        let row = try XCTUnwrap(SettingsIndex.find("hover").first { $0.id == key })
+        XCTAssertEqual(row.page, .appearance)
+        XCTAssertTrue(SettingsIndex.apply(key, true, to: prefs))
+        XCTAssertTrue(Preferences().splitControls)
+        XCTAssertEqual(prefs.paneToolbars, bars)
+        Store.settings.set(false, forKey: key)
+        prefs.reread()
+        XCTAssertFalse(prefs.splitControls)
+    }
+
+    func testStackedPagesEachLeaveRoomForTheirToolbarAndResizeOnlyInTheirColumn() throws {
+        _ = NSApplication.shared
+        let stage = PaneStage(frame: CGRect(x: 0, y: 0, width: 1007, height: 607))
+        let container = NSView(frame: stage.frame)
+        container.addSubview(stage)
+        let tabs = (0..<3).map { _ in Tab(bench: true) }
+        let split = TabSplit(tabs: tabs.map(\.id), lanes: [1, 2])
+        stage.paneHead = PaneToolbar.height
+        stage.show(tabs, split: split, focused: tabs[2].id)
+        stage.layoutSubtreeIfNeeded()
+        let head = Double(PaneToolbar.height)
+        XCTAssertEqual(stage.pageFrames, [[0, head, 500, 607 - head],
+                                          [507, head, 500, 300 - head],
+                                          [507, 307 + head, 500, 300 - head]])
+        let address = stage.convert(CGPoint(x: 750, y: 307 + PaneToolbar.height / 2), to: container)
+        XCTAssertNil(stage.hitTest(address))
+        var saved: [Double]?
+        stage.onCommit = { id, sizes, across in
+            XCTAssertEqual(id, split.id)
+            XCTAssertEqual(sizes, [0.5, 0.5])
+            saved = across
+        }
+        stage.dragDivider(1, to: CGPoint(x: 750, y: 403.5))
+        let shares = try XCTUnwrap(saved)
+        XCTAssertEqual(shares.count, 3)
+        XCTAssertEqual(shares[0], 1)
+        XCTAssertEqual(shares[1], 2.0 / 3, accuracy: 0.001)
+        XCTAssertEqual(shares[2], 1.0 / 3, accuracy: 0.001)
+    }
+
     func testFourPagesLeaveRoomForFindAndCollapseWithoutGaps() throws {
         _ = NSApplication.shared
         let browser = Browser(record: WindowRecord())

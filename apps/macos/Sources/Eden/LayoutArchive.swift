@@ -204,11 +204,17 @@ struct LayoutArchive: Codable {
                 let kept = split.tabs.indices.filter { places[split.tabs[$0]] != nil }
                 let members = kept.compactMap { places[split.tabs[$0]] }
                 guard members.count >= 2 else { continue }
-                var sizes = split.sizes.count == split.tabs.count ? kept.map { split.sizes[$0] } : TabSplit.even(members.count)
-                let total = sizes.reduce(0, +)
-                if members.count != split.tabs.count, total > 0 { sizes = sizes.map { $0 / total } }
-                row.splits.append(Session.Split(tabs: members, axis: split.axis, sizes: TabSplit.clamp(sizes),
-                                                focused: split.focused.flatMap { places[$0] }))
+                // Pinned layouts travel on the pins themselves. For other
+                // splits remove excluded pages just as closing them would.
+                guard members.allSatisfy({ row.tabs[$0].pinID == nil }) else { continue }
+                let ids = split.tabs.map { _ in UUID() }
+                var layout = TabSplit(tabs: ids, axis: split.axis, sizes: split.sizes,
+                                      lanes: split.lanes, across: split.across)
+                for i in ids.indices where !kept.contains(i) { layout.remove(ids[i]) }
+                row.splits.append(Session.Split(tabs: members, axis: layout.axis, sizes: layout.sizes,
+                                                focused: split.focused.flatMap { places[$0] },
+                                                lanes: layout.isFlat ? nil : layout.lanes,
+                                                across: layout.isFlat ? nil : layout.across))
             }
         }
         let used = Set(row.tabs.compactMap(\.groupID))
@@ -268,10 +274,21 @@ struct LayoutArchive: Codable {
         var paired = Set<Int>()
         for split in row.splits {
             guard (2...TabSplit.most).contains(split.tabs.count), let first = split.tabs.first,
-                  row.tabs.indices.contains(first), split.sizes.count == split.tabs.count,
+                  row.tabs.indices.contains(first), split.sizes.count == (split.lanes?.count ?? split.tabs.count),
                   split.sizes.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 1 }),
                   abs(split.sizes.reduce(0, +) - 1) < 0.000001,
                   split.focused.map(split.tabs.contains) ?? true else { throw Failure.invalid }
+            if let lanes = split.lanes {
+                guard (2...split.tabs.count).contains(lanes.count), lanes.allSatisfy({ (1...TabSplit.most).contains($0) }),
+                      lanes.reduce(0, +) == split.tabs.count, let across = split.across, across.count == split.tabs.count,
+                      across.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 1 }) else { throw Failure.invalid }
+                var start = 0
+                for count in lanes {
+                    let end = start + count
+                    guard abs(across[start..<end].reduce(0, +) - 1) < 0.000001 else { throw Failure.invalid }
+                    start = end
+                }
+            } else if split.across != nil { throw Failure.invalid }
             for (offset, place) in split.tabs.enumerated() {
                 guard place == first + offset, row.tabs.indices.contains(place), paired.insert(place).inserted,
                       row.tabs[place].pinID == nil, row.tabs[place].groupID == row.tabs[first].groupID
@@ -368,9 +385,15 @@ struct LayoutArchive: Codable {
 
     private static func copyPins(_ pins: [PinDef], groups: [UUID: UUID]) -> (pins: [PinDef], byOldID: [UUID: PinDef]) {
         var byOldID: [UUID: PinDef] = [:]
+        var pairs: [UUID: UUID] = [:]
         let copies = pins.map { pin in
             var copy = pin
             copy.id = UUID()
+            if let pair = pin.pair {
+                let fresh = pairs[pair] ?? UUID()
+                pairs[pair] = fresh
+                copy.pair = fresh
+            }
             copy.group = pin.group.flatMap { groups[$0] }
             byOldID[pin.id] = copy
             return copy

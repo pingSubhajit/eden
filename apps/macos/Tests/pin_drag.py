@@ -81,16 +81,19 @@ try:
     homes = [x["home"].rsplit("/", 1)[-1] for x in next(iter(kept.values()))]
     t.ok("pins.json: the pins in their new order", homes == ["d", "b"], homes)
 
-    # A pair isn't pinned by a drag; the menu's Pin Tab still can.
+    # Both pages go together, whichever end of the pair is dragged.
     sv.sp("enabled", on=True)
     sv.sp("pair", id=c, **{"with": a}, side="right")
     r = pin(a, at=0); st = state()
-    t.ok("pair: not taken", r.get("taken") is False and "a" not in pins(st) and len(st["splits"]) == 1, (r, pins(st), st["splits"]))
-    pin(c, at=0); st = state()
-    t.ok("pair: its other half neither", "c" not in pins(st) and len(st["splits"]) == 1, (pins(st), st["splits"]))
+    t.ok("pair: pinned whole at the front", r.get("taken") is True and pins(st) == ["a", "c", "d", "b"]
+         and [p["tabs"] for p in st["splits"]] == [[a, c]], (r, pins(st), st["splits"]))
+    r = pin(c, off=True, at=0); st = state()
+    t.ok("pair: both pages come out together", r.get("taken") is True and pins(st) == ["d", "b"]
+         and loose(st)[:2] == ["a", "c"] and [p["tabs"] for p in st["splits"]] == [[a, c]],
+         (r, pins(st), loose(st), st["splits"]))
     sv.sp("detach", id=c)
 
-    # A private tab neither.
+    # A private tab cannot be pinned.
     sv.sp("private"); st = state()
     shy = next(x["id"] for x in st["tabs"] if x["shy"])
     r = pin(shy, at=0)
