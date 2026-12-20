@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The Privacy Policy and Terms of Use have illustrated covers, a section index that follows you as you read, and a print view.
+
 - Answers on the homepage and Downloads now slide closed in WebKit instead of snapping shut. They still open and close instantly with Reduce Motion.
 
 - The missing page uses the site’s navigation and footer. The train crosses the 404 bridge more smoothly, with no pause button over the artwork. The iPhone film fades in from its cover. Both follow Reduce Motion.

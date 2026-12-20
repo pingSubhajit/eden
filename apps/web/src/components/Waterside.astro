@@ -22,6 +22,7 @@ const repo = "https://github.com/pingSubhajit/eden";
     <meta name="viewport" content="width=device-width, viewport-fit=cover" />
     <title>{title} — Eden Browser</title>
     <meta name="description" content={description} />
+    <slot name="head" />
     <link rel="icon" href="/logomark.svg" />
     {Astro.response.status === 404
       ? <meta name="robots" content="noindex" />

@@ -1,0 +1,150 @@
+---
+import { landscape } from "./grove";
+import TravelArt from "./TravelArt.astro";
+
+interface Props { privacy: boolean }
+const { privacy } = Astro.props;
+const { random, grove } = landscape(417);
+const shore = (x: number) => 210 - (x - 460) * .38;
+const lights = Array.from({ length: 56 }, () => ({
+  x: Math.round(270 + random() * 290),
+  y: Math.round(221 + random() * 117),
+  width: Math.round(3 + random() * 26),
+}));
+---
+
+<svg class="shore" viewBox="0 0 640 340" aria-hidden="true">
+  <defs>
+    <TravelArt />
+    <linearGradient id="morning" x2="0" y2="1">
+      <stop stop-color={privacy ? "#8ec6c6" : "#e5a594"} />
+      <stop offset=".87" stop-color={privacy ? "#ffefc0" : "#ffe3a6"} />
+    </linearGradient>
+    <linearGradient id="lake" x2=".12" y2="1">
+      <stop stop-color={privacy ? "#a9d5bc" : "#f4bc8d"} />
+      <stop offset="1" stop-color={privacy ? "#408387" : "#827a92"} />
+    </linearGradient>
+    <linearGradient id="headland" x2=".4" y2="1">
+      <stop stop-color={privacy ? "#508775" : "#976262"} />
+      <stop offset="1" stop-color={privacy ? "#184849" : "#493b52"} />
+    </linearGradient>
+    <path id="cedar" d="M0-105Q-4-84-12-79L-7-80Q-11-64-20-59L-11-62Q-17-48-26-42L-15-45Q-19-34-29-26L-17-30Q-23-17-35-11L-3-15L-2 2H2L3-16L31-10L20-26L28-22Q15-38 13-44L22-39L11-61L17-58L6-82L11-78Z" />
+  </defs>
+
+  <path fill="url(#morning)" d="M0 0H640V222H0Z" />
+  <circle cx="320" cy="146" r="112" fill="url(#halo)" />
+  <circle cx="320" cy="146" r="33" fill="#fff9d7" />
+  <path fill="#fff4d8" opacity=".62" d="M92 81Q160 60 213 83Q230 78 269 93L328 98L156 95ZM358 107Q415 95 434 98Q471 71 498 83Q541 56 600 83L650 104L457 102ZM186 125L290 119L361 122L261 123Z" />
+  <path fill={privacy ? "#95b5a1" : "#d98a71"} d="M0 100L178 136L215 130L309 194L369 170L393 171L451 144L477 150L558 99L591 111L640 86V223H0Z" />
+  <path fill="#ffeece" opacity=".57" d="M477 150L558 99L591 111L552 106L539 123L534 120ZM215 130L309 194L251 164L239 148L237 153Z" />
+  <path fill={privacy ? "#639a8e" : "#a37072"} d="M0 81Q147 102 249 169Q282 171 352 219H0ZM640 125Q566 113 512 151C452 151 454 185 399 183L294 221H640Z" />
+  <path fill="#ffedc7" opacity=".58" d="M98 161L302 195L109 180ZM361 188Q453 176 504 169L427 185Z" />
+  <path fill="url(#lake)" d="M0 218H640V340H0Z" />
+  <ellipse cx="319" cy="233" rx="103" ry="99" fill="url(#halo)" opacity=".67" />
+  <g fill="#fff3b9" opacity=".8">
+    {lights.map(({x,y,width}) => <ellipse cx={x} cy={y} rx={width} ry=".8" />)}
+    <path d="M274 229L352 227L327 231ZM310 245L369 242L267 243ZM264 262L328 259L347 262ZM287 277L354 280L296 281ZM331 304L301 306L354 307Z" />
+  </g>
+  <g fill={privacy ? "#42766b" : "#795364"}>
+    {grove(33, 465, 650, shore, 44).map(transform => <use href="#cedar" transform={transform} />)}
+    <path d="M414 223L479 196L640 139V223Z" />
+  </g>
+  <path opacity=".65" fill="url(#headland)" d="M348 245H640V340L554 297L571 288L464 283L472 275L418 268L464 264L389 260L422 256Z" />
+  <path fill="url(#headland)" d="M345 245Q364 222 401 217L443 188L521 202L640 117V248Z" />
+  <path fill={privacy ? "#b1b55e" : "#ed9f55"} d="M351 237L397 213L434 187L517 200L469 205L422 199L407 216Z" />
+  {privacy ? (
+    <g>
+      <g fill="#27574e">
+        <use href="#cedar" transform="translate(408 203) scale(.79 .97)" />
+        <use href="#cedar" transform="translate(390 221) scale(.58 .75)" />
+        <use href="#cedar" transform="translate(514 207) scale(1 1.45)" />
+        <use href="#cedar" transform="translate(543 199) scale(.94 1.13)" />
+      </g>
+      <!-- The cabin sits in the last patch of sun. -->
+      <path fill="#a05236" d="M422 196V161L446 137H482L501 162V202Z" />
+      <path fill="#ffe0a4" d="M421 196V160L445 136L466 161V199Z" />
+      <path fill="#713d32" d="M476 153V121H485V157ZM416 167L411 163L444 128L471 164L466 167L444 140Z" />
+      <path fill="#d85432" d="M444 128H487L513 164H470Z" />
+      <path fill="#ffb461" d="M411 163L443 126H488L489 129H445Z" />
+      <path fill="#4a3a30" d="M438 198V171H449V198ZM441 153H447V161H441Z" />
+      {[426, 454, 473, 488].map(x => (
+        <g transform={`translate(${x} 172)`}>
+          <rect width="7" height="11" fill="#ffed9a" stroke="#86442c" stroke-width="2" />
+          <path stroke="#a96239" d="M3.5 0V11M0 5H7" />
+        </g>
+      ))}
+      <path fill="#ffda87" d="M438 197H448L470 215L414 225L417 242H399L405 221L456 214Z" />
+      <use href="#tree" color="#64834e" transform="translate(510 211) scale(.43)" />
+      <path stroke="#473b2a" stroke-width="3" d="M371 246V264M418 246V264M433 239V252" />
+      <path fill="#9f693c" d="M360 246H429L440 239H399L390 243H360Z" />
+      <path fill="#ffd88f" d="M360 243H426L440 239H398Z" />
+      <path fill="#7d3931" d="M327 268Q350 275 380 267L370 276H339Z" />
+      <path fill="#ffd585" d="M325 267Q353 271 381 266Q365 275 325 267Z" />
+      <path stroke="#563627" stroke-width="2" d="M351 265L362 281" />
+    </g>
+  ) : (
+    <g>
+      <!-- A lookout above the channel, painted in the same evening light. -->
+      <path fill="#543b47" d="M418 198L434 101H465L481 201Z" />
+      <path fill="#fff0ca" d="M418 198L434 101H454L460 200Z" />
+      <path fill="#b64a36" d="M431 120H468L471 139H428ZM424 164H475L478 183H421Z" />
+      <path fill="#e55d35" d="M431 120H455L456 139H428ZM424 164H458L459 183H421Z" />
+      <path fill="#493742" d="M425 105H472V110H425ZM433 103V78L449 65L465 78V103ZM443 151H448V161H443ZM436 198V183H445V198Z" />
+      <path stroke="#493742" stroke-width="2" fill="none" d="M425 106V94H472V106M449 71V51" />
+      <path fill="#f06438" d="M424 81L449 61L473 81Z" />
+      <path fill="#fff6c9" d="M436 84H462V99H436Z" />
+      <path fill="#fff6c9" opacity=".48" d="M447 89L279 66L251 122L447 96Z" />
+      <circle cx="447" cy="91" r="44" fill="url(#halo)" />
+      <use href="#guide-star" fill="#fffdea" transform="translate(447 91) scale(1.7)" />
+      <use href="#tree" color="#63444a" transform="translate(508 211) scale(.6)" />
+      <path fill="#62424a" d="M268 257L327 252L314 261H278ZM299 254V183H301V255Z" />
+      <path fill="#fff7d5" d="M296 186Q286 222 261 248L296 244ZM304 205L328 244L304 247Z" />
+      <path fill="#d54a30" d="M301 183L283 189H301ZM295 213L287 242H295Z" />
+      <path fill="#73525b" opacity=".66" d="M271 265H318L291 270L312 275H281L294 269Z" />
+    </g>
+  )}
+  <g fill={privacy ? "#123f40" : "#45364b"}>
+    <path d="M354 340Q417 315 485 302Q542 287 574 247L649 198V340Z" />
+    <use href="#cedar" transform="translate(592 277) scale(1.55 1.98)" />
+    <use href="#cedar" transform="translate(627 278) scale(1.68 2.62)" />
+    <use href="#cedar" transform="translate(552 285) scale(1.01 1.34)" />
+    <use href="#guide-sprig" transform="translate(527 334) rotate(-48) scale(.8)" />
+    <use href="#guide-sprig" transform="translate(448 340) rotate(-18) scale(.51)" />
+  </g>
+  <g fill={privacy ? "#226053" : "#734452"}>
+    <use href="#guide-sprig" transform="translate(585 360) rotate(-35) scale(1.16)" />
+    <use href="#guide-sprig" transform="translate(576 362) rotate(32) scale(1.31)" />
+    <use href="#guide-sprig" transform="translate(493 356) rotate(-44) scale(.73)" />
+  </g>
+  <g class="birds" fill={privacy ? "#214a45" : "#65404a"}>
+    <use href="#guide-gull" transform="translate(354 72) rotate(-8) scale(.68)" />
+    <use href="#guide-gull" transform="translate(320 57) rotate(19) scale(.48)" />
+    <use href="#guide-gull" transform="translate(304 78) rotate(8) scale(.34)" />
+  </g>
+  <rect width="640" height="340" fill="url(#grain)" opacity=".12" />
+</svg>
+
+<style>
+  .shore {
+    position: absolute;
+    z-index: -1;
+    bottom: 0;
+    right: 0;
+    width: 65%;
+    mask-image: linear-gradient(to right, transparent 24%, #000 50%), linear-gradient(transparent, #000 20%);
+    mask-composite: intersect;
+  }
+  @media (max-width: 800px) {
+    .shore {
+      width: 100%;
+      mask-image: linear-gradient(transparent, #000 32%);
+      mask-composite: add;
+    }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .birds { animation: glide 3s cubic-bezier(.23,.75,.29,1) both; }
+  }
+  @keyframes glide {
+    from { transform: translate(42px, -16px); opacity: 0; }
+  }
+</style>
