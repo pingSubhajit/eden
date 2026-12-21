@@ -85,11 +85,16 @@ struct PlayerRow: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     @ObservedObject var tab: Tab
+    @ObservedObject var spotify: SpotifyPlayer
 
     var body: some View {
         if prefs.spotifyEnabled && SpotifyTab.accepts(tab) {
-            SpotifyTabRow(browser: browser, prefs: prefs, tab: tab)
-                .id(tab.id)
+            if spotify.takesOver(from: tab) {
+                SpotifyRow(prefs: prefs, player: spotify)
+            } else {
+                SpotifyTabRow(browser: browser, prefs: prefs, tab: tab)
+                    .id(tab.id)
+            }
         } else {
             PlainPlayerRow(browser: browser, prefs: prefs, tab: tab)
         }

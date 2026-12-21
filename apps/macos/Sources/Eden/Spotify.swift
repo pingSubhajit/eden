@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import EdenCore
+import Observation
 import SwiftUI
 
 // Spotify's desktop player sits below the tab player. It never needs a
@@ -243,6 +244,15 @@ final class SpotifyPlayer: ObservableObject {
     /// Paused from the row, so it stays with its play, as a tab's row does,
     /// until it plays again or is closed.
     @Published private(set) var pausedByUs = false
+
+    // Only a paused web row needs to watch repeated reports of the same
+    // song. Publishing every check on the player would redraw every sidebar.
+    @Observable fileprivate final class PlaybackChecks {
+        var last: ContinuousClock.Instant?
+        var confirmed: ContinuousClock.Instant?
+    }
+    private let checks = PlaybackChecks()
+
     /// Closed while this song plays: hidden until another song starts.
     @Published private var hiddenTrack: SpotifyTrack?
 
@@ -271,6 +281,13 @@ final class SpotifyPlayer: ObservableObject {
         case .paused: return pausedByUs
         case .notRunning, .stopped: return false
         }
+    }
+
+    /// The first check after a web pause can still mirror the tab. Two
+    /// playing replies also catch a restart of the same song between polls.
+    func takesOver(from tab: Tab) -> Bool {
+        guard let paused = tab.stilledAt, showsRow, let confirmed = checks.confirmed else { return false }
+        return confirmed > paused
     }
 
     /// Whether it was paused from this row, so the button is a play.
@@ -331,13 +348,14 @@ final class SpotifyPlayer: ObservableObject {
             }
             guard source.running() == pid else { return apply(.notRunning) }
         }
+        let asked = ContinuousClock.now
         let reply = await source.query(pid)
         guard !Task.isCancelled, token == look else { return }
         guard source.running() == pid else { return apply(.notRunning) }
-        apply(reply)
+        apply(reply, asked: asked)
     }
 
-    private func apply(_ reply: SpotifyReply) {
+    private func apply(_ reply: SpotifyReply, asked: ContinuousClock.Instant = .now) {
         switch reply {
         case .notRunning:
             process = nil
@@ -354,6 +372,8 @@ final class SpotifyPlayer: ObservableObject {
         case .paused:
             if state != .paused { state = .paused }
         case .playing(let now):
+            checks.confirmed = state == .playing || pausedByUs ? checks.last : nil
+            checks.last = asked
             if let hidden = hiddenTrack, hidden != now { hiddenTrack = nil }
             if pausedByUs { pausedByUs = false }
             if track != now { track = now }
@@ -363,6 +383,8 @@ final class SpotifyPlayer: ObservableObject {
 
     private func reset(state newState: State = .notRunning) {
         look &+= 1
+        checks.last = nil
+        checks.confirmed = nil
         if state != newState { state = newState }
         if track != nil { track = nil }
         if pausedByUs { pausedByUs = false }
@@ -426,6 +448,13 @@ final class SpotifyPlayer: ObservableObject {
     /// Closing never pauses or stops the music itself.
     func close() {
         guard showsRow else { return }
+        // The app row goes from every window together. Dismiss the paused
+        // web controls it replaced even if a newer sound has covered them.
+        for browser in Browsers.all where browser.prefs.spotifyEnabled {
+            for tab in browser.tabs + browser.parkedTabs where takesOver(from: tab) && SpotifyTab.accepts(tab) {
+                tab.stilled = false
+            }
+        }
         if state == .playing, let track {
             hiddenTrack = track
         } else {
@@ -440,7 +469,7 @@ final class SpotifyPlayer: ObservableObject {
     }
 }
 
-/// The desktop player owns its own controls even when a tab is playing too.
+/// The desktop player can sit alongside audio from another site.
 struct SpotifyRow: View {
     @ObservedObject var prefs: Preferences
     @ObservedObject var player: SpotifyPlayer

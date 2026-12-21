@@ -39,6 +39,131 @@ final class SpotifyTabTests: XCTestCase {
         return tab
     }
 
+    func testWebPlaybackOwnsOneSidebarRowWhenTheDesktopAppMirrorsIt() async throws {
+        let music = try await fixture()
+        let other = try await fixture(origin: "https://other.example/")
+        let browser = Browser(record: WindowRecord())
+        let prefs = browser.prefs
+        let saved = (prefs.showsPlayer, prefs.showsSpotifyPlayer)
+        defer {
+            browser.closeAll()
+            (prefs.showsPlayer, prefs.showsSpotifyPlayer) = saved
+        }
+        prefs.showsPlayer = true
+        prefs.showsSpotifyPlayer = true
+        for tab in [music, other] {
+            browser.prepare(tab)
+            browser.insert(tab, at: browser.tabs.count)
+        }
+        browser.activeID = other.id
+        let app = SpotifyTests.FakeSpotify()
+        let desktop = app.player()
+        app.reply = .playing(SpotifyTrack(title: "First", artist: "A, B"))
+        await desktop.refresh()
+        let sidebar = SideBar(browser: browser, prefs: prefs, spotify: desktop)
+        XCTAssertTrue(sidebar.showsSeparateDesktopPlayer, "An open but silent tab has no player")
+        music.noisy = true
+        XCTAssertTrue(browser.player === music)
+        XCTAssertFalse(sidebar.showsSeparateDesktopPlayer, "The app mirrors the tab")
+        app.duringQuery = {
+            music.stilled = true
+            music.noisy = false
+        }
+        await desktop.refresh()
+        XCTAssertFalse(sidebar.showsSeparateDesktopPlayer, "Keep the tab's Play button while the app catches up")
+        await desktop.refresh()
+        XCTAssertFalse(desktop.takesOver(from: music), "A query begun before the pause does not count")
+        await desktop.refresh()
+        XCTAssertTrue(desktop.takesOver(from: music), "The same song resumed between checks")
+        XCTAssertFalse(sidebar.showsSeparateDesktopPlayer)
+        desktop.pauseFromRow()
+        XCTAssertTrue(desktop.takesOver(from: music), "The app's Play button stays in the slot")
+        desktop.playFromRow()
+        XCTAssertEqual(app.sent, [.pause, .play])
+        app.sent.removeAll()
+
+        app.reply = .paused
+        await desktop.refresh()
+        XCTAssertFalse(desktop.takesOver(from: music))
+        app.reply = .playing(SpotifyTrack(title: "First", artist: "A, B"))
+        await desktop.refresh()
+        XCTAssertFalse(desktop.takesOver(from: music), "One stale report is not enough")
+        await desktop.refresh()
+        XCTAssertTrue(desktop.takesOver(from: music), "The same song restarted after a reported pause")
+        music.stilled = false
+        music.noisy = true
+        XCTAssertFalse(desktop.takesOver(from: music))
+        music.stilled = true
+        music.noisy = false
+        app.reply = .playing(SpotifyTrack(title: "Next", artist: "C"))
+        await desktop.refresh()
+        XCTAssertFalse(desktop.takesOver(from: music))
+        await desktop.refresh()
+        XCTAssertTrue(desktop.takesOver(from: music), "New desktop playback takes the slot")
+        music.stilled = false
+        XCTAssertFalse(desktop.takesOver(from: music))
+        XCTAssertTrue(sidebar.showsSeparateDesktopPlayer, "The app takes over when the tab lets go")
+        browser.activeID = music.id
+        other.noisy = true
+        XCTAssertTrue(browser.player === other)
+        XCTAssertTrue(sidebar.showsSeparateDesktopPlayer, "Unrelated audio keeps both players")
+        XCTAssertTrue(app.sent.isEmpty)
+    }
+
+    func testCloseDismissesReplacedWebPlayersAcrossWindows() async throws {
+        let first = try await fixture()
+        let second = try await fixture()
+        let other = try await fixture(origin: "https://other.example/")
+        let tabs = [first, second, other]
+        let windows = tabs.map { _ in Browser(record: WindowRecord()) }
+        let prefs = windows[0].prefs
+        let saved = (prefs.showsPlayer, prefs.showsSpotifyPlayer)
+        defer {
+            for browser in windows.reversed() { Browsers.discard(browser) }
+            (prefs.showsPlayer, prefs.showsSpotifyPlayer) = saved
+        }
+        prefs.showsPlayer = true
+        prefs.showsSpotifyPlayer = true
+        for (browser, tab) in zip(windows, tabs) {
+            Browsers.register(browser)
+            browser.prepare(tab)
+            browser.insert(tab, at: browser.tabs.count)
+            browser.activeID = nil
+        }
+        let newer = try await fixture(origin: "https://newer.example/")
+        let window = windows[0]
+        window.prepare(newer)
+        window.insert(newer, at: window.tabs.count)
+        window.activeID = nil
+        let app = SpotifyTests.FakeSpotify()
+        let desktop = app.player()
+        for paused in [false, true] {
+            for (browser, tab) in zip(windows, tabs) {
+                tab.noisy = true
+                tab.stilled = true
+                tab.noisy = false
+                XCTAssertTrue(browser.player === tab)
+            }
+            app.reply = .playing(SpotifyTrack(title: paused ? "Second" : "First", artist: "A"))
+            await desktop.refresh()
+            await desktop.refresh()
+            if paused { desktop.pauseFromRow() }
+            XCTAssertTrue(desktop.takesOver(from: first))
+            XCTAssertTrue(desktop.takesOver(from: second))
+            newer.noisy = true
+            XCTAssertTrue(window.player === newer)
+            desktop.close()
+            XCTAssertTrue(window.player === newer)
+            newer.noisy = false
+            XCTAssertNil(window.player, "Stopping a newer sound must not bring back dismissed controls")
+            XCTAssertFalse(first.stilled)
+            XCTAssertFalse(second.stilled)
+            XCTAssertTrue(other.stilled, "An unrelated player stays paused")
+            XCTAssertFalse(desktop.showsRow)
+        }
+        XCTAssertEqual(app.sent, [.pause], "Closing must not change playback")
+    }
+
     func testSongChangesWithoutNavigationAndOnlyTrustedCoversAreUsed() async throws {
         let tab = try await fixture()
         defer { tab.close() }

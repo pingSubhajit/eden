@@ -15,7 +15,7 @@ final class SpotifyTests: XCTestCase {
     }
 
     @MainActor
-    private final class FakeSpotify {
+    final class FakeSpotify {
         var pid: pid_t? = 42
         var permissionReply: SpotifyPermissionReply = .allowed
         var reply: SpotifyReply = .stopped
