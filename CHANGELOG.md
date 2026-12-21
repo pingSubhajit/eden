@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, the whole Close badge on the sidebar music player responds to clicks, including the part outside the card.
 - On Mac, the sidebar shows one set of controls when the music app mirrors a song playing in a tab.
 - On Mac, the sidebar music player now shows the album cover, song, artist and playback controls for the web player as well as the desktop app.
 

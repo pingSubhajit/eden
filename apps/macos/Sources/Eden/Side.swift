@@ -181,6 +181,10 @@ struct SideBar: View {
                      + (browser.player == nil ? 0 : (tabPlayerHeight ?? rowHeight) + SideBar.playerGap)
                      + (spotifyHere ? SpotifyRow.height(prefs: prefs) + SideBar.playerGap : 0))
 
+            // The music player's Close badge reaches into the resize strip.
+            // Give it first claim on clicks where the two overlap.
+            edge.frame(maxWidth: .infinity, alignment: innerEdge)
+
             VStack(spacing: 0) {
                 Spacer()
                 if let tab = browser.player {
@@ -233,7 +237,12 @@ struct SideBar: View {
                 Rectangle().fill(Palette.hairline).frame(width: 1)
             }
         }
-        .overlay(alignment: innerEdge) { edge }
+        // The grip can straddle the column boundary, outside the clip above.
+        .overlay(alignment: innerEdge) {
+            EdgeGrip(lit: onEdge || grabbed != nil)
+                .offset(x: onFrame ? 0 : onRight ? -4 : 4)
+                .frame(width: 9)
+        }
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
             browser.take(providers)
         }
@@ -259,8 +268,7 @@ struct SideBar: View {
     /// can be taken before it is. Edge to edge, the pill sits on the page's
     /// hairline; as cards, in the gap before the page.
     private var edge: some View {
-        EdgeGrip(lit: onEdge || grabbed != nil)
-            .offset(x: onFrame ? 0 : onRight ? -4 : 4)
+        Color.clear
             .frame(width: 9)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())

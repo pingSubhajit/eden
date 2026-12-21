@@ -521,6 +521,7 @@ struct SpotifyCard: View {
     private var reduced: Bool { reduceMotion || prefs.instantMotion }
 
     @State private var hovering = false
+    @State private var hoveringClose = false
     /// Each line of the taller row slides only under its own pointer, not
     /// whenever the whole card is hovered.
     @State private var hoveringTitle = false
@@ -558,16 +559,16 @@ struct SpotifyCard: View {
             RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
                 .strokeBorder(Palette.hairline, lineWidth: 1)
         )
-        // The close badge sits on the card's top-right corner as a whole,
-        // straddling the hairline, rather than on the cover inside it.
-        .overlay(alignment: .topTrailing) {
-            closeBadge
-                .offset(x: 7, y: -7)
-        }
         .contentShape(RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         .onTapGesture { activate() }
         .onHover { hovering = $0 }
         .help(destination)
+        // The badge crosses the rounded corner. Give it its own hit area
+        // outside the card's tap gesture so the whole circle takes clicks.
+        .overlay(alignment: .topTrailing) {
+            closeBadge
+                .offset(x: 7, y: -7)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(track.label)
         .accessibilityAction(named: Text(destination)) { activate() }
@@ -617,8 +618,8 @@ struct SpotifyCard: View {
         // Paused from the row, the close badge stays in sight with the play
         // button: closing is then the way to dismiss the paused card, not
         // moving the pointer away. Playing, it follows the pointer as before.
-        if hovering || paused {
-            SpotifyCloseBadge { close() }
+        if hovering || hoveringClose || paused {
+            SpotifyCloseBadge(hovering: $hoveringClose, action: close)
                 .transition(Motion.reduced ? .identity : .scale(scale: 0.9).combined(with: .opacity))
         }
     }
@@ -667,9 +668,8 @@ private struct SpotifyControlButton: View {
 /// pointer. Its ground, hairline and shadow keep it legible over the column
 /// and over light or dark album art alike.
 private struct SpotifyCloseBadge: View {
+    @Binding var hovering: Bool
     let action: () -> Void
-
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
