@@ -887,8 +887,12 @@ final class Tab: ObservableObject, Identifiable {
     /// Paused from the player at the foot of the sidebar or from the tab's
     /// hover card, to be played again from either (see Player.swift).
     @Published var stilled = false {
-        didSet { if !stilled { pausedWithSpotify = false } }
+        didSet {
+            if stilled != oldValue { stilledAt = stilled ? .now : nil }
+            if !stilled { pausedWithSpotify = false }
+        }
     }
+    private(set) var stilledAt: ContinuousClock.Instant?
     /// A pause through the web player's toggle, shared by the sidebar and
     /// the hover card. Cleared on sound, dismissal or navigation.
     var pausedWithSpotify = false

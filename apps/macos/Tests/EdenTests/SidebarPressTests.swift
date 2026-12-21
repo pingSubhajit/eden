@@ -300,6 +300,87 @@ final class SidebarPressTests: XCTestCase {
         XCTAssertEqual(first.name, "Renamed")
     }
 
+    func testMusicCloseBadgeTakesClicksAcrossTheCardCorner() async throws {
+        _ = NSApplication.shared
+        let prefs = Shared.prefs
+        let saved = (prefs.roomyTabs, prefs.spotifyRowStyle)
+        defer { (prefs.roomyTabs, prefs.spotifyRowStyle) = saved }
+        prefs.roomyTabs = true
+
+        for style in SpotifyRowStyle.allCases {
+            prefs.spotifyRowStyle = style
+            var closes = 0
+            var activations = 0
+            let card = SpotifyCard(prefs: prefs, track: SpotifyTrack(title: "Song", artist: "Artist"),
+                                   icon: nil, paused: true, destination: "Go to the tab",
+                                   activate: { activations += 1 }, close: { closes += 1 },
+                                   send: { _ in XCTFail("Close must not change playback") })
+            let height = SpotifyRow.height(prefs: prefs) + 20
+            let window = makeWindow(root: card.padding(10), width: 239, height: height)
+            try await settle()
+
+            // The badge centre sits two points inside the corner. Its top
+            // and right edges are outside the card but still inside the sidebar.
+            let centre = NSPoint(x: 227, y: height - 12)
+            for offset in [NSPoint.zero, NSPoint(x: 6, y: 0), NSPoint(x: 0, y: 6), NSPoint(x: -4, y: -4)] {
+                let point = NSPoint(x: centre.x + offset.x, y: centre.y + offset.y)
+                let before = closes
+                try await post(.leftMouseDown, at: point, in: window)
+                try await post(.leftMouseUp, at: point, in: window)
+                XCTAssertEqual(closes, before + 1, "\(style) at \(point)")
+                XCTAssertEqual(activations, 0, "A close click must not open the player")
+            }
+            let title = NSPoint(x: 80, y: height / 2)
+            try await post(.leftMouseDown, at: title, in: window)
+            try await post(.leftMouseUp, at: title, in: window)
+            XCTAssertEqual(activations, 1)
+            XCTAssertEqual(closes, 4)
+        }
+    }
+
+    func testMusicBadgeWinsOnlyWhereItOverlapsTheResizeHandle() async throws {
+        let browser = makeBrowser()
+        let prefs = browser.prefs
+        let sidebar = (prefs.sidePosition, prefs.sideWidth, prefs.usesSpaces)
+        let music = (prefs.showsPlayer, prefs.showsSpotifyPlayer, prefs.spotifyRowStyle)
+        defer {
+            (prefs.sidePosition, prefs.sideWidth, prefs.usesSpaces) = sidebar
+            (prefs.showsPlayer, prefs.showsSpotifyPlayer, prefs.spotifyRowStyle) = music
+        }
+        prefs.sidePosition = .left
+        prefs.sideWidth = 239
+        prefs.usesSpaces = false
+        prefs.roomyTabs = true
+        prefs.showsPlayer = true
+        prefs.showsSpotifyPlayer = true
+        prefs.spotifyRowStyle = .artwork
+        let source = SpotifyTests.FakeSpotify()
+        source.reply = .playing(SpotifyTrack(title: "Song", artist: "Artist"))
+        let player = source.player()
+        await player.refresh()
+        player.pauseFromRow()
+        let window = makeWindow(root: SideBar(browser: browser, prefs: prefs, spotify: player),
+                                width: prefs.sideWidth, height: 500)
+        try await settle()
+        XCTAssertTrue(player.showsRow)
+        let badge = NSPoint(x: 233, y: 62)
+        try await post(.leftMouseDown, at: badge, in: window)
+        try await post(.leftMouseUp, at: badge, in: window)
+        XCTAssertFalse(player.showsRow)
+        XCTAssertEqual(source.activated, 0)
+        XCTAssertEqual(source.sent, [.pause])
+        XCTAssertEqual(prefs.sideWidth, 239)
+
+        try await settle()
+        try await post(.leftMouseDown, at: NSPoint(x: 233, y: 100), in: window)
+        for x in [229, 225, 221, 217, 213] {
+            try await post(.leftMouseDragged, at: NSPoint(x: x, y: 100), in: window)
+        }
+        try await post(.leftMouseUp, at: NSPoint(x: 213, y: 100), in: window)
+        try await settle()
+        XCTAssertLessThan(prefs.sideWidth, 239)
+    }
+
     func testOtherButtonsDoNotSelectOnPress() async throws {
         _ = NSApplication.shared
         var selected = 0

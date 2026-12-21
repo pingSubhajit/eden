@@ -20,9 +20,17 @@ struct SideBar: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     @Environment(\.colorSchemeContrast) private var contrast
-    @ObservedObject private var spotify = SpotifyPlayer.shared
+    @ObservedObject var spotify = SpotifyPlayer.shared
     @State private var tabPlayerHeight: CGFloat?
-    private var spotifyHere: Bool { prefs.spotifyEnabled && spotify.showsRow }
+
+    /// The app can mirror playback in a tab. Let the tab own the controls
+    /// even while its song details load or the app catches up after a pause.
+    var showsSeparateDesktopPlayer: Bool {
+        guard prefs.spotifyEnabled, spotify.showsRow else { return false }
+        guard let tab = browser.player else { return true }
+        return !SpotifyTab.accepts(tab)
+    }
+
     /// On the window's ground, beside the page's card (see CardEdge): the
     /// ground's colour and no edge of its own, the card's edge being the line.
     var onFrame = false
@@ -123,6 +131,7 @@ struct SideBar: View {
     var body: some View {
         // The column at rest, laid out once for all that reads it here.
         let rest = layout(carrying: nil)
+        let spotifyHere = showsSeparateDesktopPlayer
         return ZStack(alignment: .top) {
             // Not under the card for a new space: it isn't made of views that
             // would take the click first.
@@ -172,10 +181,14 @@ struct SideBar: View {
                      + (browser.player == nil ? 0 : (tabPlayerHeight ?? rowHeight) + SideBar.playerGap)
                      + (spotifyHere ? SpotifyRow.height(prefs: prefs) + SideBar.playerGap : 0))
 
+            // The music player's Close badge reaches into the resize strip.
+            // Give it first claim on clicks where the two overlap.
+            edge.frame(maxWidth: .infinity, alignment: innerEdge)
+
             VStack(spacing: 0) {
                 Spacer()
                 if let tab = browser.player {
-                    PlayerRow(browser: browser, prefs: prefs, tab: tab)
+                    PlayerRow(browser: browser, prefs: prefs, tab: tab, spotify: spotify)
                         .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { tabPlayerHeight = $0 }
                         .padding(.horizontal, 10)
                         .padding(.bottom, SideBar.playerGap)
@@ -224,7 +237,12 @@ struct SideBar: View {
                 Rectangle().fill(Palette.hairline).frame(width: 1)
             }
         }
-        .overlay(alignment: innerEdge) { edge }
+        // The grip can straddle the column boundary, outside the clip above.
+        .overlay(alignment: innerEdge) {
+            EdgeGrip(lit: onEdge || grabbed != nil)
+                .offset(x: onFrame ? 0 : onRight ? -4 : 4)
+                .frame(width: 9)
+        }
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
             browser.take(providers)
         }
@@ -250,8 +268,7 @@ struct SideBar: View {
     /// can be taken before it is. Edge to edge, the pill sits on the page's
     /// hairline; as cards, in the gap before the page.
     private var edge: some View {
-        EdgeGrip(lit: onEdge || grabbed != nil)
-            .offset(x: onFrame ? 0 : onRight ? -4 : 4)
+        Color.clear
             .frame(width: 9)
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
