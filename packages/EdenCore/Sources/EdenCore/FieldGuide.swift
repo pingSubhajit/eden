@@ -22,6 +22,10 @@ public enum FieldGuide: String, CaseIterable, Sendable {
         }
     }
 
+    /// The words for iPhone and iPad hold in both of the app's layouts, the
+    /// bar at the bottom and the sidebar. The page can't tell which it is
+    /// in: beside the sidebar it can be narrower than without one, and either
+    /// can take the other's place while it is open.
     private var chapter: (art: String, story: String, action: String, tip: String) {
         switch self {
         case .column:
@@ -34,11 +38,11 @@ public enum FieldGuide: String, CaseIterable, Sendable {
                     "Try ⌘T again with a web address or a search like “kingfisher call”. Press Return to go.")
         case .train:
             return ("commute", "The city slips away. You have the window seat, a few stops to go and two pages open in Eden.",
-                    "Swipe across the address bar to turn to “Tabs that follow you”. Swipe the other way to come back.",
-                    "Open the tab overview to see all your pages at once. Close these two whenever you’re ready.")
+                    "If the address bar is at the bottom, swipe across it to turn to “Tabs that follow you”. Swipe the other way to come back. If your tabs are in a sidebar, tap the page’s name there.",
+                    "Open the tab overview or the sidebar to see all your pages at once. Close these two whenever you’re ready.")
         case .devices:
             return ("field", "The train pulls in just as you reach the good part. Leave a web page open here and pick it up on your Mac.",
-                    "Open an article and scroll a little. On your Mac, open a new tab in Eden and choose the page from your phone.",
+                    "Open an article and scroll a little. On your Mac, open a new tab in Eden and choose the page you left here.",
                     "Use the same Apple Account with iCloud sync on in Eden. Private tabs and these guide pages stay on this device.")
         }
     }

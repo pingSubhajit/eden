@@ -85,4 +85,16 @@ final class FirstRunTests: XCTestCase {
             XCTAssertNil(FieldGuide(url: try XCTUnwrap(URL(string: invalid))))
         }
     }
+
+    /// Both open on iPhone and iPad alike, beside a bottom bar or a sidebar.
+    func testThePhoneAndPadGuidesHoldInBothLayouts() {
+        let train = String(decoding: FieldGuide.train.document(), as: UTF8.self)
+        let next = FieldGuide.devices.title
+        XCTAssertTrue(train.contains("If the address bar is at the bottom, swipe across it to turn to “\(next)”."))
+        XCTAssertTrue(train.contains("If your tabs are in a sidebar, tap the page’s name there."))
+        XCTAssertTrue(train.contains("the tab overview or the sidebar"))
+        let devices = String(decoding: FieldGuide.devices.document(), as: UTF8.self)
+        XCTAssertTrue(devices.contains("choose the page you left here."))
+        XCTAssertFalse(devices.contains("your phone"))
+    }
 }
