@@ -15,7 +15,7 @@ struct DesignTests {
         let scenes = ["dawn.jpg", "balloons.jpg", "cable.jpg"]
         let guides = ["commute.svg", "field.svg", "garden.svg"]
         let logos = Engine.allCases.filter { $0 != .custom }.map { $0.rawValue + ".png" }
-        #expect(Set(files) == Set(scenes + guides + logos))
+        #expect(Set(files) == Set(scenes + guides + logos + ["first-light.png"]))
     }
 
     @Test func chromeTextStopsGrowingAtItsCap() {

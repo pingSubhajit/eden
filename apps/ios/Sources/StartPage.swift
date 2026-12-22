@@ -38,10 +38,8 @@ struct StartPage: View {
                 VStack(alignment: .leading, spacing: 20) {
                     HStack {
                         Spacer()
-                        Logomark()
-                            .fill(.primary)
-                            .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
-                            .frame(height: 28)
+                        EdenIcon().frame(width: 28, height: 28)
+                            .accessibilityElement(children: .ignore)
                             .accessibilityLabel("Eden")
                         Spacer()
                     }
