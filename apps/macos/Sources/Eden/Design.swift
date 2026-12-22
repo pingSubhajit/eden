@@ -42,8 +42,8 @@ enum Palette {
 
     /// The same colours for the AppKit corners of the app — a text field's
     /// ink, a window's background — which want an NSColor and keep it.
-    /// Those the iPhone shares are read from EdenCore (Tokens.Palette); the
-    /// column's own greys are the Mac's alone.
+    /// Those the iPhone and iPad share are read from EdenCore (Tokens.Palette,
+    /// and Tokens.Column for the column's own greys).
     enum NS {
         static let ground = pair(Tokens.Palette.ground)
         static let ink = pair(Tokens.Palette.ink)
@@ -53,11 +53,11 @@ enum Palette {
         static let wash = pair(Tokens.Palette.wash)
         static let pinLive = pair(Tokens.Palette.pinLive)
         static let hover = pair(Tokens.Palette.hover)
-        static let frame = pair(0.955, 0.075)
-        static let sideWash = pair(0.895, 0.155)
-        static let sideHover = pair(0.915, 0.13)
-        static let sideTile = pair(0.925, 0.115)
-        static let sidePinLive = pair(0.86, 0.19)
+        static let frame = pair(Tokens.Column.frame)
+        static let sideWash = pair(Tokens.Column.wash)
+        static let sideHover = pair(Tokens.Column.hover)
+        static let sideTile = pair(Tokens.Column.tile)
+        static let sidePinLive = pair(Tokens.Column.pinLive)
         /// The resting traffic lights, drawn by hand when the app is behind.
         static let resting = pair(0.80, 0.30)
         static let safe = tint(Tokens.Palette.safe)
@@ -102,12 +102,8 @@ struct Greys {
     static let tintedWhite = Greys(wash: shade(0.063, 0.073), hover: shade(0.035, 0.045),
                                    tile: shade(0.063, 0.073).opacity(0.55), pinLive: shade(0.10, 0.112),
                                    muted: shade(0.45, 0.5281), faint: shade(0.17, 0.236))
-    static let tintedFrame = Greys(wash: shade(0.0628, 0.0865), hover: shade(0.0419, 0.0595),
-                                   tile: shade(0.0314, 0.0432), pinLive: shade(0.0995, 0.1243),
-                                   muted: shade(0.4241, 0.5459), faint: shade(0.1309, 0.2649))
-    static let bold = Greys(wash: shade(0.10, 0.28), hover: shade(0.06, 0.16),
-                            tile: shade(0.07, 0.20), pinLive: shade(0.16, 0.42),
-                            muted: shade(0.66, 0.82), faint: shade(0.42, 0.62), strong: true)
+    static let tintedFrame = glazed(Tokens.Column.tinted)
+    static let bold = glazed(Tokens.Column.bold, strong: true)
 
     /// A solid hairline reads as a white edge on a dark desktop.
     private static let glassLine = shade(0.09, 0.10)
@@ -117,6 +113,12 @@ struct Greys {
         var result = increasedContrast ? bold : frame ? tintedFrame : tintedWhite
         result.hairline = increasedContrast ? strongLine : glassLine
         return result
+    }
+
+    private static func glazed(_ g: Tokens.Column.Glazes, strong: Bool = false) -> Greys {
+        func shade(_ glaze: Tokens.Glaze) -> Color { Self.shade(glaze.light, glaze.dark) }
+        return Greys(wash: shade(g.wash), hover: shade(g.hover), tile: shade(g.tile), pinLive: shade(g.pinLive),
+                     muted: shade(g.muted), faint: shade(g.faint), strong: strong)
     }
 
     private static func shade(_ light: CGFloat, _ dark: CGFloat) -> Color {

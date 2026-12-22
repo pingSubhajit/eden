@@ -1196,6 +1196,6 @@ private struct GroupIcons: View {
         }
         .padding(2)
         .background(Palette.ground, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(colour.swatch, lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(colour.swatchColour, lineWidth: 1.5))
     }
 }

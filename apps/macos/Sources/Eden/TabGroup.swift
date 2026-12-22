@@ -1,3 +1,4 @@
+import EdenCore
 import Foundation
 
 /// A named section of ordinary tabs in one space's tab layout.
@@ -54,16 +55,6 @@ extension TabGroup {
         let n = Int(u.0 & 0x7F) << 24 | Int(u.1) << 16 | Int(u.2) << 8 | Int(u.3)
         return n == 0 ? 1 : n
     }
-}
-
-/// The colours a group can wear: Eden's eight, taken from the landscape
-/// paintings it is made around, in the order the menu shows them. Kept by
-/// name, so a colour can be retuned without a group changing.
-enum GroupColour: String, Codable, CaseIterable, Identifiable {
-    case stone, sage, sky, heather, ochre, rose, madder, umber
-
-    var id: String { rawValue }
-    var name: String { rawValue.capitalized }
 }
 
 /// A group's own icon: an emoji, or one of the symbols the picker offers.
