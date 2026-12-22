@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- iPhone and iPad preview tests keep their own pictures, so a test that clears history can't empty them.
 - On iPad, tabs now live in a sidebar like the Mac's: the address at its head, pinned squares and rows, folders, tab groups and your other devices, in the Space's own colours. The page sits beside it as a card.
 - On iPad, drag in the sidebar to reorder tabs, pin and unpin them, or put them in folders and groups. Swipe across it to change Space, and hold a tab to see its page.
 - On iPad, press ⌘S to hide the sidebar and give the page the whole window. A small pill keeps the address and page menu within reach, and shrinks to the site's name as you read.

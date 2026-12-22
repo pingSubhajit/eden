@@ -95,8 +95,8 @@ struct ElsewhereTests {
         let url = a.appendingPathComponent(UUID().uuidString)
         let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
         let request = try #require(RemotePicture(page, browser: browser))
-        let cache = PagePictures.shared
-        let fronts = RemotePictures.Fronts()
+        let fronts = ownFronts()
+        let cache = fronts.pages
         let deck = RemotePictures(fronts: fronts)
         let size = CGSize(width: 180, height: 400)
         let original = UIGraphicsImageRenderer(size: size).image { context in
@@ -142,9 +142,9 @@ struct ElsewhereTests {
         }
         let page = try request(url)
         let fragment = try request(#require(URL(string: url.absoluteString + "#section")))
-        let cache = PagePictures.shared
+        let fronts = ownFronts()
+        let cache = fronts.pages
         cache.keep(try #require(pageImage().pngData()), for: url, store: page.store, ticket: cache.ticket())
-        let fronts = RemotePictures.Fronts()
         await fronts.prepare([fragment])
         let deck = RemotePictures(fronts: fronts)
         await deck.fill([page, fragment], visit: false)
@@ -175,11 +175,10 @@ struct ElsewhereTests {
         let blank = pageImage(blank: true)
         #expect(!RemotePictures.hasContent(blank))
         let bytes = try #require(blank.pngData())
-        let local = PagePictures.shared
-        local.keep(bytes, for: url, store: request.store, ticket: local.ticket())
-        let saved = RemotePictures.saved
-        saved.keep(bytes, for: url, store: request.space, ticket: saved.ticket())
-        let deck = RemotePictures()
+        let fronts = ownFronts()
+        fronts.pages.keep(bytes, for: url, store: request.store, ticket: fronts.pages.ticket())
+        fronts.saved.keep(bytes, for: url, store: request.space, ticket: fronts.saved.ticket())
+        let deck = RemotePictures(fronts: fronts)
         await deck.fill([request])
         #expect(deck.image(for: request) == nil)
     }
@@ -190,9 +189,8 @@ struct ElsewhereTests {
         let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
         let request = try #require(RemotePicture(page, browser: browser))
         let image = pageImage()
-        let saved = RemotePictures.saved
-        saved.keep(try #require(image.pngData()), for: url, store: request.space, ticket: saved.ticket())
-        let fronts = RemotePictures.Fronts()
+        let fronts = ownFronts()
+        fronts.saved.keep(try #require(image.pngData()), for: url, store: request.space, ticket: fronts.saved.ticket())
         await fronts.prepare([request])
         let deck = RemotePictures(fronts: fronts)
         #expect(deck.image(for: request) != nil)
@@ -221,15 +219,23 @@ struct ElsewhereTests {
         #expect(personal.canRecall && separate.canRecall)
         #expect(personal.store != separate.store)
         let image = pageImage()
-        let cache = PagePictures.shared
+        let fronts = ownFronts()
+        let cache = fronts.pages
         cache.keep(try #require(image.pngData()), for: address, store: separate.store, ticket: cache.ticket())
-        let pictures = RemotePictures()
+        let pictures = RemotePictures(fronts: fronts)
         #expect(await pictures.recalled(separate) != nil)
         #expect(await pictures.recalled(personal) == nil)
         #expect(try picture(nil).canRecall == false)
         #expect(try picture(UUID()).canRecall == false)
         let invalid = DeviceTabs.Page(url: "file:///test", title: "Test")
         #expect(RemotePicture(invalid, browser: browser) == nil)
+    }
+
+    /// Fronts with pictures of their own on disk. The app's are cleared by
+    /// any test that clears history, and those run beside these.
+    private func ownFronts() -> RemotePictures.Fronts {
+        RemotePictures.Fronts(pages: PagePictures(folder: folder.appendingPathComponent("pages")),
+                              saved: PagePictures(folder: folder.appendingPathComponent("saved")))
     }
 
     private func launch() -> (Browser, Syncing) {

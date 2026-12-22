@@ -134,6 +134,16 @@ final class RemotePictures {
         // A deck can show a different page from the one selected on the
         // other device. Let it receive captures only while it is alive.
         private let decks = NSHashTable<RemotePictures>.weakObjects()
+        /// Where pictures are kept on disk: of pages seen here, and of those
+        /// drawn for other devices. The app has the one pair, which Clear
+        /// History empties; a test has its own, as others clear the app's.
+        let pages: PagePictures
+        let saved: PagePictures
+
+        init(pages: PagePictures = .shared, saved: PagePictures = RemotePictures.saved) {
+            self.pages = pages
+            self.saved = saved
+        }
 
         fileprivate func register(_ deck: RemotePictures) { decks.add(deck) }
 
@@ -202,35 +212,36 @@ final class RemotePictures {
 
     func fill(_ requests: [RemotePicture], visit: Bool = true) async {
         guard !requests.isEmpty else { return }
+        let saved = fronts.saved
         for request in requests where request.canRecall && pictures[request] == nil {
             let key = LocalPage(request.url, store: request.store)
             self.requests[key, default: []].insert(request)
         }
-        let ticket = Self.saved.ticket()
+        let ticket = saved.ticket()
         var missing: [RemotePicture] = []
         var seen = Set<RemotePicture>()
         for request in requests where seen.insert(request).inserted && pictures[request] == nil {
-            guard !Task.isCancelled, ticket == Self.saved.ticket() else { return }
+            guard !Task.isCancelled, ticket == saved.ticket() else { return }
             if let image = await recalled(request) {
-                guard !Task.isCancelled, ticket == Self.saved.ticket() else { return }
+                guard !Task.isCancelled, ticket == saved.ticket() else { return }
                 remember(image, for: request)
             } else if visit && RemotePicture.canLoad(request.url) {
                 missing.append(request)
             }
         }
         for request in missing where image(for: request) == nil {
-            guard !Task.isCancelled, ticket == Self.saved.ticket(), UIApplication.shared.applicationState == .active else { return }
-            guard let image = await preview(request.url), !Task.isCancelled, ticket == Self.saved.ticket(),
+            guard !Task.isCancelled, ticket == saved.ticket(), UIApplication.shared.applicationState == .active else { return }
+            guard let image = await preview(request.url), !Task.isCancelled, ticket == saved.ticket(),
                   let data = image.jpegData(compressionQuality: 0.78) else { continue }
-            Self.saved.keep(data, for: request.url, store: request.space, ticket: ticket)
+            saved.keep(data, for: request.url, store: request.space, ticket: ticket)
             if let picture = UIImage(data: data) { remember(picture, for: request) }
         }
     }
 
     func recalled(_ request: RemotePicture) async -> UIImage? {
-        if request.canRecall, let data = await PagePictures.shared.kept(for: request.url, store: request.store),
+        if request.canRecall, let data = await fronts.pages.kept(for: request.url, store: request.store),
            let image = UIImage(data: data), Self.hasContent(image) { return image }
-        guard let data = await Self.saved.kept(for: request.url, store: request.space),
+        guard let data = await fronts.saved.kept(for: request.url, store: request.space),
               let image = UIImage(data: data), Self.hasContent(image) else { return nil }
         return image
     }
