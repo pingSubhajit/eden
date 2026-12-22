@@ -128,10 +128,3 @@ without devices.
 The icon is `brand/AppIcon.icon` at the top of the repository, an Icon
 Composer document the Mac app builds from too. Open it in Icon Composer to
 change it; the project points at it where it is.
-
-The welcome screen, in-app icons and website share the 180 px export.
-After editing the artwork, refresh it from the repository root:
-
-    "$(xcode-select -p)/../Applications/Icon Composer.app/Contents/Executables/ictool" \
-      "$PWD/brand/AppIcon.icon" --export-image --platform iOS --rendition Default \
-      --width 180 --height 180 --scale 1 --output-file "$PWD/brand/FirstPages/first-light.png"

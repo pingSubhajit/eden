@@ -1042,7 +1042,10 @@ struct SettingsPanel: View {
 
     private var aboutHeader: some View {
         HStack(spacing: 14) {
-            EdenIcon().frame(width: 40, height: 40)
+            Logomark()
+                .fill(Palette.ink)
+                .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
+                .frame(height: 40)
             VStack(alignment: .leading, spacing: 3) {
                 Text("Eden")
                     .displayFont(28)

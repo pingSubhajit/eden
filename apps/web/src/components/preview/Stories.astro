@@ -4,6 +4,7 @@ import GuidePlate from "../GuidePlate.astro";
 import Instrument from "./Instrument.astro";
 import { articles } from "../articles";
 import { guide } from "../guide";
+import { logomark } from "./ui";
 import { artwork } from "./views";
 const folio = (i: number) => String(i + 1).padStart(2, "0");
 // Both devices and their tab thumbnails repeat these sample pages.
@@ -24,7 +25,9 @@ const folio = (i: number) => String(i + 1).padStart(2, "0");
     <template data-story={key}>
       <div class="guide-page">
         <div class="masthead">
-          <img src="/first-light.png" alt="" draggable="false" />
+          <svg viewBox="0 0 364 412" aria-hidden="true">
+            <path d={logomark} fill="currentColor" />
+          </svg>
           Eden Field Guide
           <span>{folio(i)} / {articles.length}</span>
         </div>

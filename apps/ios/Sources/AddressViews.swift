@@ -171,7 +171,7 @@ struct AddressPill: View {
                     if tab.isLoading {
                         LoadingRing()
                     } else if FieldGuide(url: url) != nil {
-                        EdenIcon().frame(width: Metrics.pillIcon, height: Metrics.pillIcon)
+                        Logomark().frame(width: Metrics.pillIcon, height: Metrics.pillIcon)
                     } else if url.scheme == "http" {
                         // Plain http always says so.
                         Image(systemName: "exclamationmark.triangle.fill")

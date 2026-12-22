@@ -39,7 +39,10 @@ struct Trouble: View {
     private func column(_ words: TroubleWords, compact: Bool, wide: Bool) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 7) {
-                EdenIcon().frame(height: compact ? 14 : 18)
+                Logomark()
+                    .fill(Palette.ink)
+                    .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
+                    .frame(height: compact ? 14 : 18)
                     .accessibilityHidden(true)
                 Text("Eden").font(.system(size: 13, weight: .medium))
             }
