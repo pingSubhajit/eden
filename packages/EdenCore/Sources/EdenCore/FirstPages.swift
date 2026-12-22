@@ -351,7 +351,7 @@ public struct FirstSteps: View {
 
     private func hello(compact: Bool) -> some View {
         VStack(spacing: FirstPages.spacing(compact: compact)) {
-            EdenIcon().frame(width: 34, height: 34).accessibilityHidden(true)
+            Logomark().frame(width: 30, height: 34).accessibilityHidden(true)
             title("Welcome to Eden", compact ? 30 : Tokens.Display.title, on: .hello)
             Text("Eden blocks trackers before they load.\nBrowse without an Eden account.")
                 .font(.body).multilineTextAlignment(.center)

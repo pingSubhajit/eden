@@ -11,7 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On Mac, add a live folder to the sidebar with a feed or site address. It keeps the latest twelve posts on this Mac and checks for new ones every half hour.
-- Eden’s new First Light icon frames a sunrise over water in the familiar arch on Mac, iPhone, iPad and the website.
+- First Light is the new app icon on Mac, iPhone and iPad. Inside Eden and on the website, the original arch stays in place.
 - On Mac, the sidebar and Control-Tab show which tabs are using your camera, microphone or screen. Click the camera or microphone to pause or resume it.
 - On Mac, move a pinned folder and its contents to an existing or new Space from the folder menu.
 - On Mac, turn on pull request status in Tabs settings to see draft, open, merged and closed icons beside tab titles.

@@ -23,8 +23,7 @@ const repo = "https://github.com/pingSubhajit/eden";
     <title>{title} — Eden Browser</title>
     <meta name="description" content={description} />
     <slot name="head" />
-    <link rel="icon" type="image/png" href="/first-light.png" />
-    <link rel="apple-touch-icon" href="/first-light.png" />
+    <link rel="icon" href="/logomark.svg" />
     {Astro.response.status === 404
       ? <meta name="robots" content="noindex" />
       : <link rel="canonical" href={new URL(Astro.url.pathname.replace(/\/$/, ""), Astro.site)} />}

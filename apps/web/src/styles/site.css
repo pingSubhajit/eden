@@ -43,9 +43,10 @@ a:hover {
 }
 .mark {
   display: inline-block;
-  width: 1em;
+  width: 0.88em;
   height: 1em;
-  background: url(/first-light.png) center/contain no-repeat;
+  background: currentColor;
+  mask: url(/logomark.svg) center/contain no-repeat;
 }
 .brand {
   font-size: 32px;

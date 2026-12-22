@@ -1,5 +1,6 @@
 ---
 import { landscape } from "./grove";
+import { logomark } from "./preview/ui";
 interface Props { mobile?: boolean }
 const { mobile = false } = Astro.props;
 const sky = mobile ? "peach" : "mint";
@@ -74,7 +75,7 @@ const edge = (x: number) => 242 - Math.abs(260 - x) * .41;
         <path d="M10 103H118M15 122H25M20 117V127" stroke="#bbc2bb" />
         <text x="34" y="126" font-size="11" fill="#67716a">New tab</text>
         <rect x="8" y="137" width="111" height="25" rx="6" fill="#d9e0d9" />
-        <image href="/first-light.png" x="14" y="143" width="13" height="13" />
+        <path transform="translate(15 143) scale(.03)" d={logomark} />
         <text x="34" y="154" font-size="11" font-weight="550">Field Guide</text>
         {["Train times", "Garden walks", "Ferry map"].map((name, i) => (
           <g transform={`translate(20 ${179 + i*25})`}>
@@ -83,7 +84,7 @@ const edge = (x: number) => 242 - Math.abs(260 - x) * .41;
           </g>
         ))}
         <rect x="127" y="5" width="308" height="310" rx="11" fill="#fffdf8" />
-        <image href="/first-light.png" x="145" y="21" width="18" height="18" />
+        <path transform="translate(146 21) scale(.043)" d={logomark} />
         <text x="169" y="37" class="book small">Eden Field Guide</text>
         <text x="416" y="35" text-anchor="end" font-size="10">03 / 15</text>
         <use href="#art-field" x="145" y="52" width="272" height="114" />

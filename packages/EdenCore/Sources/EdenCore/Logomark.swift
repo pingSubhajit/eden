@@ -1,26 +1,12 @@
 import SwiftUI
 
-/// The same First Light image on both platforms, including before a page loads.
-public struct EdenIcon: View {
-    private static let artwork = FirstPages.image("first-light", "png")
-
-    public init() {}
-
-    public var body: some View {
-        if let artwork = Self.artwork {
-            artwork.resizable().aspectRatio(1, contentMode: .fit)
-        } else {
-            Logomark().aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
-        }
-    }
-}
-
 /// Eden's mark: an arch on two columns, on its own 364 × 412 canvas, drawn
 /// from its measurements rather than loaded from a file so it stays a crisp
 /// vector at any size. The same shape as brand/logomark.svg, and as the
 /// mark in brand/AppIcon.icon; a change to one is a change to all three.
 ///
-/// Use the bare shape for illustrations that draw inside the arch.
+/// Every piece stands apart from the others, so it fills the same either
+/// way, and it is drawn bare, with nothing behind it, wherever it appears.
 public struct Logomark: Shape {
     /// The mark's own canvas, nothing outside it.
     public static let canvas = CGSize(width: 364, height: 412)
