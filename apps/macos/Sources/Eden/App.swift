@@ -299,6 +299,10 @@ struct EdenApp: App {
                     .shortcut("tabs.next")
                 Button("Previous Tab") { browser.step(-1) }
                     .shortcut("tabs.previous")
+                Button("Previous Visited Tab") { browser.jumpTab(back: true) }
+                    .shortcut("tabs.visitedBack")
+                Button("Next Visited Tab") { browser.jumpTab(back: false) }
+                    .shortcut("tabs.visitedForward")
                 Divider()
                 if browser.prefs.splitView {
                     // The same key puts a pair apart: on a pair, the item

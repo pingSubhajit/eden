@@ -96,6 +96,10 @@ final class Browser: NSObject, ObservableObject {
                 for tab in tabs where shown.contains(tab.id) { tab.keepPicture() }
             }
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
+            // A split has one place in the row, whichever page has focus.
+            if let active {
+                tabJumps[active.shy, default: TabJumps()].visit(active.id, splits: prefs.splitView ? splits : [])
+            }
             followPeek()
             // Going to another tab ends a page's run of links (see
             // placeForLink) — but with links opened in front beside their
@@ -217,6 +221,9 @@ final class Browser: NSObject, ObservableObject {
     }
 
     let tabSwitcher = TabSwitcher()
+
+    /// A separate trail for private tabs, kept with this space's row.
+    var tabJumps: [Bool: TabJumps] = [:]
 
     /// The tab whose page is currently out in the little window. Nothing
     /// floating means no window: the two are checked against each other rather
@@ -4611,6 +4618,7 @@ final class Browser: NSObject, ObservableObject {
         SidePanelPages.shared.forget(in: self)
         for tab in tabs + parkedTabs { tab.close() }
         parked = [:]
+        tabJumps = [:]
         heldPins = [:]
         for tab in standIns.values { tab.close() }
         standIns = [:]
@@ -4894,8 +4902,9 @@ final class Browser: NSObject, ObservableObject {
             else { splittable(target) }
         guard bothPins || (dragged.pin == nil && target.pin == nil) else { return }
         if bothPins, dragged.listed != target.listed { setListed(dragged, target.listed) }
-        leaveSplit(dragged)
-        if !joining { leaveSplit(target) }
+        // These detachments are temporary. Record only the finished layout.
+        detachPane(dragged)
+        if !joining { detachPane(target) }
         let oldGroup = dragged.groupID
         dragged.groupID = target.groupID
         var row = tabs.filter { $0.id != dragged.id }
@@ -4922,6 +4931,7 @@ final class Browser: NSObject, ObservableObject {
         tabs = row
         removeEmptyGroup(oldGroup)
         focusPane(dragged)
+        recordFocusedRow(dragged)
         for pane in tabs where members.contains(pane.id) && !pane.isBlank {
             if !pane.wake() { pane.revive() }
         }
@@ -5087,6 +5097,17 @@ final class Browser: NSObject, ObservableObject {
     /// left with one page is no split, and that page is a tab again. Of a
     /// pair, the same as taking it apart.
     func leaveSplit(_ tab: Tab, removing: Bool = false) {
+        detachPane(tab, removing: removing)
+        if !removing { recordFocusedRow(tab) }
+    }
+
+    /// A pane can move to a different row without changing activeID.
+    private func recordFocusedRow(_ tab: Tab) {
+        guard activeID == tab.id, prefs.splitView else { return }
+        tabJumps[tab.shy, default: TabJumps()].visit(tab.id, splits: splits)
+    }
+
+    private func detachPane(_ tab: Tab, removing: Bool = false) {
         guard let index = splits.firstIndex(where: { $0.contains(tab.id) }) else { return }
         var rest = splits[index]
         if rest.remove(tab.id) {
@@ -5490,6 +5511,7 @@ final class Browser: NSObject, ObservableObject {
             row.insert(tab, at: tab.pin == nil ? row.count : row.filter { $0.pin != nil && (tab.listed || !$0.listed) }.count)
             tabs = row
         }
+        recordFocusedRow(tab)
         rememberSession()
     }
 
@@ -7529,6 +7551,28 @@ final class Browser: NSObject, ObservableObject {
         tabSwitcher.partners = switcherPartners
         tabSwitcher.step(row: switcherRow, current: activeSplit?.left ?? activeID,
                          backwards: backwards, moons: LittleWindow.stacked, behindFirst: prefs.switcherBehindFirst)
+    }
+
+    /// Only a tab still in this row can be visited. A sleeping pin wakes
+    /// just as it would if picked in the sidebar.
+    func jumpTab(back: Bool) {
+        // Closing the last awake pin leaves the row with no active page.
+        // Only an active private page can step through private visits.
+        let shy = active?.shy == true
+        // A visit can name any pane, even after the panes trade places.
+        let current = visibleTabIDs
+        var row: [Tab.ID: Tab] = [:]
+        for tab in tabs where tab.shy == shy && !current.contains(tab.id) {
+            row[tab.id] = tab
+        }
+        guard let id = tabJumps[shy]?.step(back: back, splits: prefs.splitView ? splits : [],
+                                            usable: { row[$0] != nil }),
+              let tab = row[id] else { return }
+        if let pair = split(for: tab), let first = row[pair.left] {
+            select(entry(first))
+        } else {
+            select(tab)
+        }
     }
 
     /// The row's tabs the switcher offers: not a pin put down, nor a grouped
