@@ -37,6 +37,49 @@ final class PageSwipe: UISwipeGestureRecognizer, UIGestureRecognizerDelegate {
     }
 }
 
+/// What this device unlocks with, for the setting to name: the lock itself
+/// asks the system, which picks (PrivateLock).
+enum Unlocking {
+    case face, touch, passcode
+
+    init(_ biometry: LABiometryType) {
+        switch biometry {
+        case .faceID: self = .face
+        case .touchID: self = .touch
+        default: self = .passcode
+        }
+    }
+
+    static let here: Self = {
+        let context = LAContext()
+        // It knows which only once asked. The answer doesn't matter: a face
+        // or finger not set up yet is still what the device has.
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        return Self(context.biometryType)
+    }()
+
+    var name: String {
+        switch self {
+        case .face: "Face ID"
+        case .touch: "Touch ID"
+        case .passcode: "passcode"
+        }
+    }
+
+    /// The ways past the lock when that isn't to hand.
+    var otherwise: String {
+        self == .passcode ? "close all private tabs" : "use your passcode or close all private tabs"
+    }
+
+    var symbol: String {
+        switch self {
+        case .face: "faceid"
+        case .touch: "touchid"
+        case .passcode: "lock"
+        }
+    }
+}
+
 /// Replaces the browser, including any presented sheet and key commands,
 /// while private pages are locked. Cancellation always leaves it locked.
 struct PrivateLock: View {

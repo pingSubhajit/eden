@@ -68,6 +68,7 @@ struct SettingGroup: Identifiable {
     }
 
     private static let device = DeviceTabs.Kind.here.name
+    private static let unlocking = Unlocking.here
 
     static let all = [
         SettingGroup(.general, "Your browser", [
@@ -95,8 +96,8 @@ struct SettingGroup: Identifiable {
                   more: "Keeps pins, groups, private tabs and the selected tab in each space. Tabs playing media stay open.", keywords: "automatically day week month")
         ]),
         SettingGroup(.tabs, "Private tabs", [
-            .init(.lock, "faceid", "Lock with Face ID", "Unlock on return if you have private tabs.",
-                  more: "Locks Eden while private tabs are open. You can use your passcode or close all private tabs instead.", keywords: "authentication passcode"),
+            .init(.lock, unlocking.symbol, "Lock with \(unlocking.name)", "Unlock on return if you have private tabs.",
+                  more: "Locks Eden while private tabs are open. You can \(unlocking.otherwise) instead.", keywords: "authentication passcode"),
             .init(.close, "eye.slash", "Close on exit", "Close private tabs when Eden goes into the background.",
                   more: "This also removes their downloads. Closing and locking are separate choices. Turning one on turns the other off.")
         ]),

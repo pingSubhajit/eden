@@ -1,5 +1,6 @@
 import EdenCore
 import Foundation
+import LocalAuthentication
 import Observation
 import Testing
 import WebKit
@@ -115,7 +116,7 @@ struct BrowserTests {
         let rows = SettingGroup.all.flatMap(\.rows).map(\.id)
         #expect(Set(rows) == Set(PhoneSetting.allCases))
         #expect(rows.count == PhoneSetting.allCases.count)
-        #expect(SettingGroup.groups(on: nil, matching: "private Face").flatMap(\.rows).map(\.id) == [.lock])
+        #expect(SettingGroup.groups(on: nil, matching: "private \(Unlocking.here.name)").flatMap(\.rows).map(\.id) == [.lock])
         #expect(SettingGroup.groups(on: nil, matching: "reload").flatMap(\.rows).map(\.id) == [.reload])
         #expect(SettingGroup.groups(on: .tabs, matching: "camera").isEmpty)
     }
@@ -128,6 +129,14 @@ struct BrowserTests {
         let named = SettingGroup.groups(on: nil, matching: "this \(name)").flatMap(\.rows).map(\.id)
         #expect(Set(named) == [.downloads, .filters, .pictures, .version])
         #expect(SettingGroup.groups(on: nil, matching: other).isEmpty)
+    }
+
+    @Test func theLockNamesWhatTheDeviceUnlocksWith() throws {
+        #expect([LABiometryType.faceID, .touchID, .none].map { Unlocking($0).name } == ["Face ID", "Touch ID", "passcode"])
+        let line = try #require(SettingGroup.all.flatMap(\.rows).first { $0.id == .lock })
+        #expect(line.title == "Lock with \(Unlocking.here.name)" && line.icon == Unlocking.here.symbol)
+        let others = ["Face ID", "Touch ID"].filter { $0 != Unlocking.here.name }
+        for name in others { #expect(SettingGroup.groups(on: nil, matching: name).isEmpty) }
     }
 
     @Test func olderSettingsStillKeepPrivateChoices() throws {
