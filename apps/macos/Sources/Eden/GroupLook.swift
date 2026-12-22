@@ -464,32 +464,39 @@ enum GroupMenu {
         menu.addItem(item("Separate Tabs") { browser.removeTabGroup(group.id) })
         menu.addItem(item("Duplicate") { browser.duplicateTabGroup(group.id) })
         menu.addItem(item("Copy All Links") { browser.copyLinks(of: group.id) })
-        // The whole group into another space, still a group there, or into
-        // a new one, as a tab's Move to Space offers.
         if browser.prefs.usesSpaces {
-            let spaces = NSMenu()
-            for space in browser.spaces where space.id != browser.spaceID {
-                let entry = item(space.name) { browser.move(group: group.id, toSpace: space.id) }
-                entry.image = NSImage(systemSymbolName: space.symbol, accessibilityDescription: nil)
-                spaces.addItem(entry)
-            }
-            if browser.spaces.count > 1 { spaces.addItem(.separator()) }
-            spaces.addItem(item("New Space…") {
-                browser.askForSpace { space in
-                    browser.move(group: group.id, toSpace: space.id) { browser.switchSpace(to: space.id) }
-                }
+            menu.addItem(moveMenu("Move Group to Space", in: browser) { target, then in
+                browser.move(group: group.id, toSpace: target, then: then)
             })
-            let holder = NSMenuItem(title: "Move Group to Space", action: nil, keyEquivalent: "")
-            holder.submenu = spaces
-            menu.addItem(holder)
         }
         menu.addItem(.separator())
         menu.addItem(item("Close Group") { browser.closeTabGroup(group.id) })
         return menu
     }
 
+    /// A new space opens only after all the pages have moved. The move
+    /// may still be waiting for a page to report unsaved entries.
+    private static func moveMenu(_ title: String, in browser: Browser,
+                                 move: @escaping (UUID, (() -> Void)?) -> Void) -> NSMenuItem {
+        let spaces = NSMenu()
+        for space in browser.spaces where space.id != browser.spaceID {
+            let entry = item(space.name) { move(space.id, nil) }
+            entry.image = NSImage(systemSymbolName: space.symbol, accessibilityDescription: nil)
+            spaces.addItem(entry)
+        }
+        if browser.spaces.count > 1 { spaces.addItem(.separator()) }
+        spaces.addItem(item("New Space…") {
+            browser.askForSpace { space in
+                move(space.id, { browser.switchSpace(to: space.id) })
+            }
+        })
+        let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        holder.submenu = spaces
+        return holder
+    }
+
     /// The rest of a kept group's menu, as an open group's, less what pins
-    /// don't do: no new tab in it, no copy of it, no other space for it.
+    /// don't do: no new tab in it, no copy of it.
     /// Delete Folder is its Separate Tabs, not its Close Group: its pins
     /// stay pinned where it stood, since a pin closed is a page lost, where
     /// a tab closed is one ⇧⌘T away.
@@ -500,6 +507,13 @@ enum GroupMenu {
             withAnimation(GroupLook.fold) { browser.toggleTabGroup(group.id) }
         })
         menu.addItem(item("Copy All Links") { browser.copyLinks(of: group.id) })
+        if browser.prefs.usesSpaces {
+            let move = moveMenu("Move Folder to Space", in: browser) { target, then in
+                browser.move(pinFolder: group.id, toSpace: target, then: then)
+            }
+            move.toolTip = "Pages moved to a Space with different sign-ins reopen there."
+            menu.addItem(move)
+        }
         menu.addItem(.separator())
         let delete = item("Delete Folder") { withAnimation(GroupLook.fold) { browser.removeTabGroup(group.id) } }
         delete.toolTip = "Its pins stay pinned, where it stood"
