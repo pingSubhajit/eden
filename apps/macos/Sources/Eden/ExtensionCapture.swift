@@ -378,8 +378,7 @@ final class ExtensionCapture: NSObject, WKScriptMessageHandlerWithReply, Observa
     @Published private(set) var recordings: [Recording] = []
 
     static func screen(_ web: WKWebView) -> Bool {
-        guard web.responds(to: NSSelectorFromString("_displayCaptureState")) else { return false }
-        return (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
+        CallWatch.sharingScreen(web)
     }
 
     /// Whether this page is recording anything, for Sleep.
@@ -389,12 +388,14 @@ final class ExtensionCapture: NSObject, WKScriptMessageHandlerWithReply, Observa
 
     private func changed() {
         var by: [String: Recording] = [:]
+        var pagesChanged = false
         for (key, entry) in watched {
             // A page gone: WebKit's views let their observers go with them.
             guard let web = entry.web else { watched[key] = nil; continue }
             let now = entry.live
             // Stopped: an offscreen page lent to the pill goes back.
             if entry.capturing, !now { giveBack(web) }
+            if entry.capturing != now { pagesChanged = true }
             entry.capturing = now
             guard now else { continue }
             let before = by[entry.id]
@@ -407,8 +408,10 @@ final class ExtensionCapture: NSObject, WKScriptMessageHandlerWithReply, Observa
                 microphone: (before?.microphone ?? false) || web.microphoneCaptureState != .none)
         }
         let now = by.values.sorted { $0.name < $1.name }
-        guard now != recordings else { return }
-        recordings = now
+        // Two tabs can share a single line. One starting or stopping still
+        // changes its mark even if the pill's wording stays the same.
+        guard pagesChanged || now != recordings else { return }
+        if now != recordings { recordings = now }
         // The pill, and the mark on each recording tab (RecordingIndicator).
         RecordingIndicator.shared.update(now.map { RecordingLine(id: $0.id, name: $0.name, what: $0.what) },
                                          pages: now.flatMap { webViews(of: $0.id) })
@@ -420,17 +423,12 @@ final class ExtensionCapture: NSObject, WKScriptMessageHandlerWithReply, Observa
         watched.values.filter { $0.id == id && $0.live }.compactMap(\.web)
     }
 
-    private typealias SetDisplay = @convention(c) (AnyObject, Selector, Int, (@convention(block) () -> Void)?) -> Void
-
     /// Stop: everything the extension is capturing ends, and its pages see
     /// their tracks end; for a site, its screen only.
     func stop(_ id: String) {
         for entry in watched.values where entry.id == id {
             guard let web = entry.web else { continue }
-            let selector = NSSelectorFromString("_setDisplayCaptureState:completionHandler:")
-            if web.responds(to: selector), let method = class_getMethodImplementation(type(of: web), selector) {
-                unsafeBitCast(method, to: SetDisplay.self)(web, selector, 0, {})
-            }
+            CallWatch.stopSharingScreen(web)
             // A site's Stop ends only its screen: the call it is on goes on.
             guard entry.extensionID != nil else { continue }
             web.setCameraCaptureState(.none) {}

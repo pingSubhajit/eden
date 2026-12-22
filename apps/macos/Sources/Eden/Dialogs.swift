@@ -498,6 +498,7 @@ extension Browser {
         // A peek's, a small window's and another space's page too
         // (popupTab), not only this space's row, or those stayed white.
         guard let tab = popupTab(for: webView) else { return }
+        tab.resetCapture()
         dropQuestions(for: tab.id)
         // Questions held for when it's shown went with the page; shown later,
         // a dead page's confirm() would come up over the reloaded one.

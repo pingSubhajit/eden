@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import WebKit
 import XCTest
 @testable import Eden
@@ -88,7 +89,98 @@ final class TabCaptureTests: XCTestCase {
         // page time to answer before WebKit closes it.
         tab.sleep(picture: nil)
         XCTAssertNil(tab.built)
+        XCTAssertFalse(tab.capture.any)
         try await checkTracksEnded(web)
+        XCTAssertFalse(tab.capture.any)
+    }
+
+    func testMarksFollowEachTrackAndPlaybackMuteIsSeparate() async throws {
+        let tab = try await capture()
+        let web = tab.web
+        tab.toggleMute()
+        tab.pauseCamera(true)
+        try await waitUntil("only the camera is paused") {
+            tab.capture == Eden.Tab.Capture(camera: .muted, microphone: .active)
+        }
+        XCTAssertEqual(CaptureSign.words([tab]), "Camera paused, Using the microphone")
+        tab.pauseCamera(false)
+        try await waitUntil("camera resumes") { tab.capture.camera == .active }
+        _ = try await web.evaluateJavaScript("window.captureStream.getAudioTracks()[0].stop()")
+        try await waitUntil("only the camera remains") { tab.capture == Eden.Tab.Capture(camera: .active) }
+        _ = try await web.evaluateJavaScript("window.captureStream.getVideoTracks()[0].stop()")
+        try await waitUntil("no marks") { !tab.capture.any }
+        XCTAssertTrue(tab.muted)
+    }
+
+    func testClosingWhilePausedDropsWaitingRequestsOnce() async throws {
+        let tab = try await capture()
+        let web = tab.web
+        tab.pauseMicrophone(true)
+        try await waitUntil("microphone pauses") { tab.capture.microphone == .muted }
+        var dropped = 0
+        for _ in 0..<2 {
+            XCTAssertTrue(tab.holdWhilePaused(again: { XCTFail("closed page resumed") }, drop: { dropped += 1 }))
+        }
+        browser.close(tab)
+        try await checkClosed(tab, web)
+        XCTAssertEqual(dropped, 2)
+        XCTAssertFalse(tab.holdWhilePaused(again: {}, drop: {}))
+        tab.pauseMicrophone(false)
+        XCTAssertNil(tab.built)
+        XCTAssertEqual(dropped, 2)
+    }
+
+    func testTwoRecordingTabsUpdateIndependentlyUnderOnePillLine() async throws {
+        Browsers.register(browser)
+        defer { Browsers.discard(browser) }
+        let first = try await capture()
+        let second = try await capture()
+        let id = "test-recorder"
+        let pill = RecordingIndicator.shared
+        ExtensionCapture.shared.watch(first.web, id: id)
+        XCTAssertTrue(first.recording)
+        XCTAssertFalse(second.recording)
+        ExtensionCapture.shared.watch(second.web, id: id)
+        XCTAssertTrue(second.recording)
+        XCTAssertEqual(pill.lines.filter { $0.id == id }.count, 1)
+
+        _ = try await first.web.evaluateJavaScript("window.captureStream.getTracks().forEach(track => track.stop())")
+        try await waitUntil("first recording ends") { !first.recording && !first.capture.any }
+        XCTAssertTrue(second.recording)
+        XCTAssertEqual(pill.lines.filter { $0.id == id }.count, 1)
+        pill.stop(id)
+        try await waitUntil("the pill stops the remaining recording") {
+            !second.recording && !second.capture.any && !pill.lines.contains { $0.id == id }
+        }
+    }
+
+    func testCaptureFitsBetweenSpeakerShortcutAndCloseInNarrowRows() async throws {
+        let tab = try await capture()
+        tab.recording = true
+        for width in [Metrics.sideMin - 20, Metrics.side - 20] {
+            var marks = CGRect.zero
+            let row = HStack(spacing: Metrics.rowSpacing) {
+                Color.clear.frame(width: 17)
+                Speaker(tab: tab)
+                CaptureSign(tab: tab)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("row")) } action: { marks = $0 }
+                TabShortcutNumber(number: 1)
+                RowCross()
+            }
+            .padding(.leading, Metrics.rowInset)
+            .padding(.trailing, Metrics.rowCrossInset)
+            .frame(width: width, height: 28, alignment: .leading)
+            .captureButtons(tab: tab, colour: Palette.muted, interactive: true)
+            .coordinateSpace(name: "row")
+            let host = NSHostingView(rootView: row)
+            host.frame = CGRect(x: 0, y: 0, width: width, height: 28)
+            host.layoutSubtreeIfNeeded()
+            try await waitUntil("capture mark laid out") { marks.width > 0 }
+            XCTAssertGreaterThanOrEqual(marks.minX, Metrics.rowInset + 17 + RowCross.size + 2 * Metrics.rowSpacing)
+            XCTAssertLessThanOrEqual(marks.maxX, width - Metrics.rowCrossInset - RowCross.size - 15 - 2 * Metrics.rowSpacing)
+            if width == Metrics.side - 20 { XCTAssertGreaterThan(marks.width, 34, "both buttons and the recording mark") }
+            withExtendedLifetime(host) {}
+        }
     }
 
     func testRefusingCameraStopsOnlyMatchingSiteAndDevice() async throws {
@@ -142,17 +234,18 @@ final class TabCaptureTests: XCTestCase {
         try await checkTracksEnded(web)
     }
 
-    private func capture(shy: Bool = true, origin: String = "http://localhost", owner: Browser? = nil) async throws -> Tab {
+    private func capture(shy: Bool = true, origin: String = "http://localhost", owner: Browser? = nil) async throws -> Eden.Tab {
         let configuration = Web.configuration(shy: shy)
         // Refuse to use real hardware if WebKit removes its mock-device seam.
         guard configuration.preferences.responds(to: NSSelectorFromString("_setMockCaptureDevicesEnabled:")) else {
             throw XCTSkip("WebKit mock capture devices are unavailable")
         }
-        let tab = Tab(shy: shy, configuration: configuration)
+        let tab = Eden.Tab(shy: shy, configuration: configuration)
         let targetBrowser = owner ?? browser!
         targetBrowser.prepare(tab)
         targetBrowser.insert(tab, at: targetBrowser.tabs.count)
         let web = tab.web
+        XCTAssertEqual(tab.capture, Eden.Tab.Capture())
         web.uiDelegate = permission
         let window = NSWindow(contentRect: NSRect(x: -20000, y: -20000, width: 640, height: 480),
                               styleMask: [.borderless], backing: .buffered, defer: false)
@@ -173,6 +266,7 @@ final class TabCaptureTests: XCTestCase {
             void 0;
             """)
         try await waitUntil("capture starts") { web.cameraCaptureState == .active && web.microphoneCaptureState == .active }
+        try await waitUntil("both marks appear") { tab.capture == Eden.Tab.Capture(camera: .active, microphone: .active) }
         try await waitUntil("stream returned") { try await web.evaluateJavaScript("window.captureResult !== 'pending'") as? Bool == true }
         let result = try await web.evaluateJavaScript("window.captureResult") as? String
         XCTAssertEqual(result, "started")
@@ -182,10 +276,12 @@ final class TabCaptureTests: XCTestCase {
         return tab
     }
 
-    private func checkClosed(_ tab: Tab, _ web: WKWebView) async throws {
+    private func checkClosed(_ tab: Eden.Tab, _ web: WKWebView) async throws {
         // Closing a tab closes its document even while we retain the view.
         // Only a document still open can answer a script about its tracks.
         XCTAssertNil(tab.built)
+        XCTAssertFalse(tab.capture.any)
+        XCTAssertFalse(tab.recording)
         guard web.responds(to: NSSelectorFromString("_close")) else {
             return try await checkTracksEnded(web)
         }

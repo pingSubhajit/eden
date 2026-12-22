@@ -547,6 +547,7 @@ final class Tab: ObservableObject, Identifiable {
         codeFieldID = nil
         built?.clearMessageCodeHint()
         documentGeneration &+= 1
+        resetCapture()
         // A fresh document has yet to say whether Dusk is colouring it.
         built?.duskGround = nil
         // The frames typed in were the old document's.
@@ -954,6 +955,82 @@ final class Tab: ObservableObject, Identifiable {
     @Published var muted = false
     /// An extension is recording from this tab's page (see RecordingIndicator).
     @Published var recording = false
+
+    /// A tab's marks follow its own view, including while another tab is in front.
+    @Published private(set) var capture = Capture()
+    private var callWatch: CallWatch?
+
+    struct Capture: Equatable {
+        var camera: WKMediaCaptureState = .none
+        var microphone: WKMediaCaptureState = .none
+        var screen = false
+
+        var devices: Bool { camera != .none || microphone != .none }
+        var any: Bool { devices || screen }
+    }
+
+    /// A pause belongs to the document. Stopping a track and asking again
+    /// in the same page mustn't undo it.
+    private var cameraPaused = false
+    private var microphonePaused = false
+    private var waitingForCapture: [(again: () -> Void, drop: () -> Void)] = []
+
+    func pauseCamera(_ paused: Bool) {
+        guard let built, built.cameraCaptureState != .none || (!paused && cameraPaused) else { return }
+        cameraPaused = paused
+        if built.cameraCaptureState != .none { built.setCameraCaptureState(paused ? .muted : .active) {} }
+        if !paused { resumedCapture() }
+    }
+
+    func pauseMicrophone(_ paused: Bool) {
+        guard let built, built.microphoneCaptureState != .none || (!paused && microphonePaused) else { return }
+        microphonePaused = paused
+        if built.microphoneCaptureState != .none { built.setMicrophoneCaptureState(paused ? .muted : .active) {} }
+        if !paused { resumedCapture() }
+    }
+
+    /// Granting either device can unmute both in WebKit. Hold the question
+    /// until both are resumed, then check the site's permission afresh.
+    func holdWhilePaused(again: @escaping () -> Void, drop: @escaping () -> Void) -> Bool {
+        guard cameraPaused || microphonePaused else { return false }
+        waitingForCapture.append((again, drop))
+        updateCapture()
+        return true
+    }
+
+    private func resumedCapture() {
+        if !cameraPaused && !microphonePaused {
+            let waiting = waitingForCapture
+            waitingForCapture = []
+            for request in waiting { request.again() }
+        }
+        updateCapture()
+    }
+
+    /// A page gone, even if the same view is about to show another one.
+    func resetCapture() {
+        cameraPaused = false
+        microphonePaused = false
+        let waiting = waitingForCapture
+        waitingForCapture = []
+        if capture.any { capture = Capture() }
+        for request in waiting { request.drop() }
+    }
+
+    private func updateCapture() {
+        guard let built else { return }
+        var held = Capture(camera: built.cameraCaptureState, microphone: built.microphoneCaptureState,
+                           screen: CallWatch.sharingScreen(built))
+        if cameraPaused, held.camera == .active { built.setCameraCaptureState(.muted) {} }
+        if microphonePaused, held.microphone == .active { built.setMicrophoneCaptureState(.muted) {} }
+        // The page can let go of its tracks before asking again. While it
+        // waits, keep a way to resume even a device with no track yet.
+        if !waitingForCapture.isEmpty {
+            if cameraPaused, held.camera == .none { held.camera = .muted }
+            if microphonePaused, held.microphone == .none { held.microphone = .muted }
+        }
+        if capture != held { capture = held }
+    }
 
     /// Not `web`: a tab asleep is muted without being woken, and hears of
     /// it when its page is built again.
@@ -1501,6 +1578,10 @@ final class Tab: ObservableObject, Identifiable {
             } else if built?.isLoading == false {
                 readPullRequestStatus(enabled: true)
             }
+        }
+        callWatch = CallWatch(web) { [weak self, weak web] in
+            guard let self, let web, self.built === web else { return }
+            self.updateCapture()
         }
         // Set before loadAndVerify gives this view a page: a tab restored or
         // woken muted must not make its first sound while that page boots.
@@ -3052,6 +3133,10 @@ final class Tab: ObservableObject, Identifiable {
         media.forget()
         // What the player paused went with the page: nothing to play again.
         stilled = false
+        callWatch?.stop()
+        callWatch = nil
+        resetCapture()
+        if recording { recording = false }
         guard let web = built else { return }
         DevToolsPackages.unload(web)
         (delegate as? Browser)?.cancelDisplay(for: web)
@@ -3096,6 +3181,7 @@ final class Tab: ObservableObject, Identifiable {
         // Detaching a view doesn't end capture or playback while something still holds it.
         web.setCameraCaptureState(.none) {}
         web.setMicrophoneCaptureState(.none) {}
+        if CallWatch.sharingScreen(web) { CallWatch.stopSharingScreen(web) }
         web.navigationDelegate = nil
         web.uiDelegate = nil
         // A password field with the keys gives them up the usual way first,

@@ -1565,7 +1565,7 @@ private struct PinSquare: View, Equatable {
     static func == (a: PinSquare, b: PinSquare) -> Bool {
         a.browser === b.browser && a.prefs === b.prefs && a.tab === b.tab && a.live == b.live && a.width == b.width && a.height == b.height
             && a.pair == b.pair && a.interactive == b.interactive && a.lettering == b.lettering && a.selected == b.selected
-            && a.pickedAmongOthers == b.pickedAmongOthers && a.peek === b.peek
+            && a.pickedAmongOthers == b.pickedAmongOthers && a.peek === b.peek && a.pages.elementsEqual(b.pages, by: ===)
     }
 
     @State private var hovering = false
@@ -1590,6 +1590,10 @@ private struct PinSquare: View, Equatable {
     /// stays put — so the glyph sits at its usual size, centred, rather than
     /// stretching to chase the width.
     private var scale: CGFloat { min(width, height) }
+
+    /// A split has one square. Its other pages can start a call too.
+    @StateObject private var otherPages = TabsChanging()
+    private var capturePages: [Tab] { pages.isEmpty ? [tab] : pages }
 
     var body: some View {
         Group {
@@ -1647,6 +1651,14 @@ private struct PinSquare: View, Equatable {
                     .offset(x: scale * 4 / 34, y: -scale * 4 / 34)
             }
         }
+        .overlay(alignment: .topLeading) {
+            CaptureDot(tabs: capturePages)
+                .padding(3)
+                .allowsHitTesting(false)
+        }
+        .onChange(of: pages.map(ObjectIdentifier.init), initial: true) { _, _ in
+            otherPages.follow(pages.filter { $0 !== tab })
+        }
         .animation(Motion.quick, value: peek?.id)
         // Gives under the button as a row does, with the same setting.
         .modifier(Give(pressed: pressed && prefs.tabsGive))
@@ -1681,6 +1693,7 @@ private struct PinSquare: View, Equatable {
         } menu: {
             if interactive { TabAccessibility.showMenu(TabMenu(browser: browser, tab: tab, close: { browser.close(tab) })) }
         })
+        .accessibilityValue(CaptureSign.words(capturePages))
         .animation(nil, value: hovering)
         .transition(.scale(scale: 0.8).combined(with: .opacity))
     }
@@ -1850,6 +1863,15 @@ private struct SideRow: View, Equatable {
         if away { return Metrics.rowInset + prefs.sideMark + Self.slashPlace + Metrics.rowSpacing }
         return Metrics.rowInset + (tab.isBlank ? 0 : prefs.sideMark + Metrics.rowSpacing)
     }
+    /// A title can fade under the cross. A capture button must stay clear
+    /// of its whole click area, including before the pointer arrives.
+    private var trailingInset: CGFloat {
+        if status || peeking { return 0 }
+        if !editing, tab.capture.devices, shortcutNumbers[tab.id] == nil {
+            return Metrics.rowCrossInset + (RowCross.size + RowCross.reachWidth) / 2
+        }
+        return Metrics.rowInset
+    }
     /// The slash's width, and its place after the icon, the space before it
     /// included: fixed, so the speaker laid over the row knows where to sit.
     private static let slashWidth: CGFloat = 4
@@ -1875,10 +1897,13 @@ private struct SideRow: View, Equatable {
             }, menu: {
                 if interactive { TabAccessibility.showMenu(TabMenu(browser: browser, tab: tab, close: close)) }
             }))
-            .accessibilityValue(editing ? "" : tab.pullRequestStatus?.label ?? "")
+            .accessibilityValue([editing ? nil : tab.pullRequestStatus?.label,
+                                 CaptureSign.words([tab])]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityActions {
                 if speaker { Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: muteBySpeech) }
                 if away { Button("Back to Pinned Page", action: homeBySpeech) }
+                if interactive && !editing && tab.capture.devices { CaptureMenuItems(tab: tab) }
             }
             .animation(nil, value: hovering)
             .animation(Motion.glide, value: editing)
@@ -1906,6 +1931,7 @@ private struct SideRow: View, Equatable {
                     // The speaker's place: it is laid over it below, outside
                     // the row's press, so muting a tab doesn't also go to it.
                     if speaker { Color.clear.frame(width: RowCross.size, height: RowCross.size) }
+                    CaptureSign(tab: tab, colour: colour)
                     if tab.bench {
                         // A script's tab, not yours.
                         Image(systemName: "flask")
@@ -1918,13 +1944,6 @@ private struct SideRow: View, Equatable {
                             .foregroundStyle(colour.opacity(0.7))
                     }
                     if peekMarked { PeekMark(colour: colour) }
-                    if tab.recording {
-                        // An extension recording from this page (RecordingIndicator).
-                        Image(systemName: "record.circle")
-                            .font(.system(size: 10))
-                            .foregroundStyle(colour.opacity(0.8))
-                            .help("Recording")
-                    }
                     // A window the page asked for was refused (BlockedPopups).
                     PopupSign(browser: browser, tab: tab, colour: colour)
                     // The page is translated (Translate.swift).
@@ -1939,7 +1958,7 @@ private struct SideRow: View, Equatable {
                 Spacer(minLength: 0)
             }
             .padding(.leading, Metrics.rowInset)
-            .padding(.trailing, status || peeking ? 0 : Metrics.rowInset)
+            .padding(.trailing, trailingInset)
             .frame(height: prefs.sideRow)
             .contentShape(Rectangle())
             .modifier(TabPress(enabled: interactive && !editing && !pickedAmongOthers, active: live, selected: $selectedOnPress, pressing: $pressed) {
@@ -2044,6 +2063,7 @@ private struct SideRow: View, Equatable {
             // address is the address bar's.
             if !live { browser.select(tab) } else if TabClick.count >= 2 { browser.beginTabRename(tab) }
         })
+        .captureButtons(tab: tab, colour: colour, interactive: interactive)
         .modifier(ModifiedTabClick { if interactive && !editing { browser.extendTabSelection(to: tab, modifiers: $0) } })
         .modifier(OptionClick { if interactive && !editing { browser.optionClick(tab) } })
         .overlay { if interactive { MiddleClick(act: close) } }
