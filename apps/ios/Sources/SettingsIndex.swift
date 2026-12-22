@@ -67,10 +67,12 @@ struct SettingGroup: Identifiable {
         }
     }
 
+    private static let device = DeviceTabs.Kind.here.name
+
     static let all = [
         SettingGroup(.general, "Your browser", [
             .init(.defaultBrowser, "globe", "Default browser", "This build can’t be set as default. View iOS defaults."),
-            .init(.downloads, "arrow.down.circle", "Downloads", "Choose a folder on this iPhone.", keywords: "save files location")
+            .init(.downloads, "arrow.down.circle", "Downloads", "Choose a folder on this \(device).", keywords: "save files location")
         ]),
         SettingGroup(.general, "Across devices", [
             .init(.sync, "icloud", "Sync with iCloud", "Keep tabs, pins, history and settings together.",
@@ -125,7 +127,7 @@ struct SettingGroup: Identifiable {
         SettingGroup(.privacy, "Protection", [
             .init(.blocks, "hand.raised", "Block ads and trackers", "Stop requests before they load.", keywords: "shield advertising"),
             .init(.exceptions, "checkmark.shield", "Blocking exceptions", "Sites allowed to load ads and trackers."),
-            .init(.filters, "line.3.horizontal.decrease", "Custom filters", "Add rules and subscribe to filter lists on this iPhone.",
+            .init(.filters, "line.3.horizontal.decrease", "Custom filters", "Add rules and subscribe to filter lists on this \(device).",
                   keywords: "adblock ads trackers shield subscriptions easylist")
         ]),
         SettingGroup(.privacy, "Permissions", [
@@ -139,11 +141,11 @@ struct SettingGroup: Identifiable {
         ]),
         SettingGroup(.privacy, "Tab previews", [
             .init(.pictures, "photo.on.rectangle", "Sync tab previews", "Share page images through iCloud.",
-                  more: "Applies to Continue and Last closed on this iPhone. Your list of tabs still syncs. Local previews stay available.", keywords: "pictures screenshots")
+                  more: "Applies to Continue and Last closed on this \(device). Your list of tabs still syncs. Local previews stay available.", keywords: "pictures screenshots")
         ]),
         SettingGroup(.about, "Eden", [
             .init(.welcome, "door.left.hand.open", "Welcome to Eden", "Go through setup again without closing your tabs.", keywords: "onboarding replay tour"),
-            .init(.version, "info.circle", "Version", "Installed on this iPhone.", keywords: "build number")
+            .init(.version, "info.circle", "Version", "Installed on this \(device).", keywords: "build number")
         ]),
         SettingGroup(.about, "Support", [
             .init(.privacy, "lock.shield", "Privacy information", "How Eden handles your data."),

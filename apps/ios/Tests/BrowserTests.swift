@@ -120,6 +120,16 @@ struct BrowserTests {
         #expect(SettingGroup.groups(on: .tabs, matching: "camera").isEmpty)
     }
 
+    @Test func settingsNameTheDeviceTheyAreOn() {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let (name, other) = pad ? ("iPad", "iPhone") : ("iPhone", "iPad")
+        #expect(DeviceTabs.Kind.here == (pad ? .ipad : .iphone))
+        #expect(Downloads.place == "On My \(name) › Eden › Downloads")
+        let named = SettingGroup.groups(on: nil, matching: "this \(name)").flatMap(\.rows).map(\.id)
+        #expect(Set(named) == [.downloads, .filters, .pictures, .version])
+        #expect(SettingGroup.groups(on: nil, matching: other).isEmpty)
+    }
+
     @Test func olderSettingsStillKeepPrivateChoices() throws {
         let old = Data(#"{"lockPrivate":true,"sharePictures":false,"theme":"Retired"}"#.utf8)
         let choices = try JSONDecoder().decode(PhonePreferences.self, from: old)

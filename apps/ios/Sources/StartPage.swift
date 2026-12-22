@@ -142,7 +142,8 @@ struct StartPage: View {
         let local = (browser.closedHere[browser.spaceID] ?? []).map {
             DeviceTabs.Closed(url: $0.url, title: $0.nickname ?? $0.title, space: $0.space, at: $0.at)
         }
-        let here = DeviceTabs(device: "", name: "This iPhone", kind: .iphone, tabs: [], at: now, closed: local)
+        let here = DeviceTabs(device: "", name: "This \(DeviceTabs.Kind.here.name)", kind: .here,
+                              tabs: [], at: now, closed: local)
         return Elsewhere.closed(on: [here] + browser.elsewhere, now: now, openHere: browser.openHere, limit: 12)
     }
 

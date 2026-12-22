@@ -227,13 +227,12 @@ private struct HandoffOffer: View {
 
     private var offered: Offered? {
         guard let tab = browser.active, case .space(let space) = tab.owner else { return nil }
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
         let device = UIDevice.current.name
         return Offered(showing: browser.settings.handsOff, address: tab.url, title: tab.title) { _ in
             // A page on its way says only where it is going: how the one
             // before it was left isn't how this one is.
             tab.isLoading ? [:] : Continuity.info(scroll: tab.readStep, reading: tab.isReading, space: space,
-                                                  device: device, kind: pad ? .ipad : .iphone)
+                                                  device: device, kind: .here)
         }
     }
 }

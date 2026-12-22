@@ -97,6 +97,15 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
 
     public enum Kind: String, Codable, Sendable {
         case mac, iphone, ipad
+
+        /// What Eden's own words call it, as in "On My iPad".
+        public var name: String {
+            switch self {
+            case .mac: return "Mac"
+            case .iphone: return "iPhone"
+            case .ipad: return "iPad"
+            }
+        }
     }
 
     public init(device: String, name: String, kind: Kind, tabs: [Page], at: Double,
