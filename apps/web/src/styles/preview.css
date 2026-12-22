@@ -46,9 +46,6 @@
   flex: none;
   object-fit: contain;
 }
-.devices .favicon.journal {
-  color: #355a50;
-}
 .devices .favicon.commute {
   color: #c17542;
 }

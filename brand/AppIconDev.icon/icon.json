@@ -2,13 +2,39 @@
   "fill-specializations": [
     {
       "value": {
-        "automatic-gradient": "srgb:0.61569,0.65098,0.57647,1.00000"
+        "linear-gradient": [
+          "srgb:0.40784,0.49020,0.27451,1.00000",
+          "srgb:0.19216,0.26275,0.14118,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.4,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.6,
+            "y": 1
+          }
+        }
       }
     },
     {
       "appearance": "dark",
       "value": {
-        "automatic-gradient": "srgb:0.22745,0.25098,0.21176,1.00000"
+        "linear-gradient": [
+          "srgb:0.28235,0.35294,0.17647,1.00000",
+          "srgb:0.11765,0.17647,0.08627,1.00000"
+        ],
+        "orientation": {
+          "start": {
+            "x": 0.4,
+            "y": 0
+          },
+          "stop": {
+            "x": 0.6,
+            "y": 1
+          }
+        }
       }
     }
   ],
@@ -18,31 +44,39 @@
         {
           "name": "mark",
           "image-name": "mark.svg",
-          "glass": true,
-          "fill-specializations": [
-            {
-              "value": {
-                "solid": "srgb:0.98431,0.96078,0.93333,1.00000"
-              }
-            },
-            {
-              "appearance": "dark",
-              "value": {
-                "solid": "srgb:0.90196,0.92157,0.86667,1.00000"
+          "glass": false,
+          "fill": {
+            "linear-gradient": [
+              "srgb:1.00000,0.98431,0.90196,1.00000",
+              "srgb:1.00000,0.92157,0.75294,1.00000"
+            ],
+            "orientation": {
+              "start": {
+                "x": 0.5,
+                "y": 0
+              },
+              "stop": {
+                "x": 0.5,
+                "y": 1
               }
             }
-          ]
+          }
+        },
+        {
+          "name": "First Light",
+          "image-name": "first-light.svg",
+          "glass": false
         }
       ],
       "shadow": {
         "kind": "neutral",
-        "opacity": 0.5
+        "opacity": 0
       },
       "translucency": {
-        "enabled": true,
-        "value": 0.4
+        "enabled": false,
+        "value": 0
       },
-      "specular": true
+      "specular": false
     }
   ],
   "supported-platforms": {
