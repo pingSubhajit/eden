@@ -45,11 +45,10 @@ final class RecordingIndicator: ObservableObject {
     func update(_ lines: [RecordingLine], pages: [WKWebView] = []) {
         if self.lines != lines { self.lines = lines }
         let capturing = Set(pages.map(ObjectIdentifier.init))
-        for browser in Browsers.all {
-            for tab in browser.tabs {
-                let now = tab.built.map { capturing.contains(ObjectIdentifier($0)) } ?? false
-                if tab.recording != now { tab.recording = now }
-            }
+        let tabs = Browsers.all.flatMap { $0.tabs + $0.parkedTabs } + LittleWindow.all.map(\.tab)
+        for tab in tabs {
+            let now = tab.built.map { capturing.contains(ObjectIdentifier($0)) } ?? false
+            if tab.recording != now { tab.recording = now }
         }
         settle()
     }

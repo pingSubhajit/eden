@@ -392,6 +392,31 @@ final class Bench {
             let limit = Date().addingTimeInterval(request["seconds"] as? Double ?? 20)
             wait(for: tab, until: limit, answer)
 
+        case "capture-marks", "pause-capture":
+            // Tests/capture_marks.py reads the row's state and follows the
+            // same path as pressing its buttons. Only with pretend devices.
+            guard Store.testing, #available(macOS 15.4, *),
+                  let tab = find(request, in: browser), let web = tab.built,
+                  web.configuration.preferences.responds(to: NSSelectorFromString("_setMockCaptureDevicesEnabled:"))
+            else { answer(["error": "capture marks need a test page with mock devices"]); return }
+            if verb == "pause-capture" {
+                guard let paused = request["paused"] as? Bool else { answer(["error": "missing paused"]); return }
+                switch request["device"] as? String {
+                case "camera": tab.pauseCamera(paused)
+                case "microphone": tab.pauseMicrophone(paused)
+                default: answer(["error": "expected camera or microphone"]); return
+                }
+            }
+            func state(_ value: WKMediaCaptureState) -> String {
+                switch value {
+                case .active: return "active"
+                case .muted: return "muted"
+                default: return "none"
+                }
+            }
+            answer(["camera": state(tab.capture.camera), "microphone": state(tab.capture.microphone),
+                    "screen": tab.capture.screen])
+
         case "sleep":
             // Now rather than after half an hour, but past every other check
             // a tab has to clear — the answer says which one kept it awake.

@@ -815,15 +815,26 @@ final class StageView: NSView {
     }
 }
 
-/// Tells a stage when a page it keeps for its call stops capturing, so the
-/// page leaves the window as any tab behind does. WebKit's camera and
-/// microphone states are public and observable; its screen's is asked for
-/// by name, only where it answers to it.
+/// Keeps the tab's marks up to date and tells the stage when a page it
+/// keeps for a call can leave. WebKit's camera and microphone states are
+/// public. Its screen's is asked for by name, only where it answers.
 final class CallWatch: NSObject {
     private static let keys = ["cameraCaptureState", "microphoneCaptureState", "_displayCaptureState"]
     private(set) weak var web: WKWebView?
     private var watching: [String] = []
     private let changed: () -> Void
+
+    @MainActor static func sharingScreen(_ web: WKWebView) -> Bool {
+        guard web.responds(to: NSSelectorFromString("_displayCaptureState")) else { return false }
+        return (web.value(forKey: "_displayCaptureState") as? Int ?? 0) != 0
+    }
+
+    @MainActor static func stopSharingScreen(_ web: WKWebView) {
+        let selector = NSSelectorFromString("_setDisplayCaptureState:completionHandler:")
+        guard web.responds(to: selector), let method = class_getMethodImplementation(type(of: web), selector) else { return }
+        typealias SetDisplay = @convention(c) (AnyObject, Selector, Int, (@convention(block) () -> Void)?) -> Void
+        unsafeBitCast(method, to: SetDisplay.self)(web, selector, 0, {})
+    }
 
     init(_ web: WKWebView, changed: @escaping () -> Void) {
         self.web = web

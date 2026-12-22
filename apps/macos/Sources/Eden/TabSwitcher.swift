@@ -63,9 +63,13 @@ final class TabSwitcher: ObservableObject {
     @Published private(set) var visible = false
     @Published private var previews: [Tab.ID: (address: URL, image: NSImage)] = [:]
 
-    /// A pair's other page, by its first: the pair is one card, with both
-    /// pages pictured side by side (see Browser.switchTabs).
-    var partners: [Tab.ID: Tab.ID] = [:]
+    /// A split's other pages, by its first. Its pictures are still the
+    /// first and last. The recording mark belongs to all of them.
+    var partners: [Tab.ID: [Tab.ID]] = [:]
+
+    func pages(on tab: Tab, lookup: (Tab.ID) -> Tab?) -> [Tab] {
+        [tab] + (partners[tab.id] ?? []).compactMap(lookup)
+    }
 
     /// Where the panel and each card are in the window, for the pointer to be
     /// matched against (see `hover(at:)` and Browser.clickTabSwitcher). From
@@ -366,7 +370,7 @@ final class TabSwitcher: ObservableObject {
     }
 
     func cachePreview(_ image: NSImage, for id: Tab.ID, address: URL) {
-        let shown = ring.contains(id) || candidates.contains { partners[$0] == id }
+        let shown = ring.contains(id) || candidates.contains { partners[$0]?.last == id }
         guard kept(id) || (visible && shown) else { return }
         previews[id] = (address, image)
     }
@@ -377,7 +381,7 @@ final class TabSwitcher: ObservableObject {
         previewRequested = true
         let token = generation
         let firsts = [selectedID].compactMap { $0 } + ring.filter { $0 != selectedID }
-        let orderedIDs = firsts.flatMap { id in [id] + [partners[id]].compactMap { $0 } }
+        let orderedIDs = firsts.flatMap { id in [id] + [partners[id]?.last].compactMap { $0 } }
         let ordered = orderedIDs.compactMap(tab)
             .filter { $0.id == current || preview(for: $0) == nil }
         for (index, tab) in ordered.enumerated() {
@@ -410,7 +414,7 @@ final class TabSwitcher: ObservableObject {
         guard active, !visible else { return }
         reveal?.cancel()
         reveal = nil
-        let seconds = Set(candidates.compactMap { partners[$0] })
+        let seconds = Set(candidates.compactMap { partners[$0]?.last })
         previews = previews.filter { key, _ in ring.contains(key) || seconds.contains(key) }
         visible = true
     }
@@ -504,7 +508,9 @@ struct TabSwitcherOverlay: View {
                     HStack(spacing: 8) {
                         ForEach(Array(switcher.candidates.dropFirst(row * 5).prefix(5)), id: \.self) { id in
                             if let tab = tab(id) {
-                                card(tab, width: width, previewHeight: previewHeight, height: cardHeight)
+                                CaptureCard(tabs: switcher.pages(on: tab, lookup: self.tab), selected: id == switcher.selectedID) { activity in
+                                    card(tab, width: width, previewHeight: previewHeight, height: cardHeight, activity: activity)
+                                }
                             }
                         }
                     }
@@ -551,7 +557,9 @@ struct TabSwitcherOverlay: View {
                     ForEach(Array(switcher.moons.dropFirst(column * per).prefix(per)), id: \.self) { id in
                         if let tab = tab(id) {
                             let size = width * Self.moonSize(screens: tab.screens)
-                            moon(tab, width: size, previewHeight: (size - 12) * TabPicture.ratio)
+                            CaptureCard(tabs: [tab], selected: id == switcher.selectedID) { activity in
+                                moon(tab, width: size, previewHeight: (size - 12) * TabPicture.ratio, activity: activity)
+                            }
                         }
                     }
                 }
@@ -607,8 +615,35 @@ struct TabSwitcherOverlay: View {
             .accessibilityLabel("Muted")
     }
 
-    private func card(_ tab: Tab, width: CGFloat, previewHeight: CGFloat, height: CGFloat) -> some View {
-        let partner: Tab? = switcher.partners[tab.id].flatMap(self.tab)
+    /// The switcher doesn't hear when a page starts or ends a call while
+    /// it's open. Each card follows just the pages it represents.
+    private struct CaptureCard<Face: View>: View {
+        let tabs: [Tab]
+        let selected: Bool
+        let face: (String) -> Face
+        @StateObject private var changes = TabsChanging()
+
+        var body: some View {
+            let activity = CaptureSign.words(tabs)
+            face(activity)
+                .accessibilityValue([selected ? "Selected" : "", activity].filter { !$0.isEmpty }.joined(separator: ", "))
+                .onChange(of: tabs.map(ObjectIdentifier.init), initial: true) { _, _ in changes.follow(tabs) }
+        }
+    }
+
+    @ViewBuilder private func recordingMark(_ activity: String) -> some View {
+        if !activity.isEmpty {
+            Image(systemName: "record.circle")
+                .font(.system(size: 10))
+                .foregroundStyle(Color(nsColor: .systemRed))
+                .fixedSize()
+                .help(activity)
+                .accessibilityLabel(activity)
+        }
+    }
+
+    private func card(_ tab: Tab, width: CGFloat, previewHeight: CGFloat, height: CGFloat, activity: String) -> some View {
+        let partner: Tab? = switcher.partners[tab.id]?.last.flatMap(self.tab)
         let caption: String = partner.map { tab.label + " · " + $0.label } ?? tab.label
         let side: CGFloat = partner == nil ? width - 16 : (width - 18) / 2
         return Button { pick(tab.id) } label: {
@@ -632,6 +667,7 @@ struct TabSwitcherOverlay: View {
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     if tab.muted || partner?.muted == true { mutedMark }
+                    recordingMark(activity)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -644,13 +680,12 @@ struct TabSwitcherOverlay: View {
             Color.clear.preference(key: CardFrames.self, value: [tab.id: box.frame(in: .global)])
         })
         .accessibilityLabel("Switch to \(tab.label)")
-        .accessibilityValue(tab.id == switcher.selectedID ? "Selected" : "")
     }
 
     /// A small window's card: its page under a thin line, as the window
     /// itself has one, and its title, which tells one thread of a site from
     /// the next where the site alone wouldn't.
-    private func moon(_ tab: Tab, width: CGFloat, previewHeight: CGFloat) -> some View {
+    private func moon(_ tab: Tab, width: CGFloat, previewHeight: CGFloat, activity: String) -> some View {
         let selected = tab.id == switcher.selectedID
         return Button { pick(tab.id) } label: {
             VStack(spacing: 5) {
@@ -668,6 +703,7 @@ struct TabSwitcherOverlay: View {
                         .foregroundStyle(Palette.ink)
                         .lineLimit(1)
                     if tab.muted { mutedMark }
+                    recordingMark(activity)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -682,7 +718,6 @@ struct TabSwitcherOverlay: View {
             Color.clear.preference(key: CardFrames.self, value: [tab.id: box.frame(in: .global)])
         })
         .accessibilityLabel("Switch to the small window \(tab.label)")
-        .accessibilityValue(selected ? "Selected" : "")
     }
 }
 

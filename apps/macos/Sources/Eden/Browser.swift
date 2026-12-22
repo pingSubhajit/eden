@@ -7707,9 +7707,10 @@ final class Browser: NSObject, ObservableObject {
         }.map(\.id)
     }
 
-    /// A pair once, under its first page, pictured with its other one.
-    var switcherPartners: [Tab.ID: Tab.ID] {
-        prefs.splitView ? Dictionary(splits.map { ($0.left, $0.right) }, uniquingKeysWith: { first, _ in first }) : [:]
+    /// One card per split. Even a page between the two pictured can be on a call.
+    var switcherPartners: [Tab.ID: [Tab.ID]] {
+        guard prefs.splitView else { return [:] }
+        return Dictionary(splits.map { ($0.left, Array($0.tabs.dropFirst())) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// The row as the switcher's grid shows it, for a small window's
@@ -7727,7 +7728,7 @@ final class Browser: NSObject, ObservableObject {
         if let little = LittleWindow.holding(id) { return little.act(action, in: switcher) }
         guard let tab = tabs.first(where: { $0.id == id }) else { return }
         // A pair is one card: what's done to it is done to both its pages.
-        let partner = switcher.partners[id].flatMap { other in tabs.first { $0.id == other } }
+        let partner = switcher.partners[id]?.last.flatMap { other in tabs.first { $0.id == other } }
         switch action {
         case .close:
             // A pin not on screen is put down where it is and keeps its
@@ -10670,6 +10671,18 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// sits in: allowing the bubble must not give the site the camera.
     func askedForCapture(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo, type: WKMediaCaptureType,
                          decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        // A tab can move to another window while the page waits. Ask its
+        // current owner, with the same origin and frame.
+        let page = popupTab(for: webView)
+        func waitIfPaused() -> Bool {
+            page?.holdWhilePaused(again: { [weak webView, weak page] in
+                guard let webView, let page, page.built === webView, let owner = page.delegate as? Browser else {
+                    return decisionHandler(.deny)
+                }
+                owner.askedForCapture(webView, origin: origin, frame: frame, type: type, decisionHandler: decisionHandler)
+            }, drop: { decisionHandler(.deny) }) == true
+        }
+        if waitIfPaused() { return }
         // An extension capturing, however it went about it: the pill says so.
         if #available(macOS 15.4, *) { ExtensionCapture.shared.watchCapture(webView, frame: frame) }
         let asker = frame.securityOrigin
@@ -10708,7 +10721,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             // One question at a time. A second page asking while the first is
             // still waiting is refused rather than queued behind it.
             guard !browser.permissionBusy else { return decisionHandler(.deny) }
-            browser.decide = decisionHandler
+            browser.decide = { decision in
+                // A device may have been paused while the question was up.
+                if decision == .grant && waitIfPaused() { return }
+                decisionHandler(decision)
+            }
             // A peek's own page, which isn't in the row: its question goes
             // when it does, or when it is hidden (see followPeek).
             browser.decideTab = browser.tab(for: webView) ?? browser.peekPage(of: webView)
@@ -10970,6 +10987,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                 parked.failure = nil
             }
             if let page = peekPage(of: webView) ?? littleTab(for: webView) {
+                page.resetCapture()
                 // A peek's or a small window's page came: what failed
                 // before it is over.
                 page.failure = nil

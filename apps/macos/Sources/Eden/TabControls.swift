@@ -362,6 +362,16 @@ struct TabMenu: View {
         Button("Reload") { browser.reload(tabs) }
             .disabled(!tabs.contains { $0.built != nil })
         Button(tab.muted ? "Unmute Tab" : "Mute Tab") { browser.toggleMute(tab) }
+        if tab.pin != nil, !tab.listed, let split = browser.split(for: tab) {
+            // One square, with a separate set of actions for each page.
+            ForEach(split.tabs, id: \.self) { id in
+                if let page = browser.tabs.first(where: { $0.id == id }), page.capture.devices {
+                    Menu(page.label) { CaptureMenuItems(tab: page) }
+                }
+            }
+        } else {
+            CaptureMenuItems(tab: tab)
+        }
         // Its page let go of now, as it would be after half an hour unseen:
         // the row keeps its title and picture, and it loads again when gone
         // to. Not the tab on screen, nor one that has to stay awake (#310).

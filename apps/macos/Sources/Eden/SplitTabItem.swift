@@ -160,6 +160,7 @@ private struct SplitTabHalf: View {
                 // a row's does.
                 if !focused { browser.focusPane(tab) } else if TabClick.count >= 2 { browser.beginTabRename(tab) }
             })
+            .captureButtons(tab: tab, colour: greys.muted, interactive: interactive)
             .modifier(ModifiedTabClick {
                 if interactive && !editing { browser.extendTabSelection(to: tab, modifiers: $0) }
             })
@@ -190,8 +191,9 @@ private struct SplitTabHalf: View {
         handled
             .accessibilityElement(children: editing ? .contain : .ignore)
             .accessibilityLabel(title)
-            .accessibilityValue([focused ? "Focused page" : nil, editing ? nil : tab.pullRequestStatus?.label]
-                .compactMap { $0 }.joined(separator: ", "))
+            .accessibilityValue([focused ? "Focused page" : nil, editing ? nil : tab.pullRequestStatus?.label,
+                                 CaptureSign.words([tab])]
+                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
             .accessibilityHint(interactive ? "Click to focus this page; right-click for tab actions" : "")
             .accessibilityAction(named: "Focus page") { browser.focusPane(tab) }
             .accessibilityAction(named: closeMark.name) { if interactive { close() } }
@@ -199,6 +201,9 @@ private struct SplitTabHalf: View {
             // press, named.
             .accessibilityAction(named: tab.muted ? "Unmute tab" : "Mute tab") {
                 if interactive && playing { tab.toggleMute() }
+            }
+            .accessibilityActions {
+                if interactive && !editing && tab.capture.devices { CaptureMenuItems(tab: tab) }
             }
     }
 
@@ -282,6 +287,7 @@ private struct SplitTabHalf: View {
                 // speaker is laid over it, outside the line's press (see
                 // `row`).
                 if playing { Color.clear.frame(width: RowCross.size, height: RowCross.size) }
+                CaptureSign(tab: tab, colour: greys.muted)
                 if tab.shy {
                     Image(systemName: "eye.slash")
                         .font(.system(size: 9))

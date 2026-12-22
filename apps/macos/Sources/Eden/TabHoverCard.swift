@@ -828,7 +828,7 @@ private struct HoverCard: View {
         var notes: [String] = []
         if browser.activeID == tab.id, let warning = AtRest.warning(tab.restAddress) { notes.append(warning.text) }
         if tab.shy { notes.append("Private") }
-        if tab.recording { notes.append("Recording") }
+        notes += tab.capture.words(recording: tab.recording)
         return notes.isEmpty ? nil : notes.joined(separator: " · ")
     }
 
@@ -1115,7 +1115,7 @@ private struct GroupCard: View {
 
 /// Tells a view of several tabs when any of them changes: their sound,
 /// their title, their icon. Followed afresh as the tabs change.
-private final class TabsChanging: ObservableObject {
+final class TabsChanging: ObservableObject {
     private var watching: AnyCancellable?
 
     func follow(_ tabs: [Tab]) {
