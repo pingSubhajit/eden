@@ -36,6 +36,39 @@ struct StatusBarStyle: UIViewRepresentable {
     }
 }
 
+/// Tells the browser how much of the window's top the window's own buttons
+/// take (Browser.windowButtons).
+struct WindowButtons: UIViewRepresentable {
+    let browser: Browser
+
+    func makeUIView(context: Context) -> Probe {
+        let probe = Probe()
+        probe.changed = { [weak browser] in browser?.windowButtons = $0 }
+        return probe
+    }
+
+    func updateUIView(_ probe: Probe, context: Context) {}
+
+    /// As large as the window, to be told where its corner is taken.
+    final class Probe: UIView {
+        var changed: ((CGFloat) -> Void)?
+        /// Nil until measured, so a new one always says: the window may have
+        /// changed while none was there to see it (PrivateLock).
+        private var room: CGFloat?
+        private lazy var clear = layoutGuide(for: .safeArea(cornerAdaptation: .vertical))
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard window != nil else { return }
+            let now = max(0, clear.layoutFrame.minY - safeAreaInsets.top)
+            guard now != room else { return }
+            room = now
+            // After this pass: what it changes is laid out in it.
+            Task { changed?(now) }
+        }
+    }
+}
+
 /// A window of nothing over the app's own, there only so its controller can
 /// say how the status bar looks: the system asks the window on top. It takes
 /// no touch and shows nothing, so everything beneath is as it was.

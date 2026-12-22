@@ -649,6 +649,10 @@ struct BrowserTests {
         let original = await tab.ask(filter) as? String
         #expect(original == "none")
         #expect(tab.drawsUnderClock)
+        // Not beside a window's own buttons, which its safe area leaves out.
+        browser.windowButtons = 42
+        #expect(!tab.drawsUnderClock)
+        browser.windowButtons = 0
 
         _ = await tab.ask("document.querySelector('main').style.cssText = 'background:white;color:black'")
         tab.applyPageStyle()

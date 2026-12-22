@@ -283,10 +283,12 @@ struct RootView: View {
                 PadBrowser(browser: browser)
             } else {
                 PhoneBrowser(browser: browser)
+                    .safeAreaPadding(.top, browser.windowButtons)
             }
         }
         .overlay { LinkPreview(browser: browser) }
         .background { HandoffOffer(browser: browser) }
+        .background { WindowButtons(browser: browser).ignoresSafeArea() }
     }
 
     /// A page handed over, as a page from any of your devices is opened

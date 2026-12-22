@@ -137,15 +137,18 @@ struct PadBrowser: View {
         let tab = shown
         let shape = RoundedRectangle(cornerRadius: hidden ? 0 : Self.cardRadius, style: .continuous)
         let foot = Metrics.foot(safe: insets.bottom)
+        // The column makes room for a window's own buttons itself. Without
+        // it they are over the page.
+        let top = insets.top + browser.windowButtons
         return TabContent(browser: browser, tab: tab, searching: typing.searching, type: hidden ? nil : {
             overAddress = false
             typing.start(over: browser.active)
         })
-            .environment(\.pageTop, hidden ? insets.top : 0)
+            .environment(\.pageTop, hidden ? top : 0)
             .environment(\.pageCovered, hidden && browser.picking == nil ? foot : 0)
             .environment(\.footNow, hidden ? foot : 0)
             .environment(\.barTuck, hidden ? tuck : nil)
-            .safeAreaPadding(.top, hidden && (tab?.url == nil || tab?.failure != nil) ? insets.top : 0)
+            .safeAreaPadding(.top, hidden && (tab?.url == nil || tab?.failure != nil) ? top : 0)
             // Below the page, never over what is to be tapped.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if browser.picking != nil { HidingBar(browser: browser).padding(.bottom, hidden ? insets.bottom : 0) }

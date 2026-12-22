@@ -11,6 +11,10 @@ import WebKit
 final class Browser {
     var homeAction: HomeAction?
     var privateLocked = false
+    /// What the window's own buttons take of its top, past the safe area's:
+    /// an iPad's window has them in its corner while it doesn't fill the
+    /// screen, over whatever is there. None in a full window, or on iPhone.
+    var windowButtons: CGFloat = 0
 
     func protectPrivateTabs() {
         let choice = settings.phone

@@ -89,8 +89,12 @@ final class Tab: NSObject, Identifiable {
     private var edge: UIColor?
     private var viewportCoversScreen = false
     /// A page that asks for the whole screen lays out its own controls
-    /// with WebKit's safe area. Reading mode has its own layout.
-    var drawsUnderClock: Bool { viewportCoversScreen && !isReading && failure == nil }
+    /// with WebKit's safe area. Reading mode has its own layout. That area
+    /// leaves out a window's own buttons, so beside them the page starts
+    /// below, as any other does.
+    var drawsUnderClock: Bool {
+        viewportCoversScreen && !isReading && failure == nil && (browser?.windowButtons ?? 0) == 0
+    }
     private var pictureColour: UIColor?
     var pictureUnderClock: Bool { drawsUnderClock && pictureColour != nil }
     /// The colour the page names for itself (its theme-color), for when
