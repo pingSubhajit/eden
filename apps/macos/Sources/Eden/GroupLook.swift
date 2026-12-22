@@ -501,12 +501,18 @@ enum GroupMenu {
     /// stay pinned where it stood, since a pin closed is a page lost, where
     /// a tab closed is one ⇧⌘T away.
     private static func keptMenu(_ menu: NSMenu, for group: TabGroup, in browser: Browser) {
+        if group.isLive {
+            menu.addItem(item("Refresh") { LiveFolders.refresh(group.id, in: browser.spaceID) })
+        }
         menu.addItem(item("New Folder") { browser.newKeptGroup() })
+        if browser.canAddLiveFolder {
+            menu.addItem(item("New Live Folder…") { LiveFolders.ask(for: browser) })
+        }
         menu.addItem(.separator())
         menu.addItem(item(group.collapsed ? "Expand Folder" : "Collapse Folder") {
             withAnimation(GroupLook.fold) { browser.toggleTabGroup(group.id) }
         })
-        menu.addItem(item("Copy All Links") { browser.copyLinks(of: group.id) })
+        if !group.isLive { menu.addItem(item("Copy All Links") { browser.copyLinks(of: group.id) }) }
         if browser.prefs.usesSpaces {
             let move = moveMenu("Move Folder to Space", in: browser) { target, then in
                 browser.move(pinFolder: group.id, toSpace: target, then: then)
@@ -516,7 +522,7 @@ enum GroupMenu {
         }
         menu.addItem(.separator())
         let delete = item("Delete Folder") { withAnimation(GroupLook.fold) { browser.removeTabGroup(group.id) } }
-        delete.toolTip = "Its pins stay pinned, where it stood"
+        if !group.isLive { delete.toolTip = "Its pins stay pinned, where it stood" }
         menu.addItem(delete)
     }
 

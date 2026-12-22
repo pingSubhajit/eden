@@ -91,6 +91,11 @@ struct GroupHeading: View {
     /// What it is called while its name is typed.
     private var placeholder: String { kept ? "Folder name" : "Group name" }
 
+    private var tooltip: String {
+        guard let feed = group.feed else { return "" }
+        return LiveFolders.failed.contains(group.id) ? "Couldn’t refresh" : (feed.host() ?? feed.absoluteString)
+    }
+
     private func toggle() { browser.toggleTabGroup(group.id) }
 
     private func stopRenaming() { browser.editingGroupID = nil }
@@ -108,7 +113,11 @@ struct GroupHeading: View {
     @ViewBuilder
     private var standIn: some View {
         let prefs = browser.prefs
-        if kept {
+        if group.isLive {
+            Image(systemName: "dot.radiowaves.up.forward")
+                .font(.system(size: prefs.sideMark * 0.8, weight: .semibold))
+                .foregroundStyle(ink)
+        } else if kept {
             PinFolderIcon(open: !group.collapsed, ink: ink, size: prefs.sideMark)
         } else if let first = browser.tabs.first(where: { $0.pin == nil && $0.groupID == group.id }) {
             // Its first tab's own mark, as its row draws it: found by a walk
@@ -164,7 +173,8 @@ struct GroupHeading: View {
         .onHover { hovering = $0 }
         // Its tabs at a glance, folded or not: only in the live column, not
         // another space's passing by in a swipe.
-        .groupHoverCard(group, in: browser, enabled: !editing && interactive)
+        .groupHoverCard(group, in: browser, enabled: !group.isLive && !editing && interactive)
+        .help(tooltip)
         .groupAccessibility(name: group.name, collapsed: group.collapsed, toggle: toggle)
         .accessibilityAction(named: "Show Menu") { GroupMenu.show(for: group, in: browser) }
         .onChange(of: editing) { _, now in

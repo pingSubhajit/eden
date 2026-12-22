@@ -206,11 +206,14 @@ struct TabMenu: View {
                 .disabled(!tab.isWeb || !browser.canPin(tab))
         } else {
             Button(tab.listed ? "Show as Square" : "Show as Row") { browser.setListed(tab, !tab.listed) }
+            if browser.canAddLiveFolder {
+                Button("New Live Folder…") { LiveFolders.ask(for: browser) }
+            }
             // A row of this space's own into a kept group, a new one or one
             // there is.
             if browser.fitsKeptGroup(tab) {
                 Button("New Folder") { browser.newKeptGroup(holding: tab) }
-                let groups = browser.keptGroups
+                let groups = browser.keptGroups.filter { !$0.isLive }
                 if !groups.isEmpty {
                     Menu("Move to Folder") {
                         ForEach(groups) { group in

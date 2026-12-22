@@ -93,7 +93,7 @@ struct LayoutArchive: Codable {
             let sharedIDs = Set(shared.map(\.id))
             let layouts = mine.map { space -> SavedSpace in
                 let sessions = rows[space.id] ?? []
-                let kept = groups.bySpace[space.id] ?? []
+                let kept = (groups.bySpace[space.id] ?? []).filter { !$0.isLive }
                 let known = Set(kept.map(\.id))
                 var pins = catalog?.pins(of: space.id) ?? []
                 // Before pins.json, a space's pins lived in its session.

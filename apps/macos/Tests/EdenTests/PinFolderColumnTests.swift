@@ -163,7 +163,7 @@ final class PinFolderColumnTests: XCTestCase {
             menu.performActionForItem(at: index)
         }
         let titles = try menu().items.filter { $0.view == nil && !$0.isSeparatorItem }.map(\.title)
-        XCTAssertEqual(titles, ["Rename…", "Add Icon…", "New Folder", "Collapse Folder", "Copy All Links", "Delete Folder"])
+        XCTAssertEqual(titles, ["Rename…", "Add Icon…", "New Folder", "New Live Folder…", "Collapse Folder", "Copy All Links", "Delete Folder"])
         XCTAssertNotNil(try menu().items.first?.view, "the colours in a row at its top")
 
         try pick("Rename…")
@@ -394,6 +394,132 @@ final class PinFolderColumnTests: XCTestCase {
         XCTAssertEqual(browser.members(ofGroup: work).map(\.id), [two.id, three.id])
         XCTAssertTrue(Pins.groups(away).isEmpty)
         XCTAssertTrue(Pins.defs(away).isEmpty)
+    }
+
+    // MARK: - Live folders
+
+    private func feed() throws -> Feed.Read {
+        let url = try XCTUnwrap(URL(string: "https://news.example/feed"))
+        let post = FeedItem(id: UUID(), title: "First", link: url.appendingPathComponent("first"))
+        return Feed.Read(title: "News", feed: url, items: [post])
+    }
+
+    func testLiveFolderMenuFoldingAndPinGuards() throws {
+        let browser = makeBrowser(groups: true)
+        let (one, two, _, _) = try tabs(browser)
+        browser.pin(one, listed: true)
+        let read = try feed()
+        let id = try XCTUnwrap(browser.newLiveFolder(read))
+        let group = try XCTUnwrap(browser.columnGroup(id))
+        let menu = GroupMenu.make(for: group, in: browser)
+        XCTAssertNotNil(menu.item(withTitle: "Refresh"))
+        XCTAssertNil(menu.item(withTitle: "Copy All Links"))
+        XCTAssertNotNil(menu.item(withTitle: "Delete Folder"))
+        XCTAssertEqual(described(browser), ["folder 0 News", "item 1 First", "pin 0 one"])
+        XCTAssertFalse(browser.move(one, to: ColumnPlace(area: .kept, group: id)))
+        XCTAssertFalse(browser.move(two, to: ColumnPlace(area: .kept, group: id)))
+        XCTAssertFalse(browser.move(group: id, to: ColumnPlace(area: .open)))
+        XCTAssertNil(two.pin)
+        XCTAssertNil(one.keptGroupID)
+        browser.setColour(.sage, ofGroup: id)
+        browser.setGroupFolded(id, true)
+        XCTAssertEqual(described(browser), ["folder 0 News", "pin 0 one"])
+        XCTAssertEqual(browser.columnGroup(id)?.items, read.items)
+        XCTAssertEqual(browser.columnGroup(id)?.colour, .sage)
+        browser.removeTabGroup(id)
+        XCTAssertEqual(described(browser), ["pin 0 one"])
+
+        browser.newShyTab()
+        XCTAssertNil(ColumnMenu.make(for: browser, clears: false).item(withTitle: "New Live Folder…"))
+        XCTAssertNil(browser.newLiveFolder(read))
+    }
+
+    func testLiveFolderRefreshPreservesEditsAndIgnoresDeletedFolders() async throws {
+        let browser = makeBrowser()
+        let read = try feed()
+        let id = try XCTUnwrap(browser.newLiveFolder(read))
+        let space = browser.spaceID
+        let failed = try XCTUnwrap(LiveFolders.refresh(id, in: space) { _ in .failure(.network) })
+        await failed.value
+        XCTAssertTrue(LiveFolders.failed.contains(id))
+        XCTAssertEqual(browser.columnGroup(id)?.items, read.items)
+
+        var fresh = read
+        fresh.items[0].id = UUID()
+        fresh.items[0].title = "Revised"
+        let task = try XCTUnwrap(LiveFolders.refresh(id, in: space) { _ in .success(fresh) })
+        let second = LiveFolders.refresh(id, in: space) { _ in
+            XCTFail("A second refresh started while the first was pending")
+            return .failure(.network)
+        }
+        XCTAssertEqual(task, second)
+        browser.renameTabGroup(id, to: "Local name")
+        browser.setGroupFolded(id, true)
+        await task.value
+        let group = try XCTUnwrap(browser.columnGroup(id))
+        XCTAssertEqual(group.name, "Local name")
+        XCTAssertTrue(group.collapsed)
+        XCTAssertEqual(group.items?.first?.title, "Revised")
+        XCTAssertEqual(group.items?.first?.id, read.items.first?.id)
+        XCTAssertFalse(LiveFolders.failed.contains(id))
+
+        let late = try XCTUnwrap(LiveFolders.refresh(id, in: space) { _ in .failure(.network) })
+        browser.removeTabGroup(id)
+        await late.value
+        XCTAssertNil(browser.columnGroup(id))
+        XCTAssertFalse(LiveFolders.failed.contains(id))
+    }
+
+    func testRefreshFollowsAMovedFolderButNeverAReplacedFeed() async throws {
+        let browser = makeBrowser()
+        let read = try feed()
+        let id = try XCTUnwrap(browser.newLiveFolder(read))
+        let home = browser.spaceID
+        let other = try destination(in: browser)
+        defer { browser.deleteSpace(other) }
+        let updated = Feed.Read(title: read.title, feed: read.feed, items: [])
+        let task = try XCTUnwrap(LiveFolders.refresh(id, in: browser.spaceID) { _ in .success(updated) })
+        browser.move(pinFolder: id, toSpace: other)
+        await task.value
+        XCTAssertTrue(browser.keptGroups.isEmpty)
+        let group = try XCTUnwrap(Pins.groups(other).first)
+        XCTAssertEqual(group.feed, read.feed)
+        XCTAssertEqual(group.items, [])
+        let items = Sync.items(of: browser.profileID, spaces: browser.spaces, base: [:])
+        XCTAssertNil(items[SyncItems.folderKey(home.uuidString, id)])
+        XCTAssertNil(items[SyncItems.folderKey(other.uuidString, id)])
+
+        let stale = try XCTUnwrap(LiveFolders.refresh(id, in: other) { _ in .success(read) })
+        var replaced = group
+        replaced.feed = read.feed.appendingPathComponent("different")
+        replaced.items = nil
+        Pins.setGroups(other, [replaced], from: nil)
+        await stale.value
+        XCTAssertEqual(Pins.groups(other), [replaced])
+    }
+
+    func testPartialRecoveryKeepsNewerLiveFoldersInReadableSpaces() throws {
+        let browser = makeBrowser()
+        let read = try feed()
+        let space = browser.spaceID
+        let file = Store.file(KeptGroupsFile.name)
+        let recovery = "sync.recovered.folders"
+        let prior = Store.settings.string(forKey: recovery)
+        defer { Store.settings.set(prior, forKey: recovery) }
+        Pins.write()
+        Disk.drain()
+        let backup = try Data(contentsOf: file)
+        let id = try XCTUnwrap(browser.newLiveFolder(read))
+        Disk.drain()
+        var top = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        top[UUID().uuidString] = [["name": 3]]
+        try backup.write(to: Backups.folder.appendingPathComponent("latest").appendingPathComponent(KeptGroupsFile.name))
+        try JSONSerialization.data(withJSONObject: top).write(to: file)
+        Pins.readGroups()
+        Disk.drain()
+        Pins.readGroups()
+        XCTAssertEqual(Pins.groups(space).first { $0.id == id }?.items, read.items)
+        XCTAssertEqual(Pins.groups(space).first { $0.id == id }?.feed, read.feed)
     }
 
     // MARK: - pin-folders.json, taken in once
@@ -802,6 +928,7 @@ final class PinFolderColumnTests: XCTestCase {
     private func described(_ browser: Browser) -> [String] {
         browser.keptLines().map { line in
             switch line {
+            case .item(let post, _): "item 1 \(post.title)"
             case .heading(let group): "folder 0 \(group.name)"
             case .tab(let tab, let group): "pin \(group == nil ? 0 : 1) \(tab.title)"
             }

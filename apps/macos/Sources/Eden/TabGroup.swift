@@ -11,6 +11,12 @@ struct TabGroup: Codable, Identifiable, Equatable {
     var colour: GroupColour = .stone
     /// Its own icon; none shows its first tab's site icon.
     var icon: GroupIcon? = nil
+    /// Only KeptGroupsFile reads or writes these. A session or a layout
+    /// from another device must never be able to subscribe this Mac.
+    var feed: URL? = nil
+    var items: [FeedItem]? = nil
+    var isLive: Bool { feed != nil }
+    var shownPosts: [FeedItem] { isLive && !collapsed ? items ?? [] : [] }
 }
 
 extension TabGroup {

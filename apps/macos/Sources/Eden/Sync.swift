@@ -31,7 +31,7 @@ import os
 //     folders (the kept groups), bookmarks and history. Personal is the same
 //     profile on every device; the iPhone and iPad have only it.
 // What never syncs: passwords, cookies and site data, open tab groups, private
-// windows, extensions, the downloads folder, window sizes.
+// windows, extensions, live folders and their posts, the downloads folder, window sizes.
 //
 // When: CKSyncEngine sends what changed here and fetches what changed
 // elsewhere on its own schedule (with a push from iCloud when another
@@ -688,7 +688,7 @@ final class Sync: ObservableObject {
         var out = SyncItems.spaces(spaces, base: base)
         out.merge(SyncItems.pins(bySpace: bySpace, shared: Pins.shared(profile), base: base)) { a, _ in a }
         let folders = Dictionary(spaces.map { space in
-            (space.id, Pins.groups(space.id).map { $0.pinFolder(agreed: base[SyncItems.folderKey(space.id.uuidString, $0.id)]) })
+            (space.id, Pins.syncedFolders(space.id, base: base))
         }, uniquingKeysWith: { first, _ in first })
         out.merge(SyncItems.pinFolders(folders)) { a, _ in a }
         out.merge(SyncItems.bookmarks(Profiles.bookmarks(profile).roots)) { a, _ in a }
@@ -703,7 +703,7 @@ final class Sync: ObservableObject {
         let ids = Spaces.read(profile: profile.id).map(\.id)
         var local: [UUID: [PinFolder]] = [:], localPins: [UUID: [PinDef]] = [:]
         for space in ids {
-            local[space] = Pins.groups(space).map(\.pinFolder)
+            local[space] = Pins.syncedFolders(space)
             localPins[space] = Pins.defs(space)
         }
         let taken = SyncItems.takeInFolders(live, spaces: ids, local: local, localPins: localPins)
@@ -747,7 +747,7 @@ final class Sync: ObservableObject {
                                        keepsOwnTitles: true)
         // The kept groups with them: the folders of pinned rows every
         // device has, each folded or not as it was here.
-        let here = Dictionary(spaces.map { ($0.id, Pins.groups($0.id).map(\.pinFolder)) }, uniquingKeysWith: { first, _ in first })
+        let here = Dictionary(spaces.map { ($0.id, Pins.syncedFolders($0.id)) }, uniquingKeysWith: { first, _ in first })
         var folders = SyncItems.applyPinFolders(live, spaces: spaces.map(\.id), local: here)
         var bySpace = pins.bySpace
         if !foldersOwned {
@@ -932,7 +932,7 @@ final class ProfileScope: SyncScope {
         if foldersLost {
             for space in spaces {
                 let kept = Pins.groups(space.id).filter {
-                    !SyncItems.deleted(SyncItems.folderKey(space.id.uuidString, $0.id), in: entries)
+                    $0.isLive || !SyncItems.deleted(SyncItems.folderKey(space.id.uuidString, $0.id), in: entries)
                 }
                 Pins.setGroups(space.id, kept, from: nil)
             }
@@ -942,7 +942,7 @@ final class ProfileScope: SyncScope {
             var pins: [UUID: [PinDef]] = [:], folders: [UUID: [PinFolder]] = [:]
             for space in ids {
                 pins[space] = Pins.defs(space)
-                folders[space] = Pins.groups(space).map(\.pinFolder)
+                folders[space] = Pins.syncedFolders(space)
             }
             let saved = SyncItems.restoringPins(agreed, spaces: ids, local: pins,
                                                 localShared: Pins.shared(id), folders: folders, keepsOwnTitles: true,

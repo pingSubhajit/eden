@@ -479,9 +479,9 @@ final class ColumnHandsTests: XCTestCase {
             ColumnMenu.make(for: browser, clears: clears).items.filter { !$0.isSeparatorItem }.map(\.title)
         }
         browser.prefs.usesTabGroups = false
-        XCTAssertEqual(titles(clears: false), ["New Tab", "New Folder"])
+        XCTAssertEqual(titles(clears: false), ["New Tab", "New Folder", "New Live Folder…"])
         browser.prefs.usesTabGroups = true
-        XCTAssertEqual(titles(clears: true), ["New Tab", "New Group", "New Folder", "Clear Tabs"])
+        XCTAssertEqual(titles(clears: true), ["New Tab", "New Group", "New Folder", "New Live Folder…", "Clear Tabs"])
 
         // New Folder, from the menu, makes one.
         let menu = ColumnMenu.make(for: browser, clears: true)
@@ -500,7 +500,7 @@ final class ColumnHandsTests: XCTestCase {
             with: .rightMouseDown, location: empty, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         let offered = strip.menu(for: click)?.items.filter { !$0.isSeparatorItem }.map(\.title)
-        XCTAssertEqual(offered, ["New Tab", "New Group", "New Folder", "Clear Tabs"])
+        XCTAssertEqual(offered, ["New Tab", "New Group", "New Folder", "New Live Folder…", "Clear Tabs"])
     }
 
     // MARK: - VoiceOver

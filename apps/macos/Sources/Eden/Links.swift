@@ -221,6 +221,7 @@ final class Links: NSObject, NSApplicationDelegate {
         Trim.start()
         MainActor.assumeIsolated {
             Shared.prefs.followFile()
+            LiveFolders.start()
             // The address field from any app, once asked for (Launcher.swift).
             Launcher.shared.start()
             // Back to a page's full screen after ⌘Tab (FullScreenReturn.swift).

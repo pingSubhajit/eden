@@ -889,6 +889,14 @@ enum Ask {
     /// started hidden can't show (`ui confirm on|off`). Never set otherwise.
     @MainActor static var testing: Bool?
 
+    static func tell(_ title: String, detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        show(alert) { _ in }
+    }
+
     /// An empty name is taken as no answer.
     static func name(_ title: String, detail: String? = nil, placeholder: String, initial: String = "", confirm: String, then: @escaping (String) -> Void) {
         let alert = NSAlert()

@@ -62,7 +62,7 @@ extension Browser {
     /// The kept group a row is drawn in: none for a row every space shows,
     /// or one whose group is gone, which is drawn at the top.
     func keptGroup(of tab: Tab) -> UUID? {
-        guard fitsKeptGroup(tab), let id = tab.keptGroupID, keptGroups.contains(where: { $0.id == id }) else { return nil }
+        guard fitsKeptGroup(tab), let id = tab.keptGroupID, keptGroups.contains(where: { $0.id == id && !$0.isLive }) else { return nil }
         return id
     }
 
@@ -173,9 +173,14 @@ extension Browser {
     /// where it stood, as Separate Tabs leaves a group's tabs open. No pin
     /// is closed.
     func ungroupKept(_ id: UUID) {
-        guard keptGroups.contains(where: { $0.id == id }) else { return }
+        guard let group = keptGroups.first(where: { $0.id == id }) else { return }
         if editingGroupID == id { editingGroupID = nil }
         if iconGroupID == id { iconGroupID = nil }
+        if group.isLive {
+            LiveFolders.forget(id)
+            saveKeptGroups(keptGroups.filter { $0.id != id })
+            return
+        }
         // Out of the folder, its rows are on show: made tabs first, where
         // they stand (HeldPins.swift).
         showHeld(group: id)
@@ -265,7 +270,7 @@ extension Browser {
             } else if tab.everywhere {
                 guard place.group == nil else { return false }
             }
-            if let group = place.group { return keptGroups.contains { $0.id == group } }
+            if let group = place.group { return keptGroups.contains { $0.id == group && !$0.isLive } }
             return true
         case .open:
             guard let group = place.group else { return true }
@@ -285,7 +290,7 @@ extension Browser {
             let members = tabs(in: id)
             return !members.isEmpty && members.allSatisfy(canPin)
         case (.kept, .open):
-            return prefs.usesTabGroups
+            return prefs.usesTabGroups && keptGroups.contains { $0.id == id && !$0.isLive }
                 && (tabs.contains { fitsKeptGroup($0) && $0.keptGroupID == id } || !heldRows(ofGroup: id).isEmpty)
         case (.kept, .kept):
             return true

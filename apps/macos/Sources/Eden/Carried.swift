@@ -94,6 +94,8 @@ struct Carried: ViewModifier {
     /// in view is read as it is drawn, so it follows the column scrolling or
     /// changing size under the carry.
     var keptInView = false
+    /// A live folder is carried by its heading only. Its posts are links.
+    var pickupBottom: CGFloat? = nil
     let move: (Int) -> Void
 
     @State private var held = false
@@ -171,6 +173,7 @@ struct Carried: ViewModifier {
                     .onChanged { value in
                         if !held {
                             guard !escaped else { return }
+                            if let pickupBottom, value.startLocation.y > pickupBottom { return }
                             held = true
                             from = index
                             start = Carried.leading(of: index, in: steps)
