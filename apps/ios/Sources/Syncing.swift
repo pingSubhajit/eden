@@ -410,6 +410,12 @@ enum SyncOwnership {
     static let version = 1
 }
 
+extension DeviceTabs.Kind {
+    /// This device. An iPad is one however narrow its window, so this never
+    /// goes by the layout.
+    static var here: Self { UIDevice.current.userInterfaceIdiom == .pad ? .ipad : .iphone }
+}
+
 /// The settings that sync, and every device's open tabs: only this device's
 /// own are its to change or delete.
 final class AppScope: SyncScope {
@@ -518,12 +524,11 @@ final class AppScope: SyncScope {
             if inFront { front = pages.count }
             pages.append(page)
         }
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
         let now = Date().timeIntervalSince1970
         if UIApplication.shared.applicationState == .active { syncing.seen = Syncing.minute(now) }
         let closed = DeviceTabs.recent(browser.recentlyClosed, now: now)
         let grouped = DeviceTabs.grouping(pages, in: browser.ordinaryTabs.compactMap(\.group))
-        var mine = DeviceTabs(device: syncing.device, name: UIDevice.current.name, kind: pad ? .ipad : .iphone,
+        var mine = DeviceTabs(device: syncing.device, name: UIDevice.current.name, kind: .here,
                               tabs: grouped.tabs, at: now, front: front, seen: syncing.seen,
                               closed: closed.isEmpty ? nil : closed, groups: grouped.groups)
         let published = agreed.flatMap { SyncMerge.value(DeviceTabs.self, $0) }

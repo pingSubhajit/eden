@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, Settings and the Last closed cards call it an iPad, not an iPhone. The path to your downloads matches the Files app: On My iPad › Eden › Downloads.
 - The field guide on iPhone and iPad says how to change tabs from the sidebar as well as from the address bar at the bottom.
 - On Mac, add a live folder to the sidebar with a feed or site address. It keeps the latest twelve posts on this Mac and checks for new ones every half hour.
 - First Light is the new app icon on Mac, iPhone and iPad. Inside Eden and on the website, the original arch stays in place.

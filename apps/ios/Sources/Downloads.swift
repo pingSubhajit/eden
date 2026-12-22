@@ -141,6 +141,10 @@ final class Downloads: NSObject {
         return URL.documentsDirectory.appendingPathComponent("Downloads", isDirectory: true)
     }
 
+    /// The same folder as the Files app shows it: Files names the place it
+    /// is in after the device.
+    static var place: String { "On My \(DeviceTabs.Kind.here.name) › Eden › Downloads" }
+
     /// Where a private tab's files go, each tab's in a folder of its own.
     static var privateFolder: URL {
         FileManager.default.temporaryDirectory.appendingPathComponent("Private Downloads", isDirectory: true)

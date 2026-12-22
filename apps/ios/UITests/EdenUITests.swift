@@ -32,6 +32,16 @@ final class EdenUITests: XCTestCase {
         app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
     }
 
+    /// What Eden should call the device the tests run on, and what it
+    /// should not.
+    private let (device, otherDevice) = UIDevice.current.userInterfaceIdiom == .pad
+        ? ("iPad", "iPhone") : ("iPhone", "iPad")
+
+    /// Anything on screen whose label has `words` in it.
+    private func saying(_ words: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", words)).firstMatch
+    }
+
     /// Types into the address field, over the address it starts with, and
     /// presses Go.
     private func go(_ text: String) {
@@ -343,6 +353,24 @@ final class EdenUITests: XCTestCase {
         expectation(for: painted, evaluatedWith: card)
         waitForExpectations(timeout: 6)
         shot("Local closed preview")
+    }
+
+    func testLastClosedNamesTheDevice() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        showMenu()
+        XCTAssertTrue(labelled("Settings").waitForExistence(timeout: 5))
+        // The last one: the iPad's sidebar has a Close Tab of its own, out
+        // of sight, before the menu's. By its label, as the system's menu
+        // there doesn't pass its items' identifiers on.
+        let close = app.buttons.matching(NSPredicate(format: "label == 'Close Tab'"))
+        close.element(boundBy: close.count - 1).tap()
+        let closed = all("last-closed").firstMatch
+        XCTAssertTrue(closed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        closed.tap()
+        let page = all("last-closed-page").firstMatch
+        expectation(for: NSPredicate(format: "label CONTAINS %@", "This \(device)"), evaluatedWith: page)
+        waitForExpectations(timeout: 5)
+        shot("Closed here")
     }
 
     func testLastClosedAcrossDevices() throws {
@@ -2258,6 +2286,29 @@ final class EdenUITests: XCTestCase {
         app.buttons["DuckDuckGo"].tap()
         app.navigationBars.buttons.element(boundBy: 0).tap()
         XCTAssertTrue(labelled("DuckDuckGo").waitForExistence(timeout: 4))
+    }
+
+    /// Settings' rows, and the pages they open, name the device they are on.
+    func testSettingsNamesTheDevice() {
+        let folder = "On My \(device) › Eden › Downloads"
+        openMenu("Settings")
+        for (section, setting, row, page) in [
+            ("general", "downloads", folder, folder),
+            ("privacy", "filters", "lists on this \(device).", "stay on this \(device)."),
+            ("privacy", "history", "Clear history", "closures on this \(device)."),
+            ("about", "privacy", "Installed on this \(device).", "On this \(device)")
+        ] {
+            all("settings-" + section).firstMatch.tap()
+            XCTAssertTrue(saying(row).waitForExistence(timeout: 5), row)
+            XCTAssertFalse(saying(otherDevice).exists, section)
+            shot(section)
+            all("setting-" + setting).firstMatch.tap()
+            XCTAssertTrue(saying(page).waitForExistence(timeout: 5), page)
+            XCTAssertFalse(saying(otherDevice).exists, setting)
+            shot(setting)
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+            app.navigationBars.buttons.element(boundBy: 0).tap()
+        }
     }
 
     func testLockedPrivateTabsCoverThePageOnReturn() throws {

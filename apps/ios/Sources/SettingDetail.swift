@@ -120,7 +120,7 @@ struct SettingDetail: View {
                 .disabled(!folder.isEmpty && !Downloads.validFolder(folder))
                 if let problem { Text(problem).foregroundStyle(.red) }
             } header: {
-                Text("On My iPhone › Eden › Downloads")
+                Text(Downloads.place)
             } footer: {
                 Text("Name a folder inside Downloads or leave it blank to use Downloads itself. Existing files stay in place. Private downloads stay with their tab.")
             }
@@ -220,7 +220,7 @@ struct SettingDetail: View {
                     }
                 }
             } footer: {
-                Text("Removes pages last visited during this time, their history on synced devices and recent closures on this iPhone. Open tabs and pins stay.")
+                Text("Removes pages last visited during this time, their history on synced devices and recent closures on this \(DeviceTabs.Kind.here.name). Open tabs and pins stay.")
             }
         }
         .confirmationDialog("Clear history?", isPresented: $confirm, titleVisibility: .visible, presenting: range) { value in
@@ -234,7 +234,7 @@ struct SettingDetail: View {
 
     private var privacy: some View {
         List {
-            Section("On this iPhone") {
+            Section("On this \(DeviceTabs.Kind.here.name)") {
                 Text("Eden keeps history, sign-ins and page previews on this device. Spaces can keep separate sign-ins. Spaces that share sign-ins also share website data.")
                 Text("Private tabs use temporary website storage. Eden leaves them out of history, Handoff and sync. Their downloads disappear when their tab closes.")
             }
@@ -365,7 +365,7 @@ private struct FilterSettings: View {
                 Toggle("Use my own filters", isOn: Binding(get: { custom.enabled }, set: custom.setEnabled))
                     .accessibilityIdentifier("use-custom-filters")
             } footer: {
-                Text("Rules and subscriptions stay on this iPhone. Turn on Block ads and trackers to use them.")
+                Text("Rules and subscriptions stay on this \(DeviceTabs.Kind.here.name). Turn on Block ads and trackers to use them.")
             }
             if custom.enabled {
                 Section {

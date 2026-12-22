@@ -229,7 +229,7 @@ private struct SettingRow: View {
         case .engine: return settings.engine.title
         case .downloads:
             let folder = settings.phone.downloadFolder
-            return folder.isEmpty ? "On My iPhone › Eden › Downloads" : "Downloads › " + folder
+            return folder.isEmpty ? Downloads.place : "Downloads › " + folder
         case .pins: return "Rows and squares in " + browser.space.name
         case .external where !settings.usesSpaces: return "Turn on Spaces to choose."
         default: return line.detail
