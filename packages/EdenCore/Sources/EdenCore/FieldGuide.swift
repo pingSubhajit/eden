@@ -47,6 +47,10 @@ public enum FieldGuide: String, CaseIterable, Sendable {
         }
     }
 
+    /// Sizes are in rem, and on iPhone and iPad the root's is the system's
+    /// own, so the guide is as large as the reader has asked for. The Mac has
+    /// no such size, and keeps 17 pixels. The heading and the line over the
+    /// picture stop at a share of the page's width, so a word still fits it.
     func document(in bundle: Bundle = .main) -> Data {
         let (art, story, action, tip) = chapter
         let image = bundle.url(forResource: art, withExtension: "svg", subdirectory: "FirstPages")
@@ -58,14 +62,16 @@ public enum FieldGuide: String, CaseIterable, Sendable {
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
         <title>\(title)</title>
         <style>
-        body{margin:0;background:#fbf9f1;color:#131414;font:clamp(17px,2vw,18px)/1.5 Georgia,serif}
+        html{font-size:17px}
+        @supports(-webkit-touch-callout:none){html{font:-apple-system-body}}
+        body{margin:0;background:#fbf9f1;color:#131414;font:clamp(1rem,2vw,1.06rem)/1.5 Georgia,serif;overflow-wrap:break-word}
         main{max-width:580px;margin:auto;padding:clamp(22px,5vw,44px) 6vw 64px}
-        header,aside{font:500 14px/1.5 -apple-system,sans-serif}
-        header{display:flex;align-items:center;gap:9px;letter-spacing:.13em;font-size:11px;font-weight:600}
+        header,aside{font:500 .824rem/1.5 -apple-system,sans-serif}
+        header{display:flex;align-items:center;gap:9px;letter-spacing:.13em;font-size:min(.647rem,5vw);font-weight:600}
         header span{margin-left:auto;color:#686a6c}header svg{width:19px;height:21px}
         figure{margin:20px 0 24px;border-radius:14px;overflow:hidden}
         figure svg{display:block;width:100%;height:auto}
-        h1{font:400 clamp(30px,4vw,36px)/1.12 Georgia,serif;letter-spacing:-.04em;margin:0}
+        h1{font:400 min(clamp(1.765rem,4vw,2.118rem),16vw)/1.12 Georgia,serif;letter-spacing:-.04em;margin:0}
         aside{border-top:1px solid #d8d6d0;padding-top:18px;color:#58595a;margin-top:30px}
         @media(prefers-color-scheme:dark){body{background:#181918;color:#fbf9f1}aside,header span{color:#c5c4bf}}
         </style></head><body><main>

@@ -80,6 +80,8 @@ final class FirstRunTests: XCTestCase {
             let text = String(decoding: guide.document(), as: UTF8.self)
             XCTAssertTrue(text.contains("<title>\(guide.title)</title>"))
             XCTAssertTrue(text.contains("default-src 'none'"))
+            // Only a font of the system's follows the reader's text size.
+            XCTAssertTrue(text.contains("html{font:-apple-system-body}"))
         }
         for invalid in ["eden-guide://field/?file=a", "eden-guide://other/", "https://field/", "eden-guide://a@field/"] {
             XCTAssertNil(FieldGuide(url: try XCTUnwrap(URL(string: invalid))))

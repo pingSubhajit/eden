@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, the field guide follows the text size you've set for the system.
 - On iPad, a page no longer runs under the buttons at the corner of its window.
 - On iPhone and iPad, the lock for private tabs is named for what your device has: Face ID, Touch ID or your passcode.
 - iPhone and iPad preview tests keep their own pictures, so a test that clears history can't empty them.
