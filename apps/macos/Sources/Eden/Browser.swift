@@ -2976,10 +2976,11 @@ final class Browser: NSObject, ObservableObject {
     /// space already. Moved, it left the shared pins as this window wrote
     /// them next, without it, and every space closed its copy.
     func movableToSpace(_ tabs: [Tab]) -> [Tab] {
-        tabs.filter { tab in
-            self.tabs.contains { $0.id == tab.id } && !tab.bench && !(tab.pin != nil && tab.everywhere)
-                && tab.address.flatMap({ Browser.extensionHost(of: $0) }) == nil
-        }
+        tabs.filter { tab in self.tabs.contains { $0.id == tab.id } && canLeaveSpace(tab) }
+    }
+
+    private func canLeaveSpace(_ tab: Tab) -> Bool {
+        !tab.bench && !(tab.pin != nil && tab.everywhere) && tab.address.flatMap(Browser.extensionHost(of:)) == nil
     }
 
     /// Move to Space: the tabs that can go, together, as Move to Space
@@ -6585,20 +6586,32 @@ final class Browser: NSObject, ObservableObject {
             self.finishGroupMove(group, members.filter { tab in self.tabs.contains { $0.id == tab.id } }, to: destination)
             then?()
         }
-        let store = Spaces.store(for: target)
-        guard members.contains(where: { !$0.shy && $0.store !== store }) else { return complete() }
-        // Any page with something typed and not sent, asked once.
+        confirmMove(members, from: .open, to: destination, then: complete)
+    }
+
+    /// Pages crossing sign-ins reopen. Other windows lose their own
+    /// copies of the moved pins even if the sign-ins stay the same.
+    private func confirmMove(_ members: [Tab], from area: ColumnArea, to destination: Space,
+                             closing: [Tab] = [], then complete: @escaping () -> Void) {
+        let store = Spaces.store(for: destination.id)
+        let asking = members.filter { !$0.shy && $0.store !== store } + closing
+        guard !asking.isEmpty else { return complete() }
         var unsaved = false
         let asked = DispatchGroup()
-        for tab in members where !tab.shy && tab.store !== store {
+        for tab in asking {
             asked.enter()
             tab.unsaved { if $0 { unsaved = true }; asked.leave() }
         }
         asked.notify(queue: .main) {
             guard unsaved else { return complete() }
+            let kind = area == .kept ? "Folder" : "Group"
+            let noun = kind.lowercased()
+            let detail = closing.isEmpty
+                ? "A page in this \(noun) has unsaved form entries. The \(noun) will reopen in “\(destination.name)” with that Space’s sign-ins, so the entries may be lost."
+                : "Moving this folder to “\(destination.name)” closes copies of its pins in other windows. Unsaved form entries may be lost."
             Ask.sure(
-                "Move Group?",
-                detail: "A page in this group has unsaved form entries. The group will reopen in “\(destination.name)” with that Space’s sign-ins, so the entries may be lost.",
+                "Move \(kind)?",
+                detail: detail,
                 confirm: "Move",
                 then: complete
             )
@@ -6612,6 +6625,111 @@ final class Browser: NSObject, ObservableObject {
         writeSession(now: true)
         if let row = parked[destination.id] { writeSession(now: true, space: destination.id, row: row) }
         announce("Moved \(group.name) to \(destination.name)", look: .done)
+    }
+
+    /// Move Folder to Space. A kept group belongs to one space across
+    /// all its windows. Even an empty folder has a record to move.
+    func move(pinFolder id: UUID, toSpace target: UUID, then: (() -> Void)? = nil) {
+        guard prefs.usesSpaces, !isPopup, !retired, target != spaceID,
+              let destination = spaces.first(where: { $0.id == target && $0.profileID == profileID }),
+              keptGroups.contains(where: { $0.id == id }) else { return }
+        let from = spaceID
+        let store = Spaces.store(for: target)
+        let members = movableFolderTabs(id)
+        let moving = movingPinIDs(id, members)
+        let copies = otherCopies(of: moving)
+        confirmMove(members, from: .kept, to: destination, closing: copies) { [weak self] in
+            // Another window can move the folder or change its contents
+            // while a page is being asked. Never take a page we didn't ask.
+            guard let self, !self.retired, self.prefs.usesSpaces, self.spaceID == from,
+                  self.spaces.contains(destination), Spaces.store(for: target) === store,
+                  let folder = self.keptGroups.first(where: { $0.id == id }),
+                  !Pins.groups(target).contains(where: { $0.id == id }),
+                  self.movableFolderTabs(id).elementsEqual(members, by: { $0 === $1 }),
+                  self.movingPinIDs(id, members) == moving,
+                  Set(self.otherCopies(of: moving).map(ObjectIdentifier.init)) == Set(copies.map(ObjectIdentifier.init)) else { return }
+            self.finishFolderMove(folder, members, moving: moving, to: destination)
+            then?()
+        }
+    }
+
+    /// A pinned split is one row even with Split View turned off. If one
+    /// pane can't leave, the whole row stays pinned outside the folder.
+    private func movableFolderTabs(_ id: UUID) -> [Tab] {
+        let movable = tabs.filter { tab in
+            fitsKeptGroup(tab) && tab.keptGroupID == id && canLeaveSpace(tab)
+                && tab.held == nil && tab.home.flatMap(Browser.extensionHost(of:)) == nil
+                && tab.pending.flatMap(Browser.extensionHost(of:)) == nil
+        }
+        let ids = Set(movable.map(\.id))
+        let staying = Set(splits.filter { !$0.tabs.allSatisfy(ids.contains) }.flatMap(\.tabs))
+        return movable.filter { !staying.contains($0.id) }
+    }
+
+    private func otherCopies(of pins: Set<UUID>) -> [Tab] {
+        profileTabs.compactMap { window, space, tab in
+            guard window !== self, space == spaceID, let pin = tab.pinID, pins.contains(pin),
+                  tab.built != nil else { return nil }
+            return tab
+        }
+    }
+
+    private func movingPinIDs(_ folder: UUID, _ members: [Tab]) -> Set<UUID> {
+        let held = heldRows(ofGroup: folder).filter { pin in
+            URL(string: pin.home).flatMap(Browser.extensionHost(of:)) == nil
+        }
+        return Set(members.compactMap(\.pinID)).union(held.map(\.id))
+    }
+
+    private func finishFolderMove(_ folder: TabGroup, _ members: [Tab], moving: Set<UUID>, to destination: Space) {
+        let target = destination.id
+        // Capture the latest split layouts and row order, including rows
+        // held as data. Those need no tab or web view to change spaces.
+        writeSession(now: true)
+        let own = Pins.defs(spaceID)
+        let carried = own.filter { moving.contains($0.id) }
+        let left = own.compactMap { pin -> PinDef? in
+            if moving.contains(pin.id) { return nil }
+            var pin = pin
+            if pin.group == folder.id { pin.group = nil }
+            return pin
+        }
+        var there = Pins.defs(target).filter { !moving.contains($0.id) }
+        // After its folders, ahead of any loose rows trailing them.
+        let last = there.lastIndex { $0.listed != true || $0.group != nil }
+        there.insert(contentsOf: carried, at: last.map { $0 + 1 } ?? 0)
+
+        if editingGroupID == folder.id { editingGroupID = nil }
+        if iconGroupID == folder.id { iconGroupID = nil }
+        let ids = Set(members.map(\.id))
+        let front = activeID.flatMap { ids.contains($0) ? $0 : nil }
+        stepAside(from: members)
+        var row = parked[target] ?? loadRow(target)
+        let store = Spaces.store(for: target)
+        for tab in members {
+            if let web = tab.built { cancelDisplay(for: web) }
+            closePeek(for: tab)
+            if floating == tab.id { land() }
+            if pictured == tab.id { unpicture() }
+            if editingPin == tab.id { editingPin = nil }
+            if editingTab == tab.id { cancelTabEdit() }
+            if tab.store !== store { tab.rehome(in: target, signInsChanged: true) }
+        }
+        row.splits += splits.filter { ids.contains($0.left) }
+        splits.removeAll { ids.contains($0.left) }
+        tabs.removeAll { ids.contains($0.id) }
+        row.tabs += members
+        if row.active == nil { row.active = front ?? members.first?.id }
+        parked[target] = row
+
+        // Publish both owners together. Every window, including this one,
+        // reconciles its tabs and folded rows against the finished lists.
+        Pins.adopt([spaceID: left, target: there], in: [target, spaceID],
+                   shared: Pins.shared(profileID), profile: profileID,
+                   groups: [spaceID: keptGroups.filter { $0.id != folder.id }, target: Pins.groups(target) + [folder]])
+        writeSession(now: true)
+        if let row = parked[target] { writeSession(now: true, space: target, row: row) }
+        announce("Moved \(folder.name) to \(destination.name)", look: .done)
     }
 
     /// The tab on screen going with `members` to another space or window:

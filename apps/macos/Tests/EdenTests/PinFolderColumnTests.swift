@@ -148,6 +148,7 @@ final class PinFolderColumnTests: XCTestCase {
     /// What a kept group's menu offers, and what its rows do.
     func testTheKeptGroupsMenu() throws {
         let browser = makeBrowser()
+        browser.prefs.usesSpaces = false
         let (_, two, three, _) = try pinned(browser)
         let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: two, rename: false))
         browser.move(three, to: ColumnPlace(area: .kept, group: work))
@@ -197,6 +198,202 @@ final class PinFolderColumnTests: XCTestCase {
         XCTAssertEqual(browser.keptGroups.map(\.id), [made.id])
         XCTAssertEqual(unfolded.map(\.keptGroupID), [nil, nil])
         XCTAssertEqual(unfolded.map { $0.pin != nil }, [true, true], "its pins stay pinned")
+    }
+
+    // MARK: - Move Folder to Space
+
+    private func destination(in browser: Browser, sharing: Bool = true) throws -> UUID {
+        browser.prefs.usesSpaces = true
+        browser.afterSpaceCreated = { _ in }
+        browser.addSpace(named: "Elsewhere", sharesSignIns: sharing)
+        return try XCTUnwrap(browser.spaces.last?.id)
+    }
+
+    private func moveMenu(_ folder: TabGroup, in browser: Browser) throws -> NSMenu {
+        let menu = GroupMenu.make(for: folder, in: browser)
+        return try XCTUnwrap(menu.item(withTitle: "Move Folder to Space")?.submenu)
+    }
+
+    func testMoveFolderToSpaceKeepsFoldedRowsInOrderAcrossWindowsAndSync() throws {
+        let browser = makeBrowser()
+        let home = browser.spaceID
+        let away = try destination(in: browser)
+        defer { browser.deleteSpace(away) }
+        let (one, two, three, four) = try pinned(browser)
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: three, rename: false))
+        browser.move(two, to: ColumnPlace(area: .kept, group: work))
+        browser.setColour(.madder, ofGroup: work)
+        browser.setIcon(.symbol("leaf.fill"), ofGroup: work)
+        browser.setGroupFolded(work, true)
+        let folder = try XCTUnwrap(browser.keptGroups.first)
+        let pins = Pins.defs(home).filter { $0.group == work }
+        XCTAssertEqual(pins.map(\.id), [three, two].compactMap(\.pinID))
+        XCTAssertEqual(browser.heldRows(ofGroup: work), pins)
+
+        let other = Browser(record: WindowRecord(space: away))
+        defer { other.closeAll() }
+        let first = try XCTUnwrap(other.newKeptGroup(named: "First", rename: false))
+        let menu = try moveMenu(folder, in: browser)
+        XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
+                       browser.spaces.filter { $0.id != home }.map(\.name) + ["New Space…"])
+        let entry = try XCTUnwrap(menu.items.lastIndex { $0.title == "Elsewhere" })
+        menu.performActionForItem(at: entry)
+
+        XCTAssertEqual(browser.spaceID, home)
+        XCTAssertTrue(browser.keptGroups.isEmpty)
+        XCTAssertTrue(browser.heldRows.isEmpty)
+        XCTAssertEqual(Pins.defs(home).map(\.id), [one, four].compactMap(\.pinID))
+        XCTAssertEqual(other.keptGroups.map(\.id), [first, work])
+        XCTAssertEqual(other.keptGroups.last, folder)
+        XCTAssertEqual(other.heldRows(ofGroup: work), pins)
+        XCTAssertEqual(browser.heldPinIDs(in: away), pins.map(\.id))
+        other.writeSession(now: true)
+        XCTAssertEqual(Pins.defs(away), pins)
+        let items = Sync.items(of: browser.profileID, spaces: browser.spaces, base: [:])
+        XCTAssertNil(items[SyncItems.folderKey(home.uuidString, work)])
+        XCTAssertNotNil(items[SyncItems.folderKey(away.uuidString, work)])
+        for pin in pins {
+            XCTAssertNil(items[SyncItems.pinKey(home.uuidString, pin.id)])
+            XCTAssertNotNil(items[SyncItems.pinKey(away.uuidString, pin.id)])
+            XCTAssertEqual(items[SyncItems.pinFolderKey(pin.id)], SyncMerge.text(work.uuidString))
+        }
+    }
+
+    func testMovingFolderChecksOtherWindowsEvenWithSharedSignIns() async throws {
+        let browser = makeBrowser()
+        let away = try destination(in: browser)
+        defer { browser.deleteSpace(away) }
+        let (_, two, _, _) = try pinned(browser)
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: two, rename: false))
+        let other = Browser(record: WindowRecord(space: browser.spaceID))
+        Browsers.register(other)
+        defer { Browsers.discard(other) }
+        let copy = try XCTUnwrap(other.listedPins.first { $0.pinID == two.pinID })
+        _ = copy.web
+        XCTAssertTrue(copy.store === Spaces.store(for: away))
+        browser.move(pinFolder: work, toSpace: away)
+        XCTAssertTrue(Pins.groups(away).isEmpty, "wait for the other window's draft check")
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(Pins.groups(away).map(\.id), [work])
+    }
+
+    func testMoveFolderToNewSpaceWaitsForAllPagesAndChangesSignIns() async throws {
+        let browser = makeBrowser()
+        browser.prefs.usesSpaces = true
+        let home = browser.spaceID
+        let (_, two, three, _) = try pinned(browser)
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: two, rename: false))
+        browser.move(three, to: ColumnPlace(area: .kept, group: work))
+        browser.select(two)
+        let folder = try XCTUnwrap(browser.keptGroups.first)
+        let menu = try moveMenu(folder, in: browser)
+        let entry = try XCTUnwrap(menu.items.firstIndex { $0.title == "New Space…" })
+        browser.folded = false
+        menu.performActionForItem(at: entry)
+        let cardDeadline = Date().addingTimeInterval(5)
+        while !browser.makingSpace, Date() < cardDeadline { try await Task.sleep(for: .milliseconds(20)) }
+        guard browser.makingSpace else { return XCTFail("New Space did not open its card") }
+        XCTAssertNotNil(browser.afterSpaceCreated)
+        browser.addSpace(named: "New", sharesSignIns: false)
+        let away = try XCTUnwrap(browser.spaces.last?.id)
+        defer { browser.deleteSpace(away) }
+        XCTAssertEqual(browser.spaceID, home, "still waiting for the pages")
+        let deadline = Date().addingTimeInterval(5)
+        while browser.spaceID != away, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(browser.spaceID, away)
+        XCTAssertEqual(browser.keptGroups.map(\.id), [work])
+        XCTAssertEqual(browser.listedPins.map(\.id), [two.id, three.id])
+        XCTAssertFalse(Spaces.store(for: home) === Spaces.store(for: away))
+        for tab in [two, three] {
+            XCTAssertTrue(tab.store === Spaces.store(for: away))
+            XCTAssertEqual(tab.keptGroupID, work)
+        }
+    }
+
+    func testMoveFolderToSpaceTakesTheWholePinnedSplit() throws {
+        let browser = makeBrowser()
+        let away = try destination(in: browser)
+        defer { browser.deleteSpace(away) }
+        browser.prefs.splitView = true
+        let (_, two, three, four) = try tabs(browser)
+        browser.pair(three, with: two, on: .right)
+        browser.pair(four, with: three, on: .bottom)
+        browser.pin(two, listed: true)
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: two, rename: false))
+        let split = try XCTUnwrap(browser.pinnedPair(of: two))
+        let pins = Pins.defs(browser.spaceID)
+        XCTAssertEqual(split.lanes, [1, 2])
+        browser.prefs.splitView = false
+        browser.move(pinFolder: work, toSpace: away)
+
+        XCTAssertTrue(browser.splits.isEmpty)
+        XCTAssertTrue(browser.listedPins.isEmpty)
+        XCTAssertEqual(Pins.defs(away), pins)
+        XCTAssertEqual(browser.parked[away]?.splits, [split])
+        XCTAssertEqual(browser.parked[away]?.active, four.id)
+        XCTAssertEqual(browser.readRow(away).splits.first?.lanes, [1, 2])
+        let restored = browser.loadRow(away)
+        XCTAssertEqual(restored.splits.first?.lanes, [1, 2])
+        for tab in restored.tabs { tab.close() }
+    }
+
+    func testMoveFolderToSpaceLeavesABlockedSplitPinnedTogether() throws {
+        guard #available(macOS 15.4, *) else { throw XCTSkip("Extension pages require macOS 15.4") }
+        let browser = makeBrowser()
+        let away = try destination(in: browser)
+        defer { browser.deleteSpace(away) }
+        browser.prefs.splitView = true
+        let (one, two, three, _) = try tabs(browser)
+        browser.pair(two, with: one, on: .right)
+        browser.pin(one, listed: true)
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: one, rename: false))
+        browser.move(three, to: ColumnPlace(area: .kept, group: work))
+        let split = try XCTUnwrap(browser.pinnedPair(of: one))
+        two.home = try XCTUnwrap(URL(string: "\(Extensions.scheme)://blocked/page"))
+        browser.move(pinFolder: work, toSpace: away)
+
+        XCTAssertEqual(browser.splits, [split])
+        XCTAssertEqual(browser.listedPins.map(\.id), [one.id, two.id])
+        XCTAssertTrue(browser.listedPins.allSatisfy { $0.keptGroupID == nil })
+        XCTAssertEqual(Pins.defs(browser.spaceID).compactMap(\.pair), [split.id, split.id])
+        XCTAssertEqual(Pins.defs(away).map(\.id), [try XCTUnwrap(three.pinID)])
+        XCTAssertEqual(Pins.defs(away).first?.group, work)
+    }
+
+    func testMoveFolderToSpaceRequiresTheCurrentOwnerAndAValidDestination() throws {
+        let browser = makeBrowser()
+        let away = try destination(in: browser)
+        defer { browser.deleteSpace(away) }
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Empty", rename: false))
+        let folder = try XCTUnwrap(browser.keptGroups.first)
+        browser.prefs.usesSpaces = false
+        browser.move(pinFolder: work, toSpace: away) { XCTFail("spaces off") }
+        browser.prefs.usesSpaces = true
+        browser.move(pinFolder: work, toSpace: browser.spaceID) { XCTFail("same space") }
+        browser.move(pinFolder: work, toSpace: UUID()) { XCTFail("missing space") }
+        browser.move(pinFolder: UUID(), toSpace: away) { XCTFail("missing folder") }
+        XCTAssertEqual(browser.keptGroups, [folder])
+        browser.move(pinFolder: work, toSpace: away)
+        XCTAssertEqual(Pins.groups(away), [folder])
+        XCTAssertTrue(browser.keptGroups.isEmpty)
+        browser.move(pinFolder: work, toSpace: away) { XCTFail("no longer owned here") }
+        XCTAssertEqual(Pins.groups(away), [folder])
+    }
+
+    func testMoveFolderToSpaceStopsIfPagesChangeWhileCheckingSignIns() async throws {
+        let browser = makeBrowser()
+        let away = try destination(in: browser, sharing: false)
+        defer { browser.deleteSpace(away) }
+        let (_, two, three, _) = try pinned(browser)
+        let work = try XCTUnwrap(browser.newKeptGroup(named: "Work", holding: two, rename: false))
+        XCTAssertNil(two.built)
+        browser.move(pinFolder: work, toSpace: away) { XCTFail("another page joined the folder") }
+        browser.move(three, to: ColumnPlace(area: .kept, group: work))
+        // A sleeping page answers at once. The move finishes on the main queue.
+        await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+        XCTAssertEqual(browser.members(ofGroup: work).map(\.id), [two.id, three.id])
+        XCTAssertTrue(Pins.groups(away).isEmpty)
+        XCTAssertTrue(Pins.defs(away).isEmpty)
     }
 
     // MARK: - pin-folders.json, taken in once
