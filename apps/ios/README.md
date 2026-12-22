@@ -18,17 +18,26 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   to the site's name, following the page. The page runs up under the
   status bar, with the colour at its top carried up behind the clock, and
   softens under the bar toward the screen's edge.
-  On iPad the tabs run down a sidebar, the field is at the top, and its More
-  menu offers the same page actions.
+  On iPad the window is the Mac's: a column down the side in the space's
+  colours, with the address at its head, then the space's squares, its other
+  devices, its pinned rows and folders, and under the line its open tabs and
+  groups, and the page a card beside it. A drag reorders, pins, files and
+  groups, a swipe across the column changes space, a hold shows the page and
+  the tab's menu, and the column's edge pulls it wider. Typing is on one
+  piece of glass over the page, out of the address or, for a new tab, over
+  the middle of the page. ⌘S or the button at the column's head puts it
+  away: the page takes the whole window, and a pill at its foot folds to the
+  site's name as the iPhone's does.
 - **Private tabs**, with a store of their own that keeps nothing, no history,
   and a dark bar so it's plain which kind is in front.
 - **The Mac's blocker** (Shield and its YouTube rules), on unless turned off.
 - **Pins** are where pages are kept, as on the Mac: squares, rows, and
-  folders of rows, in tiles at the foot of the tabs and on a new tab's start
-  page, beside the sites you visit most. Bookmarks from before are brought
-  in once as pinned rows, those at the top in a folder named Bookmarks and
-  each folder's in a folder of its name. Saved Pages keeps them available
-  until the first sync shows which ones are already pins.
+  folders of rows, in the iPad's column, in tiles at the foot of the iPhone's
+  tabs, and on a new tab's start page, beside the sites you visit most.
+  Bookmarks from before are brought in once as pinned rows, those at the top
+  in a folder named Bookmarks and each folder's in a folder of its name.
+  Saved Pages keeps them available until the first sync shows which ones are
+  already pins.
 - **History**, kept on the device, searchable, and can be cleared.
 - **Search suggestions** start on. With iCloud sync on, your choice of
   engine and the suggestions switch follow you across devices. Each device

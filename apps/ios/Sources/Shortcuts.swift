@@ -79,16 +79,10 @@ extension Browser {
         reopenClosedTab()
     }
 
-    /// Follow the sidebar, counting a folder's tabs where its tile appears.
+    /// Follow the sidebar, counting a folder's tabs where it stands.
     private func shortcutTabs(privateRoom: Bool?) -> [Tab] {
         if privateRoom ?? (active?.isPrivate == true) { return privateTabs }
-        let pinned = pinPlaces.flatMap { place -> [Tab] in
-            switch place {
-            case .pin(let pin): return [pin.tab]
-            case .folder(_, let pins): return pins.map(\.tab)
-            }
-        }
-        return pinned + looseTabs
+        return columnTabs(in: spaceID)
     }
 
     func selectNumber(_ number: Int, privateRoom: Bool? = nil) {
@@ -97,11 +91,14 @@ extension Browser {
         if row.indices.contains(index) { select(row[index]) }
     }
 
-    func nextTab(privateRoom: Bool? = nil) {
+    func nextTab(privateRoom: Bool? = nil) { stepTab(1, privateRoom: privateRoom) }
+
+    /// The next tab along, or the one before, round from either end.
+    func stepTab(_ step: Int, privateRoom: Bool? = nil) {
         let row = shortcutTabs(privateRoom: privateRoom)
         guard !row.isEmpty else { return }
-        let index = row.firstIndex(where: { $0.id == activeID }) ?? -1
-        select(row[(index + 1) % row.count])
+        let index = row.firstIndex(where: { $0.id == activeID }) ?? (step > 0 ? -1 : row.count)
+        select(row[(index + step + row.count) % row.count])
     }
 }
 
@@ -111,6 +108,8 @@ struct BrowserKeys: ViewModifier {
     let browser: Browser
     let typing: Typing
     var deckPrivate: Bool? = nil
+    /// Puts the iPad's column away, or back.
+    var toggleColumn: (() -> Void)? = nil
     let prepare: () -> Void
 
     private var privateRoom: Bool { deckPrivate ?? (browser.active?.isPrivate == true) }
@@ -121,6 +120,12 @@ struct BrowserKeys: ViewModifier {
         typing.cancel()
         browser.openLocation(action, privateRoom: room)
         typing.start(over: browser.active)
+    }
+
+    private func step(_ step: Int) {
+        typing.cancel()
+        browser.stepTab(step, privateRoom: privateRoom)
+        prepare()
     }
 
     func body(content: Content) -> some View {
@@ -162,11 +167,22 @@ struct BrowserKeys: ViewModifier {
                             .keyboardShortcut("d")
                             .disabled(tab.pin == nil && !browser.canPin(tab))
                         }
-                        Button("Next Tab") {
-                            typing.cancel()
-                            browser.nextTab(privateRoom: privateRoom)
-                            prepare()
-                        }.keyboardShortcut(.tab, modifiers: .control)
+                        Button("Next Tab") { step(1) }.keyboardShortcut(.tab, modifiers: .control)
+                        Button("Previous Tab") { step(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
+                        Button("Next Tab") { step(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
+                        Button("Previous Tab") { step(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
+                        if let toggleColumn {
+                            Button("Show or Hide Sidebar", action: toggleColumn).keyboardShortcut("s")
+                        }
+                        if browser.settings.usesSpaces {
+                            ForEach(Array(browser.spaces.prefix(9).enumerated()), id: \.element.id) { index, space in
+                                Button(space.name) {
+                                    typing.cancel()
+                                    browser.enter(space.id)
+                                    prepare()
+                                }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .control)
+                            }
+                        }
                         ForEach(1...9, id: \.self) { number in
                             Button(number == 9 ? "Last Tab" : "Tab \(number)") {
                                 typing.cancel()

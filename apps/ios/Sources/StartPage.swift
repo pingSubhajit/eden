@@ -11,6 +11,9 @@ struct StartPage: View {
     private let isPrivate: Bool
     private let searching: Bool
     private let openDeck: ((StartTarget) -> Void)?
+    /// Beside the iPad's column, which has the pins: the field stands on the
+    /// page, and this raises it.
+    private let type: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var showingClosed = false
     @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 330
@@ -21,8 +24,9 @@ struct StartPage: View {
     @State private var opened: UUID?
 
     init(browser: Browser, tab: Tab?, private isPrivate: Bool? = nil, searching: Bool = false,
-         openDeck: ((StartTarget) -> Void)? = nil) {
+         openDeck: ((StartTarget) -> Void)? = nil, type: (() -> Void)? = nil) {
         self.openDeck = openDeck
+        self.type = type
         self.searching = searching
         self.browser = browser
         self.tab = tab
@@ -35,28 +39,40 @@ struct StartPage: View {
     var body: some View {
         GeometryReader { space in
             ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack {
-                        Spacer()
-                        Logomark()
-                            .fill(.primary)
-                            .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
-                            .frame(height: 28)
-                            .accessibilityLabel("Eden")
-                        Spacer()
+                if let type {
+                    VStack(alignment: .leading, spacing: 20) {
+                        RestingField(isPrivate: isPrivate, tap: type)
+                        content
                     }
-                    .padding(.top, 24)
-                    // What follows sits at the foot, by the thumb.
-                    Spacer(minLength: 0)
-                    content
+                    .padding(.horizontal, PadField.margin)
+                    .padding(.top, PadField.top(in: space.size.height))
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: PadField.width + PadField.margin * 2)
+                    .frame(maxWidth: .infinity)
+                } else {
+                    VStack(alignment: .leading, spacing: 20) {
+                        HStack {
+                            Spacer()
+                            Logomark()
+                                .fill(.primary)
+                                .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
+                                .frame(height: 28)
+                                .accessibilityLabel("Eden")
+                            Spacer()
+                        }
+                        .padding(.top, 24)
+                        // What follows sits at the foot, by the thumb.
+                        Spacer(minLength: 0)
+                        content
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 16)
+                    .frame(maxWidth: 640)
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: max(0, space.size.height - foot), alignment: .bottom)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-                .frame(maxWidth: 640)
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: max(0, space.size.height - foot), alignment: .bottom)
             }
-            .defaultScrollAnchor(.bottom)
+            .defaultScrollAnchor(type == nil ? .bottom : .top)
             .allowsHitTesting(!showingClosed)
             .accessibilityHidden(showingClosed)
             // Kept clear of the bar, or of the field and keyboard while
@@ -128,7 +144,7 @@ struct StartPage: View {
             let places = browser.pinPlaces
             if let openDeck {
                 destinations(DeckPins(places), open: openDeck)
-            } else if !places.isEmpty {
+            } else if type == nil, !places.isEmpty {
                 section("Pins") { ForEach(places) { pinTile($0) } }
             }
         }
@@ -153,7 +169,9 @@ struct StartPage: View {
         let closed = lastClosed(now: now)
         if carry != nil || !closed.isEmpty {
             let paired = carry != nil && !closed.isEmpty
-            let height = min(490, max(310, cardHeight))
+            // Under the iPad's field, one thing on a wide page rather than
+            // most of it.
+            let height = type == nil ? min(490, max(310, cardHeight)) : min(360, max(230, cardHeight * 0.7))
             ScrollView(.horizontal) {
                 HStack(spacing: 12) {
                     if let carry {

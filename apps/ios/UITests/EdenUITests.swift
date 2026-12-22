@@ -101,7 +101,7 @@ final class EdenUITests: XCTestCase {
     }
 
     /// The page menu, open: on iPhone held up out of the pill, on iPad the
-    /// More menu on its bar.
+    /// More menu beside the address.
     private func showMenu() {
         if overview {
             let pill = app.buttons["address"]
@@ -118,28 +118,20 @@ final class EdenUITests: XCTestCase {
 
     private func openMenu(_ item: String) {
         showMenu()
-        let entry = item == "Pin Tab" && overview ? all("pin-tab").firstMatch : labelled(item)
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) in the menu")
-        entry.tap()
+        if item == "Pin Tab" && overview {
+            let entry = all("pin-tab").firstMatch
+            XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(item) in the menu")
+            entry.tap()
+        } else {
+            tapShown(item)
+        }
     }
 
-    /// The pin's own menu, from the page menu: found by its identifier, as
-    /// the iPad's sidebar has a section of the same name.
-    private func openPinMenu() {
-        showMenu()
-        let entry = all("pin-menu").firstMatch
-        XCTAssertTrue(entry.waitForExistence(timeout: 5), "the pin's menu in the page menu")
-        entry.tap()
-    }
-
-    /// A new private tab, from holding Tabs on iPhone or + on iPad.
-    private func newPrivateTab() {
-        let button = app.buttons[overview ? "tabs" : "new-tab"].firstMatch
-        XCTAssertTrue(button.waitForExistence(timeout: 5))
-        button.press(forDuration: 1)
-        // An offscreen match can appear before the menu finishes opening.
-        // Check the whole query again until the action can take a tap.
-        let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "New Private Tab"))
+    /// Taps what is labelled `label` once it is on screen and can take it.
+    /// The first match may be neither: a menu still opening, or the button
+    /// of the same name that gives the keyboard its shortcut (BrowserKeys).
+    private func tapShown(_ label: String) {
+        let entries = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label))
         let deadline = ContinuousClock.now + .seconds(5)
         while ContinuousClock.now < deadline {
             if let entry = entries.allElementsBoundByIndex.first(where: { $0.isHittable }) {
@@ -148,7 +140,31 @@ final class EdenUITests: XCTestCase {
             }
             Thread.sleep(forTimeInterval: 0.1)
         }
-        XCTFail("New Private Tab never became tappable")
+        XCTFail("\(label) never became tappable")
+    }
+
+    /// The pin's own menu, from the page menu.
+    private func openPinMenu() {
+        showMenu()
+        tapPinItem("pin-menu", "Pinned")
+    }
+
+    /// An item of the pin's menu, or the menu itself: by its identifier in
+    /// the iPhone's own, and by its name in the iPad's, which is the
+    /// system's and doesn't pass identifiers on.
+    private func tapPinItem(_ identifier: String, _ label: String) {
+        guard UIDevice.current.userInterfaceIdiom != .pad else { return tapShown(label) }
+        let entry = all(identifier).firstMatch
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "\(label) in the pin's menu")
+        entry.tap()
+    }
+
+    /// A new private tab, from holding Tabs on iPhone or New Tab on iPad.
+    private func newPrivateTab() {
+        let button = app.buttons[overview ? "tabs" : "new-tab"].firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 5))
+        button.press(forDuration: 1)
+        tapShown("New Private Tab")
     }
 
     /// Whether the tabs are in the overview, as on iPhone, rather than the
@@ -161,17 +177,13 @@ final class EdenUITests: XCTestCase {
 
     /// A new tab in front, from the tab overview or the sidebar.
     private func newTab() {
-        if !overview {
-            app.buttons["new-tab"].firstMatch.tap()
-        } else {
+        if overview {
             app.buttons["tabs"].tap()
             XCTAssertTrue(app.buttons["new-tab"].waitForExistence(timeout: 5))
-            app.buttons["new-tab"].tap()
-            // The field comes up with it, to be typed in.
-            XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
-            return
         }
-        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        app.buttons["new-tab"].firstMatch.tap()
+        // The field comes up with it, to be typed in.
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
     }
 
     /// ⌘W, pressed until the tab is seen to have closed. The system keeps
@@ -424,7 +436,7 @@ final class EdenUITests: XCTestCase {
     func testRepeatedNewTabDoesNotAddCards() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
         try open("page-one.html", showing: "PAGE-ONE")
-        for _ in 0..<2 {
+        for _ in 0..<3 {
             newTab()
             app.buttons["cancel"].tap()
         }
@@ -487,7 +499,7 @@ final class EdenUITests: XCTestCase {
     /// iPhone's controls shrink to the site's name while a page is read on
     /// down, and come back in full for a tap on it, or a look back up.
     func testTheBarShrinksWhileReading() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's bar stays at the top")
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPhone's bar")
         try open("tall.html", showing: "TOP-TEXT")
         shot("bar in full")
         let page = app.webViews.firstMatch
@@ -789,7 +801,7 @@ final class EdenUITests: XCTestCase {
     /// shrunk; pulling the page on past its end brings them back in full,
     /// and they stay so through another pull.
     func testTheBarComesBackAtThePagesEndAndStays() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's bar stays at the top")
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPhone's bar")
         try open("tall.html", showing: "TOP-TEXT")
         let page = app.webViews.firstMatch
         page.swipeUp()
@@ -812,20 +824,145 @@ final class EdenUITests: XCTestCase {
         shot("at the end")
     }
 
-    /// iPad's tabs: down the sidebar, opened with its + and picked there.
+    // MARK: the iPad's column
+
+    private func skipUnlessPad() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad's column")
+    }
+
+    /// Its tabs: a new one is typed over the page in front, and has its row
+    /// once there is a page in it; given up, there is none.
     func testThePadShowsItsTabsInTheSidebar() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "iPhone shows its tabs as cards")
+        try skipUnlessPad()
         try open("page-one.html", showing: "PAGE-ONE")
         let rows = all("tab-row")
         XCTAssertEqual(rows.count, 1)
-        app.buttons["new-tab"].firstMatch.tap()
-        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: rows)
-        waitForExpectations(timeout: 5)
-        XCTAssertEqual(app.buttons["address"].label, "Search or enter address", "the new tab is in front")
+        newTab()
+        XCTAssertTrue(app.webViews.staticTexts["PAGE-ONE"].exists, "the page still there behind the field")
+        XCTAssertEqual(rows.count, 1, "no row for a tab with nowhere to be")
+        app.buttons["cancel"].coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)).tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForNonExistence(timeout: 5))
+        expectAddress("localhost", timeout: 5)
+        newTab()
         try open("page-two.html", showing: "PAGE-TWO")
+        XCTAssertEqual(rows.count, 2)
         shot("pad")
         rows.element(boundBy: 0).tap()
         expectPage("PAGE-ONE")
+        // Clear, under what is kept, takes the open tabs and offers them
+        // back.
+        XCTAssertFalse(app.buttons["sidebar-clear"].exists, "nothing kept, so no line")
+        app.typeKey("d", modifierFlags: .command)
+        XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(rows.count, 1)
+        app.buttons["sidebar-clear"].tap()
+        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
+        expectPage("PAGE-ONE")
+        app.buttons["reopen-tab"].tap()
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+    }
+
+    /// Put away with its button or ⌘S, the column leaves the page the whole
+    /// window and a pill in its place, which folds as the page is read.
+    func testThePadsColumnHidesAndComesBack() throws {
+        try skipUnlessPad()
+        try open("tall.html", showing: "TOP-TEXT")
+        app.buttons["hide-column"].tap()
+        let show = app.buttons["show-column"]
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["hide-column"].wait(for: \.isHittable, toEqual: false, timeout: 5))
+        XCTAssertEqual(app.webViews.firstMatch.frame.width, app.frame.width, accuracy: 1, "the page has the whole window")
+        shot("column away")
+        app.webViews.firstMatch.swipeUp()
+        let tucked = app.buttons["address-tucked"]
+        XCTAssertTrue(tucked.waitForExistence(timeout: 5), "the pill folds to the name")
+        XCTAssertFalse(show.exists, "and its buttons go")
+        shot("pill folded")
+        tucked.tap()
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        // Typed in from there, over the page.
+        // The column's own address is still there, out of sight.
+        let address = try XCTUnwrap(all("address").allElementsBoundByIndex.first { $0.isHittable }, "the pill's address")
+        address.tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        // Which the system takes for Escape: XCTest sends no .escape here.
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(app.textFields["address-field"].waitForNonExistence(timeout: 5), "Escape puts it away")
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(app.buttons["hide-column"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(show.waitForNonExistence(timeout: 5))
+        app.typeKey("s", modifierFlags: .command)
+        XCTAssertTrue(show.waitForExistence(timeout: 5))
+        show.tap()
+        XCTAssertTrue(app.buttons["hide-column"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    /// The arrow keys move through what the field offers, and Return takes
+    /// the one marked.
+    func testThePadsFieldTakesTheKeys() throws {
+        try skipUnlessPad()
+        try open("page-one.html", showing: "PAGE-ONE")
+        try open("page-two.html", showing: "PAGE-TWO")
+        app.typeKey("t", modifierFlags: .command)
+        let field = app.textFields["address-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText("page")
+        let rows = all("suggestion")
+        XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 5))
+        let wanted = try XCTUnwrap((0..<rows.count).first { rows.element(boundBy: $0).label.contains("page-one") }, "the page visited")
+        for _ in 0..<wanted { app.typeKey(.downArrow, modifierFlags: []) }
+        shot("marked")
+        // Not .return, which XCTest never sends here.
+        app.typeKey("\n", modifierFlags: [])
+        expectPage("PAGE-ONE")
+    }
+
+    /// A tab carried up to the head of the column is pinned as a square, and
+    /// let go of under the line, a tab again.
+    func testDraggingInThePadsColumnPinsAndUnpins() throws {
+        try skipUnlessPad()
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        let rows = all("tab-row")
+        XCTAssertEqual(rows.count, 2)
+        let address = app.buttons["address"]
+        let head = address.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 1)).withOffset(CGVector(dx: 0, dy: 34))
+        // Held long enough to lift the row, and not so long that its menu
+        // opens instead.
+        rows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: head, withVelocity: .slow, thenHoldForDuration: 0.6)
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: pinTiles)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(pinTiles.firstMatch.frame.height, 50, accuracy: 1, "a square, not a row")
+        shot("pinned by dragging")
+        expectPage("PAGE-TWO")
+        let last = rows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 1.4))
+        pinTiles.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.6, thenDragTo: last, withVelocity: .slow, thenHoldForDuration: 0.6)
+        expectation(for: NSPredicate(format: "count == 0"), evaluatedWith: pinTiles)
+        waitForExpectations(timeout: 5)
+        XCTAssertEqual(rows.count, 2)
+        expectPage("PAGE-TWO")
+    }
+
+    /// The column swiped sideways goes from one space to the next.
+    func testSwipingThePadsColumnChangesSpace() throws {
+        try skipUnlessPad()
+        turnOn("uses-spaces")
+        try open("page-one.html", showing: "PAGE-ONE")
+        makeWorkSpace()
+        try open("page-two.html", showing: "PAGE-TWO")
+        let switcher = app.buttons["space-switcher"]
+        let row = app.buttons["new-tab"].firstMatch
+        let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 5))
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 190, dy: 0)))
+        XCTAssertTrue(switcher.wait(for: \.label, toEqual: "Space: Personal", timeout: 5))
+        expectPage("PAGE-ONE")
+        app.typeKey("2", modifierFlags: .control)
+        XCTAssertTrue(switcher.wait(for: \.label, toEqual: "Space: Work", timeout: 5))
+        expectPage("PAGE-TWO")
     }
 
     @MainActor
@@ -1001,9 +1138,13 @@ final class EdenUITests: XCTestCase {
             XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
             showMenu()
         }
-        let find = app.buttons["find"]
-        XCTAssertTrue(find.waitForExistence(timeout: 5))
-        find.tap()
+        if overview {
+            let find = app.buttons["find"]
+            XCTAssertTrue(find.waitForExistence(timeout: 5))
+            find.tap()
+        } else {
+            tapShown("Find on Page")
+        }
         let field = app.searchFields.firstMatch
         XCTAssertTrue(field.waitForExistence(timeout: 5), "the find bar is up")
         field.typeText("PAGE")
@@ -1220,9 +1361,7 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
         // Closed, it rests: still a pin, its page let go.
         openPinMenu()
-        let close = all("pin-close").firstMatch
-        XCTAssertTrue(close.waitForExistence(timeout: 5))
-        close.tap()
+        tapPinItem("pin-close", "Close Tab")
         showTabs()
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: pinTiles)
         waitForExpectations(timeout: 5)
@@ -1240,15 +1379,13 @@ final class EdenUITests: XCTestCase {
     }
 
     /// A pinned row into a folder of its own, from the pin's menu: the
-    /// folder stands among the pins in its place, opens to its row, and a
-    /// new tab's start page shows it with the pins.
+    /// folder stands among the pins in its place and opens to its row; on
+    /// the iPhone a new tab's start page shows it with the pins.
     func testAFolderHoldsAPinAndTheStartPageShowsIt() throws {
         try open("page-one.html", showing: "PAGE-ONE")
         openMenu("Pin Tab")
         openPinMenu()
-        let newFolder = all("pin-new-folder").firstMatch
-        XCTAssertTrue(newFolder.waitForExistence(timeout: 5))
-        newFolder.tap()
+        tapPinItem("pin-new-folder", "New Folder…")
         // The alert's own field and button: an identifier given inside an
         // alert doesn't reach the tests.
         let ask = app.alerts["New Folder"]
@@ -1272,28 +1409,38 @@ final class EdenUITests: XCTestCase {
         let folders = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier BEGINSWITH %@", onPhone ? "tabs-folder-" : "sidebar-folder-"))
         XCTAssertTrue(folders.firstMatch.waitForExistence(timeout: 5), "the folder among the pins")
-        XCTAssertEqual(pinTiles.count, 0, "the pin in its folder, not beside it")
         shot("folder")
-        folders.firstMatch.tap()
-        if onPhone {
-            XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        guard onPhone else {
+            // The iPad's column has the folder open where it stands, its row
+            // under its name and in from it.
+            XCTAssertEqual(pinTiles.count, 1)
+            XCTAssertGreaterThan(pinTiles.firstMatch.frame.minX, folders.firstMatch.frame.minX + 5)
+            // Folded, it goes on showing the tab in front, and no other.
+            folders.firstMatch.tap()
+            expectation(for: NSPredicate(format: "value CONTAINS 'Folded'"), evaluatedWith: folders.firstMatch)
+            waitForExpectations(timeout: 5)
+            XCTAssertEqual(pinTiles.count, 1)
+            newTab()
+            try open("page-two.html", showing: "PAGE-TWO")
+            expectation(for: NSPredicate(format: "count == 0"), evaluatedWith: pinTiles)
+            waitForExpectations(timeout: 5)
+            shot("folder folded")
+            folders.firstMatch.tap()
             XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
-            shot("folder-opened")
             pinTiles.firstMatch.tap()
-        } else {
-            XCTAssertTrue(app.navigationBars["Reading"].waitForExistence(timeout: 5), "the folder opened, by its name")
-            // Its one row: a list's row keeps its identifier on the button
-            // inside its cell.
-            let row = app.cells.firstMatch
-            XCTAssertTrue(row.waitForExistence(timeout: 5), "the folder opened to its row")
-            shot("folder-opened")
-            row.tap()
+            expectPage("PAGE-ONE")
+            return
         }
+        XCTAssertEqual(pinTiles.count, 0, "the pin in its folder, not beside it")
+        folders.firstMatch.tap()
+        XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
+        XCTAssertTrue(pinTiles.firstMatch.waitForExistence(timeout: 5))
+        shot("folder-opened")
+        pinTiles.firstMatch.tap()
         expectPage("PAGE-ONE")
         newTab()
         if app.buttons["cancel"].exists { app.buttons["cancel"].tap() }
-        let onStart = onPhone ? all("start-pinned") : app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'start-folder-'"))
-        XCTAssertTrue(onStart.firstMatch.waitForExistence(timeout: 5), "the start page shows the folder with the pins")
+        XCTAssertTrue(all("start-pinned").firstMatch.waitForExistence(timeout: 5), "the start page shows the folder with the pins")
         shot("start")
     }
 
@@ -1379,7 +1526,7 @@ final class EdenUITests: XCTestCase {
     /// A page's own field at its foot raises the keyboard, and the page is
     /// told of it: the field ends up clear of the bar riding the keyboard.
     func testAPagesOwnFieldStaysClearOfTheBar() throws {
-        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "iPad's bar is at the top")
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "The iPhone's bar")
         try open("form.html", showing: "FORM-TOP")
         let page = app.webViews.firstMatch
         let input = page.textFields["FORM-FIELD"]

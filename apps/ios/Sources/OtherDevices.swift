@@ -2,8 +2,8 @@ import EdenCore
 import SwiftUI
 
 // Your other devices' open tabs, as sync last heard of them (Syncing): on
-// the iPad, sections at the foot of the sidebar; on the iPhone, as stacks
-// in the deck. A tap opens the page in a new tab here.
+// the iPad, folded into its column (PadRows.swift); on the iPhone, stacks in
+// the deck. A tap opens the page in a new tab here.
 
 extension DeviceTabs.Kind {
     var symbol: String {
@@ -18,87 +18,6 @@ extension DeviceTabs.Kind {
 extension DeviceTabs.Page {
     var address: URL? { URL(string: url) }
     var shownTitle: String { title.isEmpty ? (address.map(Address.pretty) ?? url) : title }
-}
-
-/// A device's pages, under the spaces they are open in while spaces are on.
-func grouped(_ device: DeviceTabs, in browser: Browser) -> [(title: String?, pages: [DeviceTabs.Page])] {
-    guard browser.settings.usesSpaces else { return [(nil, device.tabs)] }
-    return Elsewhere.bySpace(device.tabs, order: browser.spaces.map(\.id)).map { group in
-        (group.space.flatMap { browser.library.space($0)?.name }, group.pages)
-    }
-}
-
-/// One of another device's pages: a tap brings it here, to its tab if it is
-/// open here already.
-private struct ElsewhereRow: View {
-    let browser: Browser
-    let device: DeviceTabs
-    let page: DeviceTabs.Page
-    var opened: () -> Void = {}
-
-    var body: some View {
-        Button {
-            browser.open(Elsewhere.Offer(device: device, page: page))
-            opened()
-        } label: {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(page.shownTitle).lineLimit(1)
-                    Text(page.address.map(Address.pretty) ?? page.url)
-                        .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                if browser.isOpenHere(page) {
-                    Text("Open Here").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityHint(browser.isOpenHere(page) ? "Switches to it here" : "Opens it here")
-        .swipeActions { CloseElsewhere(browser: browser, device: device, page: page) }
-        .contextMenu {
-            Button("Open in New Tab", systemImage: "plus.square.on.square") { browser.openCopy(page, from: device.name) }
-            CloseElsewhere(browser: browser, device: device, page: page)
-        }
-        .accessibilityIdentifier("other-tab")
-    }
-}
-
-/// The iPad's sidebar: a section for each device, its pages under their
-/// spaces.
-struct OtherDeviceSections: View {
-    let browser: Browser
-
-    var body: some View {
-        ForEach(browser.elsewhere.filter(\.hasTabs), id: \.device) { device in
-            Section {
-                ForEach(Array(grouped(device, in: browser).enumerated()), id: \.offset) { _, group in
-                    if let title = group.title {
-                        Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(group.pages.enumerated()), id: \.offset) { _, page in
-                        ElsewhereRow(browser: browser, device: device, page: page)
-                    }
-                }
-            } header: {
-                Menu {
-                    Button("Open All Here", systemImage: "square.stack") { browser.openAllHere(device) }
-                    ForEach(Array(Elsewhere.byGroup(device.tabs, groups: device.groups).enumerated()), id: \.offset) { _, section in
-                        if let group = section.group {
-                            Button("Open “\(group.name)” in Tab Group", systemImage: "rectangle.stack.badge.plus") {
-                                browser.importGroup(group, from: device)
-                            }
-                        }
-                    }
-                } label: {
-                    Label(device.name, systemImage: device.kind.symbol)
-                    Image(systemName: "chevron.down")
-                }
-            }
-        }
-    }
 }
 
 // MARK: - opening them here

@@ -431,13 +431,17 @@ struct BrowserMenu: View {
     let browser: Browser
     let tab: Tab?
     @Binding var sheet: BrowserSheet?
+    /// New Tab has a row of its own in sight, and needn't be here too.
+    var besideNewTab = false
+    /// A new tab, private when asked, with the field up to type in.
+    let newTab: (_ private: Bool) -> Void
     @State private var asking: PinAsk?
 
     var body: some View {
         Menu {
             Section {
-                Button("New Tab", systemImage: "plus.square") { browser.newTab() }
-                Button("New Private Tab", systemImage: "eye.slash") { browser.newTab(private: true) }
+                if !besideNewTab { Button("New Tab", systemImage: "plus.square") { newTab(false) } }
+                Button("New Private Tab", systemImage: "eye.slash") { newTab(true) }
             }
             if let tab {
                 let actions = PageActions(browser: browser, tab: tab) { sheet = $0 }
@@ -455,7 +459,7 @@ struct BrowserMenu: View {
                 Button("Settings", systemImage: "gearshape") { sheet = .settings }
             }
         } label: {
-            Label("More", systemImage: "ellipsis.circle")
+            Label("More", systemImage: "ellipsis")
         }
         .accessibilityIdentifier("menu")
         .pinQuestions($asking, browser: browser)
@@ -502,6 +506,7 @@ struct SiteMark: View {
     let icon: UIImage?
     let size: CGFloat
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.greys) private var greys
 
     var body: some View {
         // Radius.icon at 28 points, and in proportion at every other size,
@@ -517,9 +522,9 @@ struct SiteMark: View {
             } else {
                 Text(String(Address.pretty(url).prefix(1)).uppercased())
                     .font(.system(size: size * 0.5, weight: .semibold, design: .rounded))
-                    .foregroundStyle(Palette.muted)
+                    .foregroundStyle(greys.muted)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Palette.wash)
+                    .background(greys.letter)
             }
         }
         .frame(width: size, height: size)

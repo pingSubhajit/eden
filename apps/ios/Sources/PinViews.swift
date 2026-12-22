@@ -2,9 +2,10 @@ import EdenCore
 import SwiftUI
 
 // Pins on iPhone and iPad are where pages are kept, as on the Mac: squares,
-// rows, and folders of rows. The start page and iPad sidebar show them
-// as tiles. In the phone deck only squares are tiles. Rows are cards and
-// folders open into decks of their own.
+// rows, and folders of rows. The iPhone's start page shows them as tiles.
+// In its deck only squares are tiles: rows are cards, and folders open into
+// decks of their own. The iPad's column has them as the Mac's does
+// (PadRows.swift).
 
 /// One place among a space's pins: a pin, or a folder of pinned rows.
 enum PinPlace: Identifiable {
@@ -23,8 +24,10 @@ extension Browser {
     /// The space in front's pins as they are laid out everywhere: its
     /// squares, then its rows, those every space shows first, then its own
     /// with their folders where the Mac's column has them (PinTree).
-    var pinPlaces: [PinPlace] {
-        let shown = shownPins
+    var pinPlaces: [PinPlace] { pinPlaces(in: spaceID) }
+
+    func pinPlaces(in space: UUID) -> [PinPlace] {
+        let shown = shownPins(in: space)
         let byID = Dictionary(shown.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var placed = Set<UUID>()
         func take(_ pin: ShownPin?) -> ShownPin? {
@@ -33,7 +36,7 @@ extension Browser {
         }
         let squares = shown.filter { $0.def.listed != true }.compactMap(take).map(PinPlace.pin)
         let shared = shown.filter { $0.def.listed == true && $0.shared }.compactMap(take).map(PinPlace.pin)
-        let own = pins.tree(in: spaceID).compactMap { item -> PinPlace? in
+        let own = pins.tree(in: space).compactMap { item -> PinPlace? in
             switch item {
             case .row(let def): return take(byID[def.id]).map(PinPlace.pin)
             case .folder(let folder, let defs): return .folder(folder, defs.compactMap { take(byID[$0.id]) })
@@ -60,11 +63,8 @@ struct TileSize {
     /// The tiles' ground: thinner on the tabs' own grey.
     let wash: Double
 
-    /// At the foot of the tabs.
-    static let foot = TileSize(height: Metrics.pinTile, corner: Radius.pin, wash: 0.55)
     /// On the start page the glass supplies the ground.
     static let shortcut = TileSize(height: 58, corner: 16, wash: 0)
-    static let start = TileSize(height: Metrics.startTile, corner: Radius.startTile, wash: 1)
 }
 
 /// What a tile wears: the wash, or the live pin's grey.
@@ -109,32 +109,16 @@ struct PinTile: View {
     }
 }
 
-/// A folder of pinned rows as a tile: its icon, or a folder, over its name,
-/// so folders can be told apart where tiles carry no caption.
+/// A folder of pinned rows as a tile: its icon, or a folder.
 struct FolderTile: View {
     let folder: PinFolder
     let size: TileSize
-    /// Its name on the tile itself: at the foot of the tabs and in the
-    /// iPad's sidebar, where tiles have no caption under them.
-    var named = false
 
     var body: some View {
-        VStack(spacing: 2) {
-            FolderMark(folder: folder)
-                .font(.system(size: named ? 15 : 19))
-            if named {
-                Text(folder.name)
-                    .font(.caption2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .padding(.horizontal, 6)
-                    // Inside a tile of fixed height: grown no further than
-                    // the tile holds.
-                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-            }
-        }
-        .foregroundStyle(Palette.muted)
-        .modifier(TileFace(size: size))
+        FolderMark(folder: folder)
+            .font(.system(size: 19))
+            .foregroundStyle(Palette.muted)
+            .modifier(TileFace(size: size))
     }
 }
 
@@ -154,94 +138,11 @@ struct FolderMark: View {
     }
 }
 
-// MARK: - the tiles
-
-/// The space in front's pins and folders as tiles, in rows as the Mac's
-/// column lays out its squares (PinRows): at most four to a row, the rows
-/// even, a lone short row keeping three places. Past `most` points tall
-/// they scroll, so many pins never push the tabs out of reach.
-struct PinTiles: View {
-    let browser: Browser
-    /// Scopes the tiles' identifiers: "tabs", "sidebar".
-    let container: String
-    let size: TileSize
-    var most: CGFloat = .infinity
-    /// Told once a pin is picked: the tabs, or a sheet, going away.
-    var picked: () -> Void = {}
-    @State private var asking: PinAsk?
-    @State private var opened: UUID?
-    private static let gap: CGFloat = 6
-
-    var body: some View {
-        let places = browser.pinPlaces
-        let split = PinRows.split(places.count, most: 4)
-        let room = PinRows.places(split, least: 3)
-        let starts = split.indices.map { split[..<$0].reduce(0, +) }
-        let tall = CGFloat(split.count) * size.height + CGFloat(max(0, split.count - 1)) * Self.gap
-        ScrollView(.vertical) {
-            VStack(spacing: Self.gap) {
-                ForEach(split.indices, id: \.self) { line in
-                    HStack(spacing: Self.gap) {
-                        ForEach(places[starts[line]..<starts[line] + split[line]]) { place in tile(place) }
-                        ForEach(0..<(room[line] - split[line]), id: \.self) { _ in
-                            Color.clear.frame(maxWidth: .infinity).frame(height: size.height)
-                        }
-                    }
-                }
-            }
-        }
-        .scrollDisabled(tall <= most)
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(tall > most ? .automatic : .hidden)
-        .frame(height: min(tall, most))
-        .animation(Motion.closeUp, value: places.map(\.id))
-        .pinQuestions($asking, browser: browser)
-        .sheet(item: Binding(get: { opened.map(OpenedFolder.init) }, set: { opened = $0?.id })) { open in
-            PinFolderSheet(browser: browser, folder: open.id) { picked() }
-        }
-    }
-
-    @ViewBuilder private func tile(_ place: PinPlace) -> some View {
-        switch place {
-        case .pin(let pin):
-            let live = pin.tab.id == browser.activeID
-            Button {
-                Feel.tick.play()
-                browser.select(pin.tab)
-                picked()
-            } label: {
-                PinTile(pin: pin, live: live, size: size)
-            }
-            .buttonStyle(.plain)
-            .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
-            .accessibilityLabel(PinTile.label(pin))
-            .accessibilityAddTraits(live ? .isSelected : [])
-            .accessibilityIdentifier("\(container)-pin-\(pin.id.uuidString)")
-        case .folder(let folder, let rows):
-            Button {
-                Feel.tick.play()
-                opened = folder.id
-            } label: {
-                FolderTile(folder: folder, size: size, named: true)
-            }
-            .buttonStyle(.plain)
-            .contextMenu { FolderActions(browser: browser, folder: folder, asking: $asking) }
-            .accessibilityLabel("\(folder.name), folder of \(rows.count) pinned \(rows.count == 1 ? "page" : "pages")")
-            .accessibilityIdentifier("\(container)-folder-\(folder.id.uuidString)")
-        }
-    }
-}
-
 extension PinTile {
     /// What VoiceOver says: its name, and that every space shows it.
     static func label(_ pin: ShownPin) -> String {
         pin.shared ? "\(pin.def.label), pinned in every space" : "\(pin.def.label), pinned"
     }
-}
-
-/// A folder's id as a sheet's item.
-private struct OpenedFolder: Identifiable {
-    let id: UUID
 }
 
 // MARK: - a folder opened

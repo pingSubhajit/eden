@@ -10,6 +10,11 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, tabs now live in a sidebar like the Mac's: the address at its head, pinned squares and rows, folders, tab groups and your other devices, in the Space's own colours. The page sits beside it as a card.
+- On iPad, drag in the sidebar to reorder tabs, pin and unpin them, or put them in folders and groups. Swipe across it to change Space, and hold a tab to see its page.
+- On iPad, press ⌘S to hide the sidebar and give the page the whole window. A small pill keeps the address and page menu within reach, and shrinks to the site's name as you read.
+- On iPad, New Tab opens a field over the page you're on. Move through its suggestions with the arrow keys, and press Escape to go back.
+- On iPhone and iPad, closing your last open tab no longer loads the pinned page beside it.
 - On iPad, Settings and the Last closed cards call it an iPad, not an iPhone. The path to your downloads matches the Files app: On My iPad › Eden › Downloads.
 - The field guide on iPhone and iPad says how to change tabs from the sidebar as well as from the address bar at the bottom.
 - On Mac, add a live folder to the sidebar with a feed or site address. It keeps the latest twelve posts on this Mac and checks for new ones every half hour.

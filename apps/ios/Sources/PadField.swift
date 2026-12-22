@@ -1,0 +1,153 @@
+import EdenCore
+import SwiftUI
+
+/// Typing on the iPad: the field and what it could mean, on one piece of
+/// glass over the page, which stays as it is behind them. Raised out of the
+/// column's address it grows from there; for a new tab it stands over the
+/// middle of the page. A tap anywhere else puts it away.
+struct PadField: View {
+    enum Place { case address, page }
+
+    let browser: Browser
+    let typing: Typing
+    let focus: FocusState<Bool>.Binding
+    let place: Place
+    /// The address in the column, and the page's card, in this view's own
+    /// space.
+    let address: CGRect
+    let card: CGRect
+
+    /// Over the column, as wide as an address and its page's title need.
+    private static let overAddress: CGFloat = 460
+    /// Over the page, and how tall the field is there.
+    static let width: CGFloat = 620
+    static let height: CGFloat = 54
+    /// From the window's edges, and from the keyboard.
+    static let margin: CGFloat = 16
+    /// The most its list stands under it.
+    private static let most: CGFloat = 450
+    static let radius: CGFloat = 18
+
+    /// How far down a page of this height it stands.
+    static func top(in height: CGFloat) -> CGFloat { (height * 0.2).rounded() }
+
+    var body: some View {
+        GeometryReader { room in
+            let frame = frame(in: room.size)
+            ZStack(alignment: .topLeading) {
+                // Not there to see, or to VoiceOver but as the way out.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .ignoresSafeArea()
+                    .onTapGesture { typing.cancel() }
+                    .accessibilityElement()
+                    .accessibilityLabel("Cancel")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { typing.cancel() }
+                    .accessibilityIdentifier("cancel")
+                panel
+                    // As tall as what it holds: the list whole where there is
+                    // room for it, and scrolling where there isn't.
+                    .frame(width: frame.width)
+                    .frame(maxHeight: frame.height, alignment: .top)
+                    .offset(x: frame.minX, y: frame.minY)
+            }
+        }
+        .environment(\.colorScheme, isPrivate ? .dark : scheme)
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(.isModal)
+        .accessibilityAction(.escape) { typing.cancel() }
+    }
+
+    @Environment(\.colorScheme) private var scheme
+    private var isPrivate: Bool { browser.active?.isPrivate == true }
+
+    /// The room for the panel: from its top left corner down to clear of the
+    /// keyboard.
+    private func frame(in room: CGSize) -> CGRect {
+        switch place {
+        case .address:
+            let width = min(max(address.width, Self.overAddress), room.width - address.minX - Self.margin)
+            return CGRect(x: address.minX, y: address.minY, width: width,
+                          height: min(Self.height + Self.most, max(0, room.height - address.minY - Self.margin)))
+        case .page:
+            let width = min(Self.width, card.width - Self.margin * 2)
+            // Up from its usual place for the keyboard, so the list isn't
+            // left a slit to show in.
+            let spare = room.height - Self.height - Self.most - Self.margin
+            let top = min(Self.top(in: card.height), max(Self.margin, spare))
+            return CGRect(x: card.midX - width / 2, y: top, width: width,
+                          height: min(Self.height + Self.most, max(0, room.height - top - Self.margin)))
+        }
+    }
+
+    private var panel: some View {
+        let offers = typing.offers(in: browser)
+        let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
+        return VStack(spacing: 0) {
+            AddressEditor(typing: typing, focus: focus, height: place == .page ? Self.height : ColumnLook.address + 4,
+                          isPrivate: isPrivate, isAligned: true) {
+                typing.submit(in: browser)
+            }
+            .onKeyPress(.downArrow) { mark(1, in: offers) }
+            .onKeyPress(.upArrow) { mark(-1, in: offers) }
+            .onKeyPress(.escape) {
+                typing.cancel()
+                return .handled
+            }
+            if !offers.isEmpty {
+                Rectangle().fill(Palette.hairline).frame(height: 1).padding(.horizontal, 14)
+                SuggestionRows(browser: browser, typing: typing, offers: offers) {
+                    typing.filling($0) != nil
+                } pick: {
+                    typing.pick($0, in: browser)
+                } fill: {
+                    typing.fill($0)
+                }
+                .transition(.opacity)
+            }
+        }
+        .clipShape(shape)
+        // Firmer than a menu's glass: a whole list is read over the page.
+        .background(Palette.ground.opacity(0.8), in: shape)
+        .glassEffect(.regular, in: shape)
+        .animation(Motion.settle, value: offers.isEmpty)
+        .chromeText()
+    }
+
+    private func mark(_ step: Int, in offers: [Suggestion]) -> KeyPress.Result {
+        guard !offers.isEmpty else { return .ignored }
+        typing.mark(by: step, in: offers)
+        return .handled
+    }
+}
+
+/// The field at rest on an empty page, where typing will stand: a tap raises
+/// it (PadField).
+struct RestingField: View {
+    let isPrivate: Bool
+    let tap: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PadField.radius, style: .continuous)
+        Button(action: tap) {
+            HStack(spacing: Metrics.suggestionInset) {
+                Image(systemName: isPrivate ? "eye.slash" : "magnifyingglass").frame(width: Metrics.menuSymbol)
+                Text("Search or enter address")
+                Spacer(minLength: 0)
+            }
+            .font(.body)
+            .foregroundStyle(Palette.muted)
+            .padding(.horizontal, Metrics.floatingPadding + Metrics.suggestionInset)
+            .frame(height: PadField.height)
+            .background { shape.fill(hovering ? Palette.wash : Palette.hover) }
+            .overlay { shape.strokeBorder(Palette.hairline, lineWidth: 1) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .chromeText()
+        .accessibilityIdentifier("start-field")
+    }
+}

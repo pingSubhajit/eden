@@ -748,7 +748,7 @@ struct BarFold {
 
 /// Horizontal motion only changes the transforms on the existing row.
 /// Folding changes layout, so it has its own animation.
-private struct FoldingRow<Content: View>: View, Animatable {
+struct FoldingRow<Content: View>: View, Animatable {
     var animatableData: CGFloat
     let content: (CGFloat) -> Content
 
@@ -922,7 +922,7 @@ private struct PageRow<Tabs: View>: View {
                     if f < 0.5 {
                         // Its tap goes back only on the page, not under a second
                         // finger while the page goes into the deck.
-                        BackButton(tab: back, acts: director.phase == .page)
+                        TravelButton(tab: back, way: .back, acts: director.phase == .page)
                             .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
                             .overlay {
                                 if m > 0 {
@@ -1045,30 +1045,36 @@ private struct PageRow<Tabs: View>: View {
     }
 }
 
-/// Back, a round piece of glass on its own; held, every page behind.
-/// Forward is in the page menu, beside Back again there.
-private struct BackButton: View {
+/// Back, or Forward: held, every page that way. On the iPhone Back is a
+/// round piece of glass on its own, and Forward is in the page menu, beside
+/// Back again there.
+struct TravelButton: View {
+    enum Way { case back, forward }
+
     let tab: Tab?
+    let way: Way
+    var size = CGSize(width: Metrics.bar, height: Metrics.bar)
     var acts = true
 
     var body: some View {
+        let back = way == .back
         Menu {
-            ForEach(tab?.backList ?? [], id: \.self) { page in
+            ForEach((back ? tab?.backList : tab?.forwardList) ?? [], id: \.self) { page in
                 Button(page.label) { tab?.go(to: page) }
             }
         } label: {
-            Label("Back", systemImage: "chevron.backward")
+            Label(back ? "Back" : "Forward", systemImage: back ? "chevron.backward" : "chevron.forward")
                 .labelStyle(.iconOnly)
                 .font(.title3.weight(.medium))
-                .frame(width: Metrics.bar, height: Metrics.bar)
+                .frame(width: size.width, height: size.height)
                 .contentShape(Circle())
         } primaryAction: {
             guard acts else { return }
             Feel.tick.play()
-            tab?.goBack()
+            if back { tab?.goBack() } else { tab?.goForward() }
         }
-        .disabled(!(tab?.canGoBack ?? false))
-        .accessibilityIdentifier("back")
+        .disabled(!((back ? tab?.canGoBack : tab?.canGoForward) ?? false))
+        .accessibilityIdentifier(back ? "back" : "forward")
     }
 }
 

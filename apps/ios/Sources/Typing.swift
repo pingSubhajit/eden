@@ -6,8 +6,14 @@ import SwiftUI
 /// the iPhone's bar and the iPad's, which differ only in where they sit.
 @Observable
 final class Typing {
-    var text = ""
+    var text = "" {
+        didSet { if text != oldValue { chosen = nil } }
+    }
     var editing = false
+    /// The suggestion the arrow keys have come to, none until they move and
+    /// again with each letter. Which one rather than how far down: the
+    /// engine's come in above others already there.
+    private var chosen: Suggestion.ID?
     private(set) var site: SearchSite?
 
     var suggestedSite: SearchSite? {
@@ -35,6 +41,7 @@ final class Typing {
     func start(over tab: Tab?) {
         site = nil
         text = tab?.url.flatMap { Continuity.page($0) }.map(Address.editable) ?? ""
+        chosen = nil
         selection = nil
         editing = true
     }
@@ -78,9 +85,26 @@ final class Typing {
         selection = TextSelection(insertionPoint: text.endIndex)
     }
 
-    /// Return: what was typed opened in the tab in front, or a new tab.
+    /// Where Return goes, in `offers`: what the arrow keys chose while it is
+    /// there, else the first.
+    func marked(in offers: [Suggestion]) -> Int {
+        chosen.flatMap { id in offers.firstIndex { $0.id == id } } ?? 0
+    }
+
+    /// The arrow keys: one suggestion on or back, stopping at either end.
+    func mark(by step: Int, in offers: [Suggestion]) {
+        let next = min(max(0, marked(in: offers) + step), offers.count - 1)
+        chosen = next > 0 ? offers[next].id : nil
+    }
+
+    /// Return: the suggestion the arrow keys chose, else what was typed
+    /// opened in the tab in front, or a new tab.
     func submit(in browser: Browser) {
-        if let site {
+        let offers = chosen == nil ? [] : offers(in: browser)
+        let marked = marked(in: offers)
+        if marked > 0 {
+            pick(offers[marked], in: browser)
+        } else if let site {
             guard let offer = siteOffer(site) else { return }
             pick(offer, in: browser)
         } else if browser.go(text, in: browser.active) {
@@ -168,6 +192,8 @@ struct TabContent: View {
     let tab: Tab?
     var searching = false
     var openDeck: ((StartTarget) -> Void)? = nil
+    /// Beside the iPad's column: raises the field, from an empty page.
+    var type: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -183,8 +209,8 @@ struct TabContent: View {
         } else if let tab, tab.url != nil {
             PageView(tab: tab)
                 // Up under the status bar, the page told how much of it lies
-                // there (pageTop).
-                .ignoresSafeArea(edges: .top)
+                // there (pageTop); but not out of the iPad's card.
+                .ignoresSafeArea(edges: type == nil ? .top : [])
                 .overlay(alignment: .top) { ClockBand(tab: tab) }
                 .overlay {
                     if let url = tab.url, FieldGuide(url: url) != nil {
@@ -192,7 +218,7 @@ struct TabContent: View {
                     }
                 }
         } else {
-            StartPage(browser: browser, tab: tab, searching: searching, openDeck: openDeck)
+            StartPage(browser: browser, tab: tab, searching: searching, openDeck: openDeck, type: type)
                 .environment(\.colorScheme, tab?.isPrivate == true ? .dark : colorScheme)
         }
     }

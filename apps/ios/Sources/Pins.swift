@@ -210,6 +210,67 @@ final class PinStore {
         }
     }
 
+    /// A folder folded, or opened: this device's own, never told to sync.
+    func foldFolder(_ id: UUID, _ folded: Bool) {
+        changeFolders(told: false) { folders in
+            for space in folders.keys {
+                if let at = folders[space]?.firstIndex(where: { $0.id == id }) { folders[space]?[at].folded = folded }
+            }
+        }
+    }
+
+    /// A folder in another colour, by name.
+    func colourFolder(_ id: UUID, _ colour: String?) {
+        changeFolders { folders in
+            for space in folders.keys {
+                if let at = folders[space]?.firstIndex(where: { $0.id == id }) { folders[space]?[at].colour = colour }
+            }
+        }
+    }
+
+    /// A folder with nothing in it yet, last in its space.
+    func addFolder(_ folder: PinFolder, in space: UUID) {
+        changeFolders { $0[space, default: []].append(folder) }
+    }
+
+    /// A row of the column's kept area as a drag leaves it: its pin, and the
+    /// folder it is in.
+    struct Filed: Equatable {
+        let pin: UUID
+        let folder: UUID?
+    }
+
+    /// A space's pins as a drag in the iPad's column leaves them: its squares
+    /// and its rows, each list in its order, and the folders in theirs. The
+    /// shared pins keep to their own list, among themselves, and to no
+    /// folder. A pin not named, one with nowhere to go, stays after them.
+    func arrange(squares: [UUID], rows: [Filed], folders order: [UUID], in space: UUID) {
+        let place = Dictionary((squares + rows.map(\.pin)).enumerated().map { ($1, $0) }) { first, _ in first }
+        let listed = Dictionary(rows.map { ($0.pin, $0) }) { first, _ in first }
+        func laid(_ defs: [PinDef], filed: Bool) -> [PinDef] {
+            defs.enumerated()
+                .sorted { (place[$0.element.id] ?? Int.max, $0.offset) < (place[$1.element.id] ?? Int.max, $1.offset) }
+                .map { _, def in
+                    guard place[def.id] != nil else { return def }
+                    var def = def
+                    let row = listed[def.id]
+                    def.listed = row == nil ? nil : true
+                    if filed { def.group = row?.folder }
+                    return def
+                }
+        }
+        change { catalog in
+            catalog.bySpace[space] = laid(catalog.pins(of: space), filed: true)
+            catalog.sharedByProfile[Space.personalProfileID] = laid(catalog.shared(by: Space.personalProfileID), filed: false)
+        }
+        let stands = Dictionary(order.enumerated().map { ($1, $0) }) { first, _ in first }
+        changeFolders { folders in
+            folders[space] = folders[space]?.enumerated()
+                .sorted { (stands[$0.element.id] ?? Int.max, $0.offset) < (stands[$1.element.id] ?? Int.max, $1.offset) }
+                .map(\.element)
+        }
+    }
+
     /// A folder gone, its rows kept where they stood, in no folder.
     func deleteFolder(_ id: UUID) {
         guard let space = folders.first(where: { $0.value.contains { $0.id == id } })?.key else { return }
@@ -384,7 +445,9 @@ extension Browser {
     }
 
     /// The space in front's tabs that aren't pins.
-    var looseTabs: [Tab] { spaceTabs.filter { $0.pin == nil } }
+    var looseTabs: [Tab] { looseTabs(in: spaceID) }
+
+    func looseTabs(in space: UUID) -> [Tab] { spaceTabs(in: space).filter { $0.pin == nil } }
 
     /// The pin a tab is, if it is one.
     func pinDef(of tab: Tab) -> PinDef? { tab.pin.flatMap(pins.def) }
