@@ -114,6 +114,14 @@ struct BrowserKeys: ViewModifier {
 
     private var privateRoom: Bool { deckPrivate ?? (browser.active?.isPrivate == true) }
 
+    /// The tab a shortcut is for. Each one asks as its key is pressed: the
+    /// system can run the shortcut as it was set up for the tab before, for
+    /// a moment after another comes to the front.
+    private var front: Tab? {
+        guard let tab = browser.active, tab.isPrivate == privateRoom else { return nil }
+        return tab
+    }
+
     private func take(_ action: HomeAction) {
         let room = privateRoom
         prepare()
@@ -152,17 +160,19 @@ struct BrowserKeys: ViewModifier {
                             prepare()
                         }.keyboardShortcut("t", modifiers: [.command, .shift])
                         Button("Open Location") { take(.search) }.keyboardShortcut("l")
-                        if let tab = browser.active, tab.isPrivate == privateRoom {
-                            Button("Reload") { tab.reload() }.keyboardShortcut("r")
-                            Button("Back") { tab.goBack() }.keyboardShortcut("[")
-                            Button("Forward") { tab.goForward() }.keyboardShortcut("]")
+                        if let tab = front {
+                            Button("Reload") { front?.reload() }.keyboardShortcut("r")
+                            Button("Back") { front?.goBack() }.keyboardShortcut("[")
+                            Button("Forward") { front?.goForward() }.keyboardShortcut("]")
                             Button("Find on Page") {
+                                guard let tab = front else { return }
                                 prepare()
                                 typing.cancel()
                                 tab.find()
                             }.keyboardShortcut("f")
                             Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") {
-                                if tab.pin == nil { browser.pin(tab) } else { browser.unpin(tab) }
+                                guard let tab = front else { return }
+                                if tab.pin != nil { browser.unpin(tab) } else if browser.canPin(tab) { browser.pin(tab) }
                             }
                             .keyboardShortcut("d")
                             .disabled(tab.pin == nil && !browser.canPin(tab))

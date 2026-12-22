@@ -917,6 +917,23 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
     }
 
+    /// A shortcut pressed right after changing tabs is for the tab now in
+    /// front, not the one just left.
+    func testShortcutsTakeTheTabInFront() throws {
+        try skipUnlessPad()
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        for name in ["Page One", "Page Two", "Page One", "Page Two"] {
+            all("tab-row").matching(NSPredicate(format: "label CONTAINS %@", name)).firstMatch.tap()
+            app.typeKey("d", modifierFlags: .command)
+            let pinned = app.buttons["\(name), pinned"]
+            XCTAssertTrue(pinned.waitForExistence(timeout: 5), "\(name) is the one pinned")
+            app.typeKey("d", modifierFlags: .command)
+            XCTAssertTrue(pinned.waitForNonExistence(timeout: 5), "and unpinned")
+        }
+    }
+
     /// A tab carried up to the head of the column is pinned as a square, and
     /// let go of under the line, a tab again.
     func testDraggingInThePadsColumnPinsAndUnpins() throws {
