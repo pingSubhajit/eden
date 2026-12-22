@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, private tabs with their lock on also lock when a window smaller than the screen is left alone for two minutes. Going Home leaves such a window open.
 - On iPad, cards in the tab overview take the shape of Eden's window, and show each page from its top.
 - On iPhone and iPad, the same tab stays in front of the overview when you turn the device or resize the window.
 - On iPhone and iPad, the field guide follows the text size you've set for the system.

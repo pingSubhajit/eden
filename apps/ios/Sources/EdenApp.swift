@@ -270,6 +270,9 @@ struct RootView: View {
         }
         .tint(Palette.ink)
         .preferredColorScheme(browser.settings.phone.theme.scheme)
+        // Here and not in the pages, which are made again as the window goes
+        // between the two layouts.
+        .onChange(of: browser.locksWhenIdle, initial: true) { _, on in browser.idle.watch(on) }
         .onOpenURL { url in
             if let page = Continuity.page(url) { browser.openExternal(page) }
         }
@@ -289,6 +292,7 @@ struct RootView: View {
         .overlay { LinkPreview(browser: browser) }
         .background { HandoffOffer(browser: browser) }
         .background { WindowButtons(browser: browser).ignoresSafeArea() }
+        .background { IdleWatch(idle: browser.idle) }
     }
 
     /// A page handed over, as a page from any of your devices is opened

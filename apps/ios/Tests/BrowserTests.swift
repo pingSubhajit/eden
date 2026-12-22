@@ -139,6 +139,71 @@ struct BrowserTests {
         for name in others { #expect(SettingGroup.groups(on: nil, matching: name).isEmpty) }
     }
 
+    @Test func onlyASmallWindowWithPrivateTabsLocksWhenLeftAlone() {
+        let browser = browser()
+        browser.settings.phone.lockPrivate = true
+        browser.windowButtons = 42
+        #expect(!browser.locksWhenIdle, "nothing private open")
+        browser.newTab(url: a, private: true)
+        #expect(browser.locksWhenIdle)
+        browser.windowButtons = 0
+        #expect(!browser.locksWhenIdle, "a full window locks as it is left")
+        browser.windowButtons = 42
+        browser.settings.phone.lockPrivate = false
+        #expect(!browser.locksWhenIdle)
+        browser.settings.phone.lockPrivate = true
+        browser.protectPrivateTabs()
+        #expect(browser.privateLocked && !browser.locksWhenIdle)
+    }
+
+    @Test func aPageCannotHoldTheIdleLockOffByItself() async throws {
+        let browser = browser()
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.loadHTMLString("<title>Form</title><input><video></video>", baseURL: a)
+        for _ in 0..<300 where view.isLoading || view.title != "Form" { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(view.title == "Form")
+        let before = browser.idle.used
+        let wrote = await tab.ask("""
+            (() => {
+              const field = document.querySelector('input');
+              field.focus();
+              field.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
+              document.querySelector('video').dispatchEvent(new Event('timeupdate'));
+              document.execCommand('insertText', false, 'words');
+              return field.value;
+            })()
+            """) as? String
+        #expect(wrote == "words", "the page can type to itself")
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(browser.idle.used == before, "and it isn't use")
+    }
+
+    @Test func theIdleLockWaitsForUse() async throws {
+        let patience = Duration.milliseconds(150)
+        // How long nothing had been done each time it locked.
+        var quiet: [Duration] = []
+        weak var watched: IdleLock?
+        let idle = IdleLock(patience: patience) {
+            if let used = watched?.used { quiet.append(used.duration(to: .now)) }
+        }
+        watched = idle
+        idle.watch(true)
+        for _ in 0..<4 {
+            idle.use()
+            try await Task.sleep(for: patience / 3)
+        }
+        for _ in 0..<500 where quiet.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        // However slow the machine, never sooner than this after a use.
+        #expect(try #require(quiet.first) >= patience)
+        // Once, until watched again, and not once no longer watched.
+        idle.watch(true)
+        idle.watch(false)
+        try await Task.sleep(for: patience * 3)
+        #expect(quiet.count == 1)
+    }
+
     @Test func olderSettingsStillKeepPrivateChoices() throws {
         let old = Data(#"{"lockPrivate":true,"sharePictures":false,"theme":"Retired"}"#.utf8)
         let choices = try JSONDecoder().decode(PhonePreferences.self, from: old)

@@ -29,6 +29,17 @@ final class Browser {
         }
     }
 
+    /// Whether private tabs are to lock when Eden is left alone (IdleLock).
+    /// Going Home only slides a window smaller than the screen aside and
+    /// tells Eden nothing: it is still in front as far as it knows, so the
+    /// lock that comes with the background doesn't. A full window has that.
+    var locksWhenIdle: Bool {
+        settings.phone.lockPrivate && !settings.phone.closePrivate && windowButtons > 0 && !privateLocked
+            && (draft?.isPrivate == true || !privateTabs.isEmpty)
+    }
+
+    @ObservationIgnored private(set) lazy var idle = IdleLock { [weak self] in self?.protectPrivateTabs() }
+
     func openExternal(_ url: URL) {
         if settings.usesSpaces, let target = settings.phone.externalSpace, library.space(target) != nil {
             enter(target)
@@ -107,6 +118,7 @@ final class Browser {
     /// Carries what every page's picker says back (Hiding.swift).
     @ObservationIgnored let veilRelay = VeilRelay()
     @ObservationIgnored let mediaRelay = MediaRelay()
+    @ObservationIgnored let useRelay = UseRelay()
     /// The script putting on what is kept, made once per change to it; empty
     /// when nothing is (Hiding.swift).
     @ObservationIgnored var keptStyle: String?
@@ -146,6 +158,7 @@ final class Browser {
         self.sessionFile = sessionFile
         spaceID = Space.firstID
         mediaRelay.browser = self
+        useRelay.browser = self
         veilRelay.received = { [weak self] said, origin in self?.heard(said, from: origin) }
         downloads.browser = self
         // A deletion a crash cut short, finished before any of its tabs

@@ -80,6 +80,139 @@ enum Unlocking {
     }
 }
 
+/// Counts how long Eden has been left alone, and locks once that is long
+/// enough: the nearest there is to being told somebody has gone
+/// (Browser.locksWhenIdle).
+@MainActor
+final class IdleLock {
+    /// Long enough to read what is on screen without touching it.
+    static let patience: Duration = .seconds(120)
+
+    private let patience: Duration
+    private let lock: () -> Void
+    private(set) var used = ContinuousClock.now
+    private var waiting: Task<Void, Never>?
+
+    init(patience: Duration = IdleLock.patience, lock: @escaping () -> Void) {
+        self.patience = patience
+        self.lock = lock
+    }
+
+    /// A touch, a key, a scroll, or something playing aloud.
+    func use() { used = .now }
+
+    /// Counts from now while `on`.
+    func watch(_ on: Bool) {
+        guard on != (waiting != nil) else { return }
+        waiting?.cancel()
+        waiting = nil
+        guard on else { return }
+        use()
+        waiting = Task { [weak self] in
+            // Slept up to the moment it would lock, and again if Eden was
+            // used meanwhile, so a touch only has to note the time.
+            while let left = self?.left, !Task.isCancelled {
+                if left > .zero {
+                    try? await Task.sleep(for: left)
+                } else {
+                    self?.waiting = nil
+                    self?.lock()
+                    return
+                }
+            }
+        }
+    }
+
+    private var left: Duration { patience - used.duration(to: .now) }
+}
+
+/// Tells the idle lock of everything done in Eden's window, sheets and
+/// pages included.
+struct IdleWatch: UIViewRepresentable {
+    let idle: IdleLock
+
+    func makeUIView(context: Context) -> Probe { Probe(idle: idle) }
+
+    func updateUIView(_ probe: Probe, context: Context) {}
+
+    final class Probe: UIView {
+        private let idle: IdleLock
+        private let watcher: Watcher
+
+        init(idle: IdleLock) {
+            self.idle = idle
+            watcher = Watcher { [weak idle] in idle?.use() }
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+            // The keyboard is a window of the system's, so its touches never
+            // reach the watcher. A page tells of its own keys (UseRelay).
+            for name in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(typed), name: name, object: nil)
+            }
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        @objc private func typed() { idle.use() }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            watcher.view?.removeGestureRecognizer(watcher)
+            window?.addGestureRecognizer(watcher)
+        }
+    }
+
+    /// On the window, it is asked about every touch and scroll in it first.
+    /// It notes that there was one and takes none. A pan, as only those are
+    /// asked about a trackpad's scrolls.
+    private final class Watcher: UIPanGestureRecognizer {
+        private let used: () -> Void
+
+        init(used: @escaping () -> Void) {
+            self.used = used
+            super.init(target: nil, action: nil)
+            allowedScrollTypesMask = .all
+        }
+
+        override func shouldReceive(_ event: UIEvent) -> Bool {
+            used()
+            return false
+        }
+    }
+}
+
+/// What only a page knows of somebody being there: a key pressed in it, on
+/// screen or off, and something playing aloud, as they may be watching. Said
+/// once a second at most while it goes on, and never which key.
+///
+/// A page left alone says neither. It can put words in a field of its own,
+/// so keys count and what they write doesn't. Many have a video turning over
+/// for nobody, so one that is muted or has no soundtrack doesn't either.
+final class UseRelay: NSObject, WKScriptMessageHandler {
+    static let name = "edenUse"
+    weak var browser: Browser?
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        browser?.idle.use()
+    }
+
+    static let script = """
+    (() => {
+      let said = 0;
+      const tell = event => {
+        if (!event.isTrusted || Date.now() - said < 1000) return;
+        said = Date.now();
+        window.webkit.messageHandlers.edenUse.postMessage(null);
+      };
+      const heard = ({ target: m }) => !m.paused && !m.muted && m.volume > 0 && m.audioTracks?.length > 0;
+      addEventListener('keydown', tell, { capture: true, passive: true });
+      // Sent a few times a second by whatever is playing.
+      addEventListener('timeupdate', event => { if (heard(event)) tell(event); }, { capture: true, passive: true });
+    })();
+    """
+}
+
 /// Replaces the browser, including any presented sheet and key commands,
 /// while private pages are locked. Cancellation always leaves it locked.
 struct PrivateLock: View {

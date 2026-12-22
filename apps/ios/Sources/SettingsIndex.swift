@@ -97,7 +97,8 @@ struct SettingGroup: Identifiable {
         ]),
         SettingGroup(.tabs, "Private tabs", [
             .init(.lock, unlocking.symbol, "Lock with \(unlocking.name)", "Unlock on return if you have private tabs.",
-                  more: "Locks Eden while private tabs are open. You can \(unlocking.otherwise) instead.", keywords: "authentication passcode"),
+                  more: "Locks Eden while private tabs are open. You can \(unlocking.otherwise) instead." + (DeviceTabs.Kind.here == .ipad
+                    ? " Going Home doesn’t lock a window smaller than the screen. It locks once left alone for two minutes." : ""), keywords: "authentication passcode"),
             .init(.close, "eye.slash", "Close on exit", "Close private tabs when Eden goes into the background.",
                   more: "This also removes their downloads. Closing and locking are separate choices. Turning one on turns the other off.")
         ]),

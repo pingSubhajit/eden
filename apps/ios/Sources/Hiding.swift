@@ -134,6 +134,8 @@ extension Browser {
         controller.add(veilRelay, contentWorld: Tab.world, name: VeilRelay.name)
         controller.removeScriptMessageHandler(forName: MediaRelay.name, contentWorld: Tab.world)
         controller.add(mediaRelay, contentWorld: Tab.world, name: MediaRelay.name)
+        controller.removeScriptMessageHandler(forName: UseRelay.name, contentWorld: Tab.world)
+        controller.add(useRelay, contentWorld: Tab.world, name: UseRelay.name)
         install(style(in: tab.privateHiding), in: controller)
     }
 
@@ -144,6 +146,12 @@ extension Browser {
         controller.removeAllUserScripts()
         controller.addUserScript(WKUserScript(source: MediaRelay.script, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: Tab.world))
+        // Only an iPad has windows for the idle lock to mind (IdleLock). In
+        // every frame, as an editor or a player is often in one of its own.
+        if DeviceTabs.Kind.here == .ipad {
+            controller.addUserScript(WKUserScript(source: UseRelay.script, injectionTime: .atDocumentStart,
+                                                  forMainFrameOnly: false, in: Tab.world))
+        }
         controller.addUserScript(WKUserScript(source: Veiling.picker, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: Tab.world))
         // A web link held is Eden's to preview, not the system's (LinkHold).
