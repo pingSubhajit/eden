@@ -33,9 +33,51 @@ enum KeptGroupsFile {
     struct Read: Equatable {
         var bySpace: [UUID: [TabGroup]] = [:]
         var moved: [UUID: [UUID: UUID]] = [:]
-        /// Every space's list read: one that didn't is a space whose groups
-        /// aren't known, not one with none.
-        var whole = true
+        /// Only these spaces need their subscriptions from a backup. A
+        /// space absent from the file may have had its last folder deleted.
+        var unreadable: Set<UUID> = []
+        var whole: Bool { unreadable.isEmpty }
+
+        func recoveringLive(from backup: [UUID: [TabGroup]]) -> [UUID: [TabGroup]] {
+            let here = Set(bySpace.values.flatMap { $0.filter(\.isLive).map(\.id) })
+            var result = backup
+            for space in Set(backup.keys).union(bySpace.keys) {
+                // A live folder may already have moved to another space.
+                let copy = (backup[space] ?? []).filter { !here.contains($0.id) }
+                let local = unreadable.contains(space) ? copy : bySpace[space] ?? []
+                let groups = KeptGroupsFile.keepingLive(local, among: copy)
+                result[space] = groups.isEmpty ? nil : groups
+            }
+            return result
+        }
+    }
+
+    /// Keep the old group keys at the top level. Only this file adds the
+    /// subscription and the last posts, so they are available offline.
+    private struct Record: Codable {
+        var group: TabGroup
+        private enum Keys: String, CodingKey { case feed, items }
+
+        init(_ group: TabGroup) { self.group = group }
+
+        init(from decoder: Decoder) throws {
+            group = try TabGroup(from: decoder)
+            let c = try decoder.container(keyedBy: Keys.self)
+            guard let url = try? c.decode(URL.self, forKey: .feed), Feed.isWeb(url) else { return }
+            group.feed = url
+            if let posts = try? c.decode([FeedItem].self, forKey: .items) {
+                var seen = Set<UUID>()
+                group.items = Array(posts.filter { Feed.isWeb($0.link) && seen.insert($0.id).inserted }.prefix(LiveFolders.most))
+            }
+        }
+
+        func encode(to encoder: Encoder) throws {
+            try group.encode(to: encoder)
+            guard let feed = group.feed else { return }
+            var c = encoder.container(keyedBy: Keys.self)
+            try c.encode(feed, forKey: .feed)
+            try c.encodeIfPresent(group.items, forKey: .items)
+        }
     }
 
     /// Leniently: a space whose list won't read is passed by, and the file
@@ -47,14 +89,14 @@ enum KeptGroupsFile {
         var out = Read(moved: moves(top[movedKey]))
         for (key, value) in top {
             guard let space = UUID(uuidString: key) else { continue }
-            guard let raw = try? JSONSerialization.data(withJSONObject: value),
-                  let read = try? JSONDecoder().decode([TabGroup].self, from: raw)
+            guard value is [Any], let raw = try? JSONSerialization.data(withJSONObject: value),
+                  let read = try? JSONDecoder().decode([Record].self, from: raw)
             else {
-                out.whole = false
+                out.unreadable.insert(space)
                 continue
             }
             var seen = Set<UUID>()
-            let groups = read.filter { seen.insert($0.id).inserted }
+            let groups = read.map(\.group).filter { seen.insert($0.id).inserted }
             if !groups.isEmpty { out.bySpace[space] = groups }
         }
         return out
@@ -65,7 +107,7 @@ enum KeptGroupsFile {
     static func encode(_ read: Read) -> Data? {
         var out: [String: Any] = [:]
         for (space, groups) in read.bySpace where !groups.isEmpty {
-            guard let raw = try? JSONEncoder().encode(groups),
+            guard let raw = try? JSONEncoder().encode(groups.map(Record.init)),
                   let list = try? JSONSerialization.jsonObject(with: raw) else { return nil }
             out[space.uuidString] = list
         }
@@ -76,6 +118,28 @@ enum KeptGroupsFile {
             })
         }
         return try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
+    }
+
+    /// Sync orders only ordinary folders. Leave each live folder after
+    /// its nearest surviving neighbour, even if a stale copy of its id
+    /// comes back as an ordinary folder.
+    static func keepingLive(_ local: [TabGroup], among incoming: [TabGroup]) -> [TabGroup] {
+        let live = Set(local.filter(\.isLive).map(\.id))
+        let ordinary = incoming.filter { !$0.isLive && !live.contains($0.id) }
+        guard !live.isEmpty else { return ordinary }
+        let remaining = Set(ordinary.map(\.id))
+        var after: [UUID?: [TabGroup]] = [:]
+        var previous: UUID?
+        for group in local {
+            if group.isLive { after[previous, default: []].append(group) }
+            else if remaining.contains(group.id) { previous = group.id }
+        }
+        var groups = after[nil] ?? []
+        for group in ordinary {
+            groups.append(group)
+            groups += after[group.id] ?? []
+        }
+        return groups
     }
 
     /// The moves as written, by space: anything that doesn't read is passed by.

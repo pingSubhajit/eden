@@ -70,6 +70,7 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(column.steps(in: .kept), [30, 90])
         XCTAssertEqual(column.keptLines.map { line -> String in
             switch line {
+            case .item(let post, _): post.title
             case .heading(let group): group.name
             case .tab(let id, let group): (id == a ? "a" : id == b ? "b" : "c") + (group == nil ? "" : " in")
             }

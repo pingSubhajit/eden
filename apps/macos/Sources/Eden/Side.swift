@@ -900,6 +900,8 @@ struct SideBar: View {
         return ForEach(area.pieces.filter(sight.builds)) { piece in
             Group {
                 switch piece {
+                case .post:
+                    EmptyView()
                 case .gap(let rect):
                     RowGapSlot(height: rect.height, frame: gapFrame)
                 case .row(let row):
@@ -977,7 +979,8 @@ struct SideBar: View {
         // Lit while a tab carried over it would join it, which shows where
         // it would go even folded.
         let lit = drawn.live && carry?.place.map { ColumnRun(area: $0.area, group: $0.group) == run } == true
-        let surface = SideGroup(colour: group.colour, folded: members.isEmpty, lit: lit, showsRows: held.showsRows,
+        let folded = group.isLive ? group.collapsed : members.isEmpty
+        let surface = SideGroup(colour: group.colour, folded: folded, lit: lit, showsRows: held.showsRows,
                                 indent: GroupLook.indent) {
             GroupHeading(browser: browser, group: group, interactive: drawn.live)
         } rows: {
@@ -992,6 +995,8 @@ struct SideBar: View {
                         switch piece {
                         case .gap(let rect):
                             RowGapSlot(height: rect.height, frame: gapFrame)
+                        case .post(let post, _):
+                            FeedItemRow(browser: browser, prefs: prefs, item: post, interactive: drawn.live)
                         case .row(let row):
                             tabRow(row, run: run, index: places[piece.id] ?? 0, steps: rowSteps, drawn: drawn)
                         case .group:
@@ -1013,7 +1018,8 @@ struct SideBar: View {
                                       if !now { putDown() }
                                   },
                                   gap: { carrying(.group(group.id), row: nil, at: $0) },
-                                  placed: { placed($0, group: group.id) }, keptInView: true) { shift(group: group.id, in: area, to: $0) })
+                                  placed: { placed($0, group: group.id) }, keptInView: true,
+                                  pickupBottom: group.isLive ? held.heading.maxY : nil) { shift(group: group.id, in: area, to: $0) })
                 // Over the others while it, or one of its tabs, is carried.
                 .zIndex(carryingGroup == group.id ? 1 : 0)
         } else {
@@ -2290,6 +2296,9 @@ enum ColumnMenu {
             menu.addItem(item("New Group", command: "tabs.newGroup") { browser.newGroup() })
         }
         menu.addItem(item("New Folder") { browser.newKeptGroup() })
+        if browser.canAddLiveFolder {
+            menu.addItem(item("New Live Folder…") { LiveFolders.ask(for: browser) })
+        }
         if clears {
             menu.addItem(.separator())
             menu.addItem(item("Clear Tabs") { browser.clearTabs() })

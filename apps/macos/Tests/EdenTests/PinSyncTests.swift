@@ -49,6 +49,77 @@ final class PinSyncTests: XCTestCase {
         await sync.refresh()
     }
 
+    func testLiveFoldersStayLocalThroughSyncAndRecovery() throws {
+        let feed = try XCTUnwrap(URL(string: "https://local.example/rss"))
+        let post = FeedItem(id: UUID(), title: "For this Mac", link: feed.appendingPathComponent("story"))
+        let live = TabGroup(id: UUID(), name: "My feed", collapsed: false, feed: feed, items: [post])
+        let work = TabGroup(id: UUID(), name: "Work", collapsed: false)
+        Pins.setGroups(home.id, [work, live], from: nil)
+        let localKey = SyncItems.folderKey(home.id.uuidString, live.id)
+        let remote = UUID()
+        let remoteKey = SyncItems.folderKey(home.id.uuidString, remote)
+        let order = SyncItems.foldersOrder(home.id.uuidString)
+        let out = Sync.items(of: profile.id, spaces: [home], base: [:])
+        XCTAssertNil(out[localKey])
+        XCTAssertEqual(out[order], SyncMerge.text([work.id.uuidString]))
+        XCTAssertFalse(out.values.contains { $0.contains("local.example") || $0.contains("For this Mac") })
+
+        // The other device has a stale folder id, a pin in it, and extra
+        // fields on its own folder which must never trigger a fetch.
+        let row = PinDef(id: UUID(), letter: "A", home: "https://a.example/", title: "A", listed: true, group: live.id)
+        var other = SyncItems.spaces([home])
+        other.merge(SyncItems.pins(bySpace: [home.id: [row]], shared: [], base: [:])) { a, _ in a }
+        other[localKey] = #"{"name":"Old"}"#
+        other[remoteKey] = #"{"name":"Remote","feed":"https://remote.example/rss","items":[]}"#
+        other[order] = SyncMerge.text([live.id.uuidString, remote.uuidString])
+        for owned in [false, true] {
+            Sync.apply(other, to: profile, foldersOwned: owned)
+            XCTAssertEqual(Pins.groups(home.id).filter(\.isLive), [live])
+            XCTAssertEqual(Pins.groups(home.id).first { $0.id == remote }?.isLive, false)
+            XCTAssertEqual(Pins.defs(home.id).map(\.id), [row.id])
+            XCTAssertNil(Pins.defs(home.id).first?.group)
+        }
+        Sync.takeInFolders(other, to: profile)
+        XCTAssertEqual(Pins.groups(home.id).filter(\.isLive), [live])
+        XCTAssertNil(Pins.defs(home.id).first?.group)
+        let sent = Sync.items(of: profile.id, spaces: [home], base: other)
+        XCTAssertNil(sent[localKey])
+        XCTAssertNil(sent[SyncItems.pinFolderKey(row.id)])
+        XCTAssertEqual(sent[order], SyncMerge.text([remote.uuidString]))
+
+        let key = "sync.recovered.folders"
+        let own = key + "." + profile.id.uuidString
+        let prior = Store.settings.string(forKey: key), priorOwn = Store.settings.string(forKey: own)
+        defer {
+            Store.settings.set(prior, forKey: key)
+            Store.settings.set(priorOwn, forKey: own)
+        }
+        Backups.Recovery.folders.record()
+        let deletion = SyncEntry(v: nil, t: 1, d: "phone")
+        _ = scope.snapshot(agreed: [:], entries: [localKey: deletion, remoteKey: deletion])
+        XCTAssertEqual(Pins.groups(home.id), [live])
+        Disk.drain()
+        Pins.readGroups()
+        XCTAssertEqual(Pins.groups(home.id), [live])
+    }
+
+    func testAMovedFeedCannotBeRecreatedByAStaleFolderOrPin() throws {
+        let other = UUID()
+        defer { Pins.forget(other) }
+        let feed = try XCTUnwrap(URL(string: "https://local.example/rss"))
+        let live = TabGroup(id: UUID(), name: "News", collapsed: false, feed: feed, items: [])
+        let stale = TabGroup(id: live.id, name: "Old", collapsed: true)
+        let row = PinDef(id: UUID(), letter: "A", home: "https://a.example/", title: "A", listed: true, group: live.id)
+        Pins.adopt([other: [row]], in: [other], shared: [], profile: profile.id, groups: [other: [stale]])
+        Pins.setGroups(other, [live], from: nil)
+        XCTAssertNil(Pins.defs(other).first?.group)
+        Pins.adopt([home.id: [row]], in: [home.id, other], shared: [], profile: profile.id, groups: [home.id: [stale]])
+        XCTAssertTrue(Pins.groups(home.id).isEmpty)
+        XCTAssertEqual(Pins.groups(other), [live])
+        XCTAssertEqual(Pins.defs(home.id).map(\.id), [row.id])
+        XCTAssertNil(Pins.defs(home.id).first?.group)
+    }
+
     func testGradientBeforeItsSpaceSurvivesThenClearsOnAnotherPass() async throws {
         let space = Space(id: UUID(), name: "Away", colour: 2, profile: profile.id)
         let gradient = SpaceGradient(colours: ["#BB3333", "#99CC99"], angle: 225, grain: true)

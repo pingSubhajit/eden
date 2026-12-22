@@ -170,6 +170,7 @@ struct ColumnLayout<Member> {
     /// id, or the gap open for something carried there.
     enum Slot: Hashable {
         case item(SideItemID)
+        case post(UUID)
         case gap
     }
 
@@ -202,12 +203,14 @@ struct ColumnLayout<Member> {
 
     enum Piece: Identifiable {
         case row(Row)
+        case post(FeedItem, CGRect)
         case group(Group)
         case gap(CGRect)
 
         var id: Slot {
             switch self {
             case .row(let row): .item(.tab(row.id))
+            case .post(let item, _): .post(item.id)
             case .group(let held): .item(.group(held.group.id))
             case .gap: .gap
             }
@@ -217,7 +220,7 @@ struct ColumnLayout<Member> {
             switch self {
             case .row(let row): row.frame
             case .group(let held): held.frame
-            case .gap(let rect): rect
+            case .post(_, let rect), .gap(let rect): rect
             }
         }
 
@@ -225,7 +228,7 @@ struct ColumnLayout<Member> {
             switch self {
             case .row(let row): row.away
             case .group(let held): held.away
-            case .gap: false
+            case .post, .gap: false
             }
         }
     }
@@ -337,17 +340,22 @@ struct ColumnLayout<Member> {
             let run = ColumnRun(area: area, group: held.id)
             let heading = rect(top + m.inset, m.heading)
             let opened = target.map { ColumnRun(area: $0.area, group: $0.group) == run } ?? false
-            let shows = !members.isEmpty || opened
             var pieces: [Piece] = []
             var bottom = heading.maxY
-            if shows {
+            if held.isLive {
+                for post in held.shownPosts {
+                    let frame = rect(bottom + m.gap, m.row)
+                    pieces.append(.post(post, frame))
+                    bottom = frame.maxY
+                }
+            } else if !members.isEmpty || opened {
                 let laid = rows(members, run: run, top: heading.maxY + m.gap)
                 pieces = laid.pieces
                 bottom = laid.bottom
             }
             let away = closed == .group(held.id)
             return Group(group: held, frame: rect(top, away ? 0 : bottom + m.inset - top), heading: heading,
-                         showsRows: shows, rows: pieces, away: away)
+                         showsRows: !pieces.isEmpty, rows: pieces, away: away)
         }
 
         func area(_ items: [ColumnItem<Member>], _ area: ColumnArea, top: CGFloat, head: Int) -> (area: Area, bottom: CGFloat) {
@@ -533,7 +541,7 @@ struct ColumnLayout<Member> {
         }
         for piece in laid.pieces {
             switch piece {
-            case .gap:
+            case .gap, .post:
                 continue
             case .row(let row):
                 guard SideItemID.tab(row.id) != carrying else { continue }
@@ -588,6 +596,11 @@ struct ColumnLayout<Member> {
         let keeping = own?.area == area ? own?.group : nil
         switch carried {
         case .tab(let id):
+            // Neither the heading nor any post takes a pin, even at the
+            // edge where a neighbouring folder would normally keep it.
+            for case .group(let folder) in self[area].pieces where folder.group.isLive && !folder.away {
+                if point.y >= folder.frame.minY && point.y <= folder.frame.maxY { return .refused }
+            }
             let held = holding.flatMap { $0.area == area ? $0.group : nil } ?? keeping
             let here = CGPoint(x: width / 2, y: point.y)
             let overNewTab = area == .open && point.y >= newTab.minY && point.y <= newTab.maxY
@@ -613,8 +626,15 @@ struct ColumnLayout<Member> {
         kept.pieces.flatMap { piece -> [ColumnLine<Member>] in
             switch piece {
             case .row(let row): return [.tab(row.member, group: nil)]
-            case .group(let held): return [.heading(held.group)] + held.members.map { .tab($0.member, group: held.group.id) }
-            case .gap: return []
+            case .group(let held):
+                return [.heading(held.group)] + held.rows.compactMap { piece -> ColumnLine<Member>? in
+                    switch piece {
+                    case .row(let row): .tab(row.member, group: held.group.id)
+                    case .post(let post, _): .item(post, folder: held.group.id)
+                    case .group, .gap: nil
+                    }
+                }
+            case .post, .gap: return []
             }
         }
     }

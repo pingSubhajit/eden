@@ -50,6 +50,28 @@ final class PinShelfTests: XCTestCase {
 
     // MARK: - changing
 
+    func testLiveFoldersStayOutsideTheBookmarkTreeAndImports() throws {
+        let (shelf, ids) = try made()
+        let feed = try XCTUnwrap(URL(string: "https://news.example/feed"))
+        let live = TabGroup(id: UUID(), name: "News", collapsed: true, feed: feed, items: [])
+        let roots = shelf.roots
+        Pins.setGroups(shelf.space, Pins.groups(shelf.space) + [live], from: nil)
+        let page = try site("Story", "https://story.example/")
+        XCTAssertEqual(shelf.roots, roots)
+        XCTAssertNil(shelf.insert(page, into: live.id))
+        XCTAssertFalse(shelf.move(ids.b, into: live.id))
+        XCTAssertEqual(shelf.parent(of: ids.b), ids.work)
+        shelf.remove(live.id)
+        var imported = Bookmark.folder("News", [page])
+        imported.id = live.id
+        let result = shelf.take([imported], into: nil, keepingIDs: true)
+        XCTAssertEqual(result.added, 1)
+        let normal = try XCTUnwrap(shelf.roots.first { $0.title == "News" })
+        XCTAssertNotEqual(normal.id, live.id)
+        XCTAssertEqual(shelf.parent(of: page.id), normal.id)
+        XCTAssertEqual(Pins.groups(shelf.space).filter(\.isLive), [live])
+    }
+
     func testInsert() throws {
         let (shelf, ids) = try made()
         // An index at the top is the place itself, rows and groups alike.

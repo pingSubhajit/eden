@@ -281,6 +281,7 @@ final class HeldPinsMatrixTests: XCTestCase {
     private func described(_ browser: Browser) -> [String] {
         browser.keptLines().map { line in
             switch line {
+            case .item(let post, _): "item 1 \(post.title)"
             case .heading(let group): "folder 0 \(group.name)"
             case .tab(let tab, let group): "pin \(group == nil ? 0 : 1) \(tab.title)"
             }

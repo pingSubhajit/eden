@@ -70,6 +70,7 @@ struct PinShelf {
     func insert(_ node: Bookmark, into parent: Bookmark.ID?, at index: Int? = nil) -> Bookmark? {
         let before = current
         var shelf = before
+        if let parent, shelf.live.contains(parent) { return nil }
         let parent = parent.flatMap { shelf.isFolder($0) ? $0 : nil }
         if !node.isFolder, let url = node.url, let address = URL(string: url) {
             let page = PinDef.page(address)
@@ -138,6 +139,7 @@ struct PinShelf {
     func move(_ id: Bookmark.ID, into parent: Bookmark.ID?, at index: Int? = nil) -> Bool {
         let before = current
         var shelf = before
+        if let parent, shelf.live.contains(parent) { return false }
         if let parent, !shelf.isFolder(parent) { return true }
         if parent != nil, shelf.isFolder(id) { return false }
         var index = index
@@ -407,9 +409,12 @@ struct PinShelf {
 
     // MARK: - the pieces
 
-    /// The space's pins and kept groups, read now.
+    /// Extensions and imports see only bookmark folders. Reserve the
+    /// live folders' ids so an import cannot reuse one.
     private var current: Shelf {
-        Shelf(defs: Pins.defs(space), groups: Pins.groups(space))
+        let groups = Pins.groups(space)
+        return Shelf(defs: Pins.defs(space), groups: groups.filter { !$0.isLive },
+                     live: Set(groups.filter(\.isLive).map(\.id)))
     }
 
     /// The change written, the groups first so the rows rebuilt for the
@@ -420,7 +425,7 @@ struct PinShelf {
         guard shelf.defs != before.defs || shelf.groups != before.groups else { return }
         var shelf = shelf
         shelf.set(shelf.items)
-        Pins.setGroups(space, shelf.groups, from: browser)
+        Pins.setGroups(space, KeptGroupsFile.keepingLive(Pins.groups(space), among: shelf.groups), from: browser)
         Pins.set(space, shelf.defs, from: browser)
         browser.pinsChanged(in: space)
     }
@@ -480,11 +485,12 @@ struct PinShelf {
         /// The space's own pins, squares and rows, in their order.
         var defs: [PinDef]
         var groups: [TabGroup]
+        let live: Set<UUID>
 
         func isFolder(_ id: UUID) -> Bool { groups.contains { $0.id == id } }
 
         /// Whether a pin or group of the space already has this id.
-        func uses(_ id: UUID) -> Bool { isFolder(id) || defs.contains { $0.id == id } }
+        func uses(_ id: UUID) -> Bool { live.contains(id) || isFolder(id) || defs.contains { $0.id == id } }
 
         /// The group a row is drawn in: nil at the top, as is a row whose
         /// group is gone.
@@ -596,7 +602,7 @@ struct PinShelf {
                 noted.pages = Set((defs + besides).compactMap(PinShelf.page(of:)))
             }
             if noted.ids == nil {
-                noted.ids = Set(defs.map(\.id) + groups.map(\.id))
+                noted.ids = live.union(defs.map(\.id) + groups.map(\.id))
             }
             for node in nodes {
                 if node.isFolder {

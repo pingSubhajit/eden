@@ -51,6 +51,8 @@ struct ColumnSight: Equatable {
         switch piece {
         case .gap:
             return true
+        case .post(_, let frame):
+            return builds(frame)
         case .row(let row):
             return keep.contains(row.id) || builds(row.frame)
         case .group(let held):

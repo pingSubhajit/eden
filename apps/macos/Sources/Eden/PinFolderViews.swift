@@ -87,3 +87,44 @@ private extension Path {
         return path
     }
 }
+
+/// A post has the height and ink of a row, but only one action.
+struct FeedItemRow: View {
+    @Environment(\.greys) private var greys
+    let browser: Browser
+    @ObservedObject var prefs: Preferences
+    let item: FeedItem
+    let interactive: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        Button {
+            if interactive { browser.openFeedItem(item) }
+        } label: {
+            HStack(spacing: Metrics.rowSpacing) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: prefs.sideMark * 0.72, weight: .medium))
+                    .frame(width: prefs.sideMark)
+                    .accessibilityHidden(true)
+                Text(item.title)
+                    .font(.system(size: prefs.sideTitle))
+                    .lineLimit(1)
+                    .fadesOut(item.title)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(greys.strong || hovering ? Palette.ink : greys.muted)
+            .padding(.horizontal, Metrics.rowInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: prefs.sideRow)
+            .background(RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous)
+                .fill(hovering ? greys.hover : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = interactive && $0 }
+        .animation(Motion.quick, value: hovering)
+        .help(item.link.absoluteString)
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(.isLink)
+    }
+}

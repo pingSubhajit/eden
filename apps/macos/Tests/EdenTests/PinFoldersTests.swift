@@ -133,7 +133,7 @@ final class PinFoldersTests: XCTestCase {
         top[bad.uuidString] = [["name": 3]]
         top["not a space"] = []
         let data = try JSONSerialization.data(withJSONObject: top)
-        XCTAssertEqual(KeptGroupsFile.decode(data), KeptGroupsFile.Read(bySpace: [good: [work]], whole: false),
+        XCTAssertEqual(KeptGroupsFile.decode(data), KeptGroupsFile.Read(bySpace: [good: [work]], unreadable: [bad]),
                        "and says it read only in part")
         XCTAssertEqual(LegacyPinFolders.decode(data), KeptGroupsFile.Read(bySpace: [good: [work]]))
     }

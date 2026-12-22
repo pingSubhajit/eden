@@ -232,10 +232,32 @@ enum Pins {
         if Disk.drain(since: mark) { Store.settings.removeObject(forKey: key) }
     }
 
+    /// Old pins or a row from sync may still name a live folder. Such a
+    /// row belongs at the top, even if the folder is folded.
+    private static func outsideFeeds(_ defs: [PinDef], excluding live: Set<UUID>) -> [PinDef] {
+        guard !live.isEmpty else { return defs }
+        var rows = defs
+        for i in rows.indices where rows[i].group.map(live.contains) == true { rows[i].group = nil }
+        return rows
+    }
+
+    private static func liveIDs(in space: UUID) -> Set<UUID> {
+        Set((groupsBySpace[space] ?? []).filter(\.isLive).map(\.id))
+    }
+
+    private static func repairMembership(in space: UUID) -> Bool {
+        guard let defs = bySpace[space] else { return false }
+        let rows = outsideFeeds(defs, excluding: liveIDs(in: space))
+        guard rows != defs else { return false }
+        bySpace[space] = rows
+        return true
+    }
+
     /// A window's pins for a space, as they now are: kept, written, and
     /// passed to the other windows when they differ from what was there.
     static func set(_ space: UUID, _ defs: [PinDef], from browser: Browser) {
         load()
+        let defs = outsideFeeds(defs, excluding: liveIDs(in: space))
         guard (bySpace[space] ?? []) != defs else { return }
         bySpace[space] = defs.isEmpty ? nil : defs
         save()
@@ -248,7 +270,7 @@ enum Pins {
     static func refile(_ space: UUID, into: [UUID: UUID]) {
         load()
         guard let defs = bySpace[space] else { return }
-        let refiled = LegacyPinFolders.refiled(defs, into: into)
+        let refiled = outsideFeeds(LegacyPinFolders.refiled(defs, into: into), excluding: liveIDs(in: space))
         guard refiled != defs else { return }
         bySpace[space] = refiled
         save()
@@ -260,6 +282,14 @@ enum Pins {
     static func groups(_ space: UUID) -> [TabGroup] {
         load()
         return groupsBySpace[space] ?? []
+    }
+
+    /// Only ordinary folders have counterparts on other devices.
+    static func syncedFolders(_ space: UUID, base: [String: String] = [:]) -> [PinFolder] {
+        groups(space).compactMap { group in
+            guard !group.isLive else { return nil }
+            return group.pinFolder(agreed: base[SyncItems.folderKey(space.uuidString, group.id)])
+        }
     }
 
     /// The kept group of that id, and the space it is kept in: nil for any
@@ -283,6 +313,7 @@ enum Pins {
         guard (groupsBySpace[space] ?? []) != groups else { return }
         groupsBySpace[space] = groups.isEmpty ? nil : groups
         saveGroups()
+        if groups.contains(where: \.isLive), repairMembership(in: space) { save() }
         NotificationCenter.default.post(name: changed, object: browser, userInfo: ["space": space])
     }
 
@@ -305,6 +336,7 @@ enum Pins {
         let files = FileManager.default
         var read: KeptGroupsFile.Read?
         var migrating = false
+        var restored = false
         // What the groups were isn't known when the file won't read, or
         // reads only in part, or is gone though it was written: sync must not
         // take that for none, but bring them back from what every device
@@ -319,6 +351,7 @@ enum Pins {
             // migration. Finish it rather than restoring stale groups.
             let missing = !files.fileExists(atPath: legacyGroupsFile.path)
             read = Store.readRecovering(groupsFile, ifMissing: missing, onRestore: {
+                restored = true
                 Backups.Recovery.folders.record()
             }) { data -> KeptGroupsFile.Read? in
                 guard let copy = KeptGroupsFile.decode(data), copy.whole else { return nil }
@@ -339,6 +372,17 @@ enum Pins {
         }
         groupsBySpace = read?.bySpace ?? [:]
         moved = read?.moved ?? [:]
+        // A damaged list in one space can restore an older copy for all
+        // of them. Sync can repair ordinary folders, never subscriptions.
+        if restored, let original {
+            groupsBySpace = original.recoveringLive(from: groupsBySpace)
+            if groupsBySpace != read?.bySpace { saveGroups() }
+        }
+        var repaired = false
+        for (space, groups) in groupsBySpace where groups.contains(where: \.isLive) {
+            if repairMembership(in: space) { repaired = true }
+        }
+        if repaired { save() }
         let leftOver = !migrating && read != nil && files.fileExists(atPath: legacyGroupsFile.path)
         guard migrating || !moved.isEmpty || leftOver else { return }
         let mark = Disk.mark()
@@ -382,21 +426,32 @@ enum Pins {
     /// `groups`, each of `spaces` given its kept groups too, before the rows
     /// rebuilt for the pins look for theirs.
     static func adopt(_ defs: [UUID: [PinDef]], in spaces: [UUID], shared: [PinDef], profile: UUID,
-                      groups: [UUID: [TabGroup]]? = nil) {
+                      groups: [UUID: [TabGroup]]? = nil, localMove: Bool = false) {
         load()
         var changed: [UUID] = []
+        // A stale copy may still refer to the space a folder moved from.
+        let reserved = Set(groupsBySpace.values.flatMap { $0.filter(\.isLive).map(\.id) })
         if let groups {
             var regrouped = false
-            for space in spaces where (groupsBySpace[space] ?? []) != (groups[space] ?? []) {
-                groupsBySpace[space] = groups[space].flatMap { $0.isEmpty ? nil : $0 }
+            for space in spaces {
+                let local = groupsBySpace[space] ?? []
+                // A move supplies both complete local lists. Sync only
+                // knows ordinary folders and must leave feeds in place.
+                let incoming = groups[space] ?? []
+                let merged = localMove ? incoming : KeptGroupsFile.keepingLive(
+                    local, among: incoming.filter { !reserved.contains($0.id) })
+                guard local != merged else { continue }
+                groupsBySpace[space] = merged.isEmpty ? nil : merged
                 changed.append(space)
                 regrouped = true
             }
             if regrouped { saveGroups() }
         }
         var repinned = false
-        for space in spaces where (bySpace[space] ?? []) != (defs[space] ?? []) {
-            bySpace[space] = defs[space].flatMap { $0.isEmpty ? nil : $0 }
+        for space in spaces {
+            let rows = outsideFeeds(defs[space] ?? [], excluding: reserved)
+            guard (bySpace[space] ?? []) != rows else { continue }
+            bySpace[space] = rows.isEmpty ? nil : rows
             if !changed.contains(space) { changed.append(space) }
             repinned = true
         }
@@ -422,7 +477,9 @@ enum Pins {
     /// A space deleted: its pins go with it, and its kept groups.
     static func forget(_ space: UUID) {
         load()
-        let hadGroups = groupsBySpace.removeValue(forKey: space) != nil
+        let removed = groupsBySpace.removeValue(forKey: space)
+        for group in removed ?? [] where group.isLive { LiveFolders.forget(group.id) }
+        let hadGroups = removed != nil
         let hadMoves = moved.removeValue(forKey: space) != nil
         if hadGroups || hadMoves { saveGroups() }
         guard bySpace.removeValue(forKey: space) != nil else { return }

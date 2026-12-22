@@ -82,6 +82,7 @@ enum SideItemID: Hashable {
 /// the area or in a group.
 enum ColumnLine<Member> {
     case heading(TabGroup)
+    case item(FeedItem, folder: UUID)
     case tab(Member, group: UUID?)
 }
 
@@ -91,6 +92,7 @@ extension ColumnLine: Identifiable where Member == Tab {
     var id: UUID {
         switch self {
         case .heading(let group): group.id
+        case .item(let post, _): post.id
         case .tab(let tab, _): tab.id
         }
     }
@@ -101,6 +103,7 @@ extension ColumnLine: Identifiable where Member == Tab {
     @MainActor var described: [Any] {
         switch self {
         case .heading(let group): ["folder", 0, group.name, group.collapsed]
+        case .item(let post, _): ["item", 1, post.title, false]
         case .tab(let tab, let group): ["pin", group == nil ? 0 : 1, tab.name ?? tab.title, false]
         }
     }
@@ -132,7 +135,11 @@ enum ColumnTree {
         // The rule pinned rows and their folders are laid out by on every
         // device (EdenCore's PinTree), so the iPhone's folders stand where
         // the Mac's kept groups do.
-        PinTree.lay(members, folder: group, folders: groups, id: \.id, keepingEmpty: keepingEmpty).map { laid in
+        let live = Set(groups.filter(\.isLive).map(\.id))
+        func home(_ member: Member) -> UUID? {
+            group(member).flatMap { live.contains($0) ? nil : $0 }
+        }
+        return PinTree.lay(members, folder: home, folders: groups, id: \.id, keepingEmpty: keepingEmpty).map { laid in
             switch laid {
             case .member(let member): return .tab(member)
             case .folder(let group, let members): return .group(group, members)
@@ -174,6 +181,9 @@ enum ColumnTree {
             case .tab(let member):
                 return [.tab(member, group: nil)]
             case .group(let group, let members):
+                if group.isLive {
+                    return [.heading(group)] + group.shownPosts.map { .item($0, folder: group.id) }
+                }
                 let shown = group.collapsed ? members.filter(showing) : members
                 return [.heading(group)] + shown.map { .tab($0, group: group.id) }
             }
@@ -185,7 +195,7 @@ enum ColumnTree {
     /// group for it.
     static func withoutEmpty(_ groups: [TabGroup], keeping: Set<UUID>, pins: [PinDef]) -> [TabGroup] {
         let holding = Set(pins.compactMap(\.group))
-        return groups.filter { keeping.contains($0.id) || holding.contains($0.id) }
+        return groups.filter { $0.isLive || keeping.contains($0.id) || holding.contains($0.id) }
     }
 
     // MARK: - Arc's pinned list
@@ -214,7 +224,7 @@ enum ColumnTree {
                 pages.append((item, nil))
             case .folder(let inner):
                 let id: UUID
-                if let same = groups.first(where: { $0.name.localizedCaseInsensitiveCompare(inner.title) == .orderedSame }) {
+                if let same = groups.first(where: { !$0.isLive && $0.name.localizedCaseInsensitiveCompare(inner.title) == .orderedSame }) {
                     id = same.id
                 } else {
                     id = UUID()

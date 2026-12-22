@@ -3438,8 +3438,16 @@ final class Bench {
                 let name = { (id: UUID?) -> Any in id.flatMap { id in now.first { $0.id == id }?.name } ?? NSNull() }
                 var out: [String: Any] = [
                     "drawsFolders": browser.drawsKeptGroups,
-                    "folders": now.map { ["id": $0.id.uuidString, "name": $0.name, "collapsed": $0.collapsed,
-                                          "colour": $0.colour.rawValue] as [String: Any] },
+                    "folders": now.map { group -> [String: Any] in
+                        var fields: [String: Any] = ["id": group.id.uuidString, "name": group.name, "collapsed": group.collapsed,
+                                                     "colour": group.colour.rawValue]
+                        if let feed = group.feed {
+                            fields["feed"] = feed.absoluteString
+                            fields["items"] = (group.items ?? []).map { [$0.title, $0.link.absoluteString] }
+                            fields["failed"] = LiveFolders.failed.contains(group.id)
+                        }
+                        return fields
+                    },
                     // kind, depth, title, folded: what the column draws.
                     "lines": browser.keptLines().map(\.described),
                     // The rows in the order the row (and pins.json) keeps them.
@@ -3501,6 +3509,35 @@ final class Bench {
             case "delete":
                 guard let folder = named("name") else { answer(["error": "no folder “\(request["name"] as? String ?? "")”"]); return }
                 browser.removeTabGroup(folder.id)
+            case "live":
+                guard browser.canAddLiveFolder, let url = Feed.address(request["url"] as? String ?? "")
+                else { answer(["error": "live needs a web address in a regular tab"]); return }
+                let space = browser.spaceID
+                Task { @MainActor in
+                    switch await Feed.load(url) {
+                    case .success(let read):
+                        guard browser.spaceID == space, let made = browser.newLiveFolder(read)
+                        else { answer(["error": "the original space is no longer in front"]); return }
+                        answer(state(["made": made.uuidString]))
+                    case .failure(let problem): answer(["error": problem.said(url)])
+                    }
+                }
+                return
+            case "refresh":
+                guard let folder = named("name"), let task = LiveFolders.refresh(folder.id, in: browser.spaceID)
+                else { answer(["error": "refresh needs a live folder"]); return }
+                Task { @MainActor in
+                    await task.value
+                    answer(state())
+                }
+                return
+            case "openitem":
+                guard let folder = named("name"), let title = request["title"] as? String,
+                      let item = folder.items?.first(where: { $0.title == title })
+                else { answer(["error": "openitem needs a post in a live folder"]); return }
+                browser.openFeedItem(item)
+                answer(state(["opened": item.link.absoluteString, "front": ["pinned": browser.active?.pin != nil]]))
+                return
             case "drawn":
                 // The column drawn off screen, as `column` draws it, and the
                 // lines it drew read back: kind, depth, title, folded.
@@ -3518,7 +3555,7 @@ final class Bench {
                 }
                 return
             default:
-                answer(["error": "pinfolder: state|pin|new|move|fold|open|rename|delete|drawn"]); return
+                answer(["error": "pinfolder: state|pin|new|move|place|fold|open|rename|delete|live|refresh|openitem|drawn"]); return
             }
             answer(state())
 

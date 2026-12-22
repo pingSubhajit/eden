@@ -6369,7 +6369,7 @@ final class Browser: NSObject, ObservableObject {
         tab.pin = pin.letter
         tab.home = pin.home ?? ghost.url
         if let id = pin.id, !tabs.contains(where: { $0.pinID == id }) { tab.pinID = id }
-        if pin.listed, let group = pin.group, keptGroups.contains(where: { $0.id == group }) { tab.keptGroupID = group }
+        if pin.listed, let group = pin.group, keptGroups.contains(where: { $0.id == group && !$0.isLive }) { tab.keptGroupID = group }
         let pins = tabs.filter { $0.pin != nil && $0.id != tab.id }
         var tier = pins.filter { $0.listed == pin.listed }
         // A ghost counted every pin, including the hidden pages of a split.
@@ -6726,7 +6726,8 @@ final class Browser: NSObject, ObservableObject {
         // reconciles its tabs and folded rows against the finished lists.
         Pins.adopt([spaceID: left, target: there], in: [target, spaceID],
                    shared: Pins.shared(profileID), profile: profileID,
-                   groups: [spaceID: keptGroups.filter { $0.id != folder.id }, target: Pins.groups(target) + [folder]])
+                   groups: [spaceID: keptGroups.filter { $0.id != folder.id }, target: Pins.groups(target) + [folder]],
+                   localMove: true)
         writeSession(now: true)
         if let row = parked[target] { writeSession(now: true, space: target, row: row) }
         announce("Moved \(folder.name) to \(destination.name)", look: .done)
