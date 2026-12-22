@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- The field guide on iPhone and iPad says how to change tabs from the sidebar as well as from the address bar at the bottom.
 - On Mac, add a live folder to the sidebar with a feed or site address. It keeps the latest twelve posts on this Mac and checks for new ones every half hour.
 - First Light is the new app icon on Mac, iPhone and iPad. Inside Eden and on the website, the original arch stays in place.
 - On Mac, the sidebar and Control-Tab show which tabs are using your camera, microphone or screen. Click the camera or microphone to pause or resume it.

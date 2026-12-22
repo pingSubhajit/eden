@@ -2176,6 +2176,30 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(all("tab-card").count, 2)
     }
 
+    /// The same guides beside a sidebar, turned as the first one says to.
+    func testWelcomeGuidesTurnFromTheSidebar() throws {
+        try XCTSkipIf(overview, "Uses the sidebar")
+        app.terminate()
+        app.launchEnvironment["EDEN_WELCOME"] = "1"
+        app.launch()
+        XCTAssertTrue(app.buttons["welcome-next"].waitForExistence(timeout: 8))
+        app.buttons["welcome-next"].tap()
+        XCTAssertTrue(app.buttons["welcome-open"].waitForExistence(timeout: 5))
+        app.buttons["welcome-open"].tap()
+        expectPage("Eden on the train")
+        shot("Welcome guide beside the sidebar")
+        func tapTab(_ title: String) {
+            let tab = all("tab-row").matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
+            XCTAssertTrue(tab.waitForExistence(timeout: 5), "\(title) in the sidebar")
+            tab.tap()
+        }
+        tapTab("Tabs that follow you")
+        expectPage("Tabs that follow you")
+        shot("Welcome second guide beside the sidebar")
+        tapTab("Eden on the train")
+        expectPage("Eden on the train")
+    }
+
     func testWelcomeOnAnotherDeviceContinuesWithoutSetup() throws {
         app.terminate()
         let now = Date().timeIntervalSince1970
