@@ -440,7 +440,48 @@ final class Tab: ObservableObject, Identifiable {
     private var lastTitle = ""
     @Published private(set) var address: URL? {
         willSet { noteMailPage(newValue) }
+        didSet { if address != oldValue { clearPullRequestStatus() } }
     }
+
+    @Published private(set) var pullRequestStatus: PullRequestStatus?
+    private var pullRequestRead: UUID?
+    private var pullRequestPreference: AnyCancellable?
+
+    func clearPullRequestStatus() {
+        if pullRequestRead != nil {
+            pullRequestRead = nil
+            built?.evaluateInSearch("window.__edenCancelPRRead?.()")
+        }
+        if pullRequestStatus != nil { pullRequestStatus = nil }
+    }
+
+    func readPullRequestStatus(enabled: Bool) {
+        guard enabled, failure == nil, held == nil, let view = built, let url = view.url,
+              address == url, committed == url, let path = PullRequestStatus.path(for: url) else { return }
+        clearPullRequestStatus()
+        followPullRequest(in: view, url: url, path: path)
+    }
+
+    private func followPullRequest(in view: WKWebView, url: URL, path: String) {
+        let read = UUID()
+        pullRequestRead = read
+        view.callInSearch(PullRequestStatus.inspect, arguments: [
+            "address": url.absoluteString, "path": path, "previous": pullRequestStatus?.rawValue ?? "",
+        ]) { [weak self, weak view] value in
+            // The URL alone isn't enough: Back, reload or off/on can bring
+            // the very same address back while a result is on its way.
+            guard let self, pullRequestRead == read else { return }
+            pullRequestRead = nil
+            guard let view, built === view, view.url == url, address == url, committed == url, failure == nil,
+                  Shared.prefs.showsPullRequestStatus,
+                  let name = value as? String else { return }
+            // An empty string clears a header that disappeared. A cancelled
+            // read returns no string and never starts another observer.
+            pullRequestStatus = PullRequestStatus(rawValue: name)
+            followPullRequest(in: view, url: url, path: path)
+        }
+    }
+
     /// A sign-in or compose redirect can put the whole draft under a new
     /// address. Back and Forward can revisit it long after someone typed
     /// another address. Keep only process-local hashes for this WebKit list.
@@ -501,6 +542,7 @@ final class Tab: ObservableObject, Identifiable {
     private(set) var documentGeneration: UInt64 = 0
 
     func didCommit() {
+        clearPullRequestStatus()
         wakingAddress = nil
         codeFieldID = nil
         built?.clearMessageCodeHint()
@@ -584,6 +626,7 @@ final class Tab: ObservableObject, Identifiable {
                 // A page came, or the tab went elsewhere: no more tries.
                 if dnsRetryMade { dnsRetry.stop() }
             } else {
+                clearPullRequestStatus()
                 wakingAddress = nil
             }
         }
@@ -1451,6 +1494,14 @@ final class Tab: ObservableObject, Identifiable {
         PopupGestureRelay.install(on: controller)
         Shield.shared.protect(controller)
         built = web
+        pullRequestPreference = Shared.prefs.$showsPullRequestStatus.removeDuplicates().dropFirst().sink { [weak self] on in
+            guard let self else { return }
+            if !on {
+                clearPullRequestStatus()
+            } else if built?.isLoading == false {
+                readPullRequestStatus(enabled: true)
+            }
+        }
         // Set before loadAndVerify gives this view a page: a tab restored or
         // woken muted must not make its first sound while that page boots.
         if muted { Muter.set(true, on: web) }
@@ -1503,6 +1554,11 @@ final class Tab: ObservableObject, Identifiable {
                         self.committed = fresh
                     }
                     if moved { self.adoptIcon() }
+                    // In-page navigation has no didFinish. The new header may
+                    // still be on its way when the address changes.
+                    if Shared.prefs.showsPullRequestStatus, self.built?.isLoading == false {
+                        self.readPullRequestStatus(enabled: true)
+                    }
                     // A darkened page that moved to another address of its
                     // own is watched again for a while (see Dusk.swift).
                     if self.dusked, !moved { self.built?.evaluateInSearch("window.__officeDusk && window.__officeDusk.again()") }
@@ -2973,6 +3029,8 @@ final class Tab: ObservableObject, Identifiable {
     /// `closing`: the tab is closed or put down for good, nothing of its
     /// page wanted any more, and the page is closed at once (see the end).
     private func discard(closing: Bool = false) {
+        pullRequestPreference = nil
+        clearPullRequestStatus()
         nextLoad()
         seekingTwin = false
         sent = nil

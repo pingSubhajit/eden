@@ -190,7 +190,8 @@ private struct SplitTabHalf: View {
         handled
             .accessibilityElement(children: editing ? .contain : .ignore)
             .accessibilityLabel(title)
-            .accessibilityValue(focused ? "Focused page" : "")
+            .accessibilityValue([focused ? "Focused page" : nil, editing ? nil : tab.pullRequestStatus?.label]
+                .compactMap { $0 }.joined(separator: ", "))
             .accessibilityHint(interactive ? "Click to focus this page; right-click for tab actions" : "")
             .accessibilityAction(named: "Focus page") { browser.focusPane(tab) }
             .accessibilityAction(named: closeMark.name) { if interactive { close() } }
@@ -297,8 +298,9 @@ private struct SplitTabHalf: View {
                         .frame(width: 5, height: 5)
                         .accessibilityLabel("Asking a question")
                 }
-                TabTitle(label: memory ?? title, warning: warning, size: prefs.sideTitle,
-                         colour: focused ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : greys.muted)
+                TabTitle(label: title, warning: warning, size: prefs.sideTitle,
+                         colour: focused ? Palette.ink : hovering ? Palette.ink.opacity(0.7) : greys.muted,
+                         memory: memory, pullRequestStatus: tab.pullRequestStatus)
             }
         }
     }

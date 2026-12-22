@@ -13,7 +13,8 @@ final class SettingsIndexTests: XCTestCase {
     }
 
     private let touched = ["window.glass", "window.glass.pages", "window.glass.style", "window.glass.grain", "window.glass.clear",
-                           "tabs.memory", "find.center", "sidebar", "manner", "sidebar.settled", "sidebar.icons", "sidebar.foldIcons", "tabs.compact",
+                           "tabs.memory", "tabs.pullRequestStatus", "find.center", "sidebar", "manner", "sidebar.settled",
+                           "sidebar.icons", "sidebar.foldIcons", "tabs.compact",
                            "toolbar.left", "sidebar.position", "tabs.sleep", SleepPace.key, "float.leave", "float.away",
                            "pins.home", "pins.peek", "links.peek", "links.peekClick", "pages.120", "pages.120.mode",
                            "swipe.history", "links.show", "float.flicks", "spaces", "pins.list", "pins.folders",
@@ -41,6 +42,22 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertFalse(Preferences().showsTabMemory)
             XCTAssertTrue(SettingsIndex.find("ram").contains { $0.id == "tabs.memory" })
             XCTAssertTrue(SettingsIndex.find("find").contains { $0.id == "find.center" })
+        }
+    }
+
+    func testPullRequestStatusIsOptInAndFindable() {
+        fresh {
+            let key = "tabs.pullRequestStatus"
+            let prefs = Preferences()
+            XCTAssertFalse(prefs.showsPullRequestStatus)
+            XCTAssertNil(Store.settings.object(forKey: key))
+            XCTAssertTrue(SettingsIndex.find("GitHub PR").contains { $0.id == key })
+            XCTAssertTrue(SettingsIndex.apply(key, true, to: prefs))
+            XCTAssertEqual(SettingsIndex.values(prefs)[key] as? Bool, true)
+            XCTAssertTrue(Preferences().showsPullRequestStatus)
+            Store.settings.removeObject(forKey: key)
+            prefs.reread()
+            XCTAssertFalse(prefs.showsPullRequestStatus)
         }
     }
 
