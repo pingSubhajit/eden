@@ -164,6 +164,19 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
     }
 
+    /// ⌘W, pressed until the tab is seen to have closed. The system keeps
+    /// ⌘W for itself until the app in front has claimed it, which Eden does
+    /// once a keyboard has been there for a moment, and XCTest's is there
+    /// only while it presses a key: the first presses may do nothing at all.
+    /// That is mostly one or two, but it has been five, so ten are allowed.
+    private func closeFromKeyboard(until closed: () -> Bool) {
+        for _ in 0..<10 {
+            app.typeKey("w", modifierFlags: .command)
+            if closed() { return }
+        }
+        XCTFail("⌘W closed nothing")
+    }
+
     /// The tab at `index` in front: from the sidebar on iPad, and on iPhone
     /// from the deck, where the tabs keep their order and the one in front
     /// is at the front: another is behind it or ahead of it, and a sliver
@@ -1914,9 +1927,8 @@ final class EdenUITests: XCTestCase {
         try open("page-one.html", showing: "PAGE-ONE")
         newTab()
         try open("page-one.html", showing: "PAGE-ONE")
-        app.typeKey("w", modifierFlags: .command)
         let undo = app.buttons["reopen-tab"]
-        XCTAssertTrue(undo.waitForExistence(timeout: 4))
+        closeFromKeyboard { undo.waitForExistence(timeout: 2) }
         XCTAssertTrue(undo.waitForNonExistence(timeout: 9))
         app.typeKey("t", modifierFlags: [.command, .shift])
         expectPage("PAGE-ONE")
@@ -1928,11 +1940,20 @@ final class EdenUITests: XCTestCase {
     func testKeyboardOpensAndClosesATab() throws {
         try open("page-one.html", showing: "PAGE-ONE")
         app.typeKey("t", modifierFlags: .command)
-        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
-        app.typeKey("w", modifierFlags: .command)
+        let field = app.textFields["address-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        closeFromKeyboard { field.waitForNonExistence(timeout: 2) }
         expectPage("PAGE-ONE", timeout: 5)
         app.typeKey("l", modifierFlags: .command)
-        XCTAssertTrue(app.textFields["address-field"].waitForExistence(timeout: 5))
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+    }
+
+    func testKeyboardClosesThePageInFront() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        closeFromKeyboard { app.buttons["reopen-tab"].waitForExistence(timeout: 2) }
+        expectPage("PAGE-ONE")
     }
 
     func testWelcomeDocumentsOpenWithoutLeavingSetup() throws {
