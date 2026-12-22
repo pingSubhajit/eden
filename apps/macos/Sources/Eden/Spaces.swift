@@ -253,6 +253,7 @@ struct Parked {
     /// or coming back to the space, doesn't read and decode the file again
     /// on the main thread. Nil when unknown, for the file to say.
     var groups: [TabGroup]? = nil
+    var tabJumps: [Bool: TabJumps] = [:]
 
     /// The row as it is drawn while it passes during a swipe between spaces,
     /// the same way it is drawn on screen: the tabs in no group and the
@@ -367,13 +368,14 @@ extension Browser {
         // The row on screen is parked as it is, sound and all: music or a
         // stream keeps playing in the space you left, as it does in a tab
         // you left. ⇧⌘M, or its speaker, mutes it.
-        parked[spaceID] = Parked(tabs: tabs, active: activeID, splits: splits, groups: tabGroups)
+        parked[spaceID] = Parked(tabs: tabs, active: activeID, splits: splits, groups: tabGroups, tabJumps: tabJumps)
 
         spaceID = id
         sitePanelFollowsSpace()
         // A space kept in memory has its groups with it; one that isn't is
         // read whole just below (restoreSession), groups included.
         tabGroups = parked[id]?.groups ?? []
+        tabJumps = parked[id]?.tabJumps ?? [:]
         // The space new pages are made in, when this is the window in front;
         // and the one to come back to, when this is the oldest window.
         if Browsers.front === self || Browsers.front == nil { Spaces.current = id }
