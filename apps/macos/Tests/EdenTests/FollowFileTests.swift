@@ -25,7 +25,7 @@ final class FollowFileTests: XCTestCase {
             .map { String($0.prefix { $0.isLetter || $0.isNumber }) })
         XCTAssertEqual(read, [
             "look", "sidePosition", "sideHides", "roomyTabs", "sideWidth",
-            "sidePanelWidth", "cards", "glyph", "tabsGive", "showsTabShortcuts", "alwaysShowsDownloads",
+            "sidePanelWidth", "cards", "glyph", "tabsGive", "showsTabShortcuts", "showsPullRequestStatus", "alwaysShowsDownloads",
             "instantMotion", "paneToolbars", "splitControls", "glass", "glassPages", "glassStyle", "glassClear", "glassGrain",
         ])
     }

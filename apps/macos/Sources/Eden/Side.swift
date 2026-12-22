@@ -1821,6 +1821,16 @@ private struct SideRow: View, Equatable {
     /// A pinned row holding a peek: the peek's icon at its end, as on a
     /// square's corner.
     private var peeking: Bool { !editing && tab.pin != nil && peek != nil }
+    /// Keep the mark clear of the cross and its fade. A shortcut number
+    /// already leaves room for both, and a peek takes part of that space.
+    private static let crossFade: CGFloat = 16
+    private static let crossEnd = RowCross.size + Metrics.rowCrossInset + 2
+    private static let peekSize: CGFloat = 16
+    private var badgeClearance: CGFloat {
+        guard hovering, !status, !(interactive && shortcutNumbers[tab.id] != nil) else { return 0 }
+        let reserved = peeking ? Metrics.rowSpacing + Self.peekSize + Metrics.rowCrossInset : Metrics.rowInset
+        return Self.crossFade + Self.crossEnd - reserved
+    }
     /// A loose row holding a peek: a mark before its title (PeekMark).
     private var peekMarked: Bool { !editing && tab.pin == nil && peek != nil }
     /// What the page warns of, on the row you're on: a glyph before its
@@ -1865,6 +1875,7 @@ private struct SideRow: View, Equatable {
             }, menu: {
                 if interactive { TabAccessibility.showMenu(TabMenu(browser: browser, tab: tab, close: close)) }
             }))
+            .accessibilityValue(editing ? "" : tab.pullRequestStatus?.label ?? "")
             .accessibilityActions {
                 if speaker { Button(tab.muted ? "Unmute Tab" : "Mute Tab", action: muteBySpeech) }
                 if away { Button("Back to Pinned Page", action: homeBySpeech) }
@@ -1918,7 +1929,8 @@ private struct SideRow: View, Equatable {
                     PopupSign(browser: browser, tab: tab, colour: colour)
                     // The page is translated (Translate.swift).
                     TranslateSign(tab: tab, colour: colour)
-                    TabTitle(label: memory ?? (away ? tab.pageLabel : tab.label), warning: warning, size: prefs.sideTitle, colour: colour)
+                    TabTitle(label: away ? tab.pageLabel : tab.label, warning: warning, size: prefs.sideTitle, colour: colour,
+                             memory: memory, pullRequestStatus: tab.pullRequestStatus, badgeClearance: badgeClearance)
                         // A new title arriving as the slash comes or goes
                         // takes its place at once: it moves with the slash,
                         // and is never laid over the old one as they fade.
@@ -1960,7 +1972,7 @@ private struct SideRow: View, Equatable {
             if peeking, let page = peek {
                 // Under the pointer the cross takes its place, unless the
                 // ring or the speaker already holds the end of the row.
-                PeekBadge(page: page, size: 16)
+                PeekBadge(page: page, size: Self.peekSize)
                     .opacity(hovering && !status ? 0 : 1)
             }
 
@@ -1977,7 +1989,7 @@ private struct SideRow: View, Equatable {
                     .opacity(hovering ? 0 : 1)
             }
         }
-        .padding(.trailing, status || peeking ? 7 : 0)
+        .padding(.trailing, status || peeking ? Metrics.rowCrossInset : 0)
         .frame(height: prefs.sideRow)
         .frame(maxWidth: .infinity, alignment: .leading)
         // The title keeps its length under the pointer and fades out
@@ -1989,8 +2001,8 @@ private struct SideRow: View, Equatable {
                 HStack(spacing: 0) {
                     Rectangle()
                     LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                        .frame(width: 16)
-                    Color.clear.frame(width: RowCross.size + Metrics.rowCrossInset + 2)
+                        .frame(width: Self.crossFade)
+                    Color.clear.frame(width: Self.crossEnd)
                 }
             }
         }

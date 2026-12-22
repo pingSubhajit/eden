@@ -381,6 +381,10 @@ final class Preferences: ObservableObject {
     @Published var showsTabShortcuts: Bool {
         didSet { store.set(showsTabShortcuts, forKey: "tabs.shortcuts") }
     }
+    /// Read the pull request header on an open page only when asked.
+    @Published var showsPullRequestStatus: Bool {
+        didSet { store.set(showsPullRequestStatus, forKey: "tabs.pullRequestStatus") }
+    }
     @Published var showsReading: Bool {
         didSet { store.set(showsReading, forKey: "tabs.reading") }
     }
@@ -935,6 +939,7 @@ final class Preferences: ObservableObject {
         engineSuggests = store.object(forKey: EngineSuggest.preferenceKey) as? Bool ?? EngineSuggest.enabledByDefault
         siteNotifications = store.object(forKey: "notifications.ask") as? Bool ?? true
         showsTabShortcuts = store.bool(forKey: "tabs.shortcuts")
+        showsPullRequestStatus = store.bool(forKey: "tabs.pullRequestStatus")
         showsReading = store.object(forKey: "tabs.reading") as? Bool ?? true
         shielded = store.object(forKey: "shield") as? Bool ?? true
         let keeps = store.bool(forKey: "sites.keep")
@@ -1172,6 +1177,7 @@ final class Preferences: ObservableObject {
         take(\.tabsGive, "tabs.give", store.object(forKey: "tabs.give") as? Bool, or: true)
         take(\.instantMotion, store.bool(forKey: Motion.instantKey))
         take(\.showsTabShortcuts, store.bool(forKey: "tabs.shortcuts"))
+        take(\.showsPullRequestStatus, store.bool(forKey: "tabs.pullRequestStatus"))
         take(\.alwaysShowsDownloads, store.bool(forKey: "downloads.button"))
     }
 

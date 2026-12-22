@@ -228,6 +228,9 @@ enum Metrics {
     static let rowInset: CGFloat = 10
     static let rowSpacing: CGFloat = 8
     static let rowCrossInset: CGFloat = 7
+    /// Leave this much title before showing a pull request mark.
+    static let tabTitleRoom: CGFloat = 36
+    static let tabGlyph: CGFloat = 12
 
     /// The column of titles down the left, in the way that has one.
     static let side: CGFloat = 232

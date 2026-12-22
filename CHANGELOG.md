@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, turn on pull request status in Tabs settings to see draft, open, merged and closed icons beside tab titles.
 - On Mac, use Previous Visited Tab and Next Visited Tab to retrace your steps within a Space. Set keys for both in Shortcuts.
 - On Mac, the whole Close badge on the sidebar music player responds to clicks, including the part outside the card.
 - On Mac, the sidebar shows one set of controls when the music app mirrors a song playing in a tab.

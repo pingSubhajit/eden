@@ -292,6 +292,10 @@ enum SettingsIndex {
         .init(id: "tabs.shortcuts", group: "column", icon: "command",
               title: "Show tab numbers while ⌘ is held", detail: "Which tab each ⌘1–9 selects",
               keys: ["tabs.shortcuts"], words: ["numbers", "shortcut"]),
+        .init(id: "tabs.pullRequestStatus", group: "column", icon: "arrow.triangle.branch",
+              title: "Show GitHub pull request status on tabs", detail: "An icon beside the title shows if a pull request is open, a draft, merged or closed",
+              more: "Eden reads the header of the open page on github.com without making another request. If the header is missing or unclear, no icon appears.",
+              keys: ["tabs.pullRequestStatus"], words: ["github", "PR", "merged", "draft", "closed"]),
 
         // Browsing
         .init(id: "search.engine", group: "search", icon: "magnifyingglass",
@@ -750,6 +754,7 @@ extension SettingsIndex {
             "sidebar.position": prefs.sidePosition.rawValue,
             "address.paneToolbars": prefs.paneToolbars, "split.controls": prefs.splitControls,
             "tabs.sleep": prefs.sleepChoice.rawValue,
+            "tabs.pullRequestStatus": prefs.showsPullRequestStatus,
             "float.own": prefs.floatOwn.rawValue,
             "links.peek": prefs.peekChoice.rawValue,
             "pins.linksNewTab": prefs.pinLinksOpenTabs,
@@ -782,6 +787,9 @@ extension SettingsIndex {
         case "sidebar.position":
             guard let side = (value as? String).flatMap(SidebarPosition.init) else { return false }
             prefs.sidePosition = side
+        case "tabs.pullRequestStatus":
+            guard let on = value as? Bool else { return false }
+            prefs.showsPullRequestStatus = on
         case "tabs.sleep":
             guard let choice = (value as? String).flatMap(SleepChoice.init) else { return false }
             prefs.sleepChoice = choice

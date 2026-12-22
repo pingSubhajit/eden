@@ -9928,6 +9928,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if prefs.showsPullRequestStatus { popupTab(for: webView)?.clearPullRequestStatus() }
         cancelDisplay(for: webView)
         // A peek's new document on its way, which leaving its tab stops (see
         // setPeekAside).
@@ -10984,6 +10985,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // A page in a language you always translate, or one that slept
         // translated (Translate.swift). Nothing at all while it's off.
         tab.translateIfWanted()
+        tab.readPullRequestStatus(enabled: prefs.showsPullRequestStatus)
         // The icon is asked for whether or not the tab is showing one: it may
         // be turned on a moment later, and a tab that then has to wait for a
         // fetch looks broken.
