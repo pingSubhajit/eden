@@ -25,6 +25,11 @@ final class ColumnState {
     }
 
     var devices = ColumnDevices()
+    /// Counts the times something in the column sent the reader to the page,
+    /// the one already in front among them: a column over the page then goes
+    /// (PadBrowser).
+    private(set) var picks = 0
+    func pick() { picks += 1 }
     private(set) var carry: Carry?
     /// How far the spaces' pages are swiped, counted in pages. Only the
     /// window's ground watches it.

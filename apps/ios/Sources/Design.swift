@@ -81,6 +81,18 @@ enum Motion {
     static var closeUp: Animation { spring(Tokens.Motion.closeUp) }
     /// The page into its card and back, with no overshoot (Tokens.Motion.land).
     static var land: Animation { spring(Tokens.Motion.land) }
+    /// The bar's glass to the column's side and up to its height, and back:
+    /// whichever comes second a little later (Tokens.Motion.columnSlide and
+    /// the rest).
+    static func columnSlide(opening: Bool) -> Animation {
+        opening ? spring(Tokens.Motion.columnSlide) : later(spring(Tokens.Motion.columnSlide))
+    }
+    static func columnGrow(opening: Bool) -> Animation {
+        opening ? later(spring(Tokens.Motion.columnGrow)) : spring(Tokens.Motion.columnShrink)
+    }
+    private static func later(_ animation: Animation) -> Animation {
+        reduced ? animation : animation.delay(Tokens.Motion.columnLag)
+    }
     /// A card thrown away (Tokens.Motion.flight).
     static var flight: Animation { spring(Tokens.Motion.flight) }
     /// Fades, and everything under Reduce Motion.

@@ -916,9 +916,66 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(show.waitForNonExistence(timeout: 5))
         app.typeKey("s", modifierFlags: .command)
         XCTAssertTrue(show.waitForExistence(timeout: 5))
-        show.tap()
-        XCTAssertTrue(app.buttons["hide-column"].wait(for: \.isHittable, toEqual: true, timeout: 5))
     }
+
+    /// From the bar the column comes over the page, which stays as it is,
+    /// and goes again once a page is chosen or the page behind is tapped. It
+    /// can be kept open there.
+    func testTheHiddenColumnComesOverThePage() throws {
+        try skipUnlessPad()
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        app.buttons["hide-column"].tap()
+        let show = app.buttons["show-column"], keep = app.buttons["keep-column"], page = app.webViews.firstMatch
+        func openOver() {
+            XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 5), "the bar's button")
+            show.tap()
+            XCTAssertTrue(keep.wait(for: \.isHittable, toEqual: true, timeout: 5), "the column over the page")
+        }
+        func expectAway(_ why: String) {
+            XCTAssertTrue(show.wait(for: \.isHittable, toEqual: true, timeout: 5), why)
+            XCTAssertFalse(keep.isHittable, why)
+        }
+        openOver()
+        XCTAssertEqual(page.frame.width, app.frame.width, accuracy: 1, "the page isn't moved over")
+        shot("column over the page")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.6)).tap()
+        expectAway("a tap on the page")
+        openOver()
+        // Which the system takes for Escape: XCTest sends no .escape here.
+        app.typeKey(".", modifierFlags: .command)
+        expectAway("Escape")
+        openOver()
+        all("tab-row").element(boundBy: 0).tap()
+        expectPage("PAGE-ONE")
+        expectAway("a tab chosen")
+        // Typed in from the column's own address, it stays until that goes
+        // somewhere.
+        openOver()
+        let address = try XCTUnwrap(all("address").allElementsBoundByIndex.first { $0.isHittable }, "the column's address")
+        address.tap()
+        let field = app.textFields["address-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        app.typeKey(".", modifierFlags: .command)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(keep.isHittable, "typing given up leaves it")
+        address.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.typeText(try fixture("page-two.html") + "\n")
+        expectPage("PAGE-TWO")
+        expectAway("an address gone to")
+        openOver()
+        app.typeKey("1", modifierFlags: .command)
+        expectAway("a tab chosen from the keyboard")
+        openOver()
+        keep.tap()
+        XCTAssertTrue(app.buttons["hide-column"].wait(for: \.isHittable, toEqual: true, timeout: 5), "kept open")
+        XCTAssertTrue(show.waitForNonExistence(timeout: 5), "with no bar")
+        XCTAssertLessThan(page.frame.width, app.frame.width - 200, "the page beside it")
+        shot("column kept open")
+    }
+
 
     /// The arrow keys move through what the field offers, and Return takes
     /// the one marked.

@@ -433,6 +433,8 @@ struct BrowserMenu: View {
     @Binding var sheet: BrowserSheet?
     /// New Tab has a row of its own in sight, and needn't be here too.
     var besideNewTab = false
+    /// Something was done that is to be seen or gone on with on the page.
+    var onPage: () -> Void = {}
     /// A new tab, private when asked, with the field up to type in.
     let newTab: (_ private: Bool) -> Void
     @State private var asking: PinAsk?
@@ -483,9 +485,12 @@ struct BrowserMenu: View {
             }
         case (_, .button):
             Button(actions.title(action), systemImage: actions.symbol(action),
-                   role: action == .closeTab ? .destructive : nil) { actions.perform(action) }
-                .disabled(!actions.isEnabled(action))
-                .accessibilityIdentifier(actions.identifier(action))
+                   role: action == .closeTab ? .destructive : nil) {
+                actions.perform(action)
+                if [.find, .reading, .hideElements].contains(action) { onPage() }
+            }
+            .disabled(!actions.isEnabled(action))
+            .accessibilityIdentifier(actions.identifier(action))
         }
     }
 }

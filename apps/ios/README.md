@@ -26,8 +26,12 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   the tab's menu, and the column's edge pulls it wider. Typing is on one
   piece of glass over the page, out of the address or, for a new tab, over
   the middle of the page. ⌘S or the button at the column's head puts it
-  away: the page takes the whole window, and a pill at its foot folds to the
-  site's name as the iPhone's does.
+  away: the page takes the whole window, and a bar at its foot folds to the
+  site's name as the iPhone's does. The bar's first button brings the column
+  back over the page, until a page is chosen or the one behind is tapped,
+  and the button at its head then keeps it open beside the page. The bar and
+  the column are one piece of glass (ColumnMorph), which slides to the side
+  and grows, and comes back the same way.
 - **Private tabs**, with a store of their own that keeps nothing, no history,
   and a dark bar so it's plain which kind is in front.
 - **The Mac's blocker** (Shield and its YouTube rules), on unless turned off.

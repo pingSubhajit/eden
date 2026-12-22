@@ -23,7 +23,7 @@ Eden keeps your Mac, iPhone and iPad in step through your own iCloud. It syncs y
 
 - **A column of tabs.** Pin the pages you keep open all day. Gather tabs into groups, give each a colour and an icon, and fold a group when you don't need it. Rest the pointer on a tab to see its page.
 - **Spaces and profiles.** A space holds its own tabs, pins and groups. A profile adds its own cookies, sign-ins and history.
-- **iPhone and iPad.** The iPhone keeps the field at the bottom and your tabs in a deck of cards, a room for each space. The iPad has the Mac's column, made for a finger: drag to pin, group and reorder, swipe across it to change space, and put it away with ⌘S.
+- **iPhone and iPad.** The iPhone keeps the field at the bottom and your tabs in a deck of cards, a room for each space. The iPad has the Mac's column, made for a finger: drag to pin, group and reorder, swipe across it to change space, and put it away with ⌘S. Then it opens over the page when you need it, out of the bar at the foot.
 - **A blocker that runs first.** WebKit stops trackers and ad networks before it makes the request. Turn it off for a site that breaks.
 - **Hide what you don't want.** Press ⇧⌘H and click a cookie banner or an overlay. Eden hides it on that site from then on, before the page draws.
 - **Extensions.** Paste an extension's store link in Settings › Extensions. Eden runs it on WebKit's extension engine and adds the APIs WebKit lacks. Needs macOS 15.4.
