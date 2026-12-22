@@ -27,8 +27,11 @@ struct Greys {
     static let tinted = glazed(Tokens.Column.tinted)
     static let bold = glazed(Tokens.Column.bold, strong: true)
 
-    static func on(_ wash: SpaceWash) -> Greys {
-        guard wash.look != nil else { return plain }
+    /// On a space's colour, or on glass (`overPage`), which lets some of the
+    /// page through: there an opaque grey would be no step from what is under
+    /// it. A private tab's column has no colour.
+    static func on(_ wash: SpaceWash, isPrivate: Bool, overPage: Bool = false) -> Greys {
+        guard !isPrivate, wash.look != nil else { return overPage ? tinted : plain }
         return wash.strength == .bold ? bold : tinted
     }
 

@@ -457,7 +457,7 @@ private struct LineFace: View {
                 } toggle: {
                     if opened { column.devices.opened.remove(id) } else { column.devices.opened.insert(id) }
                 }
-                .heldMenu { DeviceMenu(browser: browser, device: device) }
+                .heldMenu { DeviceMenu(browser: browser, column: column, device: device) }
                 .accessibilityIdentifier("sidebar-device")
             }
         case .section(let device, let group):
@@ -625,12 +625,23 @@ private struct ColumnRow: View {
     /// the pointer on the rest. A pin at rest has nothing to close.
     private var closes: Bool { (live || hovering) && !isPreview && !tab.putAway && !(pin != nil && tab.restsAtHome && !tab.isBuilt) }
     private var speaks: Bool { tab.mediaMuted != nil && !isPreview }
+
+    private func open() {
+        browser.select(tab)
+        column.pick()
+    }
+
+    private func goHome() {
+        open()
+        browser.goHome(tab)
+    }
+
     private var ending: CGFloat {
         (closes ? ColumnLook.cross : ColumnLook.edge) + (speaks ? 30 : 0) + (tab.isLoading ? 20 : 0)
     }
 
     var body: some View {
-        Button { browser.select(tab) } label: {
+        Button(action: open) {
             HStack(spacing: ColumnLook.spacing) {
                 mark.frame(width: ColumnLook.mark, height: ColumnLook.mark).opacity(tab.putAway ? 0.45 : 1)
                 if away {
@@ -648,7 +659,7 @@ private struct ColumnRow: View {
         .overlay(alignment: .leading) {
             if away {
                 // Over the icon, and as wide as a finger needs.
-                Button { browser.select(tab); browser.goHome(tab) } label: { Color.clear.contentShape(Rectangle()) }
+                Button(action: goHome) { Color.clear.contentShape(Rectangle()) }
                     .buttonStyle(.plain)
                     .frame(width: 34)
                     .accessibilityHidden(true)
@@ -666,11 +677,11 @@ private struct ColumnRow: View {
         .accessibilityLabel(tab.isPrivate ? "\(title), private" : pin.map { $0.shared ? "\(title), pinned in every space" : "\(title), pinned" } ?? title)
         .accessibilityValue(tab.putAway ? "Closed" : tab.isLoading ? "Loading" : "")
         .accessibilityAddTraits(live ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { browser.select(tab) }
+        .accessibilityAction { open() }
         .accessibilityActions {
             Button("Close Tab") { browser.closeWithUndo(tab) }
             if speaks { Button(tab.mediaMuted == true ? "Unmute Tab" : "Mute Tab") { tab.toggleMuted() } }
-            if away { Button("Back to Pinned Page") { browser.select(tab); browser.goHome(tab) } }
+            if away { Button("Back to Pinned Page", action: goHome) }
         }
         .accessibilityIdentifier(pin.map { "sidebar-pin-\($0.id.uuidString)" } ?? "tab-row")
     }
@@ -753,6 +764,7 @@ private struct ColumnSquare: View {
         Button {
             // Pressed again, it goes back to its page, as on the Mac.
             if live { browser.goHome(pin.tab) } else { browser.select(pin.tab) }
+            column.pick()
         } label: {
             PinMark(pin: pin, size: 22)
                 .foregroundStyle(live ? Palette.ink : greys.muted)
@@ -1031,7 +1043,10 @@ private struct RemoteRow: View {
 
     var body: some View {
         let here = browser.isOpenHere(page)
-        Button { browser.open(Elsewhere.Offer(device: device, page: page)) } label: {
+        Button {
+            browser.open(Elsewhere.Offer(device: device, page: page))
+            column.pick()
+        } label: {
             HStack(spacing: ColumnLook.spacing) {
                 RemoteMark(page: page).frame(width: ColumnLook.mark, height: ColumnLook.mark)
                 FadingTitle(page.shownTitle).font(.subheadline)
@@ -1045,7 +1060,10 @@ private struct RemoteRow: View {
         .buttonStyle(RowPress(live: false, hovering: hovering))
         .onHover { hovering = $0 }
         .heldMenu {
-            Button("Open in New Tab", systemImage: "plus.square.on.square") { browser.openCopy(page, from: device.name) }
+            Button("Open in New Tab", systemImage: "plus.square.on.square") {
+                browser.openCopy(page, from: device.name)
+                column.pick()
+            }
             if let url = page.address {
                 Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
             }
@@ -1117,6 +1135,7 @@ private struct FolderMenu: View {
 
 private struct DeviceMenu: View {
     let browser: Browser
+    let column: ColumnState
     let device: DeviceTabs
 
     var body: some View {
@@ -1125,6 +1144,7 @@ private struct DeviceMenu: View {
             if device.tabs.contains(where: { $0.group == group.id }) {
                 Button("Open “\(group.name)” in Tab Group", systemImage: "rectangle.stack.badge.plus") {
                     browser.importGroup(group, from: device)
+                    column.pick()
                 }
             }
         }

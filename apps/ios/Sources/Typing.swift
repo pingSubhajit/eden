@@ -10,6 +10,8 @@ final class Typing {
         didSet { if text != oldValue { chosen = nil } }
     }
     var editing = false
+    /// The last of it went somewhere, and wasn't given up.
+    private(set) var went = false
     /// The suggestion the arrow keys have come to, none until they move and
     /// again with each letter. Which one rather than how far down: the
     /// engine's come in above others already there.
@@ -43,6 +45,7 @@ final class Typing {
         text = tab?.url.flatMap { Continuity.page($0) }.map(Address.editable) ?? ""
         chosen = nil
         selection = nil
+        went = false
         editing = true
     }
 
@@ -108,12 +111,14 @@ final class Typing {
             guard let offer = siteOffer(site) else { return }
             pick(offer, in: browser)
         } else if browser.go(text, in: browser.active) {
+            went = true
             cancel()
         }
     }
 
     /// A suggestion picked: its tab if it is open, else its page here.
     func pick(_ offer: Suggestion, in browser: Browser) {
+        went = true
         defer { cancel() }
         if offer.kind == .open, let id = offer.tab, let tab = browser.tabs.first(where: { $0.id == id }) {
             browser.select(tab)

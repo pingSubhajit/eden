@@ -521,6 +521,7 @@ struct BrowserTests {
 
     @Test func onlyPagesAskingForCoverDrawUnderTheClock() async throws {
         let browser = browser()
+        browser.pagesReachClock = true
         let tab = browser.newTab(private: true)
         tab.restore(url: a, title: "A")
         let view = tab.webView
@@ -544,6 +545,7 @@ struct BrowserTests {
 
     @Test func aFullScreenPictureCanOpenAndRecedeBehindTheClock() async throws {
         let browser = browser()
+        browser.pagesReachClock = true
         let tab = browser.newTab(private: true)
         tab.restore(url: a, title: "A")
         let stage = try #require(CardPictures.shared.stageInWindow())
@@ -608,6 +610,7 @@ struct BrowserTests {
 
     @Test func transparentCanvasKeepsThePageContrast() async throws {
         let browser = browser()
+        browser.pagesReachClock = true
         let tab = browser.newTab(private: true)
         tab.restore(url: a, title: "A")
         let view = tab.webView
@@ -694,6 +697,7 @@ struct BrowserTests {
 
     @Test func darkWebsitesLeavesFullPageBackgroundsAndTheReaderAlone() async throws {
         let browser = browser()
+        browser.pagesReachClock = true
         browser.settings.phone.darkPages = true
         let tab = browser.newTab(private: true)
         tab.restore(url: a, title: "A")
@@ -714,10 +718,11 @@ struct BrowserTests {
         let original = await tab.ask(filter) as? String
         #expect(original == "none")
         #expect(tab.drawsUnderClock)
-        // Not beside a window's own buttons, which its safe area leaves out.
-        browser.windowButtons = 42
+        // Not on an iPad, where its header would be under the clock.
+        browser.pagesReachClock = false
         #expect(!tab.drawsUnderClock)
-        browser.windowButtons = 0
+        #expect(tab.behindClock != nil)
+        browser.pagesReachClock = true
 
         _ = await tab.ask("document.querySelector('main').style.cssText = 'background:white;color:black'")
         tab.applyPageStyle()

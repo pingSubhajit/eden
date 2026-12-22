@@ -4,7 +4,9 @@ import SwiftUI
 /// iPad: the Mac's window, for a finger. The tabs are down a column at the
 /// side, on the space's own colour, with the address at its head, and the
 /// page is a card beside them. Put away, the column leaves the page the
-/// whole screen, and a pill at its foot names the site and brings it back.
+/// whole screen, and a bar at its foot names the site. The bar's glass grows
+/// into the column over the page, until a page is chosen, or it is kept
+/// open beside it.
 struct PadBrowser: View {
     let browser: Browser
     @State private var column = ColumnState()
@@ -16,7 +18,16 @@ struct PadBrowser: View {
     @State private var tuck = BarTuck()
     /// How wide the column's edge is being pulled, until it is let go.
     @State private var pulled: CGFloat?
+    /// Put away, the column is up over the page for now.
+    @State private var over = false
+    /// Where the glass is between the bar and the column (ColumnMorph).
+    @State private var shape: ColumnShape
     @Environment(\.colorScheme) private var scheme
+
+    init(browser: Browser) {
+        self.browser = browser
+        _shape = State(initialValue: browser.settings.phone.columnHidden ? .away : .beside)
+    }
 
     /// As the Mac's: from the window's edges to the page's card, and how
     /// round it is.
@@ -25,7 +36,10 @@ struct PadBrowser: View {
     /// Under the column's foot.
     private static let columnFoot: CGFloat = 4
 
+    private enum Standing { case beside, over, away }
+
     private var hidden: Bool { browser.settings.phone.columnHidden }
+    private var standing: Standing { !hidden ? .beside : over ? .over : .away }
 
     /// The page in sight: the one a new address is typed over, until there
     /// is somewhere for it to go.
@@ -39,7 +53,7 @@ struct PadBrowser: View {
             let size = CGSize(width: window.size.width + insets.leading + insets.trailing,
                               height: window.size.height + insets.top + insets.bottom)
             let width = ColumnLook.width(pulled ?? browser.settings.phone.columnWidth.map { CGFloat($0) }, in: size.width)
-            chrome(insets: insets, width: width)
+            chrome(insets: insets, width: width, size: size)
                 .frame(width: size.width, height: size.height, alignment: .topLeading)
                 .ignoresSafeArea()
         }
@@ -51,16 +65,22 @@ struct PadBrowser: View {
         .modifier(TabRename(tab: $column.renaming))
         .pinQuestions($column.asking, browser: browser)
         .groupQuestions($column.askingGroup, browser: browser)
-        .modifier(BrowserKeys(browser: browser, typing: typing, toggleColumn: { hide(!hidden) }) {
+        .modifier(BrowserKeys(browser: browser, typing: typing, toggleColumn: { stand(hidden ? .beside : .away) }) {
             browser.dropPeek()
             sheet = nil
             overAddress = false
+            if standing == .over { stand(.away) }
         })
         .sheet(item: $sheet) { BrowserSheets(which: $0, browser: browser) }
         .onChange(of: typing.editing) { _, editing in
             focused = editing
-            guard !editing else { return }
+            guard !editing else {
+                // Typed over the page, with nothing in its way.
+                if standing == .over, !overAddress { stand(.away) }
+                return
+            }
             overAddress = false
+            if standing == .over, typing.went { stand(.away) }
             // Given up before it had anywhere to go: back to the page it was
             // typed over.
             if browser.underDraft != nil, let draft = browser.draft { browser.close(draft) }
@@ -68,6 +88,7 @@ struct PadBrowser: View {
         .onChange(of: focused) { _, now in
             if now { typing.focused() } else if typing.editing { typing.cancel() }
         }
+        .onChange(of: column.picks) { if standing == .over { stand(.away) } }
         .onChange(of: browser.activeID) { tuck.untuck() }
         .onChange(of: shown?.url) { tuck.untuck() }
         .onChange(of: typing.editing || browser.picking != nil || !browser.settings.phone.collapseBar, initial: true) { _, busy in
@@ -77,45 +98,58 @@ struct PadBrowser: View {
 
     // MARK: - the window
 
-    private func chrome(insets: EdgeInsets, width: CGFloat) -> some View {
-        ZStack(alignment: .topLeading) {
+    private func chrome(insets: EdgeInsets, width: CGFloat, size: CGSize) -> some View {
+        let stage = ColumnStage(window: size, bottom: insets.bottom, column: width)
+        let columnScheme: ColorScheme = isPrivate ? .dark : scheme
+        return ZStack(alignment: .topLeading) {
             PadGround(browser: browser, column: column)
-            PadColumn(browser: browser, column: column, tab: shown, composing: composing, sheet: $sheet) {
-                overAddress = true
+            page(insets: insets)
+                .padding(hidden ? EdgeInsets()
+                    : EdgeInsets(top: 0, leading: width, bottom: Self.cardGap, trailing: Self.cardGap))
+                .accessibilityHidden(standing == .over)
+            backdrop
+                .opacity(standing == .over ? 1 : 0)
+                .allowsHitTesting(standing == .over)
+                .accessibilityHidden(standing != .over)
+            PadBar(browser: browser, tab: shown, tuck: tuck, shape: shape, stage: stage, isBar: standing == .away,
+                   columnScheme: columnScheme, sheet: $sheet) {
+                stand(.over)
+            } type: {
                 typing.start(over: browser.active)
             } newTab: {
                 newTab(private: $0)
-            } hide: {
-                hide(true)
             }
-            .frame(width: width)
-            .padding(.top, insets.top)
-            .padding(.bottom, Self.columnFoot)
-            .offset(x: hidden ? -width - Self.cardGap : 0)
-            // Still there, out of sight, so it comes back as it was left.
-            .allowsHitTesting(!hidden)
-            .accessibilityHidden(hidden)
-            .environment(\.colorScheme, isPrivate ? .dark : scheme)
+            .opacity(standing == .away && (typing.editing || browser.picking != nil) ? 0 : 1)
+            .allowsHitTesting(standing == .away && !typing.editing && browser.picking == nil)
+            .animation(Motion.quick, value: typing.editing)
 
-            page(insets: insets)
-                .padding(hidden ? EdgeInsets()
-                    : EdgeInsets(top: insets.top, leading: width, bottom: Self.cardGap, trailing: Self.cardGap))
-
-            if hidden {
-                PadPill(browser: browser, tab: shown, tuck: tuck, sheet: $sheet) {
-                    hide(false)
-                } type: {
+            Group {
+                PadGround(browser: browser, column: column)
+                    .onColumnGlass(shape, stage: stage, as: .ground)
+                    .allowsHitTesting(false)
+                PadColumn(browser: browser, column: column, tab: shown, composing: composing, over: hidden, sheet: $sheet) {
+                    overAddress = true
                     typing.start(over: browser.active)
                 } newTab: {
                     newTab(private: $0)
+                } keep: {
+                    stand(.beside)
+                } hide: {
+                    stand(.away)
                 }
-                .padding(.bottom, insets.bottom)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .opacity(typing.editing || browser.picking != nil ? 0 : 1)
-                .allowsHitTesting(!typing.editing && browser.picking == nil)
-                .animation(Motion.quick, value: typing.editing)
-                .transition(.offset(y: Metrics.bar * 2).combined(with: .opacity))
-            } else {
+                .frame(width: width)
+                .padding(.top, insets.top)
+                .padding(.bottom, Self.columnFoot)
+                .onColumnGlass(shape, stage: stage, as: .rows)
+                // Still there, out of sight, so it comes back as it was left.
+                .allowsHitTesting(standing != .away)
+                .accessibilityHidden(standing == .away)
+                .accessibilityAddTraits(standing == .over ? .isModal : [])
+                .accessibilityAction(.escape) { if standing == .over { stand(.away) } }
+            }
+            .environment(\.colorScheme, columnScheme)
+
+            if standing == .beside {
                 ColumnGrip(width: width) { pulled = $0 } done: {
                     if let pulled { browser.settings.phone.columnWidth = Double(pulled) }
                     pulled = nil
@@ -123,32 +157,48 @@ struct PadBrowser: View {
                     withAnimation(Motion.glide) { browser.settings.phone.columnWidth = nil }
                 }
                 .padding(.top, insets.top)
-                .environment(\.greys, isPrivate ? .plain : .on(SpaceWash(browser.space)))
-                .environment(\.colorScheme, isPrivate ? .dark : scheme)
+                .environment(\.greys, .on(SpaceWash(browser.space), isPrivate: isPrivate))
+                .environment(\.colorScheme, columnScheme)
+                .transition(.opacity)
             }
         }
+    }
+
+    /// The page under a column that is over it: dimmed, and a tap on it, or
+    /// Escape, puts the column away.
+    private var backdrop: some View {
+        Button { stand(.away) } label: {
+            Color.black.opacity(scheme == .dark ? 0.36 : 0.16).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(standing == .over ? .cancelAction : nil)
+        .accessibilityLabel("Close Sidebar")
+        .accessibilityIdentifier("close-column")
     }
 
     private var isPrivate: Bool { browser.active?.isPrivate == true }
 
     /// The page: a card beside the column, or without it the whole window,
-    /// running up under the clock and down under the pill as on the iPhone.
+    /// running up under the clock and down under the bar as on the iPhone.
+    /// The card starts below the clock, but the page itself is under it all
+    /// the same, out of sight: it has the clock's room at its own top either
+    /// way, so nothing on it moves as the one becomes the other.
     private func page(insets: EdgeInsets) -> some View {
         let tab = shown
-        let shape = RoundedRectangle(cornerRadius: hidden ? 0 : Self.cardRadius, style: .continuous)
+        let shape = PageCard(top: hidden ? 0 : insets.top, corner: hidden ? 0 : Self.cardRadius)
         let foot = Metrics.foot(safe: insets.bottom)
         // The column makes room for a window's own buttons itself. Without
         // it they are over the page.
-        let top = insets.top + browser.windowButtons
+        let top = insets.top + (hidden ? browser.windowButtons : 0)
         return TabContent(browser: browser, tab: tab, searching: typing.searching, type: hidden ? nil : {
             overAddress = false
             typing.start(over: browser.active)
         })
-            .environment(\.pageTop, hidden ? top : 0)
+            .environment(\.pageTop, top)
             .environment(\.pageCovered, hidden && browser.picking == nil ? foot : 0)
             .environment(\.footNow, hidden ? foot : 0)
             .environment(\.barTuck, hidden ? tuck : nil)
-            .safeAreaPadding(.top, hidden && (tab?.url == nil || tab?.failure != nil) ? top : 0)
+            .safeAreaPadding(.top, tab?.url == nil || tab?.failure != nil ? top : 0)
             // Below the page, never over what is to be tapped.
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if browser.picking != nil { HidingBar(browser: browser).padding(.bottom, hidden ? insets.bottom : 0) }
@@ -169,8 +219,8 @@ struct PadBrowser: View {
                               height: room.size.height + room.safeAreaInsets.bottom - (hidden ? 0 : Self.cardGap))
             if typing.editing {
                 PadField(browser: browser, typing: typing, focus: $focused, place: place,
-                         address: CGRect(x: ColumnLook.gutter, y: ColumnLook.head, width: width - ColumnLook.gutter * 2,
-                                         height: ColumnLook.address),
+                         address: CGRect(x: ColumnLook.gutter + (hidden ? ColumnStage.margin : 0), y: ColumnLook.head,
+                                         width: width - ColumnLook.gutter * 2, height: ColumnLook.address),
                          card: card)
                     .transition(transition)
             }
@@ -189,7 +239,7 @@ struct PadBrowser: View {
     }
 
     private var place: PadField.Place {
-        if hidden { return .page }
+        if hidden { return standing == .over && overAddress ? .address : .page }
         return overAddress || browser.active?.url != nil ? .address : .page
     }
 
@@ -197,24 +247,64 @@ struct PadBrowser: View {
 
     private func newTab(private isPrivate: Bool) {
         overAddress = false
+        if standing == .over { stand(.away) }
         browser.newTab(private: isPrivate)
         typing.start(over: browser.active)
     }
 
-    private func hide(_ away: Bool) {
-        guard away != hidden else { return }
+    /// Beside the page and over it, the column is where it is: only the page
+    /// moves, and the glass goes. From the bar and back to it, the glass
+    /// goes the whole way (ColumnMorph): to the side first and then up, and
+    /// down first and then back.
+    private func stand(_ now: Standing) {
+        let was = standing
+        guard now != was else { return }
         tuck.untuck()
-        withAnimation(Motion.land) { browser.settings.phone.columnHidden = away }
+        withAnimation(Motion.land) {
+            browser.settings.phone.columnHidden = now != .beside
+            over = now == .over
+            shape.beside = now == .beside ? 1 : 0
+        }
+        guard was == .away || now == .away else { return }
+        let opens = was == .away
+        withAnimation(Motion.columnSlide(opening: opens)) { shape.across = opens ? 1 : 0 }
+        withAnimation(Motion.columnGrow(opening: opens)) { shape.up = opens ? 1 : 0 }
     }
 
     /// Over the column's ground, the appearance's own; over a page running
-    /// up under the clock, what can be read on that page.
+    /// up under the clock, what can be read on that page. The clock is on the
+    /// column over the page too, where the system left to itself would go by
+    /// the page behind them.
     private var statusBar: UIStatusBarStyle {
         guard sheet == nil else { return .default }
-        guard hidden else { return isPrivate ? .lightContent : .default }
+        if standing == .over { return isPrivate || scheme == .dark ? .lightContent : .darkContent }
+        guard standing == .away else { return isPrivate ? .lightContent : .default }
         guard let tab = shown else { return .default }
         guard tab.url != nil else { return tab.isPrivate ? .lightContent : .default }
         return tab.clockIsLight.map { $0 ? .darkContent : .lightContent } ?? .default
+    }
+}
+
+/// The page's card in the room it is given: from `top` down, the rest of it
+/// out of sight.
+private struct PageCard: InsettableShape {
+    var top: CGFloat
+    var corner: CGFloat
+    var inset: CGFloat = 0
+
+    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
+        get { AnimatablePair(top, corner) }
+        set { (top, corner) = (newValue.first, newValue.second) }
+    }
+
+    nonisolated func path(in room: CGRect) -> Path {
+        let card = CGRect(x: room.minX, y: room.minY + top, width: room.width, height: max(0, room.height - top))
+            .insetBy(dx: inset, dy: inset)
+        return Path(roundedRect: card, cornerRadius: max(0, corner - inset), style: .continuous)
+    }
+
+    nonisolated func inset(by amount: CGFloat) -> PageCard {
+        PageCard(top: top, corner: corner, inset: inset + amount)
     }
 }
 
@@ -266,13 +356,20 @@ private struct ColumnGrip: View {
     }
 }
 
-/// With the column away: over the page's foot, the way to bring it back,
-/// Back, the site's name and the page's menu. Reading on down the page folds
-/// it to the name, as on the iPhone.
-private struct PadPill: View {
+/// The glass that is the bar at the page's foot with the column away: the
+/// way to bring it back, Back, the site's name and the page's menu. Reading
+/// on down the page folds it to the name, as on the iPhone. Opened, the
+/// name's glass goes on to be the column's (ColumnMorph), and the rest runs
+/// into it.
+private struct PadBar: View {
     let browser: Browser
     let tab: Tab?
     let tuck: BarTuck
+    let shape: ColumnShape
+    let stage: ColumnStage
+    /// The bar, and not the column or on its way to it.
+    let isBar: Bool
+    let columnScheme: ColorScheme
     @Binding var sheet: BrowserSheet?
     let show: () -> Void
     let type: () -> Void
@@ -280,45 +377,86 @@ private struct PadPill: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    /// The address, open.
-    private static let width: CGFloat = 300
-
     var body: some View {
-        FoldingRow(animatableData: tuck.fold) { row(at: $0) }
-            .tint(Palette.ink)
-            .environment(\.colorScheme, barScheme)
-            .chromeText()
-    }
-
-    private func row(at fold: CGFloat) -> some View {
-        let name = fold > 0 ? AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom : Self.width
-        let height = Metrics.bar - (Metrics.bar - Metrics.barFolded) * fold
-        return GlassEffectContainer(spacing: Metrics.barGap) {
-            HStack(spacing: Metrics.barGap * (1 - fold)) {
-                piece(fold, height: height) {
-                    Button("Show Sidebar", systemImage: "sidebar.leading", action: show)
-                        .accessibilityIdentifier("show-column")
+        var stage = stage
+        stage.name = AddressPill.foldedNameWidth(tab, at: typeSize) + Metrics.pillFoldedRoom
+        return ColumnSteps(shape: shape) { shape in
+            FoldingRow(animatableData: tuck.fold) { fold in
+                Group {
+                    if Motion.reduced {
+                        row(.away, fold: fold, stage: stage).opacity(1 - shape.up)
+                        row(shape.settled, fold: fold, stage: stage).opacity(shape.up)
+                    } else {
+                        row(shape, fold: fold, stage: stage)
+                    }
                 }
-                piece(fold, height: height) { TravelButton(tab: tab, way: .back) }
-                AddressPill(tab: tab, height: height, fold: fold) {
-                    if fold > 0.5 { tuck.show() } else { type() }
-                }
-                .frame(width: Self.width + (name - Self.width) * fold)
-                // Or VoiceOver goes on taking it to be as wide as the row
-                // was open, and taps beside it.
-                .accessibilityElement(children: .contain)
-                .glassEffect(.regular, in: .capsule)
-                piece(fold, height: height, end: .trailing) { BrowserMenu(browser: browser, tab: tab, sheet: $sheet, newTab: newTab) }
             }
         }
-        .frame(height: Metrics.bar, alignment: .bottom)
-        .padding(.bottom, Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * fold)
+        .tint(Palette.ink)
+        .environment(\.colorScheme, isBar ? barScheme : columnScheme)
+        .chromeText()
+    }
+
+    @ViewBuilder private func row(_ shape: ColumnShape, fold: CGFloat, stage: ColumnStage) -> some View {
+        // Beside the page the column has no glass.
+        if shape.beside < 1 {
+            let glass = stage.glass(shape, fold: fold), address = stage.address(fold), shown = shape.barShown
+            GlassEffectContainer(spacing: Metrics.barGap) {
+                ZStack(alignment: .topLeading) {
+                    if shown > 0 {
+                        pieces(shown, fold: fold, address: address, glass: glass)
+                    }
+                    ZStack(alignment: .bottom) {
+                        Color.clear
+                        if shown > 0 {
+                            AddressPill(tab: tab, height: address.height, fold: fold) {
+                                if fold > 0.5 { tuck.show() } else { type() }
+                            }
+                            .frame(width: address.width)
+                            // Or VoiceOver goes on taking it to be as wide as
+                            // the row was open, and taps beside it.
+                            .accessibilityElement(children: .contain)
+                            .modifier(Leaving(shown: shown))
+                        }
+                    }
+                    .frame(width: glass.width, height: glass.height)
+                    .glassEffect(.regular, in: RoundedRectangle(cornerRadius: stage.corner(shape, fold: fold), style: .continuous))
+                    .offset(x: glass.minX, y: glass.minY)
+                }
+                .frame(width: stage.window.width, height: stage.window.height, alignment: .topLeading)
+            }
+        }
+    }
+
+    /// The round pieces either side of the address. As it goes they run into
+    /// the near end of its glass, wherever that has got to.
+    private func pieces(_ shown: CGFloat, fold: CGFloat, address: CGRect, glass: CGRect) -> some View {
+        let height = address.height, room = height * (1 - fold), gap = ColumnStage.gap(fold)
+        let first = address.minX - (room + gap) * 2
+        func from(_ end: CGFloat, to x: CGFloat, _ shown: CGFloat) -> CGFloat { end + (x - end) * shown }
+        // The last one waits for the address to have its place, or it would
+        // cross the words in it.
+        let late = max(0, shown * 2 - 1)
+        return ZStack(alignment: .topLeading) {
+            piece(fold, height: height, shown: shown) {
+                Button("Show Sidebar", systemImage: "sidebar.leading", action: show)
+                    .accessibilityIdentifier("show-column")
+            }
+            .offset(x: from(glass.minX, to: first, shown))
+            piece(fold, height: height, shown: shown) { TravelButton(tab: tab, way: .back) }
+                .offset(x: from(glass.minX, to: first + room + gap, shown))
+            // Its slot shrinks toward its far side, so it runs into the
+            // address's round end from there.
+            piece(fold, height: height, shown: late) { BrowserMenu(browser: browser, tab: tab, sheet: $sheet, newTab: newTab) }
+                .offset(x: from(glass.maxX - height, to: address.maxX + gap + room - height, late))
+        }
+        .offset(y: address.minY)
     }
 
     /// One of the round pieces, its glass running into the name's as the bar
     /// folds. Its button goes as its symbol does, so it takes no tap or
     /// VoiceOver focus unseen.
-    private func piece(_ fold: CGFloat, height: CGFloat, end: Alignment = .leading, @ViewBuilder _ content: () -> some View) -> some View {
+    private func piece(_ fold: CGFloat, height: CGFloat, shown: CGFloat, @ViewBuilder _ content: () -> some View) -> some View {
         ZStack {
             if fold < 0.5 {
                 content()
@@ -329,13 +467,23 @@ private struct PadPill: View {
                     .contentShape(Circle())
                     .scaleEffect(height / Metrics.bar)
                     .opacity(1 - fold * 2)
+                    .modifier(Leaving(shown: shown))
             }
         }
         .frame(width: height, height: height)
         .glassEffect(.regular.interactive(), in: .circle)
-        // Whole all the way, taking less and less room, until it lies in
-        // the pill's own round end.
-        .frame(width: height * (1 - fold), alignment: end)
+        // Smaller the further into the address's glass it is, where it would
+        // show through as a second piece.
+        .scaleEffect(max(0.01, shown))
+    }
+
+    /// The bar's words and symbols going out of focus as its glass leaves.
+    private struct Leaving: ViewModifier {
+        let shown: CGFloat
+
+        func body(content: Content) -> some View {
+            content.blur(radius: (1 - shown) * 8).opacity(shown)
+        }
     }
 
     /// The page's own lightness, so its glass and words stand out from it.

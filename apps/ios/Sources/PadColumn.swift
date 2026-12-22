@@ -35,10 +35,14 @@ struct PadColumn: View {
     /// The tab whose page is beside the column.
     let tab: Tab?
     let composing: Bool
+    /// Not beside the page but over it, or away: it can be kept open there.
+    /// Beside it, it can be put away.
+    let over: Bool
     @Binding var sheet: BrowserSheet?
     /// The address tapped, to type over it.
     let type: () -> Void
     let newTab: (_ private: Bool) -> Void
+    let keep: () -> Void
     let hide: () -> Void
 
     private var isPrivate: Bool { browser.active?.isPrivate == true }
@@ -46,11 +50,11 @@ struct PadColumn: View {
     var body: some View {
         VStack(spacing: 0) {
             head
-            ColumnAddress(browser: browser, tab: tab, sheet: $sheet, newTab: newTab, tap: type)
+            ColumnAddress(browser: browser, column: column, tab: tab, sheet: $sheet, newTab: newTab, tap: type)
                 .padding(.horizontal, ColumnLook.gutter)
                 .padding(.bottom, ColumnLook.underAddress)
             GeometryReader { room in
-                ColumnPages(browser: browser, column: column, size: room.size, composing: composing, newTab: newTab)
+                ColumnPages(browser: browser, column: column, size: room.size, composing: composing, over: over, newTab: newTab)
             }
             // Rows pass out of sight under the address and the foot, a
             // little before their edges rather than cut off at them.
@@ -62,7 +66,7 @@ struct PadColumn: View {
             }
             foot
         }
-        .environment(\.greys, isPrivate ? .plain : .on(SpaceWash(browser.space)))
+        .environment(\.greys, .on(SpaceWash(browser.space), isPrivate: isPrivate, overPage: over))
         .chromeText()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("column")
@@ -70,9 +74,11 @@ struct PadColumn: View {
 
     private var head: some View {
         HStack(spacing: 0) {
-            Button("Hide Sidebar", systemImage: "sidebar.leading", action: hide)
+            Button(over ? "Keep Sidebar Open" : "Hide Sidebar",
+                   systemImage: over ? "inset.filled.leadingthird.rectangle" : "sidebar.leading", action: over ? keep : hide)
                 .buttonStyle(ColumnPress())
-                .accessibilityIdentifier("hide-column")
+                .animation(nil, value: over)
+                .accessibilityIdentifier(over ? "keep-column" : "hide-column")
             Spacer(minLength: 0)
             Group {
                 TravelButton(tab: tab, way: .back, size: ColumnPress.size)
@@ -155,6 +161,7 @@ struct ColumnPress: ButtonStyle {
 /// it. Reload and the page's menu are at its end.
 private struct ColumnAddress: View {
     let browser: Browser
+    let column: ColumnState
     let tab: Tab?
     @Binding var sheet: BrowserSheet?
     let newTab: (_ private: Bool) -> Void
@@ -197,7 +204,7 @@ private struct ColumnAddress: View {
             if let tab, ReloadButton.shows(for: tab) {
                 ReloadButton(tab: tab, size: CGSize(width: 34, height: ColumnLook.address))
             }
-            BrowserMenu(browser: browser, tab: tab, sheet: $sheet, besideNewTab: true, newTab: newTab)
+            BrowserMenu(browser: browser, tab: tab, sheet: $sheet, besideNewTab: true, onPage: column.pick, newTab: newTab)
                 .labelStyle(.iconOnly)
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(greys.muted)
@@ -259,6 +266,7 @@ private struct ColumnPages: View {
     let column: ColumnState
     let size: CGSize
     let composing: Bool
+    let over: Bool
     let newTab: (_ private: Bool) -> Void
     @State private var page: UUID?
     @State private var phase = ScrollPhase.idle
@@ -303,7 +311,7 @@ private struct ColumnPages: View {
         ColumnPage(browser: browser, column: column, space: space.id, size: size, newTab: newTab,
                    composing: composing && space.id == browser.spaceID)
             .frame(width: size.width, height: size.height)
-            .environment(\.greys, browser.active?.isPrivate == true ? .plain : .on(SpaceWash(space)))
+            .environment(\.greys, .on(SpaceWash(space), isPrivate: browser.active?.isPrivate == true, overPage: over))
     }
 
     /// The space swiped to comes to the front once the finger has let go and

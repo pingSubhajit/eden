@@ -15,6 +15,11 @@ final class Browser {
     /// an iPad's window has them in its corner while it doesn't fill the
     /// screen, over whatever is there. None in a full window, or on iPhone.
     var windowButtons: CGFloat = 0
+    /// Whether a page that asks for the whole screen has the clock's room
+    /// too. Only on iPhone: on an iPad pages are used to a browser's bar
+    /// above them, so they ask without leaving the clock any room, and their
+    /// own headers would be under it.
+    var pagesReachClock = UIDevice.current.userInterfaceIdiom == .phone
 
     func protectPrivateTabs() {
         let choice = settings.phone

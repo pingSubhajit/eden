@@ -13,8 +13,7 @@ extension EnvironmentValues {
     /// only `pageCovered`, as the page stays still under the veil.
     @Entry var footNow: CGFloat = 0
     /// How much of its top the status bar covers, the page running on up
-    /// under it as in Safari (PhoneBrowser). None where the page starts below
-    /// a bar of the browser's own (PadBrowser).
+    /// under it as in Safari.
     @Entry var pageTop: CGFloat = 0
     /// Told how far a finger moves the page, so the bar can fold out of the
     /// way as it is read (PhoneBrowser). Nothing is told by default.

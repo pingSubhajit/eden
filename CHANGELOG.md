@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, with the sidebar hidden, its button on the bar opens it over the page. Choose a tab or tap the page to put it away, or keep it open with the button at its top.
+- On iPad, the bar's glass grows into the sidebar and shrinks back into the bar.
+- On iPad, every page starts below the clock. Sites that ask for the whole screen had their headers under it.
 - On iPad, private tabs with their lock on also lock when a window smaller than the screen is left alone for two minutes. Going Home leaves such a window open.
 - On iPad, cards in the tab overview take the shape of Eden's window, and show each page from its top.
 - On iPhone and iPad, the same tab stays in front of the overview when you turn the device or resize the window.

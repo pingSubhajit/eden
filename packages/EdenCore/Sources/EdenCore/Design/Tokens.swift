@@ -216,6 +216,14 @@ extension Tokens {
         /// The page into its card and back, a walk between tabs landing: no
         /// overshoot, since the page is coming to rest where it is read.
         public static let land = Spring(response: 0.38, damping: 1.0)
+        /// The iPad's bar turning into its column: its glass goes to the
+        /// side, and `columnLag` seconds later up to the window's height.
+        /// Going back it comes down first, quicker than it went up, and then
+        /// away from the side.
+        public static let columnSlide = Spring(response: 0.28, damping: 0.92)
+        public static let columnGrow = Spring(response: 0.36, damping: 0.86)
+        public static let columnShrink = Spring(response: 0.21, damping: 1.0)
+        public static let columnLag: Double = 0.09
         /// A card thrown away.
         public static let flight = Spring(response: 0.28, damping: 0.95)
         /// Any gesture let go into a spring, which carries on at the finger's
