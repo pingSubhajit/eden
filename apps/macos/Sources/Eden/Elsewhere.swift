@@ -243,14 +243,6 @@ extension TabGroup {
     }
 }
 
-extension GroupColour {
-    /// A colour as another device names it: none, or one this Eden doesn't
-    /// know, is Stone.
-    init(synced name: String?) {
-        self = name.flatMap(GroupColour.init(rawValue:)) ?? .stone
-    }
-}
-
 extension DeviceTabs.Group {
     /// Its name as shown, never empty.
     var title: String {

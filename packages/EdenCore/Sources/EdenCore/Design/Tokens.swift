@@ -99,6 +99,49 @@ extension Tokens {
     }
 }
 
+// MARK: - the column of tabs
+
+extension Tokens {
+    /// A share of black over a light ground, or of white over a dark one:
+    /// for greys on a space's colour, where an opaque one would hide it.
+    public struct Glaze: Equatable, Sendable {
+        public let light: CGFloat
+        public let dark: CGFloat
+
+        public init(light: CGFloat, dark: CGFloat) {
+            self.light = light
+            self.dark = dark
+        }
+    }
+
+    /// The window round the page's card, and the column of tabs on it: a
+    /// touch off the page's ground, so the card reads as one, and greys that
+    /// keep the same steps from it that the page's keep from the white.
+    public enum Column {
+        public static let frame = Tone(light: 0.955, dark: 0.075)
+        /// The live tab, the one under the pointer or the finger, a pinned
+        /// square at rest, and the live one.
+        public static let wash = Tone(light: 0.895, dark: 0.155)
+        public static let hover = Tone(light: 0.915, dark: 0.13)
+        public static let tile = Tone(light: 0.925, dark: 0.115)
+        public static let pinLive = Tone(light: 0.86, dark: 0.19)
+
+        /// The same on a space's colour, each the same step from the ground,
+        /// with the quieter words and the lines.
+        public struct Glazes: Equatable, Sendable {
+            public let wash, hover, tile, pinLive, muted, faint: Glaze
+        }
+
+        public static let tinted = Glazes(wash: Glaze(light: 0.0628, dark: 0.0865), hover: Glaze(light: 0.0419, dark: 0.0595),
+                                          tile: Glaze(light: 0.0314, dark: 0.0432), pinLive: Glaze(light: 0.0995, dark: 0.1243),
+                                          muted: Glaze(light: 0.4241, dark: 0.5459), faint: Glaze(light: 0.1309, dark: 0.2649))
+        /// On a bold colour, where the titles are drawn in the ink.
+        public static let bold = Glazes(wash: Glaze(light: 0.10, dark: 0.28), hover: Glaze(light: 0.06, dark: 0.16),
+                                        tile: Glaze(light: 0.07, dark: 0.20), pinLive: Glaze(light: 0.16, dark: 0.42),
+                                        muted: Glaze(light: 0.66, dark: 0.82), faint: Glaze(light: 0.42, dark: 0.62))
+    }
+}
+
 // MARK: - motion
 
 extension Tokens {

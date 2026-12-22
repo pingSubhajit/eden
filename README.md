@@ -12,7 +12,7 @@ macOS 14 or later · iOS and iPadOS 27 or later · free. No public download yet,
 
 Eden keeps your Mac, iPhone and iPad in step through your own iCloud. It syncs your open tabs, small previews of the front page and up to twelve recently closed pages per device, history, spaces, pins and their folders, and settings. Pins are where you keep pages, on the Mac, iPhone and iPad, and ⌘D pins the page in front on the Mac.
 
-- **Your other devices' tabs, beside your own.** On the Mac, each device gets a group in the column, under your pins, listing what it has open in the space you're in. On iPhone and iPad they sit in the tab overview and the sidebar.
+- **Your other devices' tabs, beside your own.** On the Mac, each device gets a group in the column, under your pins, listing what it has open in the space you're in. On iPad they are in the sidebar too, and on iPhone in the tab overview.
 - **Carry on where you stopped.** Open a page from another device and Eden puts it in the space it came from, scrolled to where you were, in reading mode if you were reading. If the page is open here already, Eden switches to it.
 - **Send a tab, or close one.** Drag a tab onto a device's group to open it there, behind the page in front. Click the cross beside another device's tab to close it there. The device acts on both at its next sync.
 - **Pick up on iPhone.** A new tab offers the page you were just reading on your Mac and the pages you closed there in the last ten minutes. The field suggests pages open on your other devices as you type.
@@ -23,7 +23,7 @@ Eden keeps your Mac, iPhone and iPad in step through your own iCloud. It syncs y
 
 - **A column of tabs.** Pin the pages you keep open all day. Gather tabs into groups, give each a colour and an icon, and fold a group when you don't need it. Rest the pointer on a tab to see its page.
 - **Spaces and profiles.** A space holds its own tabs, pins and groups. A profile adds its own cookies, sign-ins and history.
-- **iPhone and iPad.** The iPhone keeps the field at the bottom and your tabs in a deck of cards, a room for each space. The iPad lists them down a sidebar.
+- **iPhone and iPad.** The iPhone keeps the field at the bottom and your tabs in a deck of cards, a room for each space. The iPad has the Mac's column, made for a finger: drag to pin, group and reorder, swipe across it to change space, and put it away with ⌘S.
 - **A blocker that runs first.** WebKit stops trackers and ad networks before it makes the request. Turn it off for a site that breaks.
 - **Hide what you don't want.** Press ⇧⌘H and click a cookie banner or an overlay. Eden hides it on that site from then on, before the page draws.
 - **Extensions.** Paste an extension's store link in Settings › Extensions. Eden runs it on WebKit's extension engine and adds the APIs WebKit lacks. Needs macOS 15.4.

@@ -39,6 +39,14 @@ final class Browser {
     private(set) var draft: Tab?
     private var beforeDraft: UUID?
     var frontForSync: UUID? { draft == nil ? activeID : beforeDraft }
+    /// The page a new address is being typed over: where giving it up goes
+    /// back to, if it is still open and still of the space in front.
+    var underDraft: Tab? {
+        guard draft != nil else { return nil }
+        return tabs.first {
+            $0.id == beforeDraft && !$0.putAway && ($0.isPrivate || $0.owner == .space(spaceID))
+        }
+    }
 
     /// The tab in front, of the space in front or private. Another in front
     /// ends picking on the one that was (Hiding.swift).
@@ -62,6 +70,9 @@ final class Browser {
             if draft == nil, let active, case .space(let id) = active.owner { selections[id] = active.id }
         }
     }
+    /// The tab groups folded in the iPad's column, on this device alone, as
+    /// a folder of pins is (PinFolder.folded).
+    private(set) var foldedGroups: Set<UUID> = []
     /// The space in front (Spaces.swift): Personal while spaces are off.
     private(set) var spaceID: UUID
     /// The tab each space had in front when it was left.
@@ -289,6 +300,29 @@ final class Browser {
         }
     }
 
+    /// A space's loose tabs in this order, each in the group beside it: what
+    /// a drag in the iPad's column leaves. Each takes one of the places they
+    /// already have among every space's tabs, so nobody else's move.
+    func arrange(_ rows: [(tab: Tab.ID, group: DeviceTabs.Group?)], in space: UUID) {
+        let slots = tabs.indices.filter { tabs[$0].owner == .space(space) && tabs[$0].pin == nil }
+        let byID = Dictionary(slots.map { (tabs[$0].id, tabs[$0]) }, uniquingKeysWith: { first, _ in first })
+        guard rows.count == slots.count, Set(rows.map(\.tab)) == Set(byID.keys) else { return }
+        var next = tabs
+        for (slot, row) in zip(slots, rows) {
+            guard let tab = byID[row.tab] else { return }
+            next[slot] = tab
+            if tab.group != row.group { tab.group = row.group }
+        }
+        tabs = next
+        save()
+    }
+
+    /// A tab group folded to its heading, or opened again.
+    func fold(group id: UUID, _ folded: Bool) {
+        if folded { foldedGroups.insert(id) } else { foldedGroups.remove(id) }
+        save(selectionOnly: true)
+    }
+
     /// What was typed in the address field, opened in `tab` — or in a new tab
     /// when there is none. False when it can't go anywhere.
     @discardableResult
@@ -456,7 +490,7 @@ final class Browser {
     /// among the recently closed: it never showed a page.
     func close(_ tab: Tab, remembered: Bool = true) {
         if tab === draft {
-            if let last = tabs.first(where: { $0.id == beforeDraft && !$0.putAway && ($0.isPrivate || $0.owner == .space(spaceID)) }) {
+            if let last = underDraft {
                 select(last)
             } else {
                 selectLastOpenTab()
@@ -486,12 +520,17 @@ final class Browser {
         tabs.remove(at: index)
         tab.close()
         if wasActive {
-            let kin = { (other: Tab) in other.owner == tab.owner && !other.putAway }
+            // Never a pin that sleeps: it would be woken for no more than
+            // being next to what went.
+            let awake = { (other: Tab) in !other.putAway && (other.pin == nil || other.isBuilt) }
+            let kin = { (other: Tab) in other.owner == tab.owner && awake(other) }
             if let next = tabs[index...].first(where: kin) ?? tabs.last(where: kin) {
                 activeID = next.id
             } else if tab.isPrivate {
-                let available = spaceTabs.filter { !$0.putAway }
-                activeID = selections[spaceID].flatMap { id in available.first { $0.id == id } }?.id ?? available.last?.id
+                // The page left for the private ones, whatever it is, else
+                // any other awake.
+                activeID = selections[spaceID].flatMap { id in spaceTabs.first { $0.id == id && !$0.putAway } }?.id
+                    ?? spaceTabs.last(where: awake)?.id
             } else {
                 activeID = nil
             }
@@ -901,6 +940,8 @@ final class Browser {
 
         var closed: [Closed]?
         var closedTabs: [Entry]?
+        /// Its tab groups folded in the iPad's column.
+        var folded: [UUID]?
     }
 
     /// The space in front's session.
@@ -916,7 +957,11 @@ final class Browser {
                                         putAway: tab.putAway ? true : nil, nickname: tab.nickname, group: tab.group) }
         }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
-        return Session(tabs: entries, active: front, closed: closedHere[space], closedTabs: closedTabs[space])
+        // Only those still here: a group gone is never folded again.
+        var seen = Set<UUID>()
+        let folded = kept.compactMap(\.group?.id).filter { foldedGroups.contains($0) && seen.insert($0).inserted }
+        return Session(tabs: entries, active: front, closed: closedHere[space], closedTabs: closedTabs[space],
+                       folded: folded.isEmpty ? nil : folded)
     }
 
     /// Where a space's tabs are kept: Personal's in the file there always
@@ -981,6 +1026,7 @@ final class Browser {
                 Session.Entry(url: $0.url, title: $0.title, nickname: $0.nickname, group: $0.group)
             }
         }
+        foldedGroups.formUnion(read.folded ?? [])
         let owner = TabOwner.space(space)
         for (index, entry) in read.tabs.enumerated() {
             guard var url = URL(string: entry.url) else { continue }

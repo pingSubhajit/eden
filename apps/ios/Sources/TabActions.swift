@@ -10,6 +10,10 @@ struct TabAction: Identifiable {
     let symbol: String
     var destructive = false
     var choices: [TabAction] = []
+    /// For one choice among several, whether it is the one now.
+    var isOn: Bool?
+    /// Shown as a dot of this colour, in the symbol's place.
+    var swatch: GroupColour?
     var perform: () -> Void = {}
     var id: String { title }
 
@@ -23,13 +27,45 @@ struct TabAction: Identifiable {
     }
 
     var element: UIMenuElement {
-        let image = UIImage(systemName: symbol)
         if !choices.isEmpty { return UIMenu(title: title, image: image, children: choices.map(\.element)) }
-        return UIAction(title: title, image: image, attributes: destructive ? .destructive : []) { _ in perform() }
+        return UIAction(title: title, image: image, attributes: destructive ? .destructive : [],
+                        state: isOn == true ? .on : .off) { _ in perform() }
     }
 
-    var button: some View {
-        Button(title, systemImage: symbol, role: destructive ? .destructive : nil, action: perform)
+    @ViewBuilder var button: some View {
+        if let isOn {
+            // What a menu draws with a tick beside it.
+            Toggle(isOn: Binding(get: { isOn }, set: { _ in perform() })) { label }
+        } else {
+            Button(role: destructive ? .destructive : nil, action: perform) { label }
+        }
+    }
+
+    private var label: some View {
+        Label { Text(title) } icon: { if let image { Image(uiImage: image) } }
+    }
+
+    private var image: UIImage? {
+        // A menu draws every symbol in its own ink unless told otherwise.
+        swatch.map { UIImage(systemName: "circle.fill")?.withTintColor($0.dot, renderingMode: .alwaysOriginal) } ?? UIImage(systemName: symbol)
+    }
+
+    /// The colours a group or a folder can wear, the one it wears ticked.
+    static func colours(of worn: String?, pick: @escaping (GroupColour) -> Void) -> TabAction {
+        TabAction("Colour", "paintpalette", choices: GroupColour.allCases.map { colour in
+            var choice = TabAction(colour.name, "circle") { pick(colour) }
+            choice.isOn = GroupColour(synced: worn) == colour
+            choice.swatch = colour
+            return choice
+        })
+    }
+}
+
+extension Tab {
+    /// Quietens the page playing here, or lets it be heard again.
+    func toggleMuted() {
+        guard let muted = mediaMuted else { return }
+        run("globalThis.edenMute?.(\(!muted))")
     }
 }
 
@@ -70,9 +106,7 @@ extension Browser {
                 list.append(TabAction("Pin Tab", "pin") { if tab.browser === self { self.pin(tab) } })
             }
             if let muted = tab.mediaMuted {
-                list.append(TabAction(muted ? "Unmute" : "Mute", muted ? "speaker.wave.2" : "speaker.slash") {
-                    tab.run("globalThis.edenMute?.(\(!muted))")
-                })
+                list.append(TabAction(muted ? "Unmute" : "Mute", muted ? "speaker.wave.2" : "speaker.slash") { tab.toggleMuted() })
             }
             list.append(TabAction("Rename…", "pencil", perform: rename))
             if !tab.isPrivate {

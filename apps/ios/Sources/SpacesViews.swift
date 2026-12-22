@@ -26,30 +26,6 @@ struct SpaceIcon: View {
     }
 }
 
-/// The space in front, by name and icon: a tap opens every space.
-struct SpaceSwitcher: View {
-    let browser: Browser
-    @State private var showing = false
-
-    var body: some View {
-        Button { showing = true } label: {
-            HStack(spacing: 8) {
-                SpaceIcon(space: browser.space)
-                Text(browser.space.name).fontWeight(.semibold).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.caption).foregroundStyle(.secondary)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color(.secondarySystemBackground), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Space: \(browser.space.name)")
-        .accessibilityHint("Shows every space")
-        .accessibilityIdentifier("space-switcher")
-        .sheet(isPresented: $showing) { SpacesSheet(browser: browser) }
-    }
-}
-
 /// Every space: tap one to go there; make, change, reorder or delete them.
 struct SpacesSheet: View {
     let browser: Browser

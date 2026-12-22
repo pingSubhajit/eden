@@ -66,6 +66,8 @@ struct PhonePreferences: Codable, Equatable {
         microphone = read(.microphone, microphone)
         sharePictures = read(.sharePictures, sharePictures)
         downloadFolder = read(.downloadFolder, downloadFolder)
+        columnWidth = try? values.decode(Double.self, forKey: .columnWidth)
+        columnHidden = read(.columnHidden, columnHidden)
     }
 
     var theme = Theme.system
@@ -88,4 +90,8 @@ struct PhonePreferences: Codable, Equatable {
     var microphone = Capture.ask
     var sharePictures = true
     var downloadFolder = ""
+    /// The iPad's column of tabs: as wide as its edge was pulled to, or nil
+    /// for its usual width; and whether it is put away.
+    var columnWidth: Double?
+    var columnHidden = false
 }

@@ -244,7 +244,9 @@ extension Browser {
     var space: Space { library.space(spaceID) ?? Space.first() }
 
     /// The tabs of the space in front, in their order.
-    var spaceTabs: [Tab] { tabs.filter { $0.owner == .space(spaceID) } }
+    var spaceTabs: [Tab] { spaceTabs(in: spaceID) }
+
+    func spaceTabs(in space: UUID) -> [Tab] { tabs.filter { $0.owner == .space(space) } }
 
     /// The store a tab of `owner` is made with.
     func store(for owner: TabOwner) -> WKWebsiteDataStore {

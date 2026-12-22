@@ -74,10 +74,9 @@ final class RemoteCardIDs {
     }
 }
 
-enum StackTint: String, CaseIterable {
-    case stone, sage, sky, heather, ochre, rose, madder, umber
-
-    var color: Color {
+extension GroupColour {
+    /// A stack's icon in the deck: deeper than the swatch, being so small.
+    var stackTint: Color {
         switch self {
         case .stone: Palette.muted
         case .sage: Color(red: 0.31, green: 0.53, blue: 0.43)
@@ -201,5 +200,120 @@ struct StackLayout {
         let peek = peek ? min(14, margin / 4) : -56
         let parked = right ? max(x, viewport - peek) : min(x, peek - width)
         return parked + (x - parked) * fold
+    }
+}
+
+// MARK: - what can be done to a group
+
+/// A question about a tab group, asked before anything is done: the name of
+/// a new one or a new name for one, or whether to close all of its tabs.
+enum GroupAsk: Identifiable {
+    case new(holding: [Tab])
+    case rename(DeviceTabs.Group)
+    case close(DeviceTabs.Group)
+
+    var id: String {
+        switch self {
+        case .new(let tabs): "new " + tabs.map(\.id.uuidString).joined(separator: " ")
+        case .rename(let group): "rename " + group.id.uuidString
+        case .close(let group): "close " + group.id.uuidString
+        }
+    }
+}
+
+extension Browser {
+    /// A tab group's menu, in the iPhone's deck and the iPad's column.
+    func groupActions(_ group: DeviceTabs.Group, asking: Binding<GroupAsk?>) -> [TabAction] {
+        [TabAction("Rename Group…", "pencil") { asking.wrappedValue = .rename(group) },
+         .colours(of: group.colour) { colour in
+             var coloured = group
+             coloured.colour = colour.rawValue
+             self.assign(coloured, to: self.members(of: group.id))
+         },
+         TabAction("Ungroup", "rectangle.split.3x1") { self.assign(nil, to: self.members(of: group.id)) },
+         TabAction("Close Group…", "xmark", destructive: true) { asking.wrappedValue = .close(group) }]
+    }
+
+    /// Into one of the space's other tab groups or a new one, or out of the
+    /// one it is in.
+    func moveToGroup(_ tab: Tab, asking: Binding<GroupAsk?>) -> TabAction {
+        var seen = Set<UUID>()
+        var choices = [TabAction("New Group…", "plus") { asking.wrappedValue = .new(holding: [tab]) }]
+        for group in looseTabs.compactMap(\.group) where group.id != tab.group?.id && seen.insert(group.id).inserted {
+            choices.append(TabAction(group.name, "rectangle.stack") {
+                guard let current = self.members(of: group.id).first?.group else { return }
+                self.assign(current, to: [tab])
+            })
+        }
+        if tab.group != nil { choices.append(TabAction("Remove from Group", "minus") { self.assign(nil, to: [tab]) }) }
+        return TabAction("Move to Group", "rectangle.stack", choices: choices)
+    }
+}
+
+extension View {
+    /// The questions tab groups ask, while `ask` is set; `saved` told of a
+    /// group made or named.
+    func groupQuestions(_ ask: Binding<GroupAsk?>, browser: Browser,
+                        saved: @escaping (DeviceTabs.Group) -> Void = { _ in }) -> some View {
+        modifier(GroupQuestions(ask: ask, browser: browser, saved: saved))
+    }
+}
+
+private struct GroupQuestions: ViewModifier {
+    @Binding var ask: GroupAsk?
+    let browser: Browser
+    let saved: (DeviceTabs.Group) -> Void
+    @State private var name = ""
+    /// The name asked for is a new group's: kept as it was asked, so the
+    /// title doesn't change as the question goes away.
+    @State private var isNew = false
+
+    func body(content: Content) -> some View {
+        content
+            .alert(isNew ? "New Group" : "Rename Group", isPresented: shown { if case .close = $0 { false } else { true } }) {
+                TextField("Group name", text: $name)
+                Button("Cancel", role: .cancel) { ask = nil }
+                Button("Save", action: save)
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .alert(closing.map { "Close “\($0.name)”?" } ?? "", isPresented: shown { if case .close = $0 { true } else { false } },
+                   presenting: closing) { group in
+                Button("Close Group", role: .destructive) { browser.closeWithUndo(browser.members(of: group.id)) }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in Text("All tabs in this group will close.") }
+            .onChange(of: ask?.id) {
+                switch ask {
+                case .new:
+                    name = ""
+                    isNew = true
+                case .rename(let group):
+                    name = group.name
+                    isNew = false
+                case .close, nil: break
+                }
+            }
+    }
+
+    private var closing: DeviceTabs.Group? { if case .close(let group) = ask { group } else { nil } }
+
+    private func save() {
+        let named = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        switch ask {
+        case .new(let tabs):
+            let group = DeviceTabs.Group(id: UUID(), name: named)
+            browser.assign(group, to: tabs)
+            saved(group)
+        case .rename(var group):
+            group.name = named
+            browser.assign(group, to: browser.members(of: group.id))
+            saved(group)
+        case .close, nil: break
+        }
+        ask = nil
+    }
+
+    /// Shown while `ask` is one `which` takes; put away, no question.
+    private func shown(_ which: @escaping (GroupAsk) -> Bool) -> Binding<Bool> {
+        Binding(get: { ask.map(which) ?? false }, set: { if !$0 { ask = nil } })
     }
 }

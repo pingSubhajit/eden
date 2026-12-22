@@ -71,7 +71,7 @@ struct AddressPill: View {
         .frame(height: height)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
-        .accessibilityValue(spokenState)
+        .accessibilityValue(Address.spokenState(of: tab))
         .accessibilityHint(f > 0.5 ? "Shows the toolbar" : hold == nil ? "" : "Hold for the page menu")
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier(f > 0.5 ? "address-tucked" : "address")
@@ -82,11 +82,11 @@ struct AddressPill: View {
         }
         // Keep the button separate from the address for VoiceOver.
         .overlay(alignment: .trailing) {
-            if let tab, showsReload(tab), f < 0.5 {
+            if let tab, ReloadButton.shows(for: tab), f < 0.5 {
                 reloadButton(tab, shown: 1 - f * 2)
                     .modifier(SlideMotion(slide: switchControl ? slide : nil, control: true))
             }
-            if switchControl, let target = slide.target, showsReload(target), f < 0.5 {
+            if switchControl, let target = slide.target, ReloadButton.shows(for: target), f < 0.5 {
                 reloadButton(target, shown: 1 - f * 2)
                     .modifier(SlideMotion(slide: slide, incoming: true, control: true))
                     .allowsHitTesting(false)
@@ -113,25 +113,9 @@ struct AddressPill: View {
         .onTapGesture(perform: tap)
     }
 
-    /// What the pill shows beside the name, for VoiceOver, which hears the
-    /// pill as one button.
-    private var spokenState: String {
-        guard let tab else { return "" }
-        var said: [String] = []
-        if tab.isPrivate { said.append("Private") }
-        if tab.url?.scheme == "http" { said.append("Not Secure") }
-        if tab.isLoading { said.append("Loading") }
-        return said.joined(separator: ", ")
-    }
-
-    private func showsReload(_ tab: Tab?) -> Bool {
-        guard let tab, tab.url != nil else { return false }
-        return tab.isLoading || tab.browser?.settings.phone.showReload != false
-    }
-
     /// Keep Reload anchored. Only the site and its mark travel together.
     private func face(_ tab: Tab?, fold f: CGFloat, motion: SlideMotion) -> some View {
-        let reload: CGFloat = showsReload(tab) ? max(0, 1 - f * 2) : 0
+        let reload: CGFloat = ReloadButton.shows(for: tab) ? max(0, 1 - f * 2) : 0
         let edge = Metrics.pillEdge - (Metrics.pillEdge - Metrics.pillEdgeFolded) * f
         // Keep the moving text inside the space before Reload. Give the
         // leading end the same room unless the address needs it.
@@ -167,21 +151,7 @@ struct AddressPill: View {
                     .collapsing(f)
             }
             if let tab, let url = tab.url {
-                Group {
-                    if tab.isLoading {
-                        LoadingRing()
-                    } else if FieldGuide(url: url) != nil {
-                        Logomark().frame(width: Metrics.pillIcon, height: Metrics.pillIcon)
-                    } else if url.scheme == "http" {
-                        // Plain http always says so.
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.caption)
-                            .foregroundStyle(Palette.unsafe)
-                    } else {
-                        SiteMark(url: url, icon: SiteIcons.shared.icon(for: tab), size: Metrics.pillIcon)
-                    }
-                }
-                .collapsing(f)
+                AddressMark(tab: tab, url: url, size: Metrics.pillIcon).collapsing(f)
                 if url.scheme == "http" {
                     Text("Not Secure")
                         .font(.footnote.weight(.medium))
@@ -221,10 +191,55 @@ struct AddressPill: View {
         Self.fullSize(at: typeSize) - (Self.fullSize(at: typeSize) - Self.foldedSize(at: typeSize)) * f
     }
 
-    /// Reload, or Stop while the page loads, inside the pill at its end: a
-    /// button of its own, deeper than the pill, so its tap is never the
-    /// pill's.
+    /// Reload inside the pill at its end: a button of its own, deeper than
+    /// the pill, so its tap is never the pill's.
     private func reloadButton(_ tab: Tab, shown: CGFloat) -> some View {
+        ReloadButton(tab: tab, size: CGSize(width: Metrics.pillEnd, height: height))
+            // In from the end, as far as the capsule's curve.
+            .padding(.trailing, Metrics.pillGap)
+            .opacity(Double(shown))
+            .allowsHitTesting(shown > 0.5)
+    }
+
+    private var label: String { Address.label(for: tab) }
+}
+
+/// What stands before a site's name where its address is shown: its icon, a
+/// turning ring while it loads, or a warning over plain http.
+struct AddressMark: View {
+    let tab: Tab
+    let url: URL
+    let size: CGFloat
+
+    var body: some View {
+        if tab.isLoading {
+            LoadingRing()
+        } else if FieldGuide(url: url) != nil {
+            Logomark().frame(width: size, height: size)
+        } else if url.scheme == "http" {
+            // Plain http always says so.
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.caption)
+                .foregroundStyle(Palette.unsafe)
+        } else {
+            SiteMark(url: url, icon: SiteIcons.shared.icon(for: tab), size: size)
+        }
+    }
+}
+
+/// Reload, or Stop while the page loads.
+struct ReloadButton: View {
+    let tab: Tab
+    let size: CGSize
+    @Environment(\.greys) private var greys
+
+    /// Stop always, Reload where Settings hasn't taken it away.
+    static func shows(for tab: Tab?) -> Bool {
+        guard let tab, tab.url != nil else { return false }
+        return tab.isLoading || tab.browser?.settings.phone.showReload != false
+    }
+
+    var body: some View {
         Button {
             Feel.tick.play()
             if tab.isLoading { tab.stop() } else { tab.reload() }
@@ -232,20 +247,14 @@ struct AddressPill: View {
             Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
                 .transaction { $0.animation = nil }
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(Palette.muted)
-                .frame(width: Metrics.pillEnd, height: height)
+                .foregroundStyle(greys.muted)
+                .frame(width: size.width, height: size.height)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        // In from the end, as far as the capsule's curve.
-        .padding(.trailing, Metrics.pillGap)
-        .opacity(Double(shown))
-        .allowsHitTesting(shown > 0.5)
         .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
         .accessibilityIdentifier("reload")
     }
-
-    private var label: String { Address.label(for: tab) }
 }
 
 extension AddressPill {
@@ -339,6 +348,17 @@ extension Address {
         if let host = url.host(), !host.isEmpty { return Address.withoutWWW(host) }
         return Address.pretty(url)
     }
+
+    /// What is shown beside the name, for VoiceOver, which hears the address
+    /// as one button.
+    static func spokenState(of tab: Tab?) -> String {
+        guard let tab else { return "" }
+        var said: [String] = []
+        if tab.isPrivate { said.append("Private") }
+        if tab.url?.scheme == "http" { said.append("Not Secure") }
+        if tab.isLoading { said.append("Loading") }
+        return said.joined(separator: ", ")
+    }
 }
 
 /// How far the page in front has loaded: a hairline along the pill's foot,
@@ -383,7 +403,7 @@ struct LoadingRing: UIViewRepresentable {
     var size: CGFloat = Metrics.ring
 
     func makeUIView(context: Context) -> RingView { RingView() }
-    func updateUIView(_ view: RingView, context: Context) {}
+    func updateUIView(_ view: RingView, context: Context) { view.grey = UIColor(context.environment.greys.muted) }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: RingView, context: Context) -> CGSize? {
         CGSize(width: size, height: size)
@@ -391,6 +411,9 @@ struct LoadingRing: UIViewRepresentable {
 
     final class RingView: UIView {
         private let ring = CAShapeLayer()
+        var grey = UIColor(Tokens.Palette.muted) {
+            didSet { if grey != oldValue { setNeedsLayout() } }
+        }
 
         init() {
             super.init(frame: CGRect(x: 0, y: 0, width: Metrics.ring, height: Metrics.ring))
@@ -419,7 +442,7 @@ struct LoadingRing: UIViewRepresentable {
             ring.frame = bounds
             let inset = Metrics.ringLine / 2
             ring.path = UIBezierPath(ovalIn: bounds.insetBy(dx: inset, dy: inset)).cgPath
-            ring.strokeColor = UIColor(Tokens.Palette.muted).resolvedColor(with: traitCollection).cgColor
+            ring.strokeColor = grey.resolvedColor(with: traitCollection).cgColor
         }
 
         // Hidden, as a tab's card keeps it until its page loads, it stops,
@@ -456,10 +479,14 @@ struct AddressEditor: View {
     @Bindable var typing: Typing
     var focus: FocusState<Bool>.Binding
     var height: CGFloat = 44
+    var isPrivate = false
+    /// On one surface with its suggestions: its glass over their icons, and
+    /// what is typed over their words.
+    var isAligned = false
     let submit: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: isAligned ? Metrics.suggestionInset : 8) {
             if let site = typing.site {
                 Button {
                     typing.removeScope()
@@ -480,7 +507,9 @@ struct AddressEditor: View {
                 .accessibilityLabel("Remove \(site.name) search")
                 .accessibilityIdentifier("site-chip")
             } else {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                Image(systemName: isPrivate ? "eye.slash" : "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                    .frame(width: isAligned ? Metrics.menuSymbol : nil)
             }
             TextField(typing.site == nil ? "Search or enter address" : "Search",
                       text: $typing.text, selection: $typing.selection)
@@ -498,14 +527,13 @@ struct AddressEditor: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, isAligned ? Metrics.floatingPadding + Metrics.suggestionInset : 14)
         .frame(height: height)
     }
 }
 
 /// What the typing could mean (Suggestions), in a card of glass over the
-/// page: the first, where Go goes, a shade apart; beside each that
-/// would change the field, an arrow that puts it there to go on typing from.
+/// page: the iPhone's, apart from its field.
 struct SuggestionCard: View {
     let browser: Browser
     let typing: Typing
@@ -516,6 +544,28 @@ struct SuggestionCard: View {
     let fill: (Suggestion) -> Void
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.floating, style: .continuous) }
+
+    var body: some View {
+        SuggestionRows(browser: browser, typing: typing, offers: offers, fills: fills, pick: pick, fill: fill)
+            .clipShape(shape)
+            .background(Palette.underGlass, in: shape)
+            .glassEffect(.regular, in: shape)
+    }
+}
+
+/// The suggestions themselves, on whatever they are put: the first, where Go
+/// goes, or the one the arrow keys have come to, a shade apart; beside each
+/// that would change the field, an arrow that puts it there to go on typing
+/// from.
+struct SuggestionRows: View {
+    let browser: Browser
+    let typing: Typing
+    let offers: [Suggestion]
+    let fills: (Suggestion) -> Bool
+    let pick: (Suggestion) -> Void
+    let fill: (Suggestion) -> Void
+    /// A highlighted row's corner, parallel to that of what the rows are on.
+    var corner = Radius.row
 
     var body: some View {
         // Whole where it fits over the keyboard; scrolling, the first row in
@@ -529,9 +579,6 @@ struct SuggestionCard: View {
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
         }
-        .clipShape(shape)
-        .background(Palette.underGlass, in: shape)
-        .glassEffect(.regular, in: shape)
         // As rows come and go with each letter.
         .animation(Motion.settle, value: offers.map(\.id))
         .task(id: typing.query(in: browser)) {
@@ -552,6 +599,7 @@ struct SuggestionCard: View {
 
         let offer: Suggestion
         let first: Bool
+        let marked: Bool
         var id: ID { first ? .first : .offer(offer.id) }
     }
 
@@ -574,8 +622,9 @@ struct SuggestionCard: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("search-site")
             }
-            ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0) }) { item in
-                row(item.offer, first: item.first)
+            let marked = typing.marked(in: offers)
+            ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0, marked: $0 == marked) }) { item in
+                row(item.offer, first: item.first, marked: item.marked)
                     .contextMenu { OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active) }
             }
         }
@@ -583,7 +632,7 @@ struct SuggestionCard: View {
 
     /// The row, and beside it, apart from it so VoiceOver finds each, the
     /// arrow that fills it in.
-    private func row(_ offer: Suggestion, first: Bool) -> some View {
+    private func row(_ offer: Suggestion, first: Bool, marked: Bool) -> some View {
         let canFill = fills(offer)
         return HStack(spacing: 0) {
             Button {
@@ -620,7 +669,7 @@ struct SuggestionCard: View {
             }
             .buttonStyle(.plain)
             // Where Go goes.
-            .accessibilityAddTraits(first ? .isSelected : [])
+            .accessibilityAddTraits(marked ? .isSelected : [])
             .accessibilityIdentifier("suggestion")
             if canFill {
                 // Into the field, not gone to: to go on typing from it.
@@ -643,8 +692,8 @@ struct SuggestionCard: View {
         // As tall as what it says, and no taller: the arrow, as tall as the
         // row, would otherwise take whatever height the card is offered.
         .fixedSize(horizontal: false, vertical: true)
-        .background(first ? Palette.wash : Color.clear,
-                    in: RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
+        .background(marked ? Palette.wash : Color.clear,
+                    in: RoundedRectangle(cornerRadius: corner, style: .continuous))
     }
 
     private func symbol(_ kind: Suggestion.Kind) -> String {

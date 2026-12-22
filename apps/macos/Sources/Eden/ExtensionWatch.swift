@@ -1,4 +1,5 @@
 import AppKit
+import EdenCore
 import WebKit
 
 // Tab group and idle events, told as they happen.

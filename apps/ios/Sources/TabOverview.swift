@@ -31,10 +31,6 @@ struct TabOverview: View {
     @State private var focus: Tab.ID?
     @State private var renaming: Tab?
     @State private var managingSpaces = false
-    private struct GroupEdit {
-        let group: DeviceTabs.Group?
-        let tabs: [Tab]
-    }
     @State private var rootID = UUID()
     @State private var remoteIDs = RemoteCardIDs()
     @State private var path: [UUID] = []
@@ -43,11 +39,9 @@ struct TabOverview: View {
     @State private var opening: UUID?
     @State private var closingStack: UUID?
     @State private var positions: [UUID: UUID] = [:]
-    @State private var editing: GroupEdit?
-    @State private var groupName = ""
+    @State private var askingGroup: GroupAsk?
     @State private var deletingPin: ShownPin?
     @State private var closing: Elsewhere.Offer?
-    @State private var closingGroup: DeviceTabs.Group?
     @State private var showingSettings = false
     @State private var confirmingCloseAll = false
     /// The selected room's capsule, which slides from chip to chip.
@@ -134,25 +128,7 @@ struct TabOverview: View {
         let pages = room + pins.pages.map(\.tab)
         let wanted: [UUID] = director.resting ? pages.map(\.id) : []
         content(levels, pins: pins, shown: shown)
-        .alert(editing?.group == nil ? "New Group" : "Rename Group",
-               isPresented: Binding(get: { editing != nil }, set: { if !$0 { editing = nil } }),
-               presenting: editing) { change in
-            TextField("Group name", text: $groupName)
-            Button("Cancel", role: .cancel) {}
-            Button("Save") {
-                let name = groupName.trimmingCharacters(in: .whitespacesAndNewlines)
-                let group = DeviceTabs.Group(id: change.group?.id ?? UUID(), name: name, colour: change.group?.colour)
-                let members = change.group == nil ? change.tabs : browser.members(of: group.id)
-                browser.assign(group, to: members)
-                focus = group.id
-            }.disabled(groupName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
-        .alert("Close “\(closingGroup?.name ?? "")”?",
-               isPresented: Binding(get: { closingGroup != nil }, set: { if !$0 { closingGroup = nil } }),
-               presenting: closingGroup) { group in
-            Button("Close Group", role: .destructive) { browser.closeWithUndo(browser.members(of: group.id)) }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in Text("All tabs in this group will close.") }
+        .groupQuestions($askingGroup, browser: browser) { focus = $0.id }
         .alert("Delete Pin?",
                isPresented: Binding(get: { deletingPin != nil }, set: { if !$0 { deletingPin = nil } }),
                presenting: deletingPin) { pin in
@@ -503,14 +479,9 @@ struct TabOverview: View {
             if let group = other.group {
                 browser.assign(group, to: [tab])
             } else {
-                edit(nil, tabs: [other, tab])
+                askingGroup = .new(holding: [other, tab])
             }
         }
-    }
-
-    private func edit(_ group: DeviceTabs.Group?, tabs: [Tab]) {
-        groupName = group?.name ?? ""
-        editing = GroupEdit(group: group, tabs: tabs)
     }
 
     private func pinActions(_ pin: ShownPin) -> [TabAction] {
@@ -603,18 +574,8 @@ struct TabOverview: View {
                     })
                 }
                 list.append(TabAction("Refresh Tabs", "arrow.clockwise") { browser.sync?.refresh() })
-            } else if var group = item.group {
-                list.append(TabAction("Rename Group…", "pencil") { edit(group, tabs: []) })
-                list.append(TabAction("Colour", "paintpalette", choices: StackTint.allCases.map { tint in
-                    TabAction(tint.rawValue.capitalized, group.colour == tint.rawValue ? "checkmark" : "circle") {
-                        group.colour = tint.rawValue
-                        browser.assign(group, to: browser.members(of: group.id))
-                    }
-                }))
-                list.append(TabAction("Ungroup", "rectangle.split.3x1") {
-                    browser.assign(nil, to: browser.members(of: group.id))
-                })
-                list.append(TabAction("Close Group…", "xmark", destructive: true) { closingGroup = group })
+            } else if let group = item.group {
+                list += browser.groupActions(group, asking: $askingGroup)
             }
             return list
         }
@@ -627,16 +588,7 @@ struct TabOverview: View {
                 TabAction(folder.name, "folder") { drop(tab.id, on: .folder(folder.id)) }
             }), at: 0)
         }
-        var seen = Set<UUID>()
-        var choices = [TabAction("New Group…", "plus") { edit(nil, tabs: [tab]) }]
-        for group in browser.looseTabs.compactMap(\.group) where group.id != tab.group?.id && seen.insert(group.id).inserted {
-            choices.append(TabAction(group.name, "rectangle.stack") {
-                guard let current = browser.members(of: group.id).first?.group else { return }
-                browser.assign(current, to: [tab])
-            })
-        }
-        if tab.group != nil { choices.append(TabAction("Remove from Group", "minus") { browser.assign(nil, to: [tab]) }) }
-        list.insert(TabAction("Move to Group", "rectangle.stack", choices: choices), at: 0)
+        list.insert(browser.moveToGroup(tab, asking: $askingGroup), at: 0)
         return list
     }
 
@@ -1159,13 +1111,13 @@ private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
         let named = StackLayout.nameOpacity(away)
         let x = start + (end - start) * t
         let scale = 0.765 + 0.235 * t
-        let tint = StackTint(rawValue: item.folder?.colour ?? item.group?.colour ?? "") ?? .stone
+        let tint = GroupColour(synced: item.folder?.colour ?? item.group?.colour).stackTint
         let span = max(1, size.width - end - Metrics.gutter - 52)
         return HStack(spacing: 6) {
             if let icon = item.icon {
                 Image(uiImage: icon).renderingMode(.template).resizable().scaledToFit()
                     .frame(width: 18 / scale, height: 18 / scale)
-                    .foregroundStyle(tint.color)
+                    .foregroundStyle(tint)
             }
             HStack(spacing: 6) {
                 Text(item.title).lineLimit(1)
@@ -2295,8 +2247,8 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
             letter.text = page.icon == nil ? (page.letter ?? "") : nil
         }
         let mark = item.icon ?? UIImage(systemName: item.isPrivate ? "eye.slash" : "globe")
-        let tint = StackTint(rawValue: item.folder?.colour ?? item.group?.colour ?? "") ?? .stone
-        icon.tintColor = stack ? UIColor(tint.color) : UIColor(Tokens.Palette.muted)
+        let tint = GroupColour(synced: item.folder?.colour ?? item.group?.colour).stackTint
+        icon.tintColor = stack ? UIColor(tint) : UIColor(Tokens.Palette.muted)
         if icon.image !== mark {
             icon.image = mark
             icon.contentMode = item.icon == nil ? .center : .scaleAspectFit

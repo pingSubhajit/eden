@@ -281,7 +281,6 @@ struct RootView: View {
         Group {
             if width == .regular {
                 PadBrowser(browser: browser)
-                    .overlay(alignment: .top) { ToastHost(browser.toasts, top: 8) }
             } else {
                 PhoneBrowser(browser: browser)
             }

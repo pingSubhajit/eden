@@ -16,127 +16,54 @@ import SwiftUI
 // colours, icon and menu, only what its area keeps it with, and some of what
 // its menu offers, being its own.
 
+private extension NSColor {
+    convenience init(_ shade: GroupColour.Shade) {
+        self.init(srgbRed: shade.red, green: shade.green, blue: shade.blue, alpha: shade.alpha)
+    }
+}
+
+/// The colours themselves are EdenCore's, as the iPad's groups are drawn.
 extension GroupColour {
-    /// The swatch itself, as the paintings have it.
-    private var rgb: (CGFloat, CGFloat, CGFloat) {
-        switch self {
-        case .stone: return (0xA3, 0x9E, 0x93)
-        case .sage: return (0x7F, 0x96, 0x72)
-        case .sky: return (0x7E, 0xA2, 0xB6)
-        case .heather: return (0x8E, 0x81, 0xA3)
-        case .ochre: return (0xC9, 0xA0, 0x4A)
-        case .rose: return (0xC7, 0x90, 0x8F)
-        case .madder: return (0xA9, 0x5C, 0x54)
-        case .umber: return (0xB0, 0x6F, 0x42)
-        }
-    }
-
-    /// What the surfaces are tinted with on dark. Stone, the neutral, goes
-    /// much darker there, a quiet grey a little off the column's own, as
-    /// Dia's plain groups are; the colours keep their swatch.
-    private var night: (CGFloat, CGFloat, CGFloat) {
-        self == .stone ? (0x44, 0x42, 0x3F) : rgb
-    }
-
-    private func color(_ make: @escaping (_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ dark: Bool) -> NSColor) -> Color {
-        let day = rgb, night = night
-        return Color(nsColor: NSColor(name: nil) { appearance in
-            let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-            let (r, g, b) = dark ? night : day
-            return make(r / 255, g / 255, b / 255, dark)
+    private func color(_ shade: @escaping (_ dark: Bool) -> Shade) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            NSColor(shade(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua))
         })
     }
 
-    var swatch: Color {
-        let (r, g, b) = rgb
-        return Color(nsColor: NSColor(srgbRed: r / 255, green: g / 255, blue: b / 255, alpha: 1))
-    }
+    var swatchColour: Color { Color(nsColor: NSColor(swatch)) }
 
-    /// The surface: the colour laid thinly over whatever ground the column has.
-    var fill: Color { color { r, g, b, dark in NSColor(srgbRed: r, green: g, blue: b, alpha: dark ? 0.30 : 0.24) } }
-    /// The same, stronger, while something carried over it would join it.
-    var lit: Color { color { r, g, b, dark in NSColor(srgbRed: r, green: g, blue: b, alpha: dark ? 0.46 : 0.40) } }
-    /// Its fine edge.
-    var edge: Color { color { r, g, b, dark in NSColor(srgbRed: r, green: g, blue: b, alpha: dark ? 0.45 : 0.40) } }
-    /// A heading's name, icon and chevron at rest: as strong as the title of
-    /// a tab you aren't on, so a heading labels its tabs rather than
-    /// outshining them. Stone's is a tab's own grey; a colour keeps its hue,
-    /// taken lighter or darker until it is exactly as bright as that grey.
-    /// A fixed step toward the ink left the swatches as uneven as they are:
-    /// madder and umber stood out on light, ochre on dark.
+    var fill: Color { color { fill(dark: $0) } }
+    var lit: Color { color { lit(dark: $0) } }
+    var edge: Color { color { edge(dark: $0) } }
+    /// A heading's name, icon and chevron at rest, as strong as the title of
+    /// a tab you aren't on.
     var title: Color {
         if self == .stone { return Palette.muted }
-        return color { r, g, b, dark in
-            let target = Self.luminance(of: Self.grey(dark: dark))
-            let (r, g, b) = Self.mixed((r, g, b), toLuminance: target)
-            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
-        }
+        return color { title(dark: $0, grey: Self.grey(dark: $0)) }
     }
 
     /// A tab's grey (Palette.NS.muted) in sRGB, on light or on dark.
-    private static func grey(dark: Bool) -> (CGFloat, CGFloat, CGFloat) {
-        var grey: (CGFloat, CGFloat, CGFloat) = (0.5, 0.5, 0.5)
+    private static func grey(dark: Bool) -> CGFloat {
+        var grey: CGFloat = 0.5
         NSAppearance(named: dark ? .darkAqua : .aqua)?.performAsCurrentDrawingAppearance {
-            if let srgb = Palette.NS.muted.usingColorSpace(.sRGB) {
-                grey = (srgb.redComponent, srgb.greenComponent, srgb.blueComponent)
-            }
+            if let srgb = Palette.NS.muted.usingColorSpace(.sRGB) { grey = srgb.redComponent }
         }
         return grey
     }
 
-    /// How bright a colour reads: its relative luminance, from sRGB.
-    private static func luminance(of rgb: (CGFloat, CGFloat, CGFloat)) -> CGFloat {
-        func linear(_ c: CGFloat) -> CGFloat { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
-        return 0.2126 * linear(rgb.0) + 0.7152 * linear(rgb.1) + 0.0722 * linear(rgb.2)
-    }
-
-    /// The colour mixed toward white, or black, until it is `target` bright.
-    /// The mix only ever brightens, or darkens, as it goes, so halving the
-    /// step finds it.
-    private static func mixed(_ rgb: (CGFloat, CGFloat, CGFloat), toLuminance target: CGFloat) -> (CGFloat, CGFloat, CGFloat) {
-        let lighter = luminance(of: rgb) < target
-        let to: CGFloat = lighter ? 1 : 0
-        func mix(_ t: CGFloat) -> (CGFloat, CGFloat, CGFloat) {
-            (rgb.0 + (to - rgb.0) * t, rgb.1 + (to - rgb.1) * t, rgb.2 + (to - rgb.2) * t)
-        }
-        var low: CGFloat = 0, high: CGFloat = 1
-        for _ in 0..<20 {
-            let t = (low + high) / 2
-            let short = lighter ? luminance(of: mix(t)) < target : luminance(of: mix(t)) > target
-            if short { low = t } else { high = t }
-        }
-        return mix((low + high) / 2)
-    }
     /// The same under the pointer, brighter, as a tab's title comes up under
     /// it. Stone's is a tab's own; a colour's is its full ink, opaque: at a
     /// tab's 70%, the surface showed through and some came up darker than
     /// at rest.
     var lifted: Color { self == .stone ? Palette.ink.opacity(0.7) : ink }
-    /// The colour at full strength: darkened on light, lightened on dark, to
-    /// read on its own surface, for its name being typed and the swatches
-    /// of its menu. Stone's is the column's own ink.
+    /// The colour at full strength, for its name being typed and the
+    /// swatches of its menu. Stone's is the column's own ink.
     var ink: Color {
         if self == .stone { return Palette.ink }
-        return color { r, g, b, dark in
-            let to: CGFloat = dark ? 1 : 0, t: CGFloat = dark ? 0.30 : 0.32
-            return NSColor(srgbRed: r + (to - r) * t, green: g + (to - g) * t, blue: b + (to - b) * t, alpha: 1)
-        }
+        return color { ink(dark: $0) ?? swatch }
     }
-    /// The tab in front, on the surface: white on light, the colour stronger
-    /// on dark; on Stone's near-black, a lift of white.
-    var card: Color {
-        let stone = self == .stone
-        return color { r, g, b, dark in
-            guard dark else { return NSColor(white: 1, alpha: 0.92) }
-            return stone ? NSColor(white: 1, alpha: 0.09) : NSColor(srgbRed: r, green: g, blue: b, alpha: 0.42)
-        }
-    }
-    var hover: Color {
-        let stone = self == .stone
-        return color { r, g, b, dark in
-            dark && stone ? NSColor(white: 1, alpha: 0.05) : NSColor(srgbRed: r, green: g, blue: b, alpha: dark ? 0.20 : 0.16)
-        }
-    }
+    var card: Color { color { card(dark: $0) } }
+    var hover: Color { color { hover(dark: $0) } }
 
     /// The greys for the rows on its surface (Greys): its card for the tab in
     /// front and its tint under the pointer.
@@ -561,7 +488,7 @@ private struct SwatchRow: View {
                     browser.setColour(colour, ofGroup: group.id)
                 } label: {
                     Circle()
-                        .fill(colour.swatch)
+                        .fill(colour.swatchColour)
                         .frame(width: Self.dot, height: Self.dot)
                         .overlay(Circle().strokeBorder(.black.opacity(0.08), lineWidth: 0.5))
                         .padding(Self.ring)

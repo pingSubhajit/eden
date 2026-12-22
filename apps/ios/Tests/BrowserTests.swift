@@ -264,6 +264,31 @@ struct BrowserTests {
         #expect(typing.site == nil)
     }
 
+    /// The engine's suggestions come in above pages already listed.
+    @Test func theKeysKeepTheirSuggestionAsOthersArrive() {
+        let page = { (words: String) in
+            Suggestion(key: words, title: words, url: URL(fileURLWithPath: "/" + words), kind: .visited)
+        }
+        let typing = Typing()
+        typing.text = "fern"
+        let listed = ["fern", "ferns", "fern care"].map(page)
+        #expect(typing.marked(in: listed) == 0)
+        typing.mark(by: 1, in: listed)
+        typing.mark(by: 1, in: listed)
+        typing.mark(by: 1, in: listed)
+        #expect(typing.marked(in: listed) == 2, "no further than the last")
+        let more = listed[..<2] + ["fern in a pot", "fern gully"].map(page) + listed[2...]
+        #expect(typing.marked(in: Array(more)) == 4)
+        #expect(typing.marked(in: [listed[0]]) == 0, "gone, so the first again")
+        typing.mark(by: -4, in: Array(more))
+        #expect(typing.marked(in: listed) == 0)
+        typing.mark(by: 1, in: listed)
+        typing.text = "fern c"
+        #expect(typing.marked(in: listed) == 0, "and again with each letter")
+        typing.mark(by: 1, in: [])
+        #expect(typing.marked(in: []) == 0)
+    }
+
     private func freshDefaults() -> UserDefaults {
         let name = "eden-tests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: name)!
