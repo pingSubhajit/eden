@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, cards in the tab overview take the shape of Eden's window, and show each page from its top.
+- On iPhone and iPad, the same tab stays in front of the overview when you turn the device or resize the window.
 - On iPhone and iPad, the field guide follows the text size you've set for the system.
 - On iPad, a page no longer runs under the buttons at the corner of its window.
 - On iPhone and iPad, the lock for private tabs is named for what your device has: Face ID, Touch ID or your passcode.

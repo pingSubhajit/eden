@@ -133,6 +133,18 @@ struct ElsewhereTests {
         #expect(try lightness(saved, y: 0.25) > 240)
     }
 
+    @Test func aCardShowsAPageFromItsTop() {
+        let card = CGSize(width: 200, height: 400)
+        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
+        #expect(CardPictures.shown(CGSize(width: 290, height: 580), on: card) == whole)
+        // Taller than the card: cut at the foot. Wider: the sides go, as the
+        // picture fills the card.
+        #expect(CardPictures.shown(CGSize(width: 100, height: 400), on: card) == CGRect(x: 0, y: 0, width: 1, height: 0.5))
+        #expect(CardPictures.shown(CGSize(width: 580, height: 290), on: card) == whole)
+        #expect(CardPictures.shown(.zero, on: card) == whole)
+        #expect(CardPictures.shown(card, on: .zero) == whole)
+    }
+
     @Test func aNewCaptureFollowsTheDisplayedDeviceCard() async throws {
         let (browser, _) = launch()
         let url = a.appendingPathComponent(UUID().uuidString)

@@ -583,6 +583,29 @@ final class EdenUITests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    /// Turned with the deck open, the cards change size and the same one
+    /// stays in front.
+    func testTurningThePhoneKeepsTheCardInFront() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        for name in ["one", "two", "one", "two"] {
+            try open("page-\(name).html", showing: "PAGE-" + name.uppercased())
+            newTab()
+        }
+        try open("tall.html", showing: "TOP-TEXT")
+        showTabs()
+        let title = try XCTUnwrap(all("tab-card").allElementsBoundByIndex.min {
+            abs($0.frame.midX - app.frame.midX) < abs($1.frame.midX - app.frame.midX)
+        }, "a card in front").label
+        defer { XCUIDevice.shared.orientation = .portrait }
+        for turn in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            XCUIDevice.shared.orientation = turn
+            sleep(1)
+            let front = all("tab-card").matching(NSPredicate(format: "label == %@", title)).firstMatch
+            XCTAssertEqual(front.frame.midX, app.frame.midX, accuracy: 8, "still in front")
+            shot(turn == .portrait ? "deck, turned back" : "deck, turned")
+        }
+    }
+
     /// iPhone's deck follows the finger both ways: lifted a little and let
     /// go it goes back to the page, lifted far enough it stays; a card
     /// pulled down a little stays in the deck, pulled far enough it opens.

@@ -40,6 +40,14 @@ final class CardPictures {
         }
     }
 
+    /// The part of a picture a card shows, in shares of it. One taller than
+    /// the card, from a window of another shape, is cut at its foot and not
+    /// at both ends: a page is known by its top.
+    nonisolated static func shown(_ picture: CGSize, on card: CGSize) -> CGRect {
+        guard picture.width > 0, picture.height > 0, card.width > 0 else { return CGRect(x: 0, y: 0, width: 1, height: 1) }
+        return CGRect(x: 0, y: 0, width: 1, height: min(1, picture.width * card.height / card.width / picture.height))
+    }
+
     /// The tab checks the document and clear-history ticket again
     /// when the card returns from the background queue.
     nonisolated static func thumbnail(_ image: UIImage, clock: Clock? = nil) -> UIImage {

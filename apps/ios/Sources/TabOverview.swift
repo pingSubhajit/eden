@@ -1311,8 +1311,13 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let screen = window?.windowScene?.screen.bounds.size ?? CGSize(width: 402, height: 874)
-        let aspect = screen.width / max(1, screen.height)
+        // The window's shape, which its pages have, and not the screen's: an
+        // iPad's window can be any shape.
+        let page = window?.bounds.size ?? CGSize(width: 402, height: 874)
+        let aspect = page.width / max(1, page.height)
+        // Where the deck stands, in cards, which are about to change size.
+        let was = step
+        let stands = was > 0 ? scroll.contentOffset.x / was : 0
         let tall = max(120, bounds.height - Self.label - 24)
         width = min(bounds.width * 0.68, tall * aspect)
         height = width / aspect
@@ -1323,6 +1328,13 @@ private final class CardDeck: UIView, UIScrollViewDelegate, DeckStage {
         if let pending, let at = index(of: pending) {
             scroll.contentOffset.x = CGFloat(at) * step
             self.pending = nil
+        } else if was > 0, was != step {
+            // The same card stays in front as the window changes shape. With
+            // no finger on it a deck still moving stops at the nearest one:
+            // where it was going is in the old size.
+            gliding = false
+            let card = scroll.isTracking ? stands : min(CGFloat(max(0, items.count - 1)), max(0, stands.rounded()))
+            scroll.setContentOffset(CGPoint(x: card * step, y: 0), animated: false)
         }
         place()
     }
@@ -2133,6 +2145,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         if holder.frame != page {
             holder.frame = page
             picture.frame = holder.bounds
+            fitPicture()
             standIn.frame = picture.bounds
             wash.frame = standIn.bounds
             bigIcon.frame = CGRect(x: (page.width - 64) / 2, y: (page.height - 64) / 2, width: 64, height: 64)
@@ -2173,9 +2186,22 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
     /// A picture lent for the zoom, in place of its own, or nil for its own.
     func lend(_ shown: UIImage?) {
         lent = shown
+        showPicture()
+    }
+
+    /// The picture lent or its own, over what stands in for none.
+    private func showPicture() {
         let image = lent ?? own
-        if picture.image !== image { picture.image = image }
+        if picture.image !== image {
+            picture.image = image
+            fitPicture()
+        }
         standIn.isHidden = image != nil
+    }
+
+    private func fitPicture() {
+        guard let image = picture.image else { return }
+        picture.layer.contentsRect = CardPictures.shown(image.size, on: picture.bounds.size)
     }
 
     /// Its edge and shadow for the look it is drawn in, as much as `shade`
@@ -2236,9 +2262,7 @@ private final class CardView: UIView, UIGestureRecognizerDelegate, UIContextMenu
         cover = page.remote != nil && own == nil ? page : nil
         if cover == nil { face?.removeFromSuperview(); face = nil }
 
-        let image = lent ?? own
-        if picture.image !== image { picture.image = image }
-        standIn.isHidden = image != nil
+        showPicture()
         if page.picture == nil {
             let colour = page.accent ?? .systemGray
             wash.colors = [colour.withAlphaComponent(0.5).cgColor, colour.withAlphaComponent(0.12).cgColor]
