@@ -44,9 +44,6 @@ export type Icon = keyof typeof paths;
 export function icon(name: Icon) {
   return `<svg class="glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${name === "more" ? 3.25 : 1.85}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[name]}"/></svg>`;
 }
-// Eden's own mark, from public/logomark.svg, for the journal in the preview.
-export const logomark =
-  "M20 168V162A162 162 0 0 1 344 162V168H280V162A98 98 0 0 0 84 162V168ZM0 172H104V192H0ZM7 196H97V202H7ZM7 206H97L91 218V378H13V218ZM7 382H97V388H7ZM0 392H104V412H0ZM260 172H364V192H260ZM267 196H357V202H267ZM267 206H357L351 218V378H273V218ZM267 382H357V388H267ZM260 392H364V412H260Z";
 export const escape = (s: string) =>
   s
     .replaceAll("&", "&amp;")
@@ -57,7 +54,7 @@ export function mark(key: string) {
   const name = site(key).icon;
   if (name === "globe") return icon("globe");
   if (name === "journal")
-    return `<svg class="favicon journal" viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="5" fill="currentColor"/><svg x="5" y="4.4" width="10" height="11.2" viewBox="0 0 364 412"><path fill="#fffbee" d="${logomark}"/></svg></svg>`;
+    return `<img draggable="false" alt="" class="favicon journal" src="/first-light.png"/>`;
   if (name === "commute" || name === "garden")
     return `<svg class="favicon ${name}" viewBox="0 0 20 20" aria-hidden="true"><rect width="20" height="20" rx="5" fill="currentColor"/>${name === "garden" ? '<path fill="#f6e9ba" d="M4 16Q4 5 16 4Q15 16 4 16"/>' : '<circle cx="10" cy="10" r="5" fill="#ffe5af"/>'}</svg>`;
   return `<img draggable="false" alt="" class="favicon ${name}" src="/preview/${name}.${name === "mail" || name === "store" ? "ico" : "png"}"/>`;
