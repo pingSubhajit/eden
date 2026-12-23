@@ -52,10 +52,15 @@ struct PadField: View {
                         // same order even if another device synced meanwhile.
                         ContinuePages(browser.elsewhere) { pages in
                             if !typing.searching, !pages.isEmpty {
-                                PadContinueRow(browser: browser, pages: pages, width: frame.width,
-                                               room: frame.height - Self.height - 10) { offer in
-                                    typing.pick(Suggestion(offer), in: browser)
+                                PadContinueRow(count: pages.count, room: frame.height - Self.height - 10) { size in
+                                    ForEach(pages, id: \.device) { offer in
+                                        Button { typing.pick(Suggestion(offer), in: browser) } label: {
+                                            PadContinueCard(browser: browser, offer: offer, size: size)
+                                        }
+                                        .accessibilityIdentifier("pad-continue-\(offer.device)")
+                                    }
                                 }
+                                .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
                                 .chromeText()
                             }
                         }
@@ -136,51 +141,59 @@ struct PadField: View {
     }
 }
 
-/// Below the empty New Tab field, clear of the software keyboard.
-private struct PadContinueRow: View {
-    let browser: Browser
-    let pages: [Elsewhere.Offer]
-    let width: CGFloat
-    let room: CGFloat
-    let open: (Elsewhere.Offer) -> Void
+/// Both the resting page and the raised field measure the space left by
+/// the sidebar. Leave a glimpse of the next card when the row scrolls.
+struct PadContinueRow<Cards: View>: View {
+    let count: Int
+    var room: CGFloat = .infinity
+    @ViewBuilder let cards: (CGSize) -> Cards
     @ScaledMetric(relativeTo: .subheadline) private var cardHeight: CGFloat = 86
     @ScaledMetric(relativeTo: .subheadline) private var minimumWidth: CGFloat = 250
 
     var body: some View {
         let height = min(room, max(80, cardHeight))
-        let gap: CGFloat = 10
-        let pair = pages.count > 1 && width >= minimumWidth * 2 + gap
-        let scrolls = pages.count > (pair ? 2 : 1)
-        let available = width - (scrolls ? 36 : 0)
-        let cardWidth = pair ? (available - gap) / 2 : min(available, pages.count == 1 ? 420 : width)
-        if height >= 60, cardWidth > 0 {
-            let cards = HStack(spacing: gap) {
-                ForEach(pages, id: \.device) { offer in
-                    Button { open(offer) } label: {
-                        card(offer, width: cardWidth, height: height)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("pad-continue-\(offer.device)")
+        if height >= 60 {
+            GeometryReader { bounds in
+                let width = bounds.size.width
+                let gap: CGFloat = 10
+                let pair = count > 1 && width >= minimumWidth * 2 + gap
+                let scrolls = count > (pair ? 2 : 1)
+                let available = max(0, width - (scrolls ? 36 : 0))
+                let cardWidth = pair ? (available - gap) / 2 : count == 1 ? min(420, width) : available
+                let row = HStack(spacing: gap) {
+                    cards(CGSize(width: cardWidth, height: height))
                 }
-            }
-            Group {
                 if scrolls {
                     ScrollView(.horizontal) {
-                        cards.scrollTargetLayout()
+                        row.scrollTargetLayout()
                     }
                     .scrollTargetBehavior(.viewAligned)
                     .scrollIndicators(.hidden)
                     .scrollDismissesKeyboard(.never)
                 } else {
-                    cards
+                    row.frame(maxWidth: .infinity)
                 }
             }
             .frame(height: height)
-            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+            .buttonStyle(.plain)
         }
     }
+}
 
-    private func card(_ offer: Elsewhere.Offer, width: CGFloat, height: CGFloat) -> some View {
+struct PadContinueCard: View {
+    enum Kind {
+        case continuing
+        case lastClosed(Int)
+        case closedPage
+    }
+
+    let browser: Browser
+    let offer: Elsewhere.Offer
+    let size: CGSize
+    var kind: Kind = .continuing
+
+    var body: some View {
+        let width = size.width, height = size.height
         let shape = RoundedRectangle(cornerRadius: PadField.radius, style: .continuous)
         let compact = width < 300
         return HStack(spacing: 10) {
@@ -191,7 +204,7 @@ private struct PadContinueRow: View {
                             Image(uiImage: image).resizable().scaledToFill()
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         } else {
-                            Image(systemName: offer.kind.symbol).font(.title2).foregroundStyle(Palette.muted)
+                            Image(systemName: fallback).font(.title2).foregroundStyle(Palette.muted)
                         }
                     }
                 }
@@ -204,22 +217,16 @@ private struct PadContinueRow: View {
                     .font(.subheadline.weight(.semibold))
                     .lineLimit(height < 80 ? 1 : 2)
                     .multilineTextAlignment(.leading)
-                HStack(spacing: 5) {
-                    ViewThatFits(in: .horizontal) {
-                        Text("Continue from \(offer.deviceName)").fixedSize()
-                        Text(offer.deviceName)
-                    }
-                    .accessibilityLabel("Continue from \(offer.deviceName)")
-                    if let scroll = offer.page.scroll, scroll.isFinite, scroll > 0 {
-                        Text("· \(Int(min(1, scroll) * 100))% read").fixedSize()
-                    }
-                }
-                .font(.footnote)
-                .lineLimit(1)
-                .foregroundStyle(Palette.ink.opacity(0.68))
+                detail
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .foregroundStyle(Palette.ink.opacity(0.68))
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !compact {
+            if case .lastClosed = kind {
+                Image(systemName: "chevron.up").font(.footnote.weight(.medium))
+                    .foregroundStyle(Palette.muted).accessibilityHidden(true)
+            } else if !compact {
                 Image(systemName: "arrow.up.right").font(.footnote.weight(.medium))
                     .foregroundStyle(Palette.muted).accessibilityHidden(true)
             }
@@ -231,6 +238,36 @@ private struct PadContinueRow: View {
         .background(Palette.ground, in: shape)
         .overlay(shape.strokeBorder(Palette.hairline, lineWidth: 1))
         .contentShape(shape)
+    }
+
+    private var fallback: String {
+        if case .lastClosed = kind { return "square.stack" }
+        return offer.kind.symbol
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch kind {
+        case .lastClosed(let count):
+            HStack(spacing: 6) {
+                Text("Last closed")
+                Label("\(count)", systemImage: "square.stack")
+            }
+        case .continuing, .closedPage:
+            HStack(spacing: 5) {
+                if case .continuing = kind {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Continue from \(offer.deviceName)").fixedSize()
+                        Text(offer.deviceName)
+                    }
+                    .accessibilityLabel("Continue from \(offer.deviceName)")
+                } else {
+                    Text(offer.deviceName)
+                }
+                if let scroll = offer.page.scroll, scroll.isFinite, scroll > 0 {
+                    Text("· \(Int(min(1, scroll) * 100))% read").fixedSize()
+                }
+            }
+        }
     }
 }
 

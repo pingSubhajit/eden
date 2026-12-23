@@ -26,7 +26,6 @@ struct StartPage: View {
     @State private var offerInView = false
     @ObservedObject private var defaultOffer = DefaultBrowserOffer.shared
     @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 330
-    @ScaledMetric(relativeTo: .headline) private var minimumCardWidth: CGFloat = 240
     @ScaledMetric(relativeTo: .footnote) private var minimumPinWidth: CGFloat = 82
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What covers the screen's foot: the bar, or the field and keyboard.
@@ -91,9 +90,11 @@ struct StartPage: View {
             .contentMargins(.bottom, foot, for: .scrollContent)
             .animation(Motion.settle, value: foot)
             .overlayPreferenceValue(ClosedSlot.self) { slot in
-                if let slot {
+                // The phone draws its folded stack here too. On iPad the
+                // folded card stays inside the scrolling row so it clips there.
+                if let slot, openDeck != nil || showingClosed {
                     ClosedDeck(browser: browser, pages: slot.pages, origin: space[slot.bounds],
-                               foot: foot, expanded: $showingClosed) { offer in
+                               compactCards: openDeck == nil, foot: foot, expanded: $showingClosed) { offer in
                         showingClosed = false
                         if offer.device.isEmpty, let url = offer.page.address {
                             browser.select(browser.reopenRecent(url))
@@ -200,42 +201,35 @@ struct StartPage: View {
     @ViewBuilder private func elsewhere(_ pages: [Elsewhere.Offer]) -> some View {
         let closed = lastClosed(now: Date().timeIntervalSince1970)
         let count = pages.count + (closed.isEmpty ? 0 : 1)
-        if count > 0 {
-            let gap: CGFloat = 12
-            // Measure inside the page margins, after the sidebar has taken its share.
-            // A wide iPad shows two at a time, with more a swipe away.
-            let cardWidth: (CGFloat, Axis) -> CGFloat = { width, _ in
-                guard count > 1 else { return width }
-                let half = (width - gap) / 2
-                return DeviceTabs.Kind.here == .ipad && half >= minimumCardWidth ? half : width - 28
+        if count > 0, openDeck == nil {
+            PadContinueRow(count: count) { size in
+                ForEach(pages, id: \.device) { offer in
+                    continueButton(offer) {
+                        PadContinueCard(browser: browser, offer: offer, size: size)
+                    }
+                }
+                if let latest = closed.first {
+                    closedButton(latest, pages: closed) {
+                        PadContinueCard(browser: browser, offer: latest, size: size, kind: .lastClosed(closed.count))
+                    }
+                }
             }
-            // Under the iPad's field, one thing on a wide page rather than
-            // most of it.
-            let height = type == nil ? min(490, max(310, cardHeight)) : min(360, max(230, cardHeight * 0.7))
+            .chromeText()
+        } else if count > 0 {
+            let height = min(490, max(310, cardHeight))
+            let cardWidth: (CGFloat, Axis) -> CGFloat = { width, _ in count == 1 ? width : width - 28 }
             ScrollView(.horizontal) {
-                HStack(spacing: gap) {
-                    ForEach(pages, id: \.device) { carry in
-                        Button { browser.open(carry, in: tab) } label: {
-                            ReturnCard(browser: browser, offer: carry).frame(height: height)
-                        }
-                        .accessibilityIdentifier("continue-elsewhere")
-                        .contextMenu {
-                            if let url = carry.page.address { OpenInNewTab(browser: browser, url: url, source: tab) }
+                HStack(spacing: 12) {
+                    ForEach(pages, id: \.device) { offer in
+                        continueButton(offer) {
+                            ReturnCard(browser: browser, offer: offer).frame(height: height)
                         }
                         .containerRelativeFrame(.horizontal, cardWidth)
                     }
                     if let latest = closed.first {
-                        Button {
-                            withAnimation(still ? nil : Motion.settle) { showingClosed = true }
-                        } label: {
+                        closedButton(latest, pages: closed) {
                             Color.clear.frame(height: height).contentShape(Rectangle())
-                                .anchorPreference(key: ClosedSlot.self, value: .bounds) {
-                                    ClosedSlot(bounds: $0, pages: closed)
-                                }
                         }
-                        .accessibilityLabel("Last closed, \(closed.count), \(latest.page.shownTitle)")
-                        .accessibilityIdentifier("last-closed")
-                        .accessibilityHint("Shows recently closed tabs across devices")
                         .containerRelativeFrame(.horizontal, cardWidth)
                     }
                 }
@@ -250,6 +244,28 @@ struct StartPage: View {
             .padding(.horizontal, -20)
             .padding(.bottom, closed.count > 1 ? 16 : 0)
         }
+    }
+
+    private func continueButton<Card: View>(_ offer: Elsewhere.Offer, @ViewBuilder card: () -> Card) -> some View {
+        Button { browser.open(offer, in: tab) } label: { card() }
+            .accessibilityIdentifier("continue-elsewhere")
+            .contextMenu {
+                if let url = offer.page.address { OpenInNewTab(browser: browser, url: url, source: tab) }
+            }
+    }
+
+    private func closedButton<Card: View>(_ latest: Elsewhere.Offer, pages: [Elsewhere.Offer],
+                                          @ViewBuilder card: () -> Card) -> some View {
+        Button {
+            withAnimation(still ? nil : Motion.settle) { showingClosed = true }
+        } label: {
+            card().anchorPreference(key: ClosedSlot.self, value: .bounds) {
+                ClosedSlot(bounds: $0, pages: pages)
+            }
+        }
+        .accessibilityLabel("Last closed, \(pages.count), \(latest.page.shownTitle)")
+        .accessibilityIdentifier("last-closed")
+        .accessibilityHint("Shows recently closed tabs across devices")
     }
 
     @ViewBuilder private func destinations(_ pins: DeckPins, open: @escaping (StartTarget) -> Void) -> some View {
@@ -442,6 +458,7 @@ private struct ClosedDeck: View {
     let browser: Browser
     let pages: [Elsewhere.Offer]
     let origin: CGRect
+    let compactCards: Bool
     let foot: CGFloat
     @Binding var expanded: Bool
     let open: (Elsewhere.Offer) -> Void
@@ -470,13 +487,20 @@ private struct ClosedDeck: View {
                             // returns to its slot, even after a long vertical scroll.
                             let foldedY = origin.minY - header + position.y - CGFloat(index) * (origin.height + gap)
                             Button { open(offer) } label: {
-                                ReturnCard(browser: browser, offer: offer, closedCount: pages.count,
-                                           stacked: !expanded && index == 0, fetch: expanded || index < 3)
-                                    .frame(width: origin.width, height: origin.height)
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                                            .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
-                                    }
+                                if compactCards {
+                                    let width = min(420, max(0, space.size.width - 40))
+                                    PadContinueCard(browser: browser, offer: offer,
+                                                    size: CGSize(width: width, height: origin.height), kind: .closedPage)
+                                        .chromeText()
+                                } else {
+                                    ReturnCard(browser: browser, offer: offer, closedCount: pages.count,
+                                               stacked: !expanded && index == 0, fetch: expanded || index < 3)
+                                        .frame(width: origin.width, height: origin.height)
+                                        .overlay {
+                                            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                                                .strokeBorder(.white.opacity(0.16), lineWidth: 0.75)
+                                        }
+                                }
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("last-closed-page")

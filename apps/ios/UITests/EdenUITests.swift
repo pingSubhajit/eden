@@ -496,6 +496,35 @@ final class EdenUITests: XCTestCase {
         XCTAssertFalse(card.exists)
     }
 
+    func testFullPageContinueAndLastClosed() throws {
+        try skipUnlessPad()
+        app.terminate()
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        try seedReturnCards()
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        app.launch()
+        app.buttons["hide-column"].tap()
+        let carry = all("continue-elsewhere").firstMatch
+        let closed = all("last-closed").firstMatch
+        XCTAssertTrue(app.buttons["show-column"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(closed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(carry.isHittable)
+        XCTAssertEqual(carry.frame.height, 86, accuracy: 1)
+        XCTAssertEqual(closed.frame.height, carry.frame.height, accuracy: 1)
+        XCTAssertEqual(closed.frame.width, carry.frame.width, accuracy: 1)
+        XCTAssertLessThan(carry.frame.maxX, closed.frame.minX)
+        XCTAssertTrue(closed.label.contains("Page One"))
+        shot("Full-page compact cards")
+        closed.tap()
+        let pages = all("last-closed-page")
+        XCTAssertTrue(pages.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(pages.count, 3)
+        XCTAssertTrue(pages.firstMatch.label.contains("MacBook"))
+        shot("Closed pages on iPad")
+        pages.firstMatch.tap()
+        expectPage("PAGE-ONE")
+    }
+
     func testPadContinueOverAPage() throws {
         try XCTSkipIf(overview, "Uses the iPad New Tab dialog")
         app.terminate()
@@ -541,16 +570,18 @@ final class EdenUITests: XCTestCase {
     func testReturnCardsFitBesideTheSidebar() throws {
         try XCTSkipIf(overview, "Uses the iPad sidebar")
         app.terminate()
-        // The minimum width of a card follows the headline size.
+        // The minimum width of a card follows the subheadline size.
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
         try seedReturnCards()
         app.launch()
         let field = app.buttons["start-field"]
         XCTAssertTrue(field.waitForExistence(timeout: 5))
-        try XCTSkipUnless(field.frame.width >= 492, "Needs room for both cards")
+        try XCTSkipUnless(field.frame.width >= 510, "Needs room for both cards")
         let carry = all("continue-elsewhere").firstMatch
         let closed = all("last-closed").firstMatch
         XCTAssertTrue(carry.isHittable && closed.isHittable)
+        XCTAssertEqual(carry.frame.height, 86, accuracy: 1)
+        XCTAssertEqual(closed.frame.height, carry.frame.height, accuracy: 1)
         XCTAssertEqual(carry.frame.minX, field.frame.minX, accuracy: 1)
         XCTAssertEqual(closed.frame.maxX, field.frame.maxX, accuracy: 1)
         XCTAssertEqual(carry.frame.width, closed.frame.width, accuracy: 1)
@@ -572,6 +603,7 @@ final class EdenUITests: XCTestCase {
         app.launch()
         let carry = all("continue-elsewhere").firstMatch
         XCTAssertTrue(carry.waitForExistence(timeout: 6))
+        XCTAssertGreaterThanOrEqual(carry.frame.height, 310)
         let mac = app.buttons["start-device-mac"]
         mac.tap()
         XCTAssertTrue(all("remote-preview").firstMatch.waitForExistence(timeout: 14))
