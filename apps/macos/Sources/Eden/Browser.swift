@@ -2122,7 +2122,6 @@ final class Browser: NSObject, ObservableObject {
             toggleDownloadsPanel(closes: toggles)
         }
     }
-    @Published var recallHunt = ""
 
     /// History › Clear Browsing Data…, from the menu, its shortcut, or
     /// ⇧⌘Delete with a page editor focused. The clearing controls are part
@@ -11188,14 +11187,14 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // fetch looks broken.
         Favicons.shared.fetch(for: tab)
         guard !tab.omitsHistory, !tab.bench else { return }
-        history.record(url, title: tab.title)
+        history.record(url, title: tab.title, origin: .init(id: Sync.shared.device, kind: .mac))
         // An address you typed that sent you to another site is kept too,
         // so its first letters finish it next time: otherwise only the site
         // it went to was ever in History, and the name you know it by never
         // finished again.
         if let typed, !Webmail.containsDraft(typed.url), typed.load == tab.loadGeneration, Date().timeIntervalSince(typed.at) < 30,
            History.stripped(typed.url.host() ?? "") != History.stripped(url.host() ?? "") {
-            history.record(typed.url, title: tab.title)
+            history.record(typed.url, title: tab.title, origin: .init(id: Sync.shared.device, kind: .mac))
         }
         // The page on screen as it came in, once it has drawn, for its hover
         // card at the next launch: the tab in front when Eden quits is never

@@ -10,6 +10,15 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- History marks visits from your other devices. On Mac and iPad, choose
+  one device or see them all. Older visits with no known device stay in All Devices.
+
+- On Mac, fold days in History, jump with the calendar, filter by site or
+  dates and return to a search after seeing the pages around a visit.
+
+- Remove selected visits on Mac. Clearing a time range now explains which
+  visits and closed tabs it removes on Mac, iPhone and iPad.
+
 - On iPhone, the last row of tiles on a new tab stays above the address bar.
 
 - Visits fade under the History header as you scroll on iPhone and iPad.
