@@ -224,13 +224,13 @@ enum AddressCommand: Equatable {
     static func near(_ typed: String, in browser: Browser) -> AddressCommand? {
         let needle = typed.trimmingCharacters(in: .whitespaces).lowercased()
         guard needle.count >= 3, matching(needle, in: browser) == nil else { return nil }
-        let letters = Array(needle.utf8)
+        let word = Fuzzy.Word(Array(needle.utf8))
         let available = allCases.filter { $0.available(in: browser) }
         // Closest match first, then the order above.
         let tests: [(String) -> Bool] = [
             { $0.hasPrefix(needle) || $0.split(separator: " ").contains { $0.hasPrefix(needle) } },
             { $0.split(separator: " ").contains { Fuzzy.abbreviates(needle, $0) } },
-            { Fuzzy.nearly(letters, in: $0) },
+            word.nearly(in:),
         ]
         for test in tests {
             if let found = available.first(where: { $0.aliases.contains(where: test) }) { return found }

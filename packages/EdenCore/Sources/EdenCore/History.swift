@@ -45,6 +45,7 @@ private struct PageText: Sendable {
     public let host: String
     public let homepage: Bool
     public let findable: String
+    public let initials: Fuzzy.Initials
     /// Prefixes its visits count for: host, host/team, host/team/api.
     public let trail: [String]
     public var weight = 0.0
@@ -252,12 +253,14 @@ public final class History: ObservableObject {
         let searchable = stripped(address)
         let host = (shownURL.host()?.lowercased() ?? "")
         let bareHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+        let findable = title.lowercased() + " " + searchable
         return PageText(
             address: address,
             searchable: searchable,
             host: bareHost,
             homepage: isHomepage(shownURL),
-            findable: title.lowercased() + " " + searchable,
+            findable: findable,
+            initials: Fuzzy.Initials(findable),
             trail: trail(of: searchable)
         )
     }
@@ -682,14 +685,17 @@ public final class History: ObservableObject {
             known(site, fit)
         }
 
-        // Room left: a typo (#762), fit 1. Slowest, so only then, from three letters.
-        guard best.count < limit, needle.count >= 3 else { return best.map(\.0) }
+        // Only a word of four letters or more can need a second pass.
+        guard best.count < limit, bytes.count >= 4 else { return best.map(\.0) }
+        let fuzzy = words.map(Fuzzy.Word.init)
+        guard fuzzy.contains(where: \.allowsTypo) else { return best.map(\.0) }
         for (key, text) in pageText {
-            guard Fuzzy.match(words, in: text.findable) == 0, let visit = visits[key] else { continue }
+            guard Fuzzy.match(fuzzy, in: text.findable, initials: text.initials) == 0,
+                  let visit = visits[key] else { continue }
             visited(visit, text, 1)
         }
         for site in History.knownText where !visitedHosts.contains(site.host) {
-            guard Fuzzy.match(words, in: site.findable) == 0 else { continue }
+            guard Fuzzy.match(fuzzy, in: site.findable) == 0 else { continue }
             known(site, 1)
         }
 
