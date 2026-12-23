@@ -62,7 +62,16 @@ final class Browser: NSObject, ObservableObject {
     }
     /// Named tab sections in the current space, in display order.
     @Published var tabGroups: [TabGroup] = []
-    @Published var editingGroupID: UUID?
+    @Published var editingGroupID: UUID? {
+        didSet {
+            if editingGroupID != nil { requestsAtRename = (focusRequest, findFocus) }
+        }
+    }
+    /// A blank tab's address field or Find can appear behind the name.
+    /// Only a later request, such as ⌘L or ⌘F, takes the keys from it.
+    private var requestsAtRename = (address: 0, find: 0)
+    var namingGroup: Bool { editingGroupID != nil && requestsAtRename == (focusRequest, findFocus) }
+    var namingInColumn: Bool { editingTab != nil || namingGroup }
     /// The group whose icon is being picked, above the line or under it
     /// (GroupIconPicker).
     @Published var iconGroupID: UUID?
@@ -8939,7 +8948,7 @@ final class Browser: NSObject, ObservableObject {
     /// a second at most, and only typing: a key with ⌘ or ⌃ is a shortcut.
     func holdKey(_ event: NSEvent) -> Bool {
         guard let asked = focusAsked, CACurrentMediaTime() - asked < 0.5,
-              fieldShowing, editingTab == nil,
+              fieldShowing, !namingInColumn,
               event.modifierFlags.intersection([.command, .control]).isEmpty
         else { return false }
         if heldKeys.isEmpty {

@@ -330,6 +330,7 @@ final class TabActionsTests: XCTestCase {
         browser.finding = true
         try await Task.sleep(for: .milliseconds(300))
         let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The heading's field must have the keys")
+        XCTAssertEqual(editor.string, "Group 1")
         editor.insertText("Reading", replacementRange: editor.selectedRange())
 
         XCTAssertNil(take(try escape(in: window)), "taken")
@@ -338,6 +339,55 @@ final class TabActionsTests: XCTestCase {
         // The field goes, and ends its edit as it does.
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(browser.tabGroups.first { $0.id == id }?.name, "Group 1")
+    }
+
+    func testAnExplicitFindRequestLeavesTheGroupName() async throws {
+        let browser = makeBrowser()
+        browser.prefs.usesTabGroups = true
+        browser.select(browser.tabs[0])
+        let (_, window) = try await keys(of: browser)
+        let id = browser.addTabGroup(containing: browser.tabs[1])
+        try await Task.sleep(for: .milliseconds(300))
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        editor.insertText("Reading", replacementRange: editor.selectedRange())
+        browser.openFind()
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertNil(browser.editingGroupID)
+        XCTAssertEqual(browser.columnGroup(id)?.name, "Reading")
+        let find = try XCTUnwrap(window.firstResponder as? NSTextView)
+        find.insertText("word", replacementRange: find.selectedRange())
+        XCTAssertEqual(browser.needle, "word")
+    }
+
+    func testNewGroupTakesTheKeysFromTheBlankTabUntilAnotherFieldIsAskedFor() async throws {
+        let browser = makeBrowser()
+        browser.prefs.usesTabGroups = true
+        browser.select(browser.tabs[0])
+        let (_, window) = try await keys(of: browser)
+        browser.folded = true
+        browser.newGroup()
+        let group = try XCTUnwrap(browser.editingGroupID)
+        XCTAssertFalse(browser.holdKey(try escape(in: window)), "the address field must not hold the name's keys")
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertTrue(browser.peeking)
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(editor.string, "Group 1")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 7))
+        editor.insertText("Reading", replacementRange: editor.selectedRange())
+
+        // Losing focus as a menu closes, with no other control taking it.
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        try await Task.sleep(for: .milliseconds(250))
+        let again = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(again.string, "Reading")
+        XCTAssertEqual(again.selectedRange(), NSRange(location: 7, length: 0))
+        again.insertText(" List", replacementRange: again.selectedRange())
+
+        browser.edit()
+        try await Task.sleep(for: .milliseconds(450))
+        XCTAssertNil(browser.editingGroupID)
+        XCTAssertEqual(browser.columnGroup(group)?.name, "Reading List")
+        XCTAssertTrue((window.firstResponder as? NSTextView)?.delegate is AddressField.Field)
     }
 
     /// A window for the browser, and what its keys go through first

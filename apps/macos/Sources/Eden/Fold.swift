@@ -374,10 +374,11 @@ struct Fold: View {
             browser.peeking = false
             browser.setFolded(hides)
         }
-        // The address typed into a row is done with, and the pointer went
-        // elsewhere while it was: the column goes the way it would have.
-        .onChange(of: browser.editingTab) { _, editing in
-            if editing == nil, !inside, browser.peeking { peek(false) }
+        // New Group can be asked for with the column folded. Keep the
+        // name in sight even if the pointer left while its menu was up.
+        .onChange(of: browser.namingInColumn, initial: true) { _, naming in
+            if naming, folding { peek(true) }
+            if !naming, !inside, browser.peeking { peek(false) }
         }
         // The same for the field raised from the column's address bar, and
         // for the site's controls hanging from it.
@@ -520,7 +521,7 @@ struct Fold: View {
             guard leaving == nil else { return }
             let going = DispatchWorkItem {
                 leaving = nil
-                guard browser.editingTab == nil, !holding else { return }
+                guard !browser.namingInColumn, !holding else { return }
                 browser.peek(false)
             }
             leaving = going

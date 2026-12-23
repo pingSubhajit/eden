@@ -547,6 +547,49 @@ final class SidebarPressTests: XCTestCase {
         XCTAssertEqual(browser.tabGroups.first { $0.id == id }?.name, "Group 1")
     }
 
+    /// A menu still closing can refuse the first request for the keys.
+    /// Refuse it here without putting up a menu on the user's screen.
+    private final class MenuWindow: NSWindow {
+        var refuseOnce: (() -> Void)?
+
+        override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+            if responder is NameField.Field, let refuseOnce {
+                self.refuseOnce = nil
+                refuseOnce()
+                return false
+            }
+            return super.makeFirstResponder(responder)
+        }
+    }
+
+    func testFolderNameRetriesAfterMenuDismissalButNotAfterCancellation() async throws {
+        let browser = makeBrowser()
+        let window = MenuWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: browser.prefs.sideWidth, height: 500),
+                                styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: SideBar(browser: browser, prefs: browser.prefs))
+        window.orderFrontRegardless()
+        windows.append(window)
+        window.refuseOnce = {}
+        let id = try XCTUnwrap(browser.newKeptGroup())
+        defer { browser.ungroupKept(id) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(window.refuseOnce)
+        let editor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        XCTAssertEqual(editor.string, "New Folder")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 0, length: 10))
+        editor.doCommand(by: #selector(NSResponder.cancelOperation(_:)))
+        try await settle()
+
+        window.refuseOnce = { browser.editingGroupID = nil }
+        browser.editingGroupID = id
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertNil(window.refuseOnce)
+        XCTAssertNil(browser.editingGroupID)
+        XCTAssertFalse(window.firstResponder is NSTextView)
+        XCTAssertEqual(browser.columnGroup(id)?.name, "New Folder")
+    }
+
     /// Well below the rows and the New Tab row, above the column's foot.
     private func clickBelowTheRows(in window: NSWindow) async throws {
         let point = NSPoint(x: 70, y: 150)

@@ -82,6 +82,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On iPhone and iPad, a keyboard shortcut pressed right after changing tabs now acts on the tab in front. ⌘D could pin the tab you had just left.
 - On iPad, Settings and the Last closed cards call it an iPad, not an iPhone. The path to your downloads matches the Files app: On My iPad › Eden › Downloads.
 - The field guide on iPhone and iPad says how to change tabs from the sidebar as well as from the address bar at the bottom.
+- On Mac, moving tabs into or out of groups and folders, pinning or unpinning them clears the selection. New group and folder names scroll into view, ready to type.
 - On Mac, add a live folder to the sidebar with a feed or site address. It keeps the latest twelve posts on this Mac and checks for new ones every half hour.
 - First Light is the new app icon on Mac, iPhone and iPad. Inside Eden and on the website, the original arch stays in place.
 - On Mac, the sidebar and Control-Tab show which tabs are using your camera, microphone or screen. Click the camera or microphone to pause or resume it.

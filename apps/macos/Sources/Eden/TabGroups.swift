@@ -98,7 +98,7 @@ struct GroupHeading: View {
 
     private func toggle() { browser.toggleTabGroup(group.id) }
 
-    private func stopRenaming() { browser.editingGroupID = nil }
+    private func stopRenaming() { if editing { browser.editingGroupID = nil } }
 
     /// Its name, chevron and icon: a tab title's strength, up under the
     /// pointer as a row's is.
@@ -141,6 +141,7 @@ struct GroupHeading: View {
                 NameField(text: Binding(get: { draft ?? group.name }, set: { draft = $0 }),
                           size: prefs.sideTitle, weight: .semibold, ink: group.colour.ink,
                           placeholder: placeholder, label: placeholder,
+                          namingGroup: { editing && browser.namingGroup },
                           commit: commit, cancel: stopRenaming)
                 // Its line's height, as a row's field has it: given the
                 // heading's, it would set the name at the top of it.

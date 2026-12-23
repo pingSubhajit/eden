@@ -452,11 +452,22 @@ struct SideBar: View {
                             guard let id else { return }
                             let representative = browser.activeSplit?.left ?? id
                             DispatchQueue.main.async {
-                                guard !fits else { return }
+                                guard !fits, browser.editingGroupID == nil else { return }
                                 // Without the glide on a test run: a hidden
                                 // probe's window draws no frames, and the
                                 // scroll stopped where its first one left it.
                                 withAnimation(Store.testing ? nil : Motion.glide) { proxy.scrollTo(representative) }
+                            }
+                        }
+                        // The heading, not the whole group, needs to fit.
+                        // Wait for its place in the new layout before moving.
+                        .onChange(of: browser.editingGroupID, initial: true) { _, id in
+                            guard let id else { return }
+                            DispatchQueue.main.async {
+                                guard browser.editingGroupID == id, browser.namingGroup else { return }
+                                withAnimation(Store.testing ? nil : Motion.glide) {
+                                    proxy.scrollTo(SideItemID.group(id))
+                                }
                             }
                         }
                         // A turn of the run loop later: the folded column
@@ -467,6 +478,7 @@ struct SideBar: View {
                         .onAppear {
                             guard let id = browser.activeID else { return }
                             DispatchQueue.main.async {
+                                guard browser.editingGroupID == nil else { return }
                                 proxy.scrollTo(browser.activeSplit?.left ?? id, anchor: .center)
                             }
                         }
@@ -1029,6 +1041,7 @@ struct SideBar: View {
         let surface = SideGroup(colour: group.colour, folded: folded, lit: lit, showsRows: held.showsRows,
                                 indent: GroupLook.indent) {
             GroupHeading(browser: browser, group: group, interactive: drawn.live)
+                .id(SideItemID.group(group.id))
         } rows: {
             // Its rows each at its place under the heading, only those in
             // sight built, as at the top of an area; all of them while it is

@@ -910,7 +910,7 @@ struct AddressField: NSViewRepresentable {
             // request reaches the field over the page just left too, in the
             // moment before it goes: answered there, the keys went with it
             // and were left to the window, which beeps at every key.
-            guard owns(field) else { return }
+            guard owns(field), !browser.namingGroup else { return }
             guard let window = field.window else {
                 field.arrived = { [weak self, weak field] in
                     DispatchQueue.main.async {

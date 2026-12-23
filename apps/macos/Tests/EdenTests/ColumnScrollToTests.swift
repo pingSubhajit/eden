@@ -87,6 +87,46 @@ final class ColumnScrollToTests: XCTestCase {
         XCTAssertNotNil(Bench.hoverRows[first.id], "built again")
     }
 
+    /// A new group far below the page in front, then a folder back at
+    /// the top. Check the editor itself against the scroll's visible rect.
+    func testNamingBringsOffscreenHeadingsIntoViewInBothAreas() async throws {
+        let (browser, tabs, window) = try await setUpColumn(tabs: 160, height: 400)
+        browser.prefs.usesTabGroups = true
+        let scroll = try XCTUnwrap(column(in: window))
+        let clip = scroll.contentView
+        func visibleName() -> NameField.Field? {
+            func find(_ view: NSView) -> NameField.Field? {
+                if let field = view as? NameField.Field, field.currentEditor() != nil { return field }
+                for child in view.subviews {
+                    if let field = find(child) { return field }
+                }
+                return nil
+            }
+            guard let field = find(clip), clip.bounds.contains(field.convert(field.bounds, to: clip)) else { return nil }
+            return field
+        }
+
+        XCTAssertLessThan(clip.bounds.minY, 40)
+        let last = try XCTUnwrap(tabs.last)
+        browser.extendTabSelection(to: last, modifiers: .command)
+        browser.extendTabSelection(to: tabs[0], modifiers: .command)
+        browser.extendTabSelection(to: tabs[tabs.count - 2], modifiers: .command)
+        let group = try XCTUnwrap(browser.addTabGroup(containing: browser.carried(with: last)))
+        try await until { visibleName() != nil }
+        XCTAssertEqual(visibleName()?.stringValue, browser.columnGroup(group)?.name)
+        XCTAssertGreaterThan(clip.bounds.minY, 3000)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+
+        browser.editingGroupID = nil
+        try await settle()
+        let folder = try XCTUnwrap(browser.newKeptGroup())
+        defer { browser.ungroupKept(folder) }
+        try await until { visibleName() != nil }
+        XCTAssertEqual(visibleName()?.stringValue, "New Folder")
+        XCTAssertLessThan(clip.bounds.minY, 40)
+        XCTAssertEqual(browser.activeID, tabs[0].id)
+    }
+
     // MARK: - helpers
 
     private func setUpColumn(tabs count: Int = 30, height: CGFloat = 400) async throws -> (Browser, [Eden.Tab], NSWindow) {
