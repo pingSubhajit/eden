@@ -82,9 +82,9 @@ struct TileFace: ViewModifier {
     }
 }
 
-/// A pin as a tile: its site's icon, or its letter till the icon comes;
-/// the pin you are on in the live grey; a small ring at its foot while its
-/// page loads, and a mark in its corner when every space shows it.
+/// A pin as a tile: its site's icon, or its letter till the icon comes, a
+/// ring there while its page loads; the pin you are on in the live grey; and
+/// a mark in its corner when every space shows it.
 struct PinTile: View {
     let pin: ShownPin
     let live: Bool
@@ -92,14 +92,9 @@ struct PinTile: View {
     var markSize: CGFloat = 22
 
     var body: some View {
-        PinMark(pin: pin, size: markSize)
+        PinFace(pin: pin, size: markSize)
             .foregroundStyle(live ? Palette.ink : Palette.muted)
             .modifier(TileFace(size: size, live: live))
-            .overlay(alignment: .bottom) {
-                if pin.tab.isLoading {
-                    LoadingRing(size: Metrics.pinRing).padding(.bottom, 4)
-                }
-            }
             .overlay(alignment: .topTrailing) {
                 if pin.shared {
                     Image(systemName: "square.on.square").font(.system(size: 8, weight: .semibold))

@@ -362,10 +362,11 @@ extension Tokens {
         public static let ring: CGFloat = 12
         public static let ringLine: CGFloat = 1.6
         /// A pin's tile at the foot of the tabs, and on the start page, where
-        /// its name is under it; and the smaller ring at a loading pin's foot.
+        /// its name is under it; and the ring in a loading pin's place, as a
+        /// share of its icon's size, the Mac's.
         public static let pinTile: CGFloat = 50
         public static let startTile: CGFloat = 56
-        public static let pinRing: CGFloat = 9
+        public static let pinRing: CGFloat = 11.0 / 16
         /// A capsule of glass with one thing to do in it (an empty room's
         /// New Tab, an error page's Try Again): its height at the usual text
         /// size, and the room either side of its words.

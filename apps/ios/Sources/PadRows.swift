@@ -744,8 +744,8 @@ private struct ColumnRow: View {
     }
 }
 
-/// A pinned square: its site's icon, lit in the icon's own colour while its
-/// tab is in front.
+/// A pinned square: its site's icon, or a ring while its page loads, lit in
+/// the icon's own colour while its tab is in front.
 private struct ColumnSquare: View {
     let browser: Browser
     let column: ColumnState
@@ -766,16 +766,13 @@ private struct ColumnSquare: View {
             if live { browser.goHome(pin.tab) } else { browser.select(pin.tab) }
             column.pick()
         } label: {
-            PinMark(pin: pin, size: 22)
+            PinFace(pin: pin, size: 22)
                 .foregroundStyle(live ? Palette.ink : greys.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
                     shape.fill(live ? greys.pinLive : hovering ? greys.hover : greys.tile)
                         .overlay { if let accent { PinGlow(colour: accent) } }
                         .animation(nil, value: live)
-                }
-                .overlay(alignment: .bottom) {
-                    if pin.tab.isLoading { LoadingRing(size: Metrics.pinRing).padding(.bottom, 4) }
                 }
                 .contentShape(shape)
         }

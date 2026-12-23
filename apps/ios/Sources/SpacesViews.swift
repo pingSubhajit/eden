@@ -215,6 +215,25 @@ struct PinMark: View {
     }
 }
 
+/// A pin's face on a square or a tile: a turning ring in its place while its
+/// page loads, as on the Mac's squares. A row has its ring at its end, and
+/// its icon stays.
+struct PinFace: View {
+    let pin: ShownPin
+    let size: CGFloat
+
+    var body: some View {
+        Group {
+            if pin.tab.isLoading {
+                LoadingRing(size: size * Metrics.pinRing)
+            } else {
+                PinMark(pin: pin, size: size)
+            }
+        }
+        .frame(width: size, height: size)
+    }
+}
+
 extension View {
     /// Its colours turned over, light for dark, when `on`.
     @ViewBuilder func turnedOver(_ on: Bool) -> some View {

@@ -12,6 +12,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 - On iPhone, the homepage's opening is sharp behind the clock again until it settles into its frame. So is any page's full-screen picture that fills the space there.
 - On iPhone and iPad, many more sites show their icon in place of a letter: those that have it only as an SVG or written into the page, and those whose page is slow to finish. Icons come sooner too.
+- On iPhone and iPad, a pinned tab shows its loading ring in place of its icon, as on the Mac. The ring was squeezed in under it.
 - On the Mac, a site's black shape for pinned tabs is no longer taken for its icon.
 - On iPhone, a page goes behind the clock only if it leaves room for it. Sites that ask for the whole screen without leaving any had their headers hidden there.
 - On iPhone and iPad, a page that asks for just the room above the address bar now gets it. Its last button or line used to sit behind the bar.
