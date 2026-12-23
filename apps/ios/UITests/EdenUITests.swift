@@ -385,9 +385,7 @@ final class EdenUITests: XCTestCase {
         shot("Closed here")
     }
 
-    func testLastClosedAcrossDevices() throws {
-        try XCTSkipUnless(overview, "Uses the phone start page")
-        app.terminate()
+    private func seedReturnCards() throws {
         let now = Date().timeIntervalSince1970
         app.launchEnvironment["EDEN_REMOTE_TABS"] = """
         [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now),"front":0,
@@ -398,6 +396,39 @@ final class EdenUITests: XCTestCase {
                     {"title":"On the coast","url":"\(try fixture("coast.html"))","at":\(now - 3)},
                     {"title":"Older copy","url":"\(try fixture("page-one.html"))","at":\(now - 5)}]}]
         """
+    }
+
+    func testReturnCardsFitBesideTheSidebar() throws {
+        try XCTSkipIf(overview, "Uses the iPad sidebar")
+        app.terminate()
+        // The minimum width of a card follows the headline size.
+        app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL"]
+        try seedReturnCards()
+        app.launch()
+        let field = app.buttons["start-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        try XCTSkipUnless(field.frame.width >= 492, "Needs room for both cards")
+        let carry = all("continue-elsewhere").firstMatch
+        let closed = all("last-closed").firstMatch
+        XCTAssertTrue(carry.isHittable && closed.isHittable)
+        XCTAssertEqual(carry.frame.minX, field.frame.minX, accuracy: 1)
+        XCTAssertEqual(closed.frame.maxX, field.frame.maxX, accuracy: 1)
+        XCTAssertEqual(carry.frame.width, closed.frame.width, accuracy: 1)
+        XCTAssertEqual(carry.frame.midY, closed.frame.midY, accuracy: 1)
+        XCTAssertLessThan(carry.frame.maxX, closed.frame.minX)
+        shot("Return cards")
+        closed.tap()
+        let back = app.buttons["last-closed-back"]
+        XCTAssertTrue(back.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        back.tap()
+        XCTAssertTrue(closed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(carry.isHittable)
+    }
+
+    func testLastClosedAcrossDevices() throws {
+        try XCTSkipUnless(overview, "Uses the phone start page")
+        app.terminate()
+        try seedReturnCards()
         app.launch()
         let carry = all("continue-elsewhere").firstMatch
         XCTAssertTrue(carry.waitForExistence(timeout: 6))

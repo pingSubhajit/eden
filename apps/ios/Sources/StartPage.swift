@@ -17,6 +17,7 @@ struct StartPage: View {
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var showingClosed = false
     @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 330
+    @ScaledMetric(relativeTo: .headline) private var minimumCardWidth: CGFloat = 240
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What covers the screen's foot: the bar, or the field and keyboard.
     @Environment(\.footNow) private var foot
@@ -169,11 +170,19 @@ struct StartPage: View {
         let closed = lastClosed(now: now)
         if carry != nil || !closed.isEmpty {
             let paired = carry != nil && !closed.isEmpty
+            let gap: CGFloat = 12
+            // Measure inside the page margins, after the sidebar has taken its share.
+            // When both cards fit, the row has nothing to scroll.
+            let cardWidth: (CGFloat, Axis) -> CGFloat = { width, _ in
+                guard paired else { return width }
+                let half = (width - gap) / 2
+                return DeviceTabs.Kind.here == .ipad && half >= minimumCardWidth ? half : width - 28
+            }
             // Under the iPad's field, one thing on a wide page rather than
             // most of it.
             let height = type == nil ? min(490, max(310, cardHeight)) : min(360, max(230, cardHeight * 0.7))
             ScrollView(.horizontal) {
-                HStack(spacing: 12) {
+                HStack(spacing: gap) {
                     if let carry {
                         Button { browser.open(carry, in: tab) } label: {
                             ReturnCard(browser: browser, offer: carry).frame(height: height)
@@ -182,7 +191,7 @@ struct StartPage: View {
                         .contextMenu {
                             if let url = carry.page.address { OpenInNewTab(browser: browser, url: url, source: tab) }
                         }
-                        .containerRelativeFrame(.horizontal) { width, _ in width - (paired ? 28 : 0) }
+                        .containerRelativeFrame(.horizontal, cardWidth)
                     }
                     if let latest = closed.first {
                         Button {
@@ -196,7 +205,7 @@ struct StartPage: View {
                         .accessibilityLabel("Last closed, \(closed.count), \(latest.page.shownTitle)")
                         .accessibilityIdentifier("last-closed")
                         .accessibilityHint("Shows recently closed tabs across devices")
-                        .containerRelativeFrame(.horizontal) { width, _ in width - (paired ? 28 : 0) }
+                        .containerRelativeFrame(.horizontal, cardWidth)
                     }
                 }
                 .buttonStyle(.plain)

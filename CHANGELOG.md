@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, New Tab shows Continue and Last closed side by side when both cards fit.
 - On iPhone, the homepage's opening is sharp behind the clock again until it settles into its frame. So is any page's full-screen picture that fills the space there.
 - On iPhone and iPad, many more sites show their icon in place of a letter: those that have it only as an SVG or written into the page, and those whose page is slow to finish. Icons come sooner too.
 - On iPad, Reload is beside Back and Forward in the sidebar, no longer in the address, and the menu there opens from all of its end rather than from its three dots alone.
