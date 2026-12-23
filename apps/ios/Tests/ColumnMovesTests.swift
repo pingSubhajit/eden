@@ -49,6 +49,52 @@ struct ColumnMovesTests {
         browser.put(.tab(tab.id), at: place, in: Space.firstID)
     }
 
+    @Test func closeAboveAndBelowRespectTheGroupAndRecheckTheMenu() throws {
+        let (browser, tabs) = try opened()
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        browser.assign(group, to: [tabs[3]])
+        let menu = browser.neighbourActions(for: tabs[1])
+        let above = try #require(menu.first { $0.title == "Close Tabs Above" })
+        let below = try #require(menu.first { $0.title == "Close Tabs Below" })
+        browser.pin(tabs[2])
+        below.perform()
+        #expect(browser.tabs.count == 4)
+        above.perform()
+        #expect(browser.looseTabs.map(\.id) == [tabs[1].id, tabs[3].id])
+        #expect(browser.shownPins.count == 1)
+        browser.assign(group, to: [tabs[1]])
+        let action = try #require(browser.neighbourActions(for: tabs[1]).first { $0.title == "Close Tabs Below" })
+        action.perform()
+        #expect(browser.members(of: group.id).map(\.id) == [tabs[1].id])
+    }
+
+    @Test func selectionFollowsColumnOrderAndStaysInOneRoom() throws {
+        let (browser, tabs) = try opened()
+        let column = ColumnState()
+        browser.assign(DeviceTabs.Group(id: UUID(), name: "Reading"), to: [tabs[0], tabs[2]])
+        column.toggle(tabs[0], in: browser)
+        column.toggle(tabs[1], in: browser, range: true)
+        #expect(column.selection(in: browser).map(\.id) == [tabs[0].id, tabs[2].id, tabs[1].id])
+        column.toggle(tabs[2], in: browser)
+        #expect(column.selected == [tabs[0].id, tabs[1].id])
+        let secret = browser.newTab(url: a, private: true, select: false)
+        column.toggle(secret, in: browser)
+        #expect(column.selected == [secret.id])
+        column.closeSelection(in: browser)
+        #expect(column.confirmingPrivateClose)
+        #expect(browser.privateTabs.first === secret)
+        column.confirmingPrivateClose = false
+        column.toggle(tabs[3], in: browser)
+        column.toggle(tabs[1], in: browser)
+        browser.close(tabs[3])
+        column.pruneSelection(in: browser)
+        #expect(column.selected == [tabs[1].id])
+        column.closeSelection(in: browser)
+        #expect(!column.selecting)
+        #expect(browser.looseTabs.map(\.id) == [tabs[0].id, tabs[2].id])
+        #expect(browser.privateTabs.first === secret)
+    }
+
     @Test func aTabIsPinnedWhereItIsPutDownAndLetGoOfUnderTheLine() throws {
         let (browser, tabs) = try opened()
         put(tabs[1], at: .square(0), in: browser)

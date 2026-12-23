@@ -65,6 +65,7 @@ struct PadBrowser: View {
         .overlay { front }
         .background(StatusBarStyle(style: statusBar))
         .modifier(TabRename(tab: $column.renaming))
+        .deletePinQuestion($column.deletingPin, browser: browser)
         .pinQuestions($column.asking, browser: browser)
         .groupQuestions($column.askingGroup, browser: browser)
         .modifier(BrowserKeys(browser: browser, typing: typing, sheet: $sheet, column: column,

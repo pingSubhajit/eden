@@ -67,6 +67,20 @@ struct ColumnPlanTests {
         #expect(ColumnPlan(contents, sizes: sizes, carrying: true, shelf: true).frame(of: .shelf) == nil, "it has squares")
     }
 
+    @Test func draggingATabOverADeviceFindsItsHeadingAndItsNestedPages() throws {
+        var column = contents
+        let section = ColumnContents.Device.Section(group: group, pages: ["a"])
+        column.devices = [.init(id: "mac", sections: [section], opened: true)]
+        let target = aim(.tab(ids[5]), in: column)
+        for id in [ColumnPlan.ID.device("mac"), .section("mac", group), .page("mac", "a")] {
+            let frame = try #require(target.plan(at: nil).frame(of: id))
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            #expect(target.device(at: point, holding: nil) == "mac")
+            #expect(aim(.block(folder), in: column).device(at: point, holding: nil) == nil)
+        }
+        #expect(target.device(at: .zero, holding: nil) == nil)
+    }
+
     @Test func anotherDevicesPagesShowOnlyOnceOpened() {
         let section = ColumnContents.Device.Section(group: group, pages: ["a", "b"])
         var column = ColumnContents(devices: [.init(id: "mac", sections: [.init(group: nil, pages: ["c"]), section])])

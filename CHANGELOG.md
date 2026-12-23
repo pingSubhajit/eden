@@ -10,6 +10,16 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, a device's tab count, groups and Open All Here now follow the Space shown in the sidebar.
+
+- A green dot on iPad marks pages already open here. Hover over another device’s tab to close it, hold it to share it, or drag a tab onto the device to send it.
+
+- On iPhone and iPad, copy all links from a device, group or folder. Close tabs above or below a tab within its group or among ungrouped tabs.
+
+- On iPad, hold a tab and choose Select Tabs, or use Command-click and Shift-click. Copy or close the selection, group tabs or send them to another device.
+
+- On iPad, hold a closed pin to delete it. Eden asks before closing all private tabs.
+
 - Continue and Last Closed use compact cards on iPad New Tab, with larger previews on iPhone and in narrow iPad windows.
 
 - With the iPad sidebar hidden, New Tab shows pinned shortcuts together and gives pages and folders their own rows.

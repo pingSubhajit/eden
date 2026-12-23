@@ -410,6 +410,15 @@ nonisolated struct ColumnAim {
         ColumnPlan(shown(at: place), sizes: sizes, carrying: true, shelf: squares)
     }
 
+    /// The whole device, including expanded groups, takes a tab.
+    func device(at point: CGPoint, holding: ColumnPlace?) -> String? {
+        guard case .tab = cargo, !contents.devices.isEmpty else { return nil }
+        for surface in plan(at: holding).surfaces where surface.frame.contains(point) {
+            if case .device(let id) = surface.id { return id }
+        }
+        return nil
+    }
+
     func place(at point: CGPoint, holding: ColumnPlace?) -> ColumnPlace {
         let place = nearest(to: point, holding: holding)
         guard place.isKept, !isShared else { return place }

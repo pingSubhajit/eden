@@ -107,6 +107,12 @@ extension Browser {
     }
 }
 
+extension Array where Element == DeviceTabs.Page {
+    var copyLinks: TabAction {
+        .copyLinks(compactMap { Continuity.page($0.address) })
+    }
+}
+
 struct CloseElsewhere: View {
     let browser: Browser
     let device: DeviceTabs

@@ -129,14 +129,7 @@ struct TabOverview: View {
         let wanted: [UUID] = director.resting ? pages.map(\.id) : []
         content(levels, pins: pins, shown: shown)
         .groupQuestions($askingGroup, browser: browser) { focus = $0.id }
-        .alert("Delete Pin?",
-               isPresented: Binding(get: { deletingPin != nil }, set: { if !$0 { deletingPin = nil } }),
-               presenting: deletingPin) { pin in
-            Button("Delete Pin", role: .destructive) { browser.deleteClosedPin(pin) }
-            Button("Cancel", role: .cancel) {}
-        } message: { pin in
-            Text("This removes “\(pin.def.label)” from everywhere it’s pinned, including synced devices.")
-        }
+        .deletePinQuestion($deletingPin, browser: browser)
         .alert("Close tab on \(closing?.deviceName ?? "")?",
                isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
                presenting: closing) { target in
@@ -459,7 +452,7 @@ struct TabOverview: View {
         guard !showingPrivate else { return }
         switch destination {
         case .device(let device):
-            browser.sendFromDeck(source, to: device)
+            browser.sendDraggedTab(source, to: device)
         case .folder(let folder):
             if browser.fileFromDeck(source, into: folder) {
                 positions[folder] = source
@@ -541,6 +534,7 @@ struct TabOverview: View {
         if let folder = item.folder {
             var list: [TabAction] = []
             list.append(TabAction("Open Stack", "rectangle.stack") { expand(item.id) })
+            if let copy = browser.copyFolderLinks(folder) { list.append(copy) }
             list.append(TabAction("Rename…", "pencil") { asking = .renameFolder(folder) })
             list.append(TabAction("Delete Folder", "folder.badge.minus", destructive: true) { browser.deleteFolder(folder.id) })
             return list
@@ -573,6 +567,8 @@ struct TabOverview: View {
                         if path.last == item.id { pop() }
                     })
                 }
+                let pages = item.group.map { group in device.tabs.filter { $0.group == group.id } } ?? device.tabs
+                list.append(pages.copyLinks)
                 list.append(TabAction("Refresh Tabs", "arrow.clockwise") { browser.sync?.refresh() })
             } else if let group = item.group {
                 list += browser.groupActions(group, asking: $askingGroup)
