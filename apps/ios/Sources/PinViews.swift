@@ -2,7 +2,7 @@ import EdenCore
 import SwiftUI
 
 // Pins on iPhone and iPad are where pages are kept, as on the Mac: squares,
-// rows, and folders of rows. The iPhone's start page shows them as tiles.
+// rows, and folders of rows. The full-page iPad layout keeps that order.
 // In its deck only squares are tiles: rows are cards, and folders open into
 // decks of their own. The iPad's column has them as the Mac's does
 // (PadRows.swift).
@@ -101,19 +101,6 @@ struct PinTile: View {
                         .foregroundStyle(Palette.muted).padding(5)
                 }
             }
-    }
-}
-
-/// A folder of pinned rows as a tile: its icon, or a folder.
-struct FolderTile: View {
-    let folder: PinFolder
-    let size: TileSize
-
-    var body: some View {
-        FolderMark(folder: folder)
-            .font(.system(size: 19))
-            .foregroundStyle(Palette.muted)
-            .modifier(TileFace(size: size))
     }
 }
 
