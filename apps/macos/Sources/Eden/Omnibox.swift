@@ -172,15 +172,18 @@ struct Omnibox: View {
         ZStack(alignment: .top) {
             if showing {
                 if over { catcher }
-                ContinuePages(browser.showsContinueCards ? sync.elsewhere : []) { pages in
+                // Typing hides the cards. Keep their order through sync
+                // updates until the field itself is dismissed.
+                ContinuePages(browser.supportsContinueCards ? sync.elsewhere : []) { pages in
+                    let showCards = browser.showsContinueCards && !pages.isEmpty
                     // Leave room for suggestions in a short window. The field
                     // stays put when the first keystroke hides the previews.
                     let available = room - guideHeight
-                    let height = pages.isEmpty ? 0 : min(154, max(88, available * 0.34))
-                    VStack(spacing: 12) {
-                        panel(room: min(Layout.listMost, available - height - (pages.isEmpty ? 0 : 12)))
-                        if !pages.isEmpty {
-                            ContinueStrip(pages: pages, width: width, height: height) { offer in
+                    let reserved = showCards ? ContinueStrip.height + ContinueStrip.gap : 0
+                    VStack(spacing: ContinueStrip.gap) {
+                        panel(room: min(Layout.listMost, available - reserved))
+                        if showCards {
+                            ContinueStrip(pages: pages, width: width) { offer in
                                 if showing, browser.showsContinueCards { browser.take(Suggestion(offer)) }
                             }
                         }

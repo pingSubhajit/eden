@@ -10,6 +10,12 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, clearing the New Tab field brings the cards back in the same order, even if another device synced while you typed.
+
+- On iPad, the empty New Tab dialog shows a Continue card for each recent device. Start typing and the cards give way to suggestions.
+
+- On Mac, a single Continue card sits in the centre below New Tab. Up to three fit side by side, with each preview beside its title.
+
 - On Mac, Continue cards sit below the New Tab field. On iPhone and iPad, swipe through them before Last closed. Each device used in the last 15 minutes gets its own card, and the cards stay in order while New Tab is open.
 - A device with no page to share no longer hides a recent page from another device.
 

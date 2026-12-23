@@ -191,7 +191,10 @@ struct PadBrowser: View {
         // The column makes room for a window's own buttons itself. Without
         // it they are over the page.
         let top = insets.top + (hidden ? browser.windowButtons : 0)
-        return TabContent(browser: browser, tab: tab, searching: typing.searching, type: hidden ? nil : {
+        // When typing over an empty page the dialog owns the cards.
+        // Don't leave a second set visible behind it.
+        let coverStart = typing.searching || (composing && place == .page && !isPrivate)
+        return TabContent(browser: browser, tab: tab, searching: coverStart, type: hidden ? nil : {
             overAddress = false
             typing.start(over: browser.active)
         })

@@ -9176,11 +9176,15 @@ final class Browser: NSObject, ObservableObject {
 
     /// The centred New Tab panel has room for previews. A split's
     /// empty pane already has a list of tabs to bring into the pair.
-    var showsContinueCards: Bool {
+    var supportsContinueCards: Bool {
         guard fieldShowing, fieldMode != .thisTab, barField == nil, active?.shy != true,
-              !welcoming, siteChip == nil, nothingAsked else { return false }
+              !welcoming else { return false }
         if let active, active.isBlank, split(for: active) != nil { return false }
         return true
+    }
+
+    var showsContinueCards: Bool {
+        supportsContinueCards && siteChip == nil && nothingAsked
     }
 
     /// Keep the text shortcut in address fields without cards.

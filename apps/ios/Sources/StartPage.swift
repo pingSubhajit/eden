@@ -135,7 +135,11 @@ struct StartPage: View {
                     }
             }
             ContinuePages(browser.elsewhere) { pages in
-                elsewhere(pages)
+                // The iPad field shows its own cards. Keep the order here,
+                // without loading or exposing a second set underneath.
+                if !searching || openDeck != nil {
+                    elsewhere(pages)
+                }
             }
             // Two empty spaces can replace one draft with another
             // without taking StartPage out of the view hierarchy.
@@ -453,9 +457,6 @@ private struct ReturnCard: View {
     var stacked = false
     var fetch = true
     @State private var captionHeight: CGFloat = 54
-    @State private var recalled: (RemotePicture, UIImage)?
-    @State private var loaded: (ContinuePicture, UIImage)?
-    @Environment(\.accessibilityReduceMotion) private var still
 
     // The tint reaches full strength at the first line of the caption.
     private static let shade: [Gradient.Stop] = (0...16).map { step in
@@ -463,20 +464,15 @@ private struct ReturnCard: View {
         return .init(color: .black.opacity(0.64 * t * t * (3 - 2 * t)), location: CGFloat(t))
     }
 
-    private var key: ContinuePicture? {
-        browser.settings.phone.sharePictures ? ContinuePicture(offer: offer) : nil
-    }
-
-    private var image: UIImage? {
-        if let loaded, loaded.0 == key { return loaded.1 }
-        guard let request = RemotePicture(offer.page, browser: browser), request.canRecall else { return nil }
-        if let recalled, recalled.0 == request { return recalled.1 }
-        return CardPictures.shared.fronts.images[request]
-    }
-
     var body: some View {
+        ReturnPicture(browser: browser, offer: offer, fetch: fetch) { image in
+            card(image: image)
+        }
+    }
+
+    private func card(image: UIImage?) -> some View {
         let page = offer.page
-        VStack(alignment: .leading, spacing: 7) {
+        return VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 7) {
                 Image(systemName: closedCount > 0 ? "clock.arrow.circlepath" : offer.kind.symbol)
                 Text(stacked ? "Last closed" : closedCount > 0 ? offer.deviceName : "Continue from \(offer.deviceName)").lineLimit(1)
@@ -522,35 +518,63 @@ private struct ReturnCard: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
         .contentShape(Rectangle())
-        .task(id: RemotePicture(page, browser: browser)) {
-            guard let request = RemotePicture(page, browser: browser), request.canRecall, image == nil else { return }
-            let ticket = RemotePictures.saved.ticket()
-            // Closing the last tab can show New Tab while its picture is
-            // still being written. Give that local write time to finish.
-            for delay in offer.device.isEmpty ? [0, 150, 500] : [0] {
-                try? await Task.sleep(for: .milliseconds(delay))
-                guard !Task.isCancelled, ticket == RemotePictures.saved.ticket() else { return }
-                if let saved = await RemotePictures().recalled(request), !Task.isCancelled,
-                   ticket == RemotePictures.saved.ticket() {
-                    recalled = (request, saved)
-                    return
+    }
+}
+
+/// The start page and the iPad field can show the same page. Both use
+/// the saved picture until a matching preview arrives from the device.
+struct ReturnPicture<Content: View>: View {
+    let browser: Browser
+    let offer: Elsewhere.Offer
+    var fetch = true
+    let content: (UIImage?) -> Content
+    @State private var recalled: (RemotePicture, UIImage)?
+    @State private var loaded: (ContinuePicture, UIImage)?
+    @Environment(\.accessibilityReduceMotion) private var still
+
+    private var key: ContinuePicture? {
+        browser.settings.phone.sharePictures ? ContinuePicture(offer: offer) : nil
+    }
+
+    private var image: UIImage? {
+        if let loaded, loaded.0 == key { return loaded.1 }
+        guard let request = RemotePicture(offer.page, browser: browser), request.canRecall else { return nil }
+        if let recalled, recalled.0 == request { return recalled.1 }
+        return CardPictures.shared.fronts.images[request]
+    }
+
+    var body: some View {
+        let page = offer.page
+        content(image)
+            .task(id: RemotePicture(page, browser: browser)) {
+                guard let request = RemotePicture(page, browser: browser), request.canRecall, image == nil else { return }
+                let ticket = RemotePictures.saved.ticket()
+                // Closing the last tab can show New Tab while its picture is
+                // still being written. Give that local write time to finish.
+                for delay in offer.device.isEmpty ? [0, 150, 500] : [0] {
+                    try? await Task.sleep(for: .milliseconds(delay))
+                    guard !Task.isCancelled, ticket == RemotePictures.saved.ticket() else { return }
+                    if let saved = await RemotePictures().recalled(request), !Task.isCancelled,
+                       ticket == RemotePictures.saved.ticket() {
+                        recalled = (request, saved)
+                        return
+                    }
                 }
             }
-        }
-        .task(id: fetch ? key : nil) {
-            guard fetch, let key, loaded?.0 != key else { return }
-            // The tab list and the picture travel separately. Give a late
-            // asset another chance without hiding the title or delaying taps.
-            for delay in [0, 2, 6] {
-                try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled else { return }
-                if let bytes = await browser.sync?.picture(for: key), let image = UIImage(data: bytes),
-                   !Task.isCancelled {
-                    withAnimation(still ? nil : Motion.quick) { loaded = (key, image) }
-                    return
+            .task(id: fetch ? key : nil) {
+                guard fetch, let key, loaded?.0 != key else { return }
+                // The tab list and the picture travel separately. Give a late
+                // asset another chance without hiding the title or delaying taps.
+                for delay in [0, 2, 6] {
+                    try? await Task.sleep(for: .seconds(delay))
+                    guard !Task.isCancelled else { return }
+                    if let bytes = await browser.sync?.picture(for: key), let image = UIImage(data: bytes),
+                       !Task.isCancelled {
+                        withAnimation(still ? nil : Motion.quick) { loaded = (key, image) }
+                        return
+                    }
                 }
             }
-        }
     }
 }
 

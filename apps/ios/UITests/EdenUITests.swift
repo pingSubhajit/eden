@@ -426,8 +426,7 @@ final class EdenUITests: XCTestCase {
         """
     }
 
-    func testContinueFromTwoDevices() throws {
-        app.terminate()
+    private func seedTwoDevices() throws {
         let now = Date().timeIntervalSince1970
         app.launchEnvironment["EDEN_REMOTE_TABS"] = """
         [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now - 120),"front":0,
@@ -436,6 +435,59 @@ final class EdenUITests: XCTestCase {
           "tabs":[{"title":"Page One","url":"\(try fixture("page-one.html"))"}],
           "closed":[{"title":"Page Two","url":"\(try fixture("page-two.html"))","at":\(now - 1)}]}]
         """
+    }
+
+    func testPadContinueFromNewTabDialog() throws {
+        try XCTSkipIf(overview, "Uses the iPad New Tab dialog")
+        app.terminate()
+        try seedReturnCards()
+        app.launch()
+        let resting = app.buttons["start-field"]
+        XCTAssertTrue(resting.waitForExistence(timeout: 8))
+        let centre = resting.frame.midX
+        resting.tap()
+        let field = app.textFields["address-field"]
+        let card = app.buttons["pad-continue-mac"]
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(all("continue-elsewhere").firstMatch.exists)
+        XCTAssertGreaterThan(card.frame.minY, field.frame.maxY)
+        XCTAssertEqual(card.frame.midX, centre, accuracy: 2)
+        XCTAssertLessThanOrEqual(card.frame.width, 420)
+        shot("One device below the iPad field")
+        field.typeText("garden")
+        XCTAssertTrue(card.waitForNonExistence(timeout: 5))
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(card.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        app.buttons["cancel"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.1)).tap()
+        XCTAssertTrue(resting.waitForExistence(timeout: 5))
+        newPrivateTab()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(card.exists)
+    }
+
+    func testPadContinueOverAPage() throws {
+        try XCTSkipIf(overview, "Uses the iPad New Tab dialog")
+        app.terminate()
+        try seedTwoDevices()
+        app.launch()
+        try open("page-two.html", showing: "PAGE-TWO")
+        newTab()
+        let first = app.buttons["pad-continue-studio"]
+        let second = app.buttons["pad-continue-mac"]
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        XCTAssertTrue(second.waitForExistence(timeout: 5))
+        XCTAssertLessThan(first.frame.minX, second.frame.minX)
+        XCTAssertEqual(first.frame.width, second.frame.width, accuracy: 1)
+        shot("Two devices below the iPad field")
+        if second.frame.midX > app.frame.maxX { first.swipeLeft() }
+        second.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(app.textFields["address-field"].waitForNonExistence(timeout: 5))
+        expectPage("The winter garden")
+    }
+
+    func testContinueFromTwoDevices() throws {
+        app.terminate()
+        try seedTwoDevices()
         app.launch()
         let cards = all("continue-elsewhere")
         let first = cards.element(boundBy: 0)
