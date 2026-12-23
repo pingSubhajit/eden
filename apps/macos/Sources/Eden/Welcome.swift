@@ -109,8 +109,7 @@ struct WelcomePanel: View {
         case .newTab:
             Store.settings.set(true, forKey: FirstRun.guideOffer)
             browser.newTab()
-        case .finished:
-            Store.settings.set(!Links.isDefault, forKey: FirstRun.defaultOffer)
+        case .finished: break
         case .skip:
             if !hasPage { browser.newTab() }
         }
@@ -182,7 +181,6 @@ extension Browser {
 struct FirstTabOffers: View {
     let browser: Browser
     @AppStorage(FirstRun.guideOffer, store: Store.settings) private var guide = false
-    @AppStorage(FirstRun.defaultOffer, store: Store.settings) private var makeDefault = false
 
     var body: some View {
         if guide {
@@ -197,22 +195,6 @@ struct FirstTabOffers: View {
                 Button("Dismiss", systemImage: "xmark") { guide = false }.labelStyle(.iconOnly)
             }
             .buttonStyle(.plain).padding(14)
-        } else if makeDefault, browser.tabs.contains(where: { !$0.shy && Continuity.page($0.restAddress) != nil }),
-                  !Links.isDefault {
-            ViewThatFits {
-                HStack { Text("Open links in Eden"); Spacer(); actions }
-                actions
-            }.padding(12)
-        }
-    }
-
-    @ViewBuilder private var actions: some View {
-        Pill("Not now") { makeDefault = false }
-        Pill("Make default", filled: true) {
-            makeDefault = false
-            Links.becomeDefault { worked in
-                if !worked { browser.announce("macOS didn’t change the default browser", look: .problem) }
-            }
         }
     }
 }

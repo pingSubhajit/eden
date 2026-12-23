@@ -22,6 +22,7 @@ struct SideBar: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject var spotify = SpotifyPlayer.shared
     @State private var tabPlayerHeight: CGFloat?
+    @ObservedObject private var defaultOffer = DefaultBrowserOffer.shared
 
     /// The app can mirror playback in a tab. Let the tab own the controls
     /// even while its song details load or the app catches up after a pause.
@@ -173,6 +174,16 @@ struct SideBar: View {
                 pages(rest)
 
                 Spacer(minLength: 0)
+                if defaultOffer.visible, !browser.welcoming, browser.active?.shy != true,
+                   !browser.folded || browser.peeking {
+                    DefaultBrowserCard {
+                        Links.becomeDefault { worked in
+                            if !worked { browser.announce("macOS didn’t change the default browser", look: .problem) }
+                        }
+                    }
+                    .onAppear { defaultOffer.appeared() }
+                    .padding(.vertical, 8)
+                }
             }
             .padding(.horizontal, 10)
             // Clear of the foot, which sits over the sidebar's bottom edge,

@@ -1087,6 +1087,10 @@ struct ContentView: View {
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 resting?.isHidden = true
                 browser.appBack()
+                DefaultBrowserOffer.shared.active(isDefault: Links.isDefault)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                DefaultBrowserOffer.shared.leave()
             }
             .onChange(of: browser.fieldShowing) { _, showing in
                 if showing {
@@ -1101,6 +1105,7 @@ struct ContentView: View {
             .animation(Motion.settle, value: browser.styling)
         .onAppear {
             watchKeys()
+            if NSApp.isActive { DefaultBrowserOffer.shared.active(isDefault: Links.isDefault) }
             browser.askFocus()
             // Over a page, the page has the keys from the start. Left with
             // the window, the Mac's keyboard navigation handed them to the
