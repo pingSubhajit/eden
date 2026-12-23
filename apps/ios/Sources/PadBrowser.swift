@@ -127,7 +127,8 @@ struct PadBrowser: View {
                 PadGround(browser: browser, column: column)
                     .onColumnGlass(shape, stage: stage, as: .ground)
                     .allowsHitTesting(false)
-                PadColumn(browser: browser, column: column, tab: shown, composing: composing, over: hidden, sheet: $sheet) {
+                PadColumn(browser: browser, column: column, tab: shown, composing: composing, over: hidden,
+                          visible: standing != .away, sheet: $sheet) {
                     overAddress = true
                     typing.start(over: browser.active)
                 } newTab: {
@@ -194,6 +195,7 @@ struct PadBrowser: View {
             overAddress = false
             typing.start(over: browser.active)
         })
+            .environment(\.startPageInFront, standing != .over && sheet == nil && !typing.editing)
             .environment(\.pageTop, top)
             .environment(\.pageCovered, hidden && browser.picking == nil ? foot : 0)
             .environment(\.footNow, hidden ? foot : 0)

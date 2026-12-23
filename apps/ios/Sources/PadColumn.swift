@@ -38,6 +38,7 @@ struct PadColumn: View {
     /// Not beside the page but over it, or away: it can be kept open there.
     /// Beside it, it can be put away.
     let over: Bool
+    let visible: Bool
     @Binding var sheet: BrowserSheet?
     /// The address tapped, to type over it.
     let type: () -> Void
@@ -46,6 +47,7 @@ struct PadColumn: View {
     let hide: () -> Void
 
     private var isPrivate: Bool { browser.active?.isPrivate == true }
+    @ObservedObject private var defaultOffer = DefaultBrowserOffer.shared
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,6 +65,15 @@ struct PadColumn: View {
                     Color.black
                     LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: 10)
                 }
+            }
+            // New Tab has its own copy. Never put two invitations in one window.
+            if visible, defaultOffer.visible, !isPrivate, tab?.url != nil {
+                DefaultAppsCard()
+                    .onChange(of: sheet == nil && !composing, initial: true) { _, inFront in
+                        if inFront { defaultOffer.appeared() }
+                    }
+                    .padding(.horizontal, ColumnLook.gutter)
+                    .padding(.bottom, 4)
             }
             foot
         }

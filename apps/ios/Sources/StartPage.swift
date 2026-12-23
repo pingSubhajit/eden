@@ -2,6 +2,12 @@ import CoreImage.CIFilterBuiltins
 import EdenCore
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Only the live page sets this. A swipe can draw another copy of New Tab
+    /// beside it, and the tab overview keeps the page alive underneath.
+    @Entry var startPageInFront = false
+}
+
 /// New Tab keeps the pages you can return to within thumb reach.
 struct StartPage: View {
     let browser: Browser
@@ -16,6 +22,9 @@ struct StartPage: View {
     private let type: (() -> Void)?
     @Environment(\.accessibilityReduceMotion) private var still
     @State private var showingClosed = false
+    @Environment(\.startPageInFront) private var inFront
+    @State private var offerInView = false
+    @ObservedObject private var defaultOffer = DefaultBrowserOffer.shared
     @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 330
     @ScaledMetric(relativeTo: .headline) private var minimumCardWidth: CGFloat = 240
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -117,6 +126,14 @@ struct StartPage: View {
                 .accessibilityIdentifier("private-note")
         } else {
             FirstTabOffers(browser: browser)
+            if defaultOffer.visible, !searching {
+                DefaultAppsCard()
+                    .onScrollVisibilityChange { offerInView = $0 }
+                    .onDisappear { offerInView = false }
+                    .onChange(of: offerInView && inFront && !showingClosed && opened == nil) { _, visible in
+                        if visible { defaultOffer.appeared() }
+                    }
+            }
             elsewhere
             let pending = browser.pendingBookmarks
             if !pending.isEmpty {

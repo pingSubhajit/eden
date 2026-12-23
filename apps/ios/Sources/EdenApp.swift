@@ -72,6 +72,7 @@ struct EdenApp: App {
             // Going to the background, the app may not come back: what was
             // asked to be written is written, and synced.
             if now == .background {
+                DefaultBrowserOffer.shared.leave()
                 browser.protectPrivateTabs()
                 SessionWrite().start(.shared)
                 browser.flush()
@@ -79,6 +80,7 @@ struct EdenApp: App {
             browser.sync?.active(now == .active)
             // In front, the phone is unlocked: whatever waited on it is read.
             if now == .active {
+                DefaultBrowserOffer.shared.active(isDefault: try? UIApplication.shared.isDefault(.webBrowser))
                 SessionCookies.shared.protectedData(open: UIApplication.shared.isProtectedDataAvailable)
                 browser.expireInactiveTabs()
                 browser.active?.resumeSessionChecks()

@@ -30,9 +30,7 @@ struct Welcome: View {
             case .newTab:
                 browser.newTab()
                 Store.settings.set(true, forKey: FirstRun.guideOffer)
-            case .finished:
-                Store.settings.set(true, forKey: FirstRun.defaultOffer)
-            case .skip: break
+            case .finished, .skip: break
             }
         }
         .interactiveDismissDisabled()
@@ -52,8 +50,6 @@ extension Browser {
 struct FirstTabOffers: View {
     let browser: Browser
     @AppStorage(FirstRun.guideOffer, store: Store.settings) private var guide = false
-    @AppStorage(FirstRun.defaultOffer, store: Store.settings) private var makeDefault = false
-    @Environment(\.openURL) private var openURL
 
     var body: some View {
         if guide {
@@ -68,21 +64,17 @@ struct FirstTabOffers: View {
                 Button("Dismiss", systemImage: "xmark") { guide = false }.labelStyle(.iconOnly)
             }
             .buttonStyle(.plain).frame(minHeight: 44)
-        } else if makeDefault, browser.ordinaryTabs.contains(where: { Continuity.page($0.url) != nil }),
-                  let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Open links in Eden").font(.headline)
-                Text("Choose Eden in Default Apps to open links from other apps here.").font(.callout)
-                HStack(spacing: 20) {
-                    Button("Open Default Apps") {
-                        makeDefault = false
-                        openURL(url)
-                    }.buttonStyle(.borderedProminent)
-                    Button("Not now") { makeDefault = false }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading).padding()
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        }
+    }
+}
+
+/// Both places on iPad share the same action and dismissal.
+struct DefaultAppsCard: View {
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) {
+            DefaultBrowserCard { openURL(url) }
         }
     }
 }

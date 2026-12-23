@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Eden waits until your third day of use to ask about opening links by default. The card sits at the foot of the sidebar on Mac and iPad, and on New Tab on iPhone and iPad. Not now gives you a month before it asks again.
+
 - On iPad, New Tab shows Continue and Last closed side by side when both cards fit.
 - On iPhone, the homepage's opening is sharp behind the clock again until it settles into its frame. So is any page's full-screen picture that fills the space there.
 - On iPhone and iPad, many more sites show their icon in place of a letter: those that have it only as an SVG or written into the page, and those whose page is slow to finish. Icons come sooner too.

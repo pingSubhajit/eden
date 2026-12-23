@@ -385,6 +385,34 @@ final class EdenUITests: XCTestCase {
         shot("Closed here")
     }
 
+    func testDefaultBrowserCard() throws {
+        app.terminate()
+        app.launchEnvironment["EDEN_DEFAULT_PREVIEW"] = UUID().uuidString
+        try seedReturnCards()
+        app.launch()
+        let later = app.buttons["default-browser-later"]
+        XCTAssertTrue(later.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertEqual(all("default-browser-choose").count, 1)
+        shot("New Tab invitation")
+        if app.buttons["start-field"].exists {
+            all("continue-elsewhere").firstMatch.tap()
+            expectPage("The winter garden")
+            XCTAssertTrue(later.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertLessThan(later.frame.maxY, app.buttons["column-settings"].frame.minY)
+            XCTAssertLessThan(later.frame.maxX, app.webViews.firstMatch.frame.minX)
+            let choose = app.buttons["default-browser-choose"]
+            XCTAssertEqual(choose.frame.midX, later.frame.midX, accuracy: 1)
+            XCTAssertLessThanOrEqual(choose.frame.maxY, later.frame.minY + 1)
+            shot("Sidebar invitation")
+        }
+        later.tap()
+        XCTAssertTrue(later.waitForNonExistence(timeout: 5))
+        app.terminate()
+        app.launchEnvironment["EDEN_FRESH"] = nil
+        app.launch()
+        XCTAssertFalse(later.exists)
+    }
+
     private func seedReturnCards() throws {
         let now = Date().timeIntervalSince1970
         app.launchEnvironment["EDEN_REMOTE_TABS"] = """

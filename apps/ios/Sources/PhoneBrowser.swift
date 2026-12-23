@@ -67,6 +67,7 @@ struct PhoneBrowser: View {
                 // beneath it to touches or VoiceOver.
                 .allowsHitTesting(!director.shown)
                 .accessibilityHidden(veiled || director.shown)
+                .environment(\.startPageInFront, !director.shown && !veiled && sheet == nil && !menuShown)
                 .environment(\.pageCovered, covered)
                 .environment(\.footNow, footInset)
                 .environment(\.pageTop, top)
