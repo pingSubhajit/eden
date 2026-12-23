@@ -980,6 +980,7 @@ final class Extensions: NSObject, ObservableObject {
     private func load(_ item: Installed) async -> Bool {
         let ticket = loadTickets[item.id, default: 0] + 1
         loadTickets[item.id] = ticket
+        forgetRestarts(item.id)
         if let forgetting = forgetting[item.id] { await forgetting.value }
         // The shim this build of Eden carries, in place of whatever the
         // build that installed it carried — away from the main thread: the
@@ -1098,6 +1099,7 @@ final class Extensions: NSObject, ObservableObject {
     @discardableResult
     private func unload(_ id: String, replacingContext: Bool = true) -> Bool {
         loadTickets[id, default: 0] += 1
+        forgetRestarts(id)
         notStarted[id] = nil
         guard let context = contexts[id] else { return false }
         var unloaded = false
@@ -1322,10 +1324,7 @@ final class Extensions: NSObject, ObservableObject {
         }
     }
 
-    /// An extension whose worker won't start again: unloaded and loaded,
-    /// as a relaunch would — at most once a minute, so one that can never
-    /// start doesn't go round in circles.
-    private var revived: [String: Date] = [:]
+    private var restarts: [String: ExtensionWorkerRestarts] = [:]
     private var reloading: Set<String> = []
     /// Recent failed native messages, per extension and host.
     private var failures: [String: [Date]] = [:]
@@ -1407,17 +1406,28 @@ final class Extensions: NSObject, ObservableObject {
             guard let self, self.loadedAt[id] == loaded, !self.sessionRulesGiven.contains(id),
                   Store.settings.bool(forKey: "extensions.kept.\(id)"),
                   let context = self.contexts[id], context.webExtension.hasBackgroundContent else { return }
-            context.loadBackgroundContent { _ in }
+            let worker = self.workerRestarts(for: context)
+            context.loadBackgroundContent { [weak worker] error in
+                if error == nil { MainActor.assumeIsolated { worker?.started() } }
+            }
         }
     }
 
-    @discardableResult
-    func revive(_ id: String, because reason: String) -> Bool {
-        guard let item = installed.first(where: { $0.id == id }), item.enabled,
-              let context = contexts[id],
-              Date().timeIntervalSince(revived[id] ?? .distantPast) > 60 else { return false }
-        let popup = ExtensionPopup.shared.extensionID == id ? ExtensionPopup.shared.view?.url : nil
-        revived[id] = Date()
+    func workerRestarts(for context: WKWebExtensionContext) -> ExtensionWorkerRestarts? {
+        let id = context.uniqueIdentifier
+        guard contexts[id] === context, context.isLoaded,
+              installed.contains(where: { $0.id == id && $0.enabled }) else { return nil }
+        return restarts[id]
+    }
+
+    private func forgetRestarts(_ id: String) {
+        restarts.removeValue(forKey: id)?.cancel()
+        if let old = errorWatchers.removeValue(forKey: id) { NotificationCenter.default.removeObserver(old) }
+        sessionKept[id] = nil
+    }
+
+    private func revive(_ context: WKWebExtensionContext, because reason: String, ticket: UUID) {
+        let id = context.uniqueIdentifier
         // chrome.storage.session lives for the browser's session, and Chrome
         // never empties it when it restarts a worker. WebKit empties it with
         // the unload below, so a restart Eden made itself signed out an
@@ -1426,16 +1436,19 @@ final class Extensions: NSObject, ObservableObject {
         // back by the new worker's shim as it starts (sessionKeeper in
         // ExtensionShims): there its writes are in order with the worker's
         // own, so nothing the worker sets is written over.
-        Task { [weak self] in
+        Task { [weak self, weak context] in
+            guard let context, let worker = self?.workerRestarts(for: context) else { return }
             let kept = await Extensions.sessionStorage(of: context)
-            guard let self, self.contexts[id] === context else { return }
-            self.reload(id, context, popup: popup, because: reason, keeping: kept)
+            guard let self, self.workerRestarts(for: context) === worker,
+                  let history = worker.takeRestart(ticket) else { return }
+            self.reload(id, context, because: reason, keeping: kept, history: history)
         }
-        return true
     }
 
-    private func reload(_ id: String, _ context: WKWebExtensionContext, popup: URL?, because reason: String,
-                        keeping kept: [String: Any]?) {
+    private func reload(_ id: String, _ context: WKWebExtensionContext, because reason: String,
+                        keeping kept: [String: Any]?, history: ExtensionWorkerRestarts.History) {
+        let popup = ExtensionPopup.shared.browser(for: id)
+        let view = popup == nil ? nil : ExtensionPopup.shared.view
         guard unload(id, replacingContext: false) else { return }
         workersChanged()
         noteError("restarted the extension: \(reason)", for: id)
@@ -1459,16 +1472,19 @@ final class Extensions: NSObject, ObservableObject {
             try controller.load(context)
             contexts[id] = context
             openAside(in: context)
-            watch(context)
+            watch(context, history: history)
             ShortcutStore.shared.adopt(context, id: id)
             actionsChanged += 1
-            if let popup {
-                Task { [weak self] in
-                    guard let self, self.contexts[id] === context, context.isLoaded else { return }
-                    ExtensionPopup.shared.show(popup, for: context, from: self.anchor(for: id))
+            if let popup, let view, let url = view.url, let worker = restarts[id] {
+                Task { [weak self, weak popup, weak view, weak worker] in
+                    guard let self, let popup, let view, let worker,
+                          self.workerRestarts(for: context) === worker,
+                          ExtensionPopup.shared.view === view, view.url == url else { return }
+                    ExtensionPopup.shared.show(url, for: context, from: self.anchor(for: id, in: popup), in: popup)
                 }
             }
         } catch {
+            sessionKept[id] = nil
             if contexts[id] == nil, !context.isLoaded {
                 ExtensionWorkerRecovery.shared.unregister(id)
             }
@@ -1495,7 +1511,9 @@ final class Extensions: NSObject, ObservableObject {
     /// the restart started.
     private var sessionKept: [String: (values: [String: Any], at: Date)] = [:]
 
-    func takeSessionKept(_ id: String) -> [String: Any]? {
+    func takeSessionKept(for context: WKWebExtensionContext) -> [String: Any]? {
+        guard workerRestarts(for: context) != nil else { return nil }
+        let id = context.uniqueIdentifier
         guard let kept = sessionKept.removeValue(forKey: id), Date().timeIntervalSince(kept.at) < 60 else { return nil }
         return kept.values
     }
@@ -1540,22 +1558,28 @@ final class Extensions: NSObject, ObservableObject {
     /// What it is given or gives back from now on, written down (see
     /// ExtensionOptionalGrants).
     private var grantWatchers: [String: [NSObjectProtocol]] = [:]
-    private func watch(_ context: WKWebExtensionContext) {
+    private func watch(_ context: WKWebExtensionContext, history: ExtensionWorkerRestarts.History = .init()) {
         let id = context.uniqueIdentifier
         grantWatchers[id]?.forEach { NotificationCenter.default.removeObserver($0) }
         grantWatchers[id] = ExtensionOptionalGrants.observe(context)
-        if let old = errorWatchers[id] { NotificationCenter.default.removeObserver(old) }
-        errorWatchers[id] = NotificationCenter.default.addObserver(forName: WKWebExtensionContext.errorsDidUpdateNotification, object: context, queue: .main) { [weak self, weak context] _ in
+        guard context.webExtension.hasBackgroundContent else { return }
+        let worker = ExtensionWorkerRestarts(history: history, start: { [weak self, weak context] finish in
+            guard let context, self?.workerRestarts(for: context) != nil else { return }
+            context.loadBackgroundContent { error in MainActor.assumeIsolated { finish(error == nil) } }
+        }, restart: { [weak self, weak context] reason, ticket in
+            guard let context else { return }
+            self?.revive(context, because: reason.rawValue, ticket: ticket)
+        }, stopped: { [weak self] in
+            self?.noteError("Stopped after \(ExtensionWorkerRestarts.limit) restarts. Reload the extension to try again.", for: id)
+        })
+        restarts[id] = worker
+        errorWatchers[id] = NotificationCenter.default.addObserver(forName: WKWebExtensionContext.errorsDidUpdateNotification, object: context, queue: .main) { [weak self, weak context, weak worker] _ in
             MainActor.assumeIsolated {
-                guard let self, let context, self.contexts[id] === context else { return }
+                guard let context, let worker, self?.workerRestarts(for: context) === worker else { return }
                 let failed = Extensions.errors(of: context).contains {
                     $0.domain == WKWebExtensionContext.errorDomain && $0.code == WKWebExtensionContext.Error.backgroundContentFailedToLoad.rawValue
                 }
-                guard failed else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-                    guard let self, self.contexts[id] === context else { return }
-                    self.revive(id, because: "its worker failed to start")
-                }
+                if failed { worker.reportedFailure() }
             }
         }
     }
@@ -1675,7 +1699,6 @@ final class Extensions: NSObject, ObservableObject {
         errors[id] = nil
         Extensions.setSettings([:], for: id)
         Store.settings.removeObject(forKey: "extensions.granted.\(id)")
-        sessionKept[id] = nil
         ExtensionOptionalGrants.forget(id)
         grantWatchers[id]?.forEach { NotificationCenter.default.removeObserver($0) }
         grantWatchers[id] = nil

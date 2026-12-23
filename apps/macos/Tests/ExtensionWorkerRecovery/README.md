@@ -27,6 +27,12 @@ The content-script case fails with disconnect count 0 instead of 1. The
 existing `ExtensionPortTests` extracted a later block past the early return;
 its simulated `inContent` condition does not establish real content coverage.
 
+Run `swift test --filter ExtensionWorkerRestartsTests` for the restart clock.
+A failed start during the first minute queues one retry. Further retries wait
+two, four and eight minutes. After five restarts that fail, only a new load
+resets the count. Before that limit, a worker found running after ten minutes
+gets a fresh count.
+
 On macOS 15.4+, also run `swift test --filter ExtensionWorkerPortTests` and
 `swift build -c release`. The Node suite covers both entry paths, native event
 deduplication and lastError, explicit disconnect, fresh/reentrant connections,
@@ -54,9 +60,9 @@ bridge path, so the original error reporting is retained. This fixture correctio
 does not establish that malformed-extension error reporting is safe. Initial
 echoes and recovery counts remain required.
 
-It exercises healthy wake, a bounded real worker event-loop stall, two explicit
-native revives separated by the unchanged 60-second cooldown, refusal during
-cooldown, fresh echoes and a 160-second silent-port idle/wake window. The
+It exercises healthy wake, a bounded real worker event-loop stall, an immediate
+restart and two requests inside the next minute that cause one delayed restart
+without another request, fresh echoes and a 160-second silent-port idle/wake window. The
 worker's per-start nonce establishes whether WebKit really replaced it within
 the same context. If it did not, that branch is reported as not covered.
 `--admission-only` runs just local extension admission and initial echoes for
@@ -114,13 +120,14 @@ are involved. Build with the repository's `./build.sh` instructions.
    It does NOT disable the shim's ping and is not evidence of a dead worker.
    Click “Request native recovery” in the second extension tab. Record exactly
    one disconnect for each old port. Click “Fresh content connection” and
-   “Connect”, then verify fresh echoes. Repeat after the native 60-second
-   cooldown; the old callbacks must stay at one.
+   “Connect”, then verify fresh echoes. Request recovery twice more within
+   the first minute. The fresh ports stay open until that minute ends, then
+   disconnect once without another request. Old callbacks stay at one.
 4. Separately exercise real failure detection with the worker stopped/unresponsive
    in Web Inspector, or a controlled native startup failure. Trigger the existing
    send/connect worker check and record which native path performed recovery.
-   Exercise `background.wake` recovery independently; a healthy no-op wake and a
-   cooldown-refused revive must not generate a synthetic disconnect.
+   Exercise `background.wake` recovery independently. A healthy wake and a
+   pending restart must leave the current ports open.
 5. Pause startup briefly (below the existing worker-check deadline), open ports,
    then resume. Record no synthetic disconnect while startup is merely slow.
    Also check a content script in a cross-origin child frame and an extension
@@ -209,7 +216,7 @@ parent. Admission verifies that the parent cannot read the child's
 its origin. The child reports its independent document audit and actual
 content-script port callbacks. The parent never reconstructs port counts.
 The child retains its original document and isolated fixture through two
-explicit revives and the existing idle/wake sequence.
+restarts and the existing idle/wake sequence.
 
 The brief-busy case schedules an ordinary `runtime.sendMessage` from that
 content script, recording the actual API invocation and Promise-return times.
@@ -224,8 +231,7 @@ fixture `d341d6c`: 265 checkpoints passed, none failed, and three cases remained
 uncovered. The worker stalled for 1,802 ms; the content call began 201 ms after
 stall onset, returned its Promise in 1 ms, and received the echo after 1,604 ms.
 The original cross-origin content and extension-page port counts finished at
-`[1, 1, 1, 0]`. This fixture's six files are copied unchanged from that validated
-revision; the recovery implementation is unchanged.
+`[1, 1, 1, 0]`. That run predates the queued restart check.
 
 This does not exercise an extension page's `checkWorker` while stalled.
 Content-script messaging does not enter that health-check path. A genuinely

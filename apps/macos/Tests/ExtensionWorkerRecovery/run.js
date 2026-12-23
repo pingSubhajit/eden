@@ -168,6 +168,45 @@ async function test(name, run) { await run(); console.log('PASS ' + name); passe
     assert.equal(state.calls.includes('background.revive'), false);
     assert.deepEqual(Array.from(state.timers, t => t.delay), [15000], 'only existing checkWorker timeout');
   });
+  for (const source of ['ping', 'port', 'message']) {
+    await test('a ' + source + ' reply after a failed probe cancels the requested restart once', async () => {
+      let running = false;
+      const tokens = [];
+      const state = load(false, 0, state => {
+        const send = state.runtime.sendNativeMessage;
+        state.runtime.sendNativeMessage = (app, message) => {
+          const reply = send(app, message);
+          if (message.api === 'background.revive' && message.args[0] === 'token') return Promise.resolve({ value: 'queued' });
+          if (message.api === 'background.answered') tokens.push(message.args[0]);
+          return reply;
+        };
+        Object.getPrototypeOf(state.runtime).sendMessage = message =>
+          Promise.resolve(!running ? undefined : message.__edenPing ? 'pong' : 'reply');
+      });
+      const port = state.runtime.connect();
+      await drain();
+      for (let i = 0; i < 3; i++) {
+        const index = state.timers.findIndex(timer => timer.delay === 1000);
+        assert.notEqual(index, -1);
+        state.timers.splice(index, 1)[0].callback();
+        await drain();
+      }
+      const reports = () => Array.from(state.calls).filter(api => api.startsWith('background.') && api !== 'background.observe');
+      assert.deepEqual(reports(), ['background.wake', 'background.revive']);
+      running = true;
+      for (let i = 0; i < 2; i++) {
+        if (source === 'port') port.onMessage.fire({ reply: true });
+        else if (source === 'message') state.runtime.sendMessage({ request: true });
+        else {
+          state.now += 6000;
+          state.runtime.connect();
+        }
+        await drain();
+      }
+      assert.deepEqual(reports(), ['background.wake', 'background.revive', 'background.answered']);
+      assert.deepEqual(tokens, ['queued']);
+    });
+  }
   await test('native wake and another page use the same generation fanout', async () => {
     for (const cause of ['background.wake', 'another extension page']) {
       const contexts = [load(true), load(false), load(false)];
