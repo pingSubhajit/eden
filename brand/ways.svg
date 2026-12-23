@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1000 260" width="1000" height="260">
+  <!-- Native apps load the 1500px PNG in FirstPages. From the project root:
+       node -e 'require("./apps/web/node_modules/sharp")("brand/ways.svg",{density:144}).resize(1500).png().toFile("brand/FirstPages/ways.png")' -->
+  <!-- The roads from different places meet at Eden's arch. The foreground
+       continues into the card, so the trees can shelter a longer title. -->
+  <defs>
+    <linearGradient id="evening" x2="0" y2="1">
+      <stop stop-color="#6264a2"/>
+      <stop offset=".32" stop-color="#e19694"/>
+      <stop offset=".56" stop-color="#ffd191"/>
+      <stop offset="1" stop-color="#ffad6c"/>
+    </linearGradient>
+    <radialGradient id="light">
+      <stop stop-color="#fff8ae"/>
+      <stop offset=".4" stop-color="#ffcf83" stop-opacity=".8"/>
+      <stop offset="1" stop-color="#ffb475" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="field" x2=".1" y2="1">
+      <stop stop-color="#ffb04a"/>
+      <stop offset=".38" stop-color="#e96c3e"/>
+      <stop offset="1" stop-color="#ad3b4e"/>
+    </linearGradient>
+    <linearGradient id="stone" x2=".2" y2="1">
+      <stop stop-color="#fff1c4"/>
+      <stop offset=".75" stop-color="#ffcf85"/>
+      <stop offset="1" stop-color="#eb8f55"/>
+    </linearGradient>
+    <g id="cypress">
+      <path fill="currentColor" d="M-2 3L-2-10Q-15-12-11-39L-13-35Q-11-67-7-74L-9-71Q-6-100 0-122Q7-101 7-84L9-88L10-56L12-62Q18-12 2-10L2 3Z"/>
+      <path fill="#fd9772" opacity=".22" d="M0-122Q7-101 7-84L9-88L10-56L12-62Q18-14 2-10Q11-29 5-54L4-44L3-83L2-74Z"/>
+    </g>
+    <g id="pine">
+      <path fill="none" stroke="currentColor" stroke-width="4" d="M0 3Q-7-36 6-80M-3-30Q-7-50-34-61M-2-45Q16-45 31-71M0-49L-12-74"/>
+      <path fill="currentColor" d="M-54-57Q-64-73-43-77Q-38-94-19-91Q-11-108 8-99Q27-105 33-90Q60-91 55-74Q69-56 46-57Q33-49 17-59Q2-52-14-59Q-44-47-54-57"/>
+      <path fill="#ffbe79" opacity=".45" d="M-44-77Q-38-94-19-91Q-11-108 8-99Q27-105 33-90Q60-91 55-74Q42-87 27-84Q22-94 6-92L-6-95L-18-86Q-32-87-44-77"/>
+    </g>
+    <path id="lark" d="M-16-6Q-3-4 0 1Q8-5 17-3Q5-1 0 6Q-6-2-16-6Z"/>
+    <g id="column">
+      <path fill="#814348" d="M-11 0V6H-8V58H-13V65H13V58H9V6H12V0Z"/>
+      <path fill="url(#stone)" d="M-10 0H8V5H-10ZM-7 7H5V57H-8ZM-10 57H8V60H-10ZM-13 61H8V65H-13Z"/>
+      <path fill="#fff5bd" d="M-7 7H-4L-5 57H-8Z"/>
+      <path fill="#894049" opacity=".35" d="M-7 7H5V17L-7 10Z"/>
+    </g>
+  </defs>
+  <rect width="1000" height="260" fill="url(#evening)"/>
+  <ellipse cx="600" cy="109" rx="267" ry="177" fill="url(#light)"/>
+  <path fill="#fcafa2" opacity=".72" d="M102 62Q180 34 231 49Q241 32 273 40Q299 20 338 45Q366 40 392 63L476 76L313 69L212 79ZM723 63Q803 41 855 48Q909 11 962 35L1000 22V63L914 56Z"/>
+  <path fill="#ffe4b0" opacity=".8" d="M215 70L412 77L515 90L378 82ZM662 93Q815 59 916 72L814 74ZM683 41L776 29L707 41ZM446 57L520 64L477 63Z"/>
+  <g fill="#fff3c4">
+    <path d="M418 15L420 22L426 23L420 25L418 31L416 25L410 23L416 22Z"/>
+    <circle cx="484" cy="39" r="1.8"/><circle cx="800" cy="17" r="1.6"/>
+    <circle cx="440" cy="41" r="1"/><circle cx="525" cy="22" r="1.5"/>
+  </g>
+  <!-- The last sun on the far slopes and the lake below the pass. -->
+  <circle cx="600" cy="112" r="24" fill="#fffacc"/>
+  <path fill="#b76f80" d="M0 101L244 79L348 108L377 103L403 112L462 86L545 128L603 134L671 119L695 102L719 107L809 69L856 86L945 55L1000 82V163H0Z"/>
+  <path fill="#ffc087" d="M462 86L519 114L526 124L472 101L483 111ZM695 102L669 125L671 119ZM809 69L763 110L775 93L719 107ZM945 55L917 87L906 79L856 86Z"/>
+  <path fill="#875880" d="M0 86Q214 24 399 126Q465 114 524 136L593 146H0ZM1000 85Q907 59 803 112Q735 104 666 135L602 148H1000Z"/>
+  <path fill="#fcb18c" d="M252 134H882V162H252Z"/>
+  <path fill="#fff1b2" d="M472 142L614 138L702 140L564 142ZM553 146L633 144L680 147Z"/>
+  <path fill="#644773" d="M0 72Q197 50 315 116L468 145L511 161H0ZM1000 37Q868 92 820 125L697 148L664 160H1000Z"/>
+  <g fill="#513457">
+    <use xlink:href="#lark" transform="translate(706 57) rotate(-13) scale(.92)"/>
+    <use xlink:href="#lark" transform="translate(739 43) rotate(11) scale(.6)"/>
+    <use xlink:href="#lark" transform="translate(679 75) scale(.45)"/>
+  </g>
+  <g color="#543556">
+    <use xlink:href="#pine" transform="translate(432 173) scale(.43)"/>
+    <use xlink:href="#pine" transform="translate(465 167) scale(.29)"/>
+    <use xlink:href="#pine" transform="translate(776 174) scale(.52)"/>
+    <use xlink:href="#pine" transform="translate(818 158) scale(.45)"/>
+    <use xlink:href="#cypress" transform="translate(491 165) scale(.65 .59)"/>
+    <use xlink:href="#cypress" transform="translate(510 165) scale(.84 .86)"/>
+    <use xlink:href="#cypress" transform="translate(723 163) scale(.67 .53)"/>
+  </g>
+  <path fill="#b75053" d="M0 136Q207 100 435 163L659 163Q776 149 865 124L1000 159V260H0Z"/>
+  <path fill="#f28a56" d="M137 136Q272 115 435 163L373 155L248 149ZM687 165L862 126L778 157Z"/>
+  <path fill="url(#field)" d="M76 246Q327 183 473 165Q584 138 730 169L1000 255V260H76Z"/>
+  <path fill="#ffd06e" d="M349 184Q554 131 735 170L627 157L479 170L524 159Z"/>
+  <!-- The gate takes the proportions and capitals of Eden's mark. -->
+  <path fill="#814348" d="M551 92A52 52 0 0 1 655 92H635A32 32 0 0 0 571 92Z"/>
+  <path fill="url(#stone)" d="M548 92A52 52 0 0 1 652 92H632A32 32 0 0 0 568 92Z"/>
+  <path fill="#fff9cf" d="M548 92A52 52 0 0 1 652 92A51 49 0 0 0 551 92ZM594 39H606L604 61H596Z"/>
+  <path fill="none" stroke="#b45d45" stroke-width="1.1" opacity=".65" d="M549 78L569 83M556 64L573 75M566 53L579 67M578 45L587 63M622 45L613 63M634 53L621 67M644 64L627 75M651 78L631 83"/>
+  <use xlink:href="#column" x="558" y="93"/>
+  <use xlink:href="#column" x="642" y="93"/>
+  <path fill="#9e4852" d="M545 158H571L543 183L510 190ZM629 158H655L693 184L654 171Z"/>
+  <g color="#382b50">
+    <use xlink:href="#cypress" transform="translate(531 160) scale(.64 .58)"/>
+    <use xlink:href="#cypress" transform="translate(673 162) scale(.91 1.04)"/>
+    <use xlink:href="#cypress" transform="translate(695 163) scale(.69 .76)"/>
+  </g>
+  <path fill="#954353" d="M0 235Q280 149 424 184L548 192Q399 193 305 260H0ZM1000 141Q883 144 703 190L829 260H1000Z"/>
+  <path fill="#ff9850" d="M211 203Q343 161 441 190L552 194L456 195L362 184ZM737 184L869 148L797 174Z"/>
+  <!-- Two ribbons join in front of the arch, then narrow to one. -->
+  <path fill="#ffcf77" d="M589 153Q656 164 631 182C596 212 746 203 829 260H755C699 228 607 227 580 203Q472 205 372 260H294Q391 196 562 191C639 188 612 166 589 153Z"/>
+  <path fill="#fff1ac" d="M589 153Q654 164 631 182L620 190C634 168 608 161 589 153ZM298 260Q399 194 565 191L480 201L391 222L331 260ZM616 204Q741 220 829 260H806Q739 230 616 204Z"/>
+  <path fill="#653651" d="M430 260Q491 209 576 211L680 260Z"/>
+  <g color="#38294b">
+    <use xlink:href="#pine" transform="translate(335 214) scale(1.24 1.18)"/>
+    <use xlink:href="#pine" transform="translate(408 211) scale(.7 .74)"/>
+    <use xlink:href="#cypress" transform="translate(785 200) scale(.94 .74)"/>
+    <use xlink:href="#pine" transform="translate(872 213) scale(1.54 1.61)"/>
+  </g>
+  <path fill="#39274b" d="M0 134Q235 163 355 214L486 198L308 260H0ZM1000 147L810 185L698 212L850 219L812 260H1000Z"/>
+  <path fill="#c3534b" d="M445 260L518 224L581 219L630 232L579 227L530 233ZM683 186L732 193L686 193L659 184Z"/>
+  <g color="#211f3b">
+    <use xlink:href="#pine" transform="translate(258 247) scale(1.81 1.81)"/>
+    <use xlink:href="#cypress" transform="translate(902 243) scale(1.35 1.47)"/>
+    <use xlink:href="#cypress" transform="translate(937 212) scale(1.62 1.8)"/>
+    <path fill="currentColor" d="M0 0H338Q338 17 318 12Q319 29 288 24Q276 43 250 32L230 68Q229 90 208 107L239 168L323 222L394 232L327 260H0ZM1000 0H975L940 148L874 193L730 218L840 260H1000Z"/>
+  </g>
+  <path fill="#211f3b" d="M198 0H279Q240 40 235 81L270 64Q247 86 242 118L218 167H96ZM820 260L801 234L833 253L847 206L853 231L883 211L865 260ZM236 260L266 198L277 246L314 212L305 252L346 238L334 260ZM493 260L524 241L546 249L559 237L574 250L591 239L613 260Z"/>
+  <path fill="#ff9664" d="M332 208L348 207L344 211ZM370 218L378 213L384 218ZM756 208L765 201L774 206ZM787 210L798 204L817 208ZM558 233L566 229L574 233Z"/>
+  <!-- A near bank closes the picture above the words on the narrower card. -->
+  <path fill="#211f3b" d="M0 260V241H321L343 233L369 243L383 237L389 245L400 239L401 249L428 245L450 252L478 244L492 249L509 238L527 251L543 248L566 254L594 245L621 248L643 238L642 245L659 240L681 250L710 246L722 252L745 243L747 233L758 242L775 235L801 244L830 229L891 242L1000 228V260Z"/>
+</svg>
