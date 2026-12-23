@@ -60,14 +60,15 @@ struct ElsewhereTests {
         return try #require(grey.data?.assumingMemoryBound(to: UInt8.self).pointee)
     }
 
-    @Test func webKitCaptureIncludesTheClockInset() async throws {
-        let (browser, _) = launch()
-        let tab = browser.newTab(private: true)
+    /// A white page with a black header, under a clock 60 points tall, in a
+    /// private `tab`: loaded, and only then put in the window. A tab
+    /// photographs a page that finishes in a window by itself a moment
+    /// later, and of two pictures being taken only the newer is kept, which
+    /// could leave the test without the one it asked for.
+    private func headedPage(in tab: Tab) async throws -> WKWebView {
         let stage = try #require(CardPictures.shared.stageInWindow())
         let view = tab.webView
         view.frame = CGRect(x: 0, y: 0, width: 320, height: 600)
-        stage.addSubview(view)
-        defer { view.removeFromSuperview() }
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.obscuredContentInsets.top = 60
         view.scrollView.contentInset.top = 60
@@ -80,14 +81,50 @@ struct ElsewhereTests {
         for _ in 0..<300 where view.isLoading || view.title != "Header" || tab.clockIsLight != false {
             try await Task.sleep(for: .milliseconds(10))
         }
-        try #require(tab.clockIsLight == false)
+        try #require(!view.isLoading && tab.clockIsLight == false)
+        stage.addSubview(view)
         // Let WebKit finish painting before asking for the current frame.
-        _ = try await view.takeSnapshot(configuration: nil)
+        do {
+            _ = try await view.takeSnapshot(configuration: nil)
+        } catch {
+            view.removeFromSuperview()
+            throw error
+        }
+        return view
+    }
+
+    @Test func webKitCaptureIncludesTheClockInset() async throws {
+        let (browser, _) = launch()
+        let tab = browser.newTab(private: true)
+        let view = try await headedPage(in: tab)
+        defer { view.removeFromSuperview() }
         let capture = await tab.capture()
         try #require(capture != nil)
         let picture = try #require(tab.snapshot)
         #expect(try lightness(picture, y: 0.08) < 10)
         #expect(try lightness(picture, y: 0.4) > 240)
+    }
+
+    /// A page cleared from history leaves no picture, not even one being
+    /// taken as it was cleared. Another browser's history is no matter.
+    @Test func clearingHistoryTurnsAwayOnlyItsOwnPictures() async throws {
+        let (browser, _) = launch()
+        let (other, _) = launch()
+        let tab = browser.newTab(private: true)
+        let view = try await headedPage(in: tab)
+        defer { view.removeFromSuperview() }
+
+        func capture(whileClearing cleared: Browser) async -> UIImage? {
+            // Started at once and left waiting for WebKit, so the clearing
+            // always lands while the picture is being taken.
+            let taking = Task.immediate { await tab.capture() }
+            cleared.clearHistory(since: Date())
+            return await taking.value
+        }
+        #expect(await capture(whileClearing: browser) != nil)
+        #expect(tab.snapshot == nil)
+        #expect(await capture(whileClearing: other) != nil)
+        #expect(tab.snapshot != nil)
     }
 
     @Test func deviceStacksKeepThePageColourInTheClockArea() async throws {
@@ -243,12 +280,7 @@ struct ElsewhereTests {
         #expect(RemotePicture(invalid, browser: browser) == nil)
     }
 
-    /// Fronts with pictures of their own on disk. The app's are cleared by
-    /// any test that clears history, and those run beside these.
-    private func ownFronts() -> RemotePictures.Fronts {
-        RemotePictures.Fronts(pages: PagePictures(folder: folder.appendingPathComponent("pages")),
-                              saved: PagePictures(folder: folder.appendingPathComponent("saved")))
-    }
+    private func ownFronts() -> RemotePictures.Fronts { .own(in: folder) }
 
     private func launch() -> (Browser, Syncing) {
         let settings = Settings(store: defaults)
@@ -257,7 +289,8 @@ struct ElsewhereTests {
                               bookmarks: BookmarkStore(file: folder.appendingPathComponent("bookmarks.json")),
                               settings: settings, curtain: Curtain(file: folder.appendingPathComponent("hidden.json")),
                               library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
-                              stores: WebsiteStores(settings: defaults), sessionFile: nil)
+                              stores: WebsiteStores(settings: defaults),
+                              pictures: CardPictures(fronts: ownFronts()), sessionFile: nil)
         let syncing = Syncing(browser: browser)
         browser.sync = syncing
         return (browser, syncing)
@@ -559,5 +592,16 @@ struct ElsewhereTests {
         let theirs = rows.filter { $0.kind == .elsewhere }
         #expect(theirs.map(\.url.absoluteString) == ["https://alpha.example/"], "not one open here already")
         #expect(theirs.first?.elsewhere?.deviceName == "Mac")
+    }
+}
+
+extension RemotePictures.Fronts {
+    /// Fronts with pictures of their own on disk, somewhere in `folder`. The
+    /// app's are cleared by any test that clears history without its own,
+    /// and tests run beside each other.
+    static func own(in folder: URL) -> RemotePictures.Fronts {
+        let place = folder.appendingPathComponent("pictures-\(UUID().uuidString)")
+        return RemotePictures.Fronts(pages: PagePictures(folder: place.appendingPathComponent("pages")),
+                                     saved: PagePictures(folder: place.appendingPathComponent("saved")))
     }
 }

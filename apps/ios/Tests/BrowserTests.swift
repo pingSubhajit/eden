@@ -82,7 +82,7 @@ struct BrowserTests {
                        library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
                        stores: WebsiteStores(settings: defaults),
                        downloads: Downloads(privateFolder: folder.appendingPathComponent("private")),
-                       sessionFile: session)
+                       pictures: CardPictures(fronts: .own(in: folder)), sessionFile: session)
     }
 
     @Test func firstGuidesStayBehindAnIncomingLinkAndRestoreWithIt() throws {

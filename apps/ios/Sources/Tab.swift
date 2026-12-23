@@ -111,12 +111,14 @@ final class Tab: NSObject, Identifiable {
     private(set) var snapshot: UIImage?
     @ObservationIgnored private var snapshotURL: URL?
     @ObservationIgnored private var snapshotTicket: PagePictures.Ticket?
+    /// Where its pictures are kept: with its browser's.
+    @MainActor private var pictures: CardPictures { browser?.pictures ?? .shared }
 
     @MainActor func closingPicture(for address: URL) -> UIImage? {
         guard !isPrivate, !peeking, failure == nil, url == address else { return nil }
-        if snapshotURL == address, snapshotTicket == PagePictures.shared.ticket(), let snapshot { return snapshot }
+        if snapshotURL == address, snapshotTicket == pictures.ticket(), let snapshot { return snapshot }
         guard !isLoading, built?.url == address, let image = now() else { return nil }
-        CardPictures.shared.keep(image, for: address, store: storeID, ticket: PagePictures.shared.ticket())
+        pictures.keep(image, for: address, store: storeID, ticket: pictures.ticket())
         return image
     }
     @ObservationIgnored private var pictureRevision = 0
@@ -459,7 +461,7 @@ final class Tab: NSObject, Identifiable {
         pictureRevision += 1
         let revision = pictureRevision
         // Taken before drawing: a picture drawn across Clear History isn't kept.
-        let ticket = PagePictures.shared.ticket()
+        let ticket = pictures.ticket()
         let band = clock(in: built)
         let configuration = WKSnapshotConfiguration()
         configuration.afterScreenUpdates = false
@@ -478,7 +480,7 @@ final class Tab: NSObject, Identifiable {
         // the web view's picture wouldn't show.
         guard let built, built.window != nil, let url, failure == nil, built.bounds.width > 0 else { return nil }
         // Taken before drawing: a picture drawn across Clear History isn't kept.
-        let ticket = PagePictures.shared.ticket()
+        let ticket = pictures.ticket()
         let format = UIGraphicsImageRendererFormat()
         format.opaque = true
         let ground = unpainted
@@ -523,13 +525,13 @@ final class Tab: NSObject, Identifiable {
         guard pictureRevision == revision, generation == document, self.url == url else { return }
         let picture = await Task.detached(priority: .utility) { CardPictures.thumbnail(image, clock: clock) }.value
         guard pictureRevision == revision, generation == document, self.url == url, built != nil,
-              !peeking, failure == nil, PagePictures.shared.ticket() == ticket else { return }
+              !peeking, failure == nil, pictures.ticket() == ticket else { return }
         snapshot = picture
         snapshotURL = url
         snapshotTicket = ticket
         if !isPrivate {
-            CardPictures.shared.fronts.captured(picture, for: url, store: storeID)
-            CardPictures.shared.keep(picture, for: url, store: storeID, ticket: ticket)
+            pictures.fronts.captured(picture, for: url, store: storeID)
+            pictures.keep(picture, for: url, store: storeID, ticket: ticket)
         }
     }
 

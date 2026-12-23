@@ -14,7 +14,18 @@ import WebKit
 @MainActor
 final class CardPictures {
     static let shared = CardPictures()
-    let fronts = RemotePictures.Fronts()
+    /// The other devices' cards, and where every picture is kept on disk.
+    let fronts: RemotePictures.Fronts
+    private var pages: PagePictures { fronts.pages }
+
+    /// The app has the one set (`shared`). A test's browser has its own, so
+    /// one that clears history can't reach a picture another is taking.
+    init(fronts: RemotePictures.Fronts = RemotePictures.Fronts()) {
+        self.fronts = fronts
+    }
+
+    /// To take before drawing a picture to keep (PagePictures).
+    func ticket() -> PagePictures.Ticket { pages.ticket() }
 
     /// Tabs still to have a picture, nearest the one in front first.
     private var waiting: [Tab] = []
@@ -68,9 +79,9 @@ final class CardPictures {
     /// An ordinary tab's picture of `url`, drawn with the website store
     /// `store`, kept for the next launch; `ticket` taken before it was drawn.
     func keep(_ picture: UIImage, for url: URL, store: UUID?, ticket: PagePictures.Ticket) {
-        writes.async {
+        writes.async { [pages] in
             guard let data = picture.jpegData(compressionQuality: 0.72) else { return }
-            PagePictures.shared.keep(data, for: url, store: store, ticket: ticket)
+            pages.keep(data, for: url, store: store, ticket: ticket)
         }
     }
 
@@ -94,18 +105,18 @@ final class CardPictures {
     /// Clear History: every picture kept goes.
     func forgetAll() {
         fronts.clear()
-        RemotePictures.saved.forgetAll()
-        PagePictures.shared.forgetAll()
+        fronts.saved.forgetAll()
+        pages.forgetAll()
     }
 
     private func work() async {
         // Those kept on disk: quick, so all of them first.
         for tab in waiting where !tab.isPrivate {
             guard tab.snapshot == nil, let url = tab.url else { continue }
-            let ticket = PagePictures.shared.ticket()
-            let data = await PagePictures.shared.kept(for: url, store: tab.storeID)
+            let ticket = ticket()
+            let data = await pages.kept(for: url, store: tab.storeID)
             if let data, let picture = UIImage(data: data),
-               ticket == PagePictures.shared.ticket(), tab.url == url { tab.adopt(snapshot: picture) }
+               ticket == self.ticket(), tab.url == url { tab.adopt(snapshot: picture) }
         }
         // The rest, one page at a time.
         while !waiting.isEmpty {

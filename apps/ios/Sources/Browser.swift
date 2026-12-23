@@ -107,6 +107,8 @@ final class Browser {
     @ObservationIgnored let toasts = Toasts()
     /// What pages have handed over to be kept (Downloads.swift).
     @ObservationIgnored let downloads: Downloads
+    /// The pictures of its tabs' pages, which Clear History empties.
+    @ObservationIgnored let pictures: CardPictures
 
     @ObservationIgnored let history: History
     @ObservationIgnored let bookmarks: BookmarkStore
@@ -150,10 +152,11 @@ final class Browser {
 
     init(history: History, bookmarks: BookmarkStore, settings: Settings, curtain: Curtain = Curtain(),
          library: SpaceLibrary = SpaceLibrary(), pins: PinStore = PinStore(), stores: WebsiteStores = WebsiteStores(),
-         downloads: Downloads = Downloads(),
+         downloads: Downloads = Downloads(), pictures: CardPictures = .shared,
          sessionFile: URL? = Store.file(SpaceSessionFile.name(for: Space.firstID, stem: "tabs"))) {
         self.history = history
         self.downloads = downloads
+        self.pictures = pictures
         self.bookmarks = bookmarks
         self.settings = settings
         self.curtain = curtain
@@ -666,7 +669,7 @@ final class Browser {
         }
         toasts.dismiss()
         SiteIcons.shared.forgetAll()
-        CardPictures.shared.forgetAll()
+        pictures.forgetAll()
         // A session also holds Recently Closed. Save the cleared lists
         // before wiping backups so that save cannot copy the old lists back.
         save()
