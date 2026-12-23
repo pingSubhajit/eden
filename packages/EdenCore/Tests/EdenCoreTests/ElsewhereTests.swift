@@ -99,6 +99,35 @@ final class ElsewhereTests: XCTestCase {
                      "an Eden from before says neither")
     }
 
+    func testContinueSkipsDevicesWithoutAShareableFrontPage() {
+        let mac = device("mac", seen: now - 120, front: 0, tabs: [page("a")])
+        let pad = device("pad", seen: now - 60, front: nil, tabs: [page("b")])
+        let invalid = device("bad", seen: now, front: 0, tabs: [.init(url: "file:///private", title: "")])
+        let expired = device("old", seen: now - DeviceTabs.continueLife, front: 0, tabs: [page("c")])
+        let devices = [invalid, pad, expired, mac]
+        XCTAssertEqual(Elsewhere.continuing(from: devices, now: now, frontHere: nil)?.device, "mac")
+        XCTAssertEqual(Elsewhere.continuations(from: devices, now: now).map(\.device), ["mac"])
+    }
+
+    func testContinueKeepsDeviceOrderButRefreshesPages() {
+        var mac = device("mac", seen: now - 120, front: 0, tabs: [page("a"), page("b")])
+        let pad = device("pad", seen: now - 60, front: 0, tabs: [page("a")])
+        let order = Elsewhere.continuations(from: [mac, pad], now: now).map(\.device)
+        XCTAssertEqual(order, ["pad", "mac"])
+        mac.seen = pad.seen
+        for devices in [[mac, pad], [pad, mac]] {
+            XCTAssertEqual(Elsewhere.continuations(from: devices, now: now).map(\.device), ["mac", "pad"])
+        }
+        mac.front = 1
+        mac.seen = now
+        let phone = device("phone", seen: now, front: 0, tabs: [page("c")])
+        let refreshed = Elsewhere.continuations(from: [phone, mac, pad], now: now, keeping: order)
+        XCTAssertEqual(refreshed.map(\.device), ["pad", "mac", "phone"])
+        XCTAssertEqual(refreshed[1].page, page("b"))
+        XCTAssertEqual(Elsewhere.continuing(from: [mac, pad], now: now, frontHere: identity("b"))?.device, "pad")
+        XCTAssertEqual(Elsewhere.continuations(from: [mac, pad], now: now + 840, keeping: order).map(\.device), ["mac"])
+    }
+
     func testPagesJustClosedElsewhereNewestFirstNoneOpenHere() {
         let closed = [DeviceTabs.Closed(url: "https://a.example/", title: "A", at: now - 30),
                       DeviceTabs.Closed(url: "https://b.example/", title: "B", at: now - 10),
