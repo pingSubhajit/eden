@@ -154,6 +154,11 @@ final class Sync: ObservableObject {
     }
 
     private var cloud: CloudSync?
+    func picture(for key: ContinuePicture) async -> Data? {
+        guard on else { return nil }
+        return await cloud?.picture(for: key)
+    }
+
     private var refreshPicture = false
 
     private var frontPicture: (tab: UUID, space: UUID?, url: String, ticket: PagePictures.Ticket, image: CGImage)?

@@ -9174,15 +9174,22 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
-    /// On a new tab's empty field, before anything is typed: the page in
-    /// front on the device you just put down, and pages closed there a
-    /// moment ago (Elsewhere). Never in a private tab.
+    /// The centred New Tab panel has room for previews. A split's
+    /// empty pane already has a list of tabs to bring into the pair.
+    var showsContinueCards: Bool {
+        guard fieldShowing, fieldMode != .thisTab, barField == nil, active?.shy != true,
+              !welcoming, siteChip == nil, nothingAsked else { return false }
+        if let active, active.isBlank, split(for: active) != nil { return false }
+        return true
+    }
+
+    /// Keep the text shortcut in address fields without cards.
     func elsewhereOffers() -> [Suggestion] {
         guard active?.shy != true else { return [] }
         let devices = Sync.shared.elsewhere
         let now = Date().timeIntervalSince1970
         let open = openHere
-        let carry = Elsewhere.continuing(from: devices, now: now, frontHere: nil)
+        let carry = showsContinueCards ? nil : Elsewhere.continuing(from: devices, now: now, frontHere: nil)
             .flatMap { open.contains(History.identity(for: URL(string: $0.page.url) ?? URL(fileURLWithPath: "/"))) ? nil : $0 }
         let closed = Elsewhere.closed(on: devices, now: now, openHere: open, limit: 2)
             .filter { $0.page.url != carry?.page.url }

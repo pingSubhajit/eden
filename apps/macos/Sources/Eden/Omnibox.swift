@@ -27,6 +27,8 @@ struct Omnibox: View {
     /// empty tab.
     let over: Bool
 
+    @ObservedObject private var sync = Sync.shared
+    @State private var guideHeight: CGFloat = 0
     @State private var shake: CGFloat = 0
     @State private var refused = false
     /// Moved on whenever a site is put in the field with Tab or taken out
@@ -121,7 +123,7 @@ struct Omnibox: View {
                 // The list's room: down to 16 points from the bottom, under the
                 // field and its hairline.
                 content(width: Layout.width(in: geometry.size.width), top: top,
-                        room: min(Layout.listMost, geometry.size.height - top - Layout.header - 1 - 16))
+                        room: geometry.size.height - top - Layout.header - 1 - 16)
             }
         }
         .allowsHitTesting(showing)
@@ -170,7 +172,20 @@ struct Omnibox: View {
         ZStack(alignment: .top) {
             if showing {
                 if over { catcher }
-                panel(room: room)
+                ContinuePages(browser.showsContinueCards ? sync.elsewhere : []) { pages in
+                    // Leave room for suggestions in a short window. The field
+                    // stays put when the first keystroke hides the previews.
+                    let available = room - guideHeight
+                    let height = pages.isEmpty ? 0 : min(154, max(88, available * 0.34))
+                    VStack(spacing: 12) {
+                        panel(room: min(Layout.listMost, available - height - (pages.isEmpty ? 0 : 12)))
+                        if !pages.isEmpty {
+                            ContinueStrip(pages: pages, width: width, height: height) { offer in
+                                if showing, browser.showsContinueCards { browser.take(Suggestion(offer)) }
+                            }
+                        }
+                    }
+                }
                     .frame(width: width)
                     .padding(.top, top)
                     // There at once and gone at once, as Zen's is: a fade
@@ -198,6 +213,8 @@ struct Omnibox: View {
             if (browser.launching || browser.active?.isBlank == true), browser.typed.isEmpty,
                browser.active?.shy != true, !browser.welcoming {
                 FirstTabOffers(browser: browser)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { guideHeight = $0 }
+                    .onDisappear { guideHeight = 0 }
             }
             if listing {
                 if !listOnly {
