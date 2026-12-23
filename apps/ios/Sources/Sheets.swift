@@ -9,6 +9,7 @@ final class HistoryState: Identifiable, Hashable {
     let id = UUID()
     var query = ""
     var site: String?
+    var device: String?
     var focus = 0
     var chosenDay: DateComponents?
 
@@ -25,9 +26,9 @@ final class HistoryState: Identifiable, Hashable {
     var collapsedResults: Set<Date> = []
 
     var folded: Set<Date> {
-        get { query.isEmpty && site == nil ? collapsed : collapsedResults }
+        get { query.isEmpty && site == nil && device == nil ? collapsed : collapsedResults }
         set {
-            if query.isEmpty && site == nil { collapsed = newValue }
+            if query.isEmpty && site == nil && device == nil { collapsed = newValue }
             else { collapsedResults = newValue }
         }
     }
@@ -143,6 +144,9 @@ struct HistoryPage: View {
                             title.fixedSize().padding(.leading, 8)
                         }
                         .sharedBackgroundVisibility(.hidden)
+                        if !selecting {
+                            ToolbarItem(placement: .topBarLeading) { deviceMenu(compact: room.size.width < 640) }
+                        }
                         if !wide && !selecting {
                             ToolbarItem(placement: .topBarTrailing) { dateButton }
                             ToolbarSpacer(.fixed, placement: .topBarTrailing)
@@ -176,6 +180,12 @@ struct HistoryPage: View {
                     highlighted = nil
                 }
                 .onChange(of: searching) { if searching { calendarShown = false } }
+                .onChange(of: devices, initial: true) {
+                    if let id = state.device, id != browser.sync?.device, !devices.contains(where: { $0.id == id }) {
+                        state.device = nil
+                        filter()
+                    }
+                }
                 .onChange(of: wide) { if wide { calendarShown = false } }
                 .onChange(of: state.focus) { searching = true }
             }
@@ -275,6 +285,38 @@ struct HistoryPage: View {
         filter()
     }
 
+    private var devices: [HistoryDevice] { browser.sync?.historyDevices ?? [] }
+
+    private func deviceMenu(compact: Bool) -> some View {
+        let local = browser.sync?.device
+        let selected = devices.first { $0.id == state.device }
+        let name = state.device == nil ? "All Devices" : (selected?.name ?? "This iPad")
+        return Menu {
+            Picker("Device", selection: Binding(get: { state.device }, set: {
+                state.device = $0
+                filter()
+            })) {
+                Label("All Devices", systemImage: "desktopcomputer.and.macbook").tag(String?.none)
+                if let local { Label("This iPad", systemImage: "ipad").tag(Optional(local)) }
+                ForEach(devices) { device in
+                    Label(device.name, systemImage: device.kind.symbol).tag(Optional(device.id))
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if compact {
+                    Image(systemName: state.device == nil ? "desktopcomputer.and.macbook" : selected?.kind.symbol ?? "ipad")
+                } else {
+                    Text(name).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+                }
+                Image(systemName: "chevron.down").font(.caption2)
+            }
+            .font(.subheadline)
+        }
+        .accessibilityLabel(name)
+        .accessibilityIdentifier("history-devices")
+    }
+
     private var dateButton: some View {
         Button("Jump to date", systemImage: "calendar") {
             endSearch()
@@ -368,7 +410,7 @@ struct HistoryPage: View {
         .overlay {
             ZStack {
                 if loaded && days.isEmpty {
-                    ContentUnavailableView(state.query.isEmpty && state.site == nil ? "No History" : "Nothing Found",
+                    ContentUnavailableView(state.query.isEmpty && state.site == nil && state.device == nil ? "No History" : "Nothing Found",
                                            systemImage: "clock")
                         .transition(.opacity)
                 }
@@ -379,7 +421,9 @@ struct HistoryPage: View {
     }
 
     private func entry(_ row: History.Moment) -> some View {
-        let site = Self.domain(row.url)
+        let site = row.site
+        let origin = row.remote(from: browser.sync?.device)
+        let source = origin.map { remote in devices.first { $0.id == remote.id }?.name ?? remote.kind.name }
         let selected = picked.contains(row.id)
         let marked = highlighted == row.id
         let title = row.title.isEmpty ? Address.pretty(row.url) : row.title
@@ -407,6 +451,11 @@ struct HistoryPage: View {
                 .padding(.horizontal, -6).padding(.top, -2).padding(.bottom, -5)
             }
             Spacer(minLength: 0)
+            if let origin {
+                Image(systemName: origin.kind.symbol)
+                    .font(.caption).foregroundStyle(Palette.muted)
+                    .allowsHitTesting(false)
+            }
             Text(row.id.date, style: .time)
                 .font(.caption.monospacedDigit()).foregroundStyle(Palette.muted)
                 .fixedSize(horizontal: true, vertical: false)
@@ -423,6 +472,7 @@ struct HistoryPage: View {
         .animation(Motion.quick, value: selected)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(title), \(site), \(row.id.date.formatted(date: .omitted, time: .shortened))")
+        .accessibilityValue(source ?? "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { activate(row) }
         .accessibilityActions {
@@ -434,6 +484,7 @@ struct HistoryPage: View {
             if !selecting {
                 Button("Show surrounding pages", systemImage: "clock") {
                     state.site = nil
+                    state.device = nil
                     state.query = ""
                     endSearch()
                     state.folded.remove(Calendar.current.startOfDay(for: row.id.date))
@@ -448,10 +499,6 @@ struct HistoryPage: View {
             }
         }
         .draggable(row.url)
-    }
-
-    private static func domain(_ url: URL) -> String {
-        Address.withoutWWW(url.host()?.lowercased() ?? Address.pretty(url))
     }
 
     private func activate(_ row: History.Moment) {
@@ -504,13 +551,7 @@ struct HistoryPage: View {
 
     private func group() {
         let calendar = Calendar.current
-        let query = state.query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let rows = visits.filter { row in
-            if let site = state.site, Self.domain(row.url) != site { return false }
-            return query.isEmpty || row.title.localizedStandardContains(query)
-                || Address.pretty(row.url).localizedStandardContains(query)
-                || row.url.absoluteString.localizedStandardContains(query)
-        }
+        let rows = HistoryFilter(query: state.query, site: state.site, device: state.device).matches(in: visits)
         let grouped = Dictionary(grouping: rows) { calendar.startOfDay(for: $0.id.date) }
         days = grouped.map { Day(id: $0.key, rows: $0.value) }.sorted { $0.id > $1.id }
         if selecting {
