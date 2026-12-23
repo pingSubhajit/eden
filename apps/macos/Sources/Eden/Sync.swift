@@ -377,7 +377,7 @@ final class Sync: ObservableObject {
             profileScopes[profile.id] = scope
             scopes.append(scope)
             if historyBag[profile.id] == nil {
-                historyBag[profile.id] = scope.history.recentChanges.sink { [weak self] in self?.cloud?.localChange() }
+                historyBag[profile.id] = scope.history.visitChanges.sink { [weak self] in self?.cloud?.localChange() }
             }
         }
         for gone in Set(profileScopes.keys).subtracting(profiles.map(\.id)) {

@@ -221,4 +221,84 @@ final class HistoryForgetTests: XCTestCase {
         XCTAssertTrue(history.everything(matching: "example.com").isEmpty)
         history.flush()
     }
+
+    func testRepeatVisitsSurviveDiskSyncAndPartialRemoval() async throws {
+        let name = "history-repeat-\(UUID().uuidString).json"
+        let here = History(file: name, read: { _ in nil })
+        let there = History(file: "history-other-\(UUID().uuidString).json", read: { _ in nil })
+        let url = try XCTUnwrap(URL(string: "https://example.org/read"))
+        let early = Date(timeIntervalSince1970: 1_750_000_000)
+        let later = early.addingTimeInterval(3600)
+        here.record(url, title: "Read", at: early)
+        here.record(url, title: "Read", at: later)
+        here.flush()
+        Disk.drain()
+        let reopened = History(file: name)
+        for _ in 0..<200 where !reopened.isLoaded || !there.isLoaded { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertEqual(reopened.timeline().map(\.id.date), [later, early])
+        XCTAssertEqual(reopened.everything().map(\.count), [2])
+        there.applySynced(reopened.syncItems())
+        XCTAssertEqual(there.timeline(), reopened.timeline())
+        let latest = try XCTUnwrap(there.timeline().first)
+        there.forget(visits: [latest.id])
+        reopened.applySynced(there.syncItems())
+        XCTAssertEqual(reopened.timeline().map(\.id.date), [early])
+        XCTAssertEqual(reopened.everything().first?.last, early)
+        reopened.record(url, title: "Read", at: later)
+        reopened.forget(since: later)
+        XCTAssertEqual(reopened.timeline().map(\.id.date), [early])
+        reopened.forget(visits: Set(reopened.timeline().map(\.id)))
+        XCTAssertTrue(reopened.syncItems().isEmpty)
+    }
+
+    func testRemovingOneVisitKeepsOtherSpellingsAndDates() throws {
+        let history = History(file: "history-spellings-\(UUID()).json", read: { _ in nil })
+        history.flush()
+        let plain = try XCTUnwrap(URL(string: "https://example.org/read"))
+        let slash = plain.appendingPathComponent("", isDirectory: true)
+        let first = Date(timeIntervalSince1970: 1_750_000_000)
+        let last = first.addingTimeInterval(60)
+        history.record(plain, title: "Read", at: first)
+        history.record(slash, title: "Read", at: first)
+        history.record(plain, title: "Read", at: last)
+        XCTAssertEqual(history.everything().map(\.count), [3])
+        let earlier = try XCTUnwrap(history.timeline().first { $0.url == plain && $0.id.date == first })
+        history.forget(visits: [earlier.id])
+        XCTAssertEqual(history.timeline().map(\.url), [plain, slash])
+        XCTAssertEqual(history.syncItems().count, 2)
+        history.forget(since: last)
+        XCTAssertEqual(history.timeline().map(\.url), [slash])
+        XCTAssertEqual(Array(history.syncItems().keys), [History.syncKey(slash.absoluteString)])
+        history.forget(visits: Set(history.timeline().map(\.id)))
+        XCTAssertTrue(history.suggestions(for: "example.org").isEmpty)
+    }
+
+    func testRemovingAnOlderVisitSignalsSyncWhenTheMenuStaysTheSame() async throws {
+        let history = History(file: "history-signal-\(UUID().uuidString).json", read: { _ in nil })
+        let url = try XCTUnwrap(URL(string: "https://example.org/read"))
+        history.record(url, title: "Read", at: Date().addingTimeInterval(-60))
+        history.record(url, title: "Read")
+        history.flush()
+        try await Task.sleep(for: .milliseconds(20))
+        let menu = history.recent().map(\.key)
+        let changed = expectation(description: "sync sees changed visit data")
+        let notice = history.visitChanges.sink { changed.fulfill() }
+        history.forget(visits: [try XCTUnwrap(history.timeline().last).id])
+        await fulfillment(of: [changed], timeout: 2)
+        XCTAssertEqual(menu, history.recent().map(\.key))
+        notice.cancel()
+    }
+
+    func testLegacyCountsAndHomepageCreditsDoNotInventVisits() throws {
+        let history = History(file: "history-legacy-\(UUID().uuidString).json", read: { _ in nil })
+        let root = try XCTUnwrap(URL(string: "https://example.org/"))
+        let article = root.appendingPathComponent("read")
+        let first = Date(timeIntervalSince1970: 1_750_000_000)
+        history.take(root, title: "Home", count: 17, last: first)
+        history.record(article, title: "Read", at: first.addingTimeInterval(60))
+        XCTAssertEqual(history.timeline().map(\.url), [article, root])
+        XCTAssertEqual(history.timeline().last?.id.date, first)
+        history.record(root, title: "Home", at: first.addingTimeInterval(90))
+        XCTAssertEqual(history.timeline().map(\.url), [root, article, root])
+    }
 }

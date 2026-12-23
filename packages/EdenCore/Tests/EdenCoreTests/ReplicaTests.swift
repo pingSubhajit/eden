@@ -14,6 +14,63 @@ final class ReplicaTests: XCTestCase {
 
     private func entry(_ v: String?, _ t: Double, _ d: String = "mac") -> SyncEntry { SyncEntry(v: v, t: t, d: d) }
 
+    func testOfflineHistoryChangesMergeAtCaptureFetchAndConflict() throws {
+        let url = "https://example.org/read"
+        let key = "visit:" + url
+        let full = Replica.full("app", key)
+        func visit(_ seconds: [Double], _ count: Int, _ stamp: Double) throws -> SyncEntry {
+            let times = seconds.map { Date(timeIntervalSince1970: $0) }
+            let value = SyncedVisit(url: url, title: "Read", count: count,
+                                    last: try XCTUnwrap(seconds.last), times: times)
+            return entry(try XCTUnwrap(SyncMerge.text(value)), stamp)
+        }
+        let base = try visit([10, 20], 12, 1)
+        let local = try visit([10, 20, 30], 13, 3)
+        let remote = try visit([20, 40], 12, 5)
+        let wanted = try visit([20, 30, 40], 13, 6)
+        var joining = Replica(account: "a")
+        joining.received([full: ServerItem(entry: remote, tag: nil)])
+        let queued = joining.capture(scope: "app", snapshot: [key: try XCTUnwrap(base.v)],
+                                     owns: all, device: "mac", now: 7)
+        XCTAssertTrue(queued.isEmpty, "joining must not resurrect the deleted visit")
+        XCTAssertEqual(joining.target(scope: "app", now: 7)[key], remote)
+
+        let limit = SyncedVisit.limit
+        let dates = (1...limit).map { Double($0) }
+        let recent = Array(dates.dropFirst())
+        let atCap = try SyncedVisit.reconcile(local: visit(recent + [200], limit + 1, 2),
+                                              remote: visit(recent + [210], limit + 1, 3),
+                                              base: visit(dates, limit, 1))
+        let combined = try XCTUnwrap(SyncMerge.value(SyncedVisit.self, try XCTUnwrap(atCap?.v)))
+        XCTAssertEqual(combined.times?.count, limit)
+        XCTAssertEqual(combined.count, limit + 2)
+        let deleted = try SyncedVisit.reconcile(local: visit(recent + [200], limit + 1, 2),
+                                                remote: visit(recent, limit - 1, 3),
+                                                base: visit(dates, limit, 1))
+        let kept = try XCTUnwrap(SyncMerge.value(SyncedVisit.self, try XCTUnwrap(deleted?.v)))
+        XCTAssertEqual(kept.count, limit, "an explicit removal beats an automatic trim")
+
+        let busy = try SyncedVisit.reconcile(local: visit((201...328).map(Double.init), 328, 2),
+                                             remote: visit((401...528).map(Double.init), 328, 3),
+                                             base: visit(dates, limit, 1))
+        let offline = try XCTUnwrap(SyncMerge.value(SyncedVisit.self, try XCTUnwrap(busy?.v)))
+        XCTAssertEqual(offline.count, 528)
+        XCTAssertEqual(offline.times?.count, limit)
+
+        for route in ["capture", "fetch", "conflict"] {
+            var replica = Replica(account: "a")
+            replica.received([full: ServerItem(entry: base, tag: nil)])
+            replica.applied([key: base], to: "app")
+            let change = [full: ServerItem(entry: remote, tag: nil)]
+            if route == "capture" { replica.received(change) }
+            _ = replica.capture(scope: "app", snapshot: [key: try XCTUnwrap(local.v)], owns: all, device: "mac", now: 3)
+            if route == "fetch" { replica.received(change) }
+            if route == "conflict" { XCTAssertEqual(replica.conflicted(change), [full]) }
+            XCTAssertEqual(replica.target(scope: "app", now: 6)[key]?.v, wanted.v, route)
+            XCTAssertEqual(replica.outgoing[full]?.v, wanted.v, route)
+        }
+    }
+
     func testAnEditIsStampedAfterEverythingSeenAndWaitsOnce() {
         var replica = Replica(account: "a")
         replica.received(["app/bm:1": ServerItem(entry: entry("A", 5000, "phone"), tag: nil)])
