@@ -676,6 +676,104 @@ struct BrowserTests {
         }
     }
 
+    @Test func aPictureIsKnownByWhatItDraws() async throws {
+        let browser = browser()
+        browser.pagesReachClock = true
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let stage = try #require(CardPictures.shared.stageInWindow())
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+        stage.addSubview(view)
+        defer { view.removeFromSuperview() }
+        view.scrollView.contentInsetAdjustmentBehavior = .never
+        view.scrollView.verticalScrollIndicatorInsets.top = 60
+        // The scene names a colour only until its first frame, as the
+        // homepage's does. The leaves are a second canvas in front.
+        view.loadHTMLString("""
+            <!doctype html>
+            <meta name="viewport" content="width=device-width, viewport-fit=cover">
+            <style>
+              body { margin: 0; background: white; padding-top: env(safe-area-inset-top) }
+              main { position: fixed; inset: 0 }
+              canvas { position: absolute; width: 100%; height: 100%; pointer-events: none }
+            </style>
+            <main><canvas aria-hidden="true" style="background: #30493d"></canvas><canvas aria-hidden="true"></canvas></main>
+            """, baseURL: a)
+        for _ in 0..<300 where view.isLoading || !tab.pictureUnderClock {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(tab.pictureUnderClock)
+
+        func draw(_ colour: String, on canvas: Int) -> String {
+            """
+            (() => {
+              const canvas = document.querySelectorAll('canvas')[\(canvas)], pen = canvas.getContext('2d');
+              canvas.style.background = 'none';
+              pen.clearRect(0, 0, canvas.width, canvas.height);
+              pen.fillStyle = '\(colour)';
+              pen.fillRect(0, 0, canvas.width, canvas.height);
+            })();
+            """
+        }
+        let scene = "document.querySelector('canvas').style"
+        let leaves = "document.querySelector('canvas + canvas').style"
+        let main = "document.querySelector('main').style"
+        // Whether the picture is clear behind the clock after a step, and
+        // light. Without it, the page is white.
+        func check(_ step: String, open: Bool, light: Bool) async throws {
+            _ = await tab.ask(step + "; 0")
+            for _ in 0..<200 where tab.pictureUnderClock != open || tab.clockIsLight != light {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            // The last answer may stand until the next reading, so look
+            // again after it.
+            try await Task.sleep(for: .milliseconds(400))
+            #expect(tab.pictureUnderClock == open, "\(step)")
+            #expect(tab.clockIsLight == light, "\(step)")
+        }
+        // Nothing can be read from the leaves yet, so they may hide the scene.
+        try await check(draw("#30493d", on: 0), open: false, light: true)
+        try await check(draw("#123", on: 1), open: true, light: false)
+        try await check(draw("#dfe", on: 0), open: true, light: false)
+        try await check(scene + ".zIndex = 1", open: true, light: true)
+        // Turned, its foot is behind the clock.
+        try await check(scene + ".transform = 'rotate(180deg)'", open: false, light: true)
+        try await check(scene + ".cssText = 'background: none'", open: true, light: false)
+        // What the page does to a canvas isn't in what the canvas has drawn.
+        for effect in ["opacity = 0.5", "maskImage = 'linear-gradient(black, transparent)'", "filter = 'invert(1)'"] {
+            try await check(main + "." + effect, open: false, light: true)
+            try await check(main + ".cssText = ''", open: true, light: false)
+        }
+        // Leaves that let the scene through, but not a colour behind them.
+        try await check(draw("#1232", on: 1), open: true, light: true)
+        try await check(leaves + ".background = '#123'", open: true, light: false)
+        for (style, open) in [("background: linear-gradient(#123, #123)", false), ("background: none", true),
+                              ("background: none; height: 50%", false), ("background: none", true),
+                              ("background: none; box-sizing: border-box; padding-top: 60px", false)] {
+            try await check(leaves + ".cssText = '\(style)'", open: open, light: true)
+        }
+        try await check(leaves + ".cssText = 'background: none'", open: true, light: true)
+        try await check(draw("#dfe8", on: 0), open: false, light: true)
+        try await check(draw("#30493d", on: 0), open: true, light: false)
+        // A darkened page leaves the picture as it was.
+        browser.settings.phone.darkPages = true
+        tab.applyPageStyle()
+        try await check("0", open: true, light: false)
+        browser.settings.phone.darkPages = false
+        tab.applyPageStyle()
+        // A 3D canvas reads as clear once it has been shown, which is with
+        // the frame it is drawn in.
+        try await check("""
+            requestAnimationFrame(() => {
+              const canvas = document.querySelector('main').appendChild(document.createElement('canvas'));
+              const gl = canvas.getContext('webgl');
+              gl.clearColor(1, 1, 1, 1);
+              gl.clear(gl.COLOR_BUFFER_BIT);
+            })
+            """, open: false, light: true)
+    }
+
     @Test func transparentCanvasKeepsThePageContrast() async throws {
         let browser = browser()
         browser.pagesReachClock = true
