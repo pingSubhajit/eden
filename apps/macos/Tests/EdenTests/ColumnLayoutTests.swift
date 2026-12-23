@@ -421,6 +421,96 @@ final class ColumnLayoutTests: XCTestCase {
                        "never less room than a column just made is given")
     }
 
+    /// Count the tab rows entering the two ForEach loops in the column
+    /// after both sides of a step have been drawn once.
+    @MainActor
+    func testReversingAcrossAStepReusesGroupedRows() throws {
+        let groups: [ColumnItem<UUID>] = (0..<60).map { index in
+            .group(TabGroup(id: UUID(), name: "Group \(index)", collapsed: false), [UUID(), UUID()])
+        }
+        let column = laid(.init(open: groups))
+        let rows = RowsInSight(), space = UUID()
+        rows.measured(room: 600)
+        func drawn(at y: CGFloat) throws -> Set<UUID> {
+            rows.saw(.init(rect: CGRect(x: 0, y: y, width: 200, height: 600), space: space))
+            let band = try XCTUnwrap(rows.seen(in: space, all: false, headings: false).band)
+            let sight = ColumnSight(bands: [band])
+            var tabs = Set<UUID>()
+            for case .group(let group) in column.open.pieces.filter(sight.builds) {
+                for case .row(let row) in group.rows.filter(sight.builds) { tabs.insert(row.id) }
+            }
+            return tabs
+        }
+
+        let first = try drawn(at: 1399)
+        var last = try drawn(at: 1401)
+        XCTAssertFalse(first.isEmpty)
+        XCTAssertFalse(last.subtracting(first).isEmpty, "the first crossing brings new rows into the band")
+        var added = 0
+        for _ in 0..<10 {
+            for y: CGFloat in [1399, 1401] {
+                let next = try drawn(at: y)
+                added += next.subtracting(last).count
+                last = next
+            }
+        }
+        XCTAssertEqual(added, 0)
+    }
+
+    func testAReversalOfOneRoomKeepsTheBandThenReleasesTheFarEdge() {
+        func band(_ step: Int, after previous: ClosedRange<CGFloat>?) -> ClosedRange<CGFloat> {
+            let shown = CGRect(x: 0, y: CGFloat(step * 100 + 1), width: 200, height: 600)
+            return ColumnSight.band(seen: shown, room: 600, retaining: previous)
+        }
+        var drawn = band(8, after: nil)
+        for step in 9...14 { drawn = band(step, after: drawn) }
+        XCTAssertEqual(drawn, 500...2400)
+        for step in (8...14).reversed() { XCTAssertEqual(band(step, after: drawn), drawn) }
+        XCTAssertEqual(band(15, after: drawn), 600...2500)
+        XCTAssertEqual(band(7, after: drawn), 400...2300)
+        XCTAssertEqual(band(90, after: drawn), 8700...10000)
+        XCTAssertEqual(band(0, after: drawn), -300...1000)
+    }
+
+    func testTheRetainedBandCoversTheScrollAndStaysBounded() {
+        let room: CGFloat = 523
+        let step = room / 6
+        var previous: ClosedRange<CGFloat>?
+        let outward = Array(-2...120)
+        let path = outward + outward.reversed() + [30, 31, 30, 70, 3, 2]
+        for (offset, index) in path.enumerated() {
+            let seen = CGRect(x: 0, y: CGFloat(index) * step + 1, width: 200, height: room)
+            let band = ColumnSight.band(seen: seen, room: room, retaining: previous)
+            XCTAssertLessThanOrEqual(band.lowerBound, seen.minY - room / 2)
+            XCTAssertGreaterThanOrEqual(band.upperBound, seen.maxY + room / 2)
+            // The room in view, two half-room margins, a rounding step
+            // and at most one more room for the return trip.
+            XCTAssertLessThanOrEqual(band.upperBound - band.lowerBound, 3 * room + step + 0.001)
+            if offset >= 6, offset < outward.count {
+                let back = seen.offsetBy(dx: 0, dy: -room)
+                XCTAssertEqual(ColumnSight.band(seen: back, room: room, retaining: band), band)
+            }
+            previous = band
+        }
+    }
+
+    @MainActor
+    func testChangingSpaceOrRoomStartsWithTheCurrentRowsOnly() {
+        let rows = RowsInSight(), space = UUID(), other = UUID()
+        rows.measured(room: 600)
+        let shown = CGRect(x: 0, y: 801, width: 200, height: 600)
+        let next = shown.offsetBy(dx: 0, dy: 100)
+        rows.saw(.init(rect: shown, space: space))
+        rows.saw(.init(rect: next, space: space))
+        XCTAssertEqual(rows.seen(in: space, all: false, headings: false).band, 500...1900)
+        XCTAssertNil(rows.seen(in: other, all: false, headings: false).band)
+        rows.saw(.init(rect: next, space: other))
+        XCTAssertEqual(rows.seen(in: other, all: false, headings: false).band, 600...1900)
+        rows.saw(.init(rect: shown, space: other))
+        rows.measured(room: 420)
+        XCTAssertEqual(rows.seen(in: other, all: false, headings: false).band, 560...1470)
+    }
+
     /// A column a few rooms tall is built whole, as it always was.
     func testAShortColumnIsBuiltWhole() {
         XCTAssertTrue(ColumnSight.whole(height: 2400, room: 600))
