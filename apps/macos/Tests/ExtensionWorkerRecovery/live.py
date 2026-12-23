@@ -950,7 +950,7 @@ class Live:
         self.check('brief busy worker did not record native recovery',
                    self.restart_notes() == before, self.extension_state())
 
-    def recover(self, generation, previous_worker):
+    def recover(self, generation, previous_worker, queued_after=None):
         prior_ready = self.ready_tokens()
         token = self.click('page', 'withhold')
         state = self.poll('withholding acknowledged', lambda: self.state('page'),
@@ -966,7 +966,14 @@ class Live:
         self.snapshot(f'before-revive-{generation}')
         before = self.restart_notes()
         requested_at = time.monotonic()
-        self.native('revive', expected=True)
+        if queued_after is None:
+            self.native('revive', expected=True)
+        else:
+            # The earlier request must suffice. The old code needed a new
+            # request here and could leave the worker down indefinitely.
+            self.poll('queued restart', self.restart_notes, lambda notes: len(notes) > len(before), timeout=35)
+            elapsed = time.monotonic() - queued_after
+            self.check('queued restart waited at least a minute', elapsed >= 60, elapsed)
         self.poll('extension reloaded', self.extension_state, lambda item: item and item['loaded'], timeout=20)
         # Failure is recorded for every context, even if one context never
         # receives the notification; fresh connections are still attempted.
@@ -979,7 +986,7 @@ class Live:
         self.assert_ports(f'recovery {generation}: old ports retired once', generation, generation)
         reported = self.restart_notes()
         self.check(f'recovery {generation}: native restart diagnostic recorded',
-                   len(reported) > len(before) and any('restarted the extension:' in item for item in reported), reported)
+                   len(reported) == len(before) + 1, reported)
         self.native('wake')
         ready_worker = self.wait_worker_ready(f'recovery {generation}', excluding=prior_ready)
         workers = [self.send_echo(label, fresh=True) for label in self.tabs]
@@ -1053,20 +1060,17 @@ class Live:
         self.healthy_wake()
         self.brief_busy()
         worker, recovered_at = self.recover(1, worker)
-        self.check('cooldown test is inside native 60-second window', time.monotonic() - recovered_at < 55,
+        self.check('retry requested inside the first minute', time.monotonic() - recovered_at < 45,
                    time.monotonic() - recovered_at, fatal=True)
         before = self.restart_notes()
         self.native('revive', expected=False)
-        self.stable_for(3, 2, 1, 'cooldown refusal does not disconnect fresh ports')
-        self.check('cooldown refusal did not record another restart', self.restart_notes() == before)
-        for label in self.tabs:
-            self.send_echo(label)
-        # Exercise another real native generation after the actual cooldown.
-        # Never alter app settings or production cooldowns to accelerate it.
-        remaining = recovered_at + 61.5 - time.monotonic()
-        print(f'WAIT native revive cooldown: {max(0, remaining):.1f}s with live echo keep-alives', flush=True)
-        self.stable_for(remaining, 2, 1, 'waiting through native cooldown', keepalive=True)
-        worker, _ = self.recover(2, worker)
+        self.native('revive', expected=False)
+        # Keep ports alive, then withhold application replies before the
+        # queued restart. Neither request may disconnect them early.
+        remaining = recovered_at + 45 - time.monotonic()
+        self.stable_for(remaining, 2, 1, 'waiting for the queued restart', keepalive=True)
+        self.check('queued requests did not restart early', self.restart_notes() == before)
+        worker, _ = self.recover(2, worker, queued_after=recovered_at)
         self.assert_ports('two retired generations and a live fresh port', 3, 2)
         self.idle_wake(worker)
         self.skip('dead-worker detection and failed-start wake recovery',

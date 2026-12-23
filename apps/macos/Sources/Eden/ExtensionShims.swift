@@ -2581,7 +2581,17 @@ enum ExtensionShims {
       // Installed before the content-script return. Each passive subscription
       // is bound natively to the background that this port connected to. A
       // fresh connection that wakes a replacement must not lose its own port.
-      let checkWorker = () => {}, heard = 0;
+      let checkWorker = () => {}, heard = 0, requestedRestart = null;
+      const heardWorker = () => {
+        heard = Date.now();
+        // A reply on an open port can arrive without another ping. Cancel
+        // only the restart this page asked for, and only once.
+        if (!requestedRestart) return;
+        requestedRestart.then(token => {
+          if (typeof token === "string") return native("background.answered", [token]);
+        }).catch(() => {});
+        requestedRestart = null;
+      };
       let workerGeneration = Number("__EDEN_WORKER_GENERATION__") || 0, workerSequence = 0;
       const workerObserver = Math.random().toString(36).slice(2);
       const workerPorts = new Set(), workerDisconnect = new WeakMap();
@@ -2635,7 +2645,7 @@ enum ExtensionShims {
             workerPorts.add(watch);
             collectedWorkerPort?.register(port, watch, watch);
           }
-          try { port.onMessage.addListener(() => { heard = Date.now(); }); } catch (e) {}
+          try { port.onMessage.addListener(heardWorker); } catch (e) {}
           const disconnected = event(), post = port.postMessage, disconnect = port.disconnect;
           let closed = false;
           const release = () => {
@@ -3047,9 +3057,10 @@ enum ExtensionShims {
           probing = attempt(0).then((r) => {
             // Any real answer from the worker meanwhile says it runs, too:
             // the question alone can go unheard from a page that listens.
-            if (r === "pong" || heard >= started) { heard = Math.max(heard, Date.now()); return "alive"; }
+            if (r === "pong" || heard >= started) { heardWorker(); return "alive"; }
             if (__EDEN_VERBOSE__) native("debug.error", ["worker check: " + String(r) + " from " + location.pathname]).catch(() => {});
-            return native("background.revive", []).catch(() => {}).then(() => "revived");
+            requestedRestart = native("background.revive", ["token"]).catch(() => null);
+            return requestedRestart.then(() => "revived");
           }).finally(() => { probing = null; });
           return probing;
         };
@@ -3082,7 +3093,7 @@ enum ExtensionShims {
           // A revive reloads the worker from scratch: wait for it to
           // answer, up to the deadline.
           const back = () => expired ? Promise.resolve(false)
-            : pause(500).then(ask).then((r) => { if (r !== "pong") return back(); heard = Math.max(heard, Date.now()); return true; });
+            : pause(500).then(ask).then((r) => { if (r !== "pong") return back(); heardWorker(); return true; });
           const settled = probe().then((state) => state === "alive" ? "alive" : back().then((ok) => ok ? "back" : "gone"));
           recovering = Promise.race([settled, deadline]).finally(() => { clearTimeout(timer); recovering = null; });
           return recovering;
@@ -3090,7 +3101,7 @@ enum ExtensionShims {
         const answered = (args, first) => !(page && !background && hasWorker) ? first
           : first.then((r) => r !== undefined ? r : recover().then((state) => {
             if (__EDEN_VERBOSE__ && state !== "alive") native("debug.error", ["empty reply, worker " + state + " from " + location.pathname]).catch(() => {});
-            return state === "back" ? send(...args).then((again) => { if (again !== undefined) heard = Date.now(); return again; }) : undefined;
+            return state === "back" ? send(...args).then((again) => { if (again !== undefined) heardWorker(); return again; }) : undefined;
           }));
         put(runtime, "sendMessage", (...args) => {
           const callback = typeof args[args.length - 1] === "function" ? args.pop() : null;
@@ -3098,10 +3109,10 @@ enum ExtensionShims {
           if (!inContent) tell(typeof args[0] === "string" && args.length > 1 && typeof args[1] !== "function" ? args[1] : args[0], "passes");
           checkWorker();
           const own = !(args[0] && typeof args[0] === "object" && Object.keys(args[0]).some((k) => k.startsWith("__eden")));
-          const first = send(...args).then((r) => { if (r !== undefined) heard = Date.now(); return r; });
-          // Only a message for this extension's own worker: another
-          // extension's silence says nothing about this one's.
-          const answer = own && (typeof args[0] !== "string" || args[0] === runtime.id) ? answered(args, first) : first;
+          // Another extension's reply says nothing about this worker.
+          const local = own && (typeof args[0] !== "string" || args[0] === runtime.id);
+          const first = send(...args).then((r) => { if (local && r !== undefined) heardWorker(); return r; });
+          const answer = local ? answered(args, first) : first;
           const relayed = typeof args[0] !== "string" && own ? relay(args[0]) : null;
           return replied(firstReply(answer, relayed), callback, "The message port closed before a response was received.");
         });
@@ -7652,27 +7663,10 @@ enum ExtensionShims {
             ExtensionWorkerRecovery.shared.cancel(id, token: first as? String ?? "")
             return nil
         case "background.wake":
-            guard context.webExtension.hasBackgroundContent else { return nil }
-            // WebKit sometimes fails to start a worker again after unloading
-            // it, and then never tries again: every message waits for ever.
-            // Tried twice more, then the extension is taken up afresh.
-            for attempt in 0..<3 {
-                // WebKit never calls back after some failed starts; eight
-                // seconds without an answer counts as a failure.
-                let error: Error? = await withCheckedContinuation { done in
-                    var finished = false
-                    let finish: (Error?) -> Void = { result in
-                        guard !finished else { return }
-                        finished = true
-                        done.resume(returning: result)
-                    }
-                    context.loadBackgroundContent { error in MainActor.assumeIsolated { finish(error) } }
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { finish(Unsupported(what: "no answer from WebKit")) }
-                }
-                guard error != nil else { return nil }
-                if attempt < 2 { try? await Task.sleep(for: .milliseconds(400)) }
-            }
-            owner.revive(id, because: "its worker wouldn't start")
+            await owner.workerRestarts(for: context)?.wake()
+            return nil
+        case "background.answered":
+            if let token = first as? String { owner.workerRestarts(for: context)?.answered(token) }
             return nil
         // What WebKit's "install" really is (see Extensions.installReason):
         // "install", "update", or nothing to tell.
@@ -7681,11 +7675,15 @@ enum ExtensionShims {
         // What storage.session held before a restart Eden made (see
         // Extensions.revive), for the new worker, once.
         case "background.sessionKept":
-            return owner.takeSessionKept(id) ?? NSNull()
+            return owner.takeSessionKept(for: context) ?? NSNull()
         // A page found the worker gone though WebKit believes it runs (see
         // the shim's ping).
         case "background.revive":
-            return owner.revive(id, because: "its worker stopped answering")
+            guard let worker = owner.workerRestarts(for: context) else { return false }
+            let immediate = worker.request(.silent)
+            // Older pages ask only whether recovery started immediately.
+            if first as? String == "token" { return worker.probe ?? NSNull() }
+            return immediate
 
         // MARK: what went wrong inside
         case "debug.error":

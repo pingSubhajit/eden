@@ -26,6 +26,60 @@ final class ExtensionLoadRaceTests: XCTestCase {
         return false
     }
 
+    func testAutomaticRestartKeepsContextButReloadDisableAndRemovalRetireItsWork() async throws {
+        _ = NSApplication.shared
+        let extensions = Extensions.shared
+        let source = FileManager.default.temporaryDirectory.appendingPathComponent("restart-\(UUID())", isDirectory: true)
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: source) }
+        let manifest = #"{"manifest_version":3,"name":"Worker","version":"1","description":"Local test","background":{"service_worker":"worker.js"}}"#
+        try Data(manifest.utf8).write(to: source.appendingPathComponent("manifest.json"))
+        try Data("chrome.runtime.onMessage.addListener(() => {});".utf8).write(to: source.appendingPathComponent("worker.js"))
+        let id = Crx.unpackedID(for: URL(fileURLWithPath: Crx.realPath(of: source), isDirectory: true))
+        defer { if extensions.installed.contains(where: { $0.id == id }) { extensions.remove(id) } }
+
+        func nextLoad(after old: ExtensionWorkerRestarts? = nil) async throws -> (WKWebExtensionContext, ExtensionWorkerRestarts) {
+            let end = ContinuousClock.now + .seconds(12)
+            while ContinuousClock.now < end {
+                if let context = extensions.contexts[id], let worker = extensions.workerRestarts(for: context),
+                   worker !== old { return (context, worker) }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            throw NSError(domain: "Worker load timed out", code: 1)
+        }
+
+        extensions.installFolder(at: source, confirm: false)
+        let (context, first) = try await nextLoad()
+        XCTAssertFalse(context.hasAccessToPrivateData)
+        XCTAssertTrue(first.request(.silent))
+        let (same, second) = try await nextLoad(after: first)
+        XCTAssertTrue(same === context)
+        XCTAssertFalse(same.hasAccessToPrivateData)
+        XCTAssertFalse(first.request(.silent))
+        XCTAssertFalse(second.request(.silent), "queued during the first minute")
+
+        extensions.reload(id)
+        let (replacement, fresh) = try await nextLoad(after: second)
+        XCTAssertFalse(replacement === context)
+        XCTAssertNil(extensions.workerRestarts(for: context))
+        XCTAssertNil(extensions.takeSessionKept(for: context))
+        XCTAssertFalse(second.request(.silent))
+        XCTAssertTrue(fresh.request(.silent), "a manual reload starts a new count")
+
+        extensions.setEnabled(id, false)
+        XCTAssertFalse(fresh.request(.silent))
+        XCTAssertNil(extensions.workerRestarts(for: replacement))
+        extensions.setEnabled(id, true)
+        let (enabled, last) = try await nextLoad()
+        XCTAssertTrue(last.request(.silent))
+        extensions.remove(id)
+        await Task.yield()
+        XCTAssertFalse(last.request(.silent))
+        XCTAssertNil(extensions.workerRestarts(for: enabled))
+        XCTAssertNil(extensions.contexts[id])
+        XCTAssertEqual(loaded(id, extensions), 0)
+    }
+
     func testSwitchedOffWhileLoadingStaysOffAndOnlyNewestLoadLands() async throws {
         _ = NSApplication.shared
         let extensions = Extensions.shared

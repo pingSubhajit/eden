@@ -188,6 +188,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 - Pins can open links in new tabs. This starts off.
 - Close tabs above a row, reload selected tabs together, or keep a window on top.
+- On Mac, an extension that fails again within a minute of a restart gets another try. Eden waits longer between tries and stops after five restarts (#347).
 - Find enabled extension buttons by typing two letters in the address field.
 
 - Mac shows the active download if you click its link again. For a saved file, choose Download Again, Show in Finder or Cancel.
