@@ -741,6 +741,6 @@ struct SuggestionRows: View {
 
 /// The sheets the menu opens.
 enum BrowserSheet: String, Identifiable {
-    case history, downloads, settings, hidden
+    case history, downloads, settings, hidden, spaces, newSpace
     var id: String { rawValue }
 }

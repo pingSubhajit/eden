@@ -766,11 +766,6 @@ struct TabOverview: View {
     private func bringBack(_ page: Browser.Session.Closed) {
         guard let url = URL(string: page.url) else { return }
         Feel.tick.play()
-        // The toast's Reopen for this same page would bring it back a second
-        // time; one for another page, a private one perhaps, stays.
-        if let key = Browser.reopenKey(url, owner: .space(browser.spaceID)), browser.toasts.current?.key == key {
-            browser.toasts.dismiss()
-        }
         withAnimation(Motion.closeUp) {
             focus = browser.reopenRecent(url).id
         }

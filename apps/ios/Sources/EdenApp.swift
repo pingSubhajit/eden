@@ -68,6 +68,9 @@ struct EdenApp: App {
         WindowGroup {
             RootView(browser: browser)
         }
+        .commands {
+            if UIDevice.current.userInterfaceIdiom == .pad { BrowserCommands() }
+        }
         .onChange(of: phase) { _, now in
             // Going to the background, the app may not come back: what was
             // asked to be written is written, and synced.

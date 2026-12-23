@@ -143,7 +143,7 @@ final class Browser {
     private(set) var closedHere: [UUID: [Session.Closed]] = [:]
     /// Recently Closed lists distinct pages. Keyboard undo needs individual
     /// closures, including two copies of the same page with different names.
-    @ObservationIgnored private var closedTabs: [UUID: [Session.Entry]] = [:]
+    private var closedTabs: [UUID: [Session.Entry]] = [:]
 
     /// Told when the ordinary tabs change, so sync shows them on your other
     /// devices (Syncing).
@@ -472,6 +472,11 @@ final class Browser {
     }
 
     func reopenRecent(_ url: URL) -> Tab {
+        // Recently Closed and the notice can offer the same page. Take
+        // that offer only once, leaving a notice for another page alone.
+        if let key = Self.reopenKey(url, owner: .space(spaceID)), toasts.current?.key == key {
+            toasts.dismiss()
+        }
         let page = closedHere[spaceID]?.last { $0.url == url.absoluteString }
         let entry = consumeClosedTab(url, in: spaceID)
         let back = newTab(url: url, select: false)
@@ -480,6 +485,8 @@ final class Browser {
         tabChanged(back)
         return back
     }
+
+    var canReopenClosedTab: Bool { closedTabs[spaceID]?.last != nil }
 
     func reopenClosedTab() {
         guard let entry = closedTabs[spaceID]?.last, let url = URL(string: entry.url) else { return }

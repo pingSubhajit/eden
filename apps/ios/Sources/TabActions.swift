@@ -109,32 +109,40 @@ extension Browser {
                 list.append(TabAction(muted ? "Unmute" : "Mute", muted ? "speaker.wave.2" : "speaker.slash") { tab.toggleMuted() })
             }
             list.append(TabAction("Rename…", "pencil", perform: rename))
-            if !tab.isPrivate {
-                let destinations = spaces.filter { tab.owner != .space($0.id) }
-                if settings.usesSpaces, !destinations.isEmpty {
-                    list.append(TabAction("Move to Space", "folder", choices: destinations.map { space in
-                        TabAction(space.name, space.symbol) { self.moveTab(tab, to: space.id) }
-                    }))
-                }
-                if !elsewhere.isEmpty {
-                    list.append(TabAction("Send to", "paperplane", choices: elsewhere.map { device in
-                        TabAction(device.name, device.kind.symbol) { self.sync?.send(tab, to: device) }
-                    }))
-                }
-            }
+            list += destinations(for: tab)
         }
+        if let close = closeOthersAction(for: tab) { list.append(close) }
+        list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))
+        return list
+    }
+
+    func destinations(for tab: Tab) -> [TabAction] {
+        guard !tab.isPrivate else { return [] }
+        var list: [TabAction] = []
+        let destinations = spaces.filter { tab.owner != .space($0.id) }
+        if settings.usesSpaces, !destinations.isEmpty {
+            list.append(TabAction("Move to Space", "folder", choices: destinations.map { space in
+                TabAction(space.name, space.symbol) { self.moveTab(tab, to: space.id) }
+            }))
+        }
+        if !elsewhere.isEmpty {
+            list.append(TabAction("Send to", "paperplane", choices: elsewhere.map { device in
+                TabAction(device.name, device.kind.symbol) { self.sync?.send(tab, to: device) }
+            }))
+        }
+        return list
+    }
+
+    func closeOthersAction(for tab: Tab) -> TabAction? {
         let group = tab.group?.id
         let others = tabs.filter {
             $0.owner == tab.owner && $0 !== tab && $0.pin == nil && $0.group?.id == group
         }
-        if !others.isEmpty {
-            list.append(TabAction(group == nil ? "Close Other Tabs" : "Close Others in Group", "rectangle.stack.badge.minus", destructive: true) {
-                guard tab.browser === self, tab.pin == nil, tab.group?.id == group else { return }
-                self.closeWithUndo(others.filter { $0.pin == nil && $0.group?.id == group })
-            })
+        guard !others.isEmpty else { return nil }
+        return TabAction(group == nil ? "Close Other Tabs" : "Close Others in Group", "rectangle.stack.badge.minus", destructive: true) {
+            guard tab.browser === self, tab.pin == nil, tab.group?.id == group else { return }
+            self.closeWithUndo(others.filter { $0.pin == nil && $0.group?.id == group })
         }
-        list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))
-        return list
     }
 }
 

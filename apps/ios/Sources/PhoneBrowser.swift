@@ -105,7 +105,8 @@ struct PhoneBrowser: View {
             footInset = now
             followFoot()
         }
-        .modifier(BrowserKeys(browser: browser, typing: typing, deckPrivate: director.shown ? showingPrivate : nil) {
+        .modifier(BrowserKeys(browser: browser, typing: typing, sheet: $sheet,
+                              deckPrivate: director.shown ? showingPrivate : nil) {
             browser.dropPeek()
             menuShown = false
             sheet = nil
@@ -1084,6 +1085,8 @@ struct BrowserSheets: View {
 
     var body: some View {
         switch which {
+        case .spaces: SpacesSheet(browser: browser)
+        case .newSpace: SpaceForm(browser: browser, editing: nil) {}
         case .history: HistorySheet(browser: browser, open: open)
         case .downloads: DownloadsSheet(downloads: browser.downloads)
         case .settings: SettingsSheet(settings: browser.settings, browser: browser)
