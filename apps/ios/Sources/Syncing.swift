@@ -147,7 +147,7 @@ final class Syncing {
             scopes.append(ProfileScope(browser: owner))
             owner.library.changed = { [weak self] in self?.cloud?.localChange() }
             owner.pins.changed = { [weak self] in self?.cloud?.localChange() }
-            owner.history.recentChanges.sink { [weak self] in self?.cloud?.localChange() }.store(in: &bag)
+            owner.history.visitChanges.sink { [weak self] in self?.cloud?.localChange() }.store(in: &bag)
         }
         cloud.scopes = scopes
     }

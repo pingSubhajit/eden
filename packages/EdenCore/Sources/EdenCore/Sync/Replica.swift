@@ -157,6 +157,14 @@ public struct Replica: Codable, Equatable, Sendable {
             let full = Replica.full(scope, key)
             // A record this build can't read is a newer Eden's: left alone.
             if blocked.contains(full) { continue }
+            // Edits queued before a fetch have already been reconciled
+            // with the server below. Include changes since that queue too.
+            if base != nil, key.hasPrefix("visit:"), let held = mine[key] ?? theirs[key],
+               let merged = SyncedVisit.reconcile(local: entry, remote: held, base: base?[key]) {
+                outgoing[full] = merged
+                queued.append(full)
+                continue
+            }
             if let held = theirs[key], !SyncMerge.wins(entry, over: held) {
                 // The server has a newer version: this one gives way to it
                 // at the projection that follows.
@@ -192,6 +200,16 @@ public struct Replica: Codable, Equatable, Sendable {
 
     // MARK: - the server's word
 
+    /// Keep the previous server value until both sets of changes to the
+    /// same visit list have been compared with it.
+    private mutating func receive(_ item: ServerItem, for full: String) {
+        if let mine = outgoing[full], Replica.split(full)?.key.hasPrefix("visit:") == true,
+           let merged = SyncedVisit.reconcile(local: mine, remote: item.entry, base: server[full]?.entry) {
+            outgoing[full] = merged
+        }
+        server[full] = item
+    }
+
     /// Items fetched from the server. An edit of this device's still waiting
     /// stays waiting where it is the newer; where the server's version wins,
     /// the edit is dropped — sent now, over the server's fresh tag, it would
@@ -199,7 +217,7 @@ public struct Replica: Codable, Equatable, Sendable {
     /// projection.
     public mutating func received(_ items: [String: ServerItem]) {
         for (full, item) in items {
-            server[full] = item
+            receive(item, for: full)
             blocked.remove(full)
             if let mine = outgoing[full], !SyncMerge.wins(mine, over: item.entry) { outgoing[full] = nil }
         }
@@ -245,7 +263,7 @@ public struct Replica: Codable, Equatable, Sendable {
     public mutating func conflicted(_ items: [String: ServerItem]) -> [String] {
         var again: [String] = []
         for (full, item) in items {
-            server[full] = item
+            receive(item, for: full)
             guard let mine = outgoing[full] else { continue }
             if SyncMerge.wins(mine, over: item.entry) {
                 again.append(full)

@@ -10,6 +10,48 @@ import WebKit
 @Observable
 final class Browser {
     var homeAction: HomeAction?
+    var phoneHistory: HistoryState?
+
+    /// A push on the phone. On iPad it has a place in the column, but
+    /// never a web address to send to another device or restore on launch.
+    func showHistory(onPad: Bool = UIDevice.current.userInterfaceIdiom == .pad) {
+        if !onPad {
+            phoneHistory = HistoryState()
+            return
+        }
+        if let open = spaceTabs.first(where: { $0.historyPage != nil }) {
+            if let group = open.group { fold(group: group.id, false) }
+            select(open)
+            return
+        }
+        let page = makeTab(.space(spaceID))
+        page.historyPage = HistoryState()
+        insert(page, after: newNeighbour(for: page))
+        select(page)
+    }
+
+    func openFromHistory(_ url: URL, state: HistoryState) {
+        let source = active
+        phoneHistory = nil
+        let result = newTab(url: url, private: source?.isPrivate == true, after: source)
+        result.returnToHistory = state
+        result.historySource = source?.id
+    }
+
+    func returnToHistory(from tab: Tab, state: HistoryState) {
+        guard active === tab else { return }
+        let source = tabs.first { $0.id == tab.historySource && $0.owner == tab.owner }
+        tab.returnToHistory = nil
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            if let source, source.historyPage === state { select(source) }
+            else { showHistory() }
+        } else {
+            if let source { select(source) }
+            if tab.pin == nil, tab.group == nil { close(tab, remembered: false) }
+            phoneHistory = state
+        }
+    }
+
     var privateLocked = false {
         didSet {
             if downloads.browser === self { downloads.measure() }

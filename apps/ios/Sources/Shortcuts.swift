@@ -331,7 +331,11 @@ struct BrowserKeys: ViewModifier {
     }
 
     @ViewBuilder fileprivate var history: some View {
-        Button("Show History…") { show(.history) }.keyboardShortcut("y")
+        Button("Show History") {
+            prepare()
+            typing.cancel()
+            browser.showHistory()
+        }.keyboardShortcut("y")
         Button("Downloads…") { show(.downloads) }.keyboardShortcut("j", modifiers: [.command, .shift])
         if !privateRoom, browser.active?.isPrivate != true, let closed = browser.closedHere[browser.spaceID], !closed.isEmpty {
             Menu("Recently Closed") {

@@ -193,6 +193,7 @@ final class Typing {
 
 /// The page, its start page, or why it didn't arrive.
 struct TabContent: View {
+    @Environment(\.footNow) private var foot
     let browser: Browser
     let tab: Tab?
     var searching = false
@@ -202,7 +203,16 @@ struct TabContent: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        if let tab, tab.url != nil, !Clearing.shared.done {
+        if let state = tab?.historyPage {
+            NavigationStack {
+                HistoryPage(browser: browser, state: state, phone: false)
+                    .navigationBarTitleDisplayMode(.inline)
+            }
+            .id(state.id)
+            .frame(maxWidth: HistoryPage.maximumWidth)
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, foot)
+        } else if let tab, tab.url != nil, !Clearing.shared.done {
             // A test's fresh start still clearing its website store: the page
             // is made, and loads, once it has (EdenApp.startFreshIfAsked).
             ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)

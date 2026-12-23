@@ -10,6 +10,24 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, the last row of tiles on a new tab stays above the address bar.
+
+- Visits fade under the History header as you scroll on iPhone and iPad.
+
+- On iPhone, History’s search field and calendar share the floating browser bar as you swipe back.
+
+- The iPad History calendar keeps its weeks close together in tall windows.
+
+- Tap a date in History on iPhone or iPad to fold or unfold that day’s visits.
+
+- History uses floating search controls on iPhone and iPad. On smaller screens, the calendar opens over the list without moving your place.
+
+- History on iPhone and iPad leaves more space around dates. Selecting a visit no longer makes the row flash.
+
+- History on iPhone and iPad marks where you land after a jump and gives clearer feedback when you select or remove visits. The clock follows History’s background.
+
+- History opens as a page on iPhone and a tab on iPad. Jump to a day, see more from one site, or find the pages around a search result. Eden now keeps repeat visits and lets you remove them separately.
+
 - On iPad, a device's tab count, groups and Open All Here now follow the Space shown in the sidebar.
 
 - A green dot on iPad marks pages already open here. Hover over another device’s tab to close it, hold it to share it, or drag a tab onto the device to send it.

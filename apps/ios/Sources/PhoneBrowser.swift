@@ -53,6 +53,42 @@ struct PhoneBrowser: View {
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        @Bindable var browser = browser
+        NavigationStack {
+            browsing
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(item: $browser.phoneHistory) { state in
+                    HistoryPage(browser: browser, state: state, phone: true)
+                        .navigationTitle("History")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(.visible, for: .navigationBar)
+                }
+        }
+        // Measure at the shared bar. Inside the stack the page can see
+        // just the home indicator, leaving the last tiles under the bar.
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { now in
+            footInset = now
+            followFoot()
+        }
+        // Picking things to hide takes the bar's place, the page scrolling
+        // clear of it as of the bar, so nothing is out of a finger's reach.
+        .safeAreaBar(edge: .bottom, spacing: 0) {
+            if browser.picking != nil && browser.phoneHistory == nil {
+                HidingBar(browser: browser)
+            } else {
+                bar(browser.active)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            ToastHost(browser.toasts, top: 0)
+                .padding(.bottom, Metrics.bar + 16)
+        }
+        .overlay { pageMenu(browser.active) }
+        // The clock belongs to the whole stack, even while History covers the page.
+        .background(StatusBarStyle(style: statusBar(browser.active)))
+    }
+
+    @ViewBuilder private var browsing: some View {
         let tab = browser.active
         let fronts = browser.elsewhere.compactMap { device in
             (device.frontPage ?? device.tabs.first).flatMap { RemotePicture($0, browser: browser) }
@@ -97,15 +133,6 @@ struct PhoneBrowser: View {
                     .zIndex(1)
             }
         }
-        // What the bar below covers of the page running on under it
-        // (followFoot). The bar's room is as tall folded as open (see
-        // `bar`), so the page keeps what the bar in full covers and isn't
-        // laid out again as it folds, which left a strip unpainted and
-        // stalled the bar as it went.
-        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { now in
-            footInset = now
-            followFoot()
-        }
         .modifier(BrowserKeys(browser: browser, typing: typing, sheet: $sheet,
                               deckPrivate: director.shown ? showingPrivate : nil) {
             browser.dropPeek()
@@ -128,21 +155,6 @@ struct PhoneBrowser: View {
                 }
             }
         }
-        // Picking things to hide takes the bar's place, the page scrolling
-        // clear of it as of the bar, so nothing is out of a finger's reach.
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if browser.picking != nil {
-                HidingBar(browser: browser)
-            } else {
-                bar(tab)
-            }
-        }
-        .overlay(alignment: .bottom) {
-            ToastHost(browser.toasts, top: 0)
-                .padding(.bottom, Metrics.bar + 16)
-        }
-        .overlay { pageMenu(tab) }
-        .background(StatusBarStyle(style: statusBar(tab)))
         .sheet(item: $sheet) { which in
             BrowserSheets(which: which, browser: browser)
         }
@@ -268,6 +280,7 @@ struct PhoneBrowser: View {
     /// light page, light on a dark one, as Safari's. As the phone has it
     /// over anything else: typing, a sheet, the tabs.
     private func statusBar(_ tab: Tab?) -> UIStatusBarStyle {
+        if browser.phoneHistory != nil { return colorScheme == .dark ? .lightContent : .darkContent }
         // The tab overview, once it is more than half way: light over the
         // private room's dark.
         if director.clockOnDeck { return showingPrivate ? .lightContent : .default }
@@ -287,7 +300,10 @@ struct PhoneBrowser: View {
             // either end, so the one gives way to the other unseen.
             // A card pulled down while searching keeps the search and its
             // keyboard until the pull lets go.
-            if director.resting || (searchingTabs && director.phase == .following) {
+            if let history = browser.phoneHistory {
+                PhoneHistoryBar(state: history, glass: glass)
+                    .padding(.bottom, Metrics.barLift)
+            } else if director.resting || (searchingTabs && director.phase == .following) {
                 overviewRow.padding(.bottom, Metrics.barLift)
             } else if typing.editing {
                 let offers = typing.offers(in: browser)
@@ -352,9 +368,10 @@ struct PhoneBrowser: View {
         // keyboard's curve and in its time, so the two travel as one.
         .animation(Motion.keyboard(duration: keyboardTime), value: typing.editing)
         .animation(Motion.glide, value: tab?.url == nil)
+        .animation(Motion.land, value: browser.phoneHistory != nil)
         // The find bar has the foot of the screen while it is up.
-        .opacity(finding ? 0 : 1)
-        .allowsHitTesting(!finding)
+        .opacity(finding && browser.phoneHistory == nil ? 0 : 1)
+        .allowsHitTesting(!finding || browser.phoneHistory != nil)
         .animation(Motion.quick, value: finding)
         .environment(\.colorScheme, barScheme(tab))
         // Three pieces side by side in a fixed height: past the cap they
@@ -368,6 +385,7 @@ struct PhoneBrowser: View {
     /// page in dark mode doesn't put white words on glass gone white over
     /// it. Typing and over the tabs, the phone's own.
     private func barScheme(_ tab: Tab?) -> ColorScheme {
+        if browser.phoneHistory != nil { return colorScheme }
         if director.deckSide { return showingPrivate ? .dark : colorScheme }
         guard !typing.editing, let tab else { return colorScheme }
         if tab.isPrivate { return .dark }
@@ -631,6 +649,60 @@ struct PhoneBrowser: View {
             .accessibilityIdentifier("cancel")
             .accessibilityShowsLargeContentViewer { Label("Cancel", systemImage: "xmark") }
         }
+    }
+}
+
+/// The calendar inherits Back's glass. Search takes the address capsule
+/// and the room left by the tab controls.
+private struct PhoneHistoryBar: View {
+    let state: HistoryState
+    let glass: Namespace.ID
+    @FocusState private var searching: Bool
+    @State private var calendarShown = false
+
+    var body: some View {
+        HStack(spacing: Metrics.barGap) {
+            Button {
+                searching = false
+                calendarShown = true
+            } label: {
+                Image(systemName: "calendar")
+                    .font(.title3)
+                    .frame(width: Metrics.bar, height: Metrics.bar)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Jump to date")
+            .accessibilityIdentifier("history-calendar")
+            .glassEffect(.regular.interactive(), in: .circle)
+            .glassEffectID("navigation", in: glass)
+            .historyCalendar(state: state, shown: $calendarShown) { state.input.send(.jump($0)) }
+
+            HStack(spacing: DeckFoot.searchGap) {
+                DeckFoot.magnifier
+                TextField("Search History", text: Binding(
+                    get: { state.query }, set: { state.input.send(.search($0)) }
+                ))
+                .focused($searching)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { searching = false }
+                .accessibilityIdentifier("history-search")
+                if !state.query.isEmpty {
+                    ClearButton { state.input.send(.search("")) }
+                }
+            }
+            .padding(.horizontal, DeckFoot.searchEdge)
+            .frame(maxWidth: .infinity)
+            .frame(height: Metrics.bar)
+            .contentShape(Capsule())
+            .onTapGesture { searching = true }
+            .glassEffect(.regular, in: .capsule)
+            .glassEffectID("address", in: glass)
+        }
+        .foregroundStyle(Palette.ink)
+        .onReceive(state.endEditing) { searching = false }
     }
 }
 
@@ -1107,16 +1179,11 @@ struct BrowserSheets: View {
         switch which {
         case .spaces: SpacesSheet(browser: browser)
         case .newSpace: SpaceForm(browser: browser, editing: nil) {}
-        case .history: HistorySheet(browser: browser, open: open)
         case .downloads: DownloadsSheet(downloads: browser.downloads)
         case .settings: SettingsSheet(settings: browser.settings, browser: browser)
         case .hidden:
             if let tab = browser.active { HiddenSheet(browser: browser, tab: tab, curtain: browser.curtain) }
         }
-    }
-
-    private func open(_ url: URL) {
-        if let tab = browser.active { tab.load(url) } else { browser.newTab(url: url) }
     }
 }
 
