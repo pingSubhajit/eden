@@ -96,8 +96,10 @@ final class Tab: NSObject, Identifiable {
     var drawsUnderClock: Bool {
         viewportCoversScreen && !isReading && failure == nil && (browser?.pagesReachClock ?? true)
     }
-    private var pictureColour: UIColor?
-    var pictureUnderClock: Bool { drawsUnderClock && pictureColour != nil }
+    /// Whether the picture filling the screen is light under the clock; nil
+    /// when there is none, or something is over it.
+    private var pictureIsLight: Bool?
+    var pictureUnderClock: Bool { drawsUnderClock && pictureIsLight != nil }
     /// The colour the page names for itself (its theme-color), for when
     /// nothing at its top says.
     private var themeColor: UIColor?
@@ -700,7 +702,7 @@ final class Tab: NSObject, Identifiable {
     var behindClock: UIColor? { drawsUnderClock ? nil : clockColour }
     // The page filter leaves canvas colours alone. If the canvas is
     // transparent, keep using the page colour with its filter applied.
-    var clockIsLight: Bool? { Tab.isLight(pictureUnderClock ? pictureColour : clockColour) }
+    var clockIsLight: Bool? { pictureUnderClock ? pictureIsLight : Tab.isLight(clockColour) }
 
     /// `colour` as a solid one, or nil for one too clear to stand behind the
     /// clock.
@@ -765,8 +767,8 @@ final class Tab: NSObject, Identifiable {
             if colour != self.edge { self.edge = colour }
             if darkened != self.darkened { self.darkened = darkened }
             if cover != self.viewportCoversScreen { self.viewportCoversScreen = cover }
-            let picture = (sample["picture"] as? String).flatMap { Self.colour(css: $0) }
-            if picture != self.pictureColour { self.pictureColour = picture }
+            let picture = sample["picture"] as? Bool
+            if picture != self.pictureIsLight { self.pictureIsLight = picture }
         }
     }
 
@@ -858,10 +860,13 @@ final class Tab: NSObject, Identifiable {
         pen = pen || document.createElement('canvas').getContext('2d', { willReadFrequently: true });
         pen.clearRect(0, 0, 1, 1); pen.fillStyle = 'rgba(0,0,0,0)'; pen.fillStyle = c; pen.fillRect(0, 0, 1, 1);
         var d = pen.getImageData(0, 0, 1, 1).data; return 'rgba(' + d[0] + ',' + d[1] + ',' + d[2] + ',' + (d[3] / 255) + ')'; }
+      // The channels of a colour, or null for one too clear to stand behind
+      // the clock.
+      function solid(c){ const p = c?.match(/rgba?\\(([^)]+)\\)/)?.[1].split(',').map(parseFloat);
+        return p && (p.length < 4 || p[3] > 0.5) ? p : null; }
       function bg(e){ while (e && e.nodeType === 1) {
         var c = rgb(getComputedStyle(e).backgroundColor);
-        var m = c && c.match(/rgba?\\(([^)]+)\\)/);
-        if (m) { var p = m[1].split(','); if (p.length < 4 || parseFloat(p[3]) > 0.5) return c; }
+        if (solid(c)) return c;
         e = e.parentElement; } return null; }
       const style = globalThis.edenPageStyle;
       const darkened = !!style?.darkened && document.adoptedStyleSheets.includes(style.sheet) &&
@@ -873,33 +878,100 @@ final class Tab: NSObject, Identifiable {
         if (art.length) {
           const state = globalThis.edenPictures ??= {};
           state.y = clockY / (visualViewport?.scale || 1);
+          state.darkened = darkened;
           function fillsScreen(canvas) {
             const y = state.y, r = canvas.getBoundingClientRect();
             return r.left <= y && r.top <= y && r.right >= innerWidth - y && r.bottom >= innerHeight - y &&
               getComputedStyle(canvas).pointerEvents === 'none';
           }
+          // How far apart to look along the status bar, and how far in from
+          // the sides to start.
+          const step = () => Math.max(12, state.y / 2);
           function uncovered() {
             // Decorative canvases pass touches through to their container.
             // Check across each end of the status bar and the centre.
             if (!state.active || !fillsScreen(state.active)) return false;
             const behind = x => document.elementFromPoint(x, state.y) === state.active.parentElement;
-            const step = Math.max(12, state.y / 2);
-            for (let x = step; x < innerWidth / 3; x += step) {
+            for (let x = step(); x < innerWidth / 3; x += step()) {
               if (!behind(x) || !behind(innerWidth - x)) return false;
             }
             return behind(innerWidth / 2);
           }
+          // Whether a canvas shows as it was drawn, from edge to edge:
+          // neither it nor anything it is in turns, mirrors, crops, hides,
+          // fades or recolours it. Eden's own page filter inverts the page
+          // and then the canvas back, so those two have it.
+          function plain(canvas) {
+            const { objectFit, backgroundImage, padding, borderWidth } = getComputedStyle(canvas);
+            if (objectFit !== 'fill' || backgroundImage !== 'none' || padding !== '0px' || borderWidth !== '0px') return false;
+            for (let e = canvas; e; e = e.parentElement) {
+              const style = getComputedStyle(e), m = new DOMMatrixReadOnly(style.transform);
+              const ours = state.darkened && (e === canvas || e === document.documentElement);
+              if (!m.is2D || m.b || m.c || m.a <= 0 || m.d <= 0 || style.rotate !== 'none' || style.scale.includes('-') ||
+                style.maskImage !== 'none' || style.clipPath !== 'none' || style.mixBlendMode !== 'normal' ||
+                style.opacity !== '1' || style.filter !== (ours ? 'invert(1) hue-rotate(180deg)' : 'none')) return false;
+            }
+            return true;
+          }
+          // Where a canvas stands among the ones beside it.
+          function level(canvas) {
+            const { zIndex, position } = getComputedStyle(canvas);
+            return zIndex === 'auto' ? (position === 'static' ? -0.5 : 0) : Number(zIndex);
+          }
+          // What the canvases there show behind the clock, from the back to
+          // the front, in a few dots along it: null unless it is solid all
+          // the way, and it is sure what each of them shows.
+          function drawn() {
+            const layers = Array.from(state.active.parentElement.querySelectorAll(':scope > canvas')).filter(c => {
+              const r = c.getBoundingClientRect();
+              return r.width && r.top <= state.y && r.bottom > state.y && r.left < innerWidth && r.right > 0 &&
+                getComputedStyle(c).visibility === 'visible';
+            }).sort((a, b) => level(a) - level(b));
+            if (!layers.every(c => c.width && c.height && fillsScreen(c) && plain(c))) return null;
+            const dots = 16, inset = step();
+            const strip = () => Object.assign(document.createElement('canvas'), { width: dots, height: 1 })
+              .getContext('2d', { willReadFrequently: true });
+            const one = state.one ??= strip(), all = state.all ??= strip();
+            const read = pen => Array.from(pen.getImageData(0, 0, dots, 1).data);
+            try {
+              all.clearRect(0, 0, dots, 1);
+              for (const canvas of layers) {
+                const r = canvas.getBoundingClientRect(), x = canvas.width / r.width, y = canvas.height / r.height;
+                one.clearRect(0, 0, dots, 1);
+                one.drawImage(canvas, (inset - r.left) * x, (state.y - r.top) * y,
+                  (innerWidth - 2 * inset) * x, 1, 0, 0, dots, 1);
+                // A 3D canvas reads as clear or black once it has been shown,
+                // so neither says what is there.
+                if (!read(one).some((n, i) => n && i % 4 < 3)) return null;
+                all.fillStyle = getComputedStyle(canvas).backgroundColor;
+                all.fillRect(0, 0, dots, 1);
+                all.drawImage(one.canvas, 0, 0);
+              }
+              const sum = [0, 0, 0, 0];
+              read(all).forEach((n, i) => { sum[i % 4] += n / dots; });
+              return sum[3] === 255 ? sum : null;
+            } catch {
+              // One holding another origin's pictures can't be read, and
+              // neither can a strip once it has been drawn there.
+              state.one = state.all = null;
+              return null;
+            }
+          }
+          // Whether the picture is light behind the clock, or null when it
+          // isn't what shows there. A picture may name its colour only until
+          // it has drawn, or never.
           function backdrop() {
             if (!uncovered()) return null;
             const style = getComputedStyle(state.active);
             if (style.visibility !== 'visible' || style.opacity !== '1') return null;
-            return rgb(style.backgroundColor);
+            const colour = solid(rgb(style.backgroundColor)) ?? drawn();
+            return colour && 0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2] > 0.55 * 255;
           }
           if (!state.resize) {
             const changed = () => {
-              const colour = backdrop();
-              if (colour === state.colour) return;
-              state.colour = colour;
+              const light = backdrop();
+              if (light === state.light) return;
+              state.light = light;
               window.webkit.messageHandlers.edenPicture.postMessage(null);
             };
             // Panels can slide over a stationary picture without changing
@@ -921,7 +993,7 @@ final class Tab: NSObject, Identifiable {
           }
           for (const canvas of art) state.resize.observe(canvas);
           state.track(Array.from(art).find(fillsScreen));
-          picture = state.colour = backdrop();
+          picture = state.light = backdrop();
         }
       }
       var w = window.innerWidth, picks = [6, w / 2, w - 6], seen = {}, left = null;
@@ -1168,7 +1240,7 @@ extension Tab: WKNavigationDelegate {
         edge = nil
         darkened = false
         viewportCoversScreen = false
-        pictureColour = nil
+        pictureIsLight = nil
         readEdge(force: true)
         browser?.pageChanged(in: self)
     }

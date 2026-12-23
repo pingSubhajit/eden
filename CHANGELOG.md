@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone, the homepage's opening is sharp behind the clock again until it settles into its frame. So is any page's full-screen picture that fills the space there.
 - On iPhone, a page goes behind the clock only if it leaves room for it. Sites that ask for the whole screen without leaving any had their headers hidden there.
 - On iPhone and iPad, a page that asks for just the room above the address bar now gets it. Its last button or line used to sit behind the bar.
 - iPhone and iPad tests of a page's picture no longer lose it to another picture of the page, or to a test that clears history.
