@@ -176,11 +176,11 @@ struct Omnibox: View {
                     // Leave room for suggestions in a short window. The field
                     // stays put when the first keystroke hides the previews.
                     let available = room - guideHeight
-                    let height = pages.isEmpty ? 0 : min(154, max(88, available * 0.34))
-                    VStack(spacing: 12) {
-                        panel(room: min(Layout.listMost, available - height - (pages.isEmpty ? 0 : 12)))
+                    let reserved = pages.isEmpty ? 0 : ContinueStrip.height + ContinueStrip.gap
+                    VStack(spacing: ContinueStrip.gap) {
+                        panel(room: min(Layout.listMost, available - reserved))
                         if !pages.isEmpty {
-                            ContinueStrip(pages: pages, width: width, height: height) { offer in
+                            ContinueStrip(pages: pages, width: width) { offer in
                                 if showing, browser.showsContinueCards { browser.take(Suggestion(offer)) }
                             }
                         }
