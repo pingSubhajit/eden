@@ -151,10 +151,44 @@ final class HistorySlashTests: XCTestCase {
         history.applySynced(try oldItems())
         forgotten = []
         history.forget(since: Date(timeIntervalSince1970: 1_700_000_001))
-        XCTAssertEqual(Set(forgotten), [old, latest])
-        XCTAssertTrue(history.everything().isEmpty)
+        XCTAssertEqual(forgotten, [latest])
+        XCTAssertEqual(history.everything().map(\.url), [old])
+        XCTAssertEqual(history.recent().map(\.count), [7])
+        XCTAssertEqual(history.syncItems(), try oldItems().filter { $0.key == History.syncKey(bare) })
         XCTAssertTrue(history.understands(History.syncKey(bare)))
         XCTAssertTrue(history.understands(History.syncKey(bare + "/")))
+    }
+
+    func testRangeKeepsTheOlderSpellingAndHomeAcrossReloadAndSync() throws {
+        let history = read()
+        let home = try XCTUnwrap(URL(string: "https://example.test/"))
+        let old = try XCTUnwrap(URL(string: bare))
+        let recent = try XCTUnwrap(URL(string: bare + "/"))
+        let cutoff = Date().addingTimeInterval(-3600)
+        history.take(old, title: "Earlier", count: 3, last: cutoff.addingTimeInterval(-3600))
+        let before = history.syncItems()
+        history.record(recent, title: "Recent")
+        let base = history.syncItems().mapValues { SyncEntry(v: $0, t: 1, d: "old") }
+        XCTAssertEqual(base.count, 2)
+        history.flush()
+
+        let clearing = History(file: fileName)
+        clearing.forget(since: cutoff)
+        clearing.flush()
+        Disk.drain()
+        let reopened = read()
+        XCTAssertEqual(reopened.syncItems(), before)
+        XCTAssertEqual(reopened.everything().map(\.url), [old])
+        XCTAssertEqual(reopened.recent().map(\.title), ["Earlier"])
+        XCTAssertEqual(Set(reopened.suggestions(for: "example.test").map(\.url)), [old, home])
+        let stamped = SyncMerge.stamp(current: reopened.syncItems(), base: base, device: "new", now: 2,
+                                      understood: { key, _ in reopened.understands(key) })
+        XCTAssertEqual(SyncMerge.tombstoned(stamped), [History.syncKey(bare + "/")])
+        history.applySynced(reopened.syncItems())
+        XCTAssertEqual(history.syncItems(), before)
+        XCTAssertEqual(Set(history.suggestions(for: "example.test").map(\.url)), [old, home])
+        history.forget(try XCTUnwrap(history.everything().first?.key))
+        XCTAssertTrue(history.suggestions(for: "example.test").isEmpty)
     }
 
     func testWinningSyncTitleDoesNotDependOnVisitTime() throws {

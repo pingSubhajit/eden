@@ -464,7 +464,8 @@ public final class History: ObservableObject {
     /// on each visit. The history list deliberately leaves those out.
     public func forget(since cutoff: Date) {
         if loading != nil { duringLoad.append { $0.forget(since: cutoff) } }
-        remove(Set(visits.values.lazy.filter { $0.last >= cutoff }.map(\.key)), local: true)
+        let keys = Set(visits.values.lazy.filter { $0.last >= cutoff }.map(\.key))
+        remove(keys, local: true, since: cutoff)
     }
 
     public func forget() {
@@ -535,8 +536,8 @@ public final class History: ObservableObject {
         remove([key], local: true)
     }
 
-    private func markErased(_ visit: Visit, at time: Double) {
-        for address in visit.items.keys { erased[History.syncKey(address)] = time }
+    private func markErased(_ visit: Visit, at time: Double, keeping live: [String: SyncedVisit] = [:]) {
+        for address in visit.items.keys where live[address] == nil { erased[History.syncKey(address)] = time }
     }
 
     // The icon index uses exact paths, so each spelling can leave a trace.
@@ -576,29 +577,40 @@ public final class History: ObservableObject {
         return homes
     }
 
-    private func remove(_ keys: Set<String>, local: Bool) {
+    private func remove(_ keys: Set<String>, local: Bool, since cutoff: Date? = nil) {
         guard !keys.isEmpty else { return }
         let pages = keys.compactMap { visits[$0] }.filter { $0.homeCredit != true }
-        let removed = unreferencedHomes(removing: keys).union(pages.map(\.key))
-        guard !removed.isEmpty else { return }
-        if local && !pages.isEmpty {
-            let now = Date().timeIntervalSince1970
-            for page in pages { markErased(page, at: now) }
-            keepErased()
+        let now = Date().timeIntervalSince1970
+        var kept: [Visit] = []
+        for page in pages {
+            // A row has the date of its newest spelling. A range can
+            // leave an older one in History, still earning its home.
+            var older: [String: SyncedVisit] = [:]
+            if let cutoff, let spellings = page.spellings {
+                older = spellings.filter { $0.value.last < cutoff.timeIntervalSince1970 }
+                if let rest = Visit.grouped(older, key: page.key) { kept.append(rest) }
+            }
+            if local { markErased(page, at: now, keeping: older) }
+            // A site's "/" icon can belong to bookmarks, so only forget
+            // icons for actual pages that went.
+            forgetIcons(page, keeping: older)
         }
-        // The site's icon at "/" can also belong to bookmarks. A credit
-        // has no page icon of its own to forget.
-        for page in pages { forgetIcons(page) }
+        if local && !pages.isEmpty { keepErased() }
+        let whole = keys.subtracting(kept.map(\.key))
+        let removed = unreferencedHomes(removing: whole).union(whole.filter { visits[$0]?.homeCredit == false })
+        guard !removed.isEmpty || !kept.isEmpty else { return }
+        for page in kept { remember(page) }
         for key in removed {
             if let old = pageText.removeValue(forKey: key) { credit(old, by: -old.weight) }
         }
         visitedHosts = Set(pageText.values.lazy.map(\.host).filter { !$0.isEmpty })
         // Publish once, after the field's indexes agree, without copying
         // the whole history to drop one page and its home.
-        func discard(from visits: inout [String: Visit]) {
+        func update(_ visits: inout [String: Visit]) {
             for key in removed { visits[key] = nil }
+            for page in kept { visits[page.key] = page }
         }
-        discard(from: &visits)
+        update(&visits)
         save()
     }
 
