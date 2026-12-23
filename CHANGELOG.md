@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- With the iPad sidebar hidden, New Tab shows pinned shortcuts together and gives pages and folders their own rows.
+
 - Tap + beside the address on iPhone or with the iPad sidebar hidden to open a new tab. Hold + to choose a regular or private tab.
 
 - Share Sign-Ins stays in place when switched on or off in the space editor on Mac, iPhone and iPad.

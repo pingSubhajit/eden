@@ -27,6 +27,7 @@ struct StartPage: View {
     @ObservedObject private var defaultOffer = DefaultBrowserOffer.shared
     @ScaledMetric(relativeTo: .headline) private var cardHeight: CGFloat = 330
     @ScaledMetric(relativeTo: .headline) private var minimumCardWidth: CGFloat = 240
+    @ScaledMetric(relativeTo: .footnote) private var minimumPinWidth: CGFloat = 82
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What covers the screen's foot: the bar, or the field and keyboard.
     @Environment(\.footNow) private var foot
@@ -178,7 +179,7 @@ struct StartPage: View {
             if let openDeck {
                 destinations(DeckPins(places), open: openDeck)
             } else if type == nil, !places.isEmpty {
-                section("Pins") { ForEach(places) { pinTile($0) } }
+                padPins(DeckPins(places))
             }
         }
     }
@@ -320,35 +321,100 @@ struct StartPage: View {
         }
     }
 
-    @ViewBuilder private func pinTile(_ place: PinPlace) -> some View {
-        switch place {
-        case .pin(let pin):
-            Button {
-                Feel.tick.play()
-                browser.select(pin.tab)
-            } label: {
-                named(pin.def.label) { PinTile(pin: pin, live: false, size: .shortcut) }
+    // On a full-width iPad page the pins take the sidebar's place. Keep its
+    // squares together, then its named rows and folders in their own order.
+    private func padPins(_ pins: DeckPins) -> some View {
+        let large = typeSize.isAccessibilitySize
+        let squares = GridItem(.adaptive(minimum: minimumPinWidth), spacing: 12)
+        let rows = GridItem(.adaptive(minimum: 250), spacing: 12)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Pins").displayFont(21)
+            if !pins.squares.isEmpty {
+                LazyVGrid(columns: [large ? GridItem() : squares], spacing: 12) {
+                    ForEach(pins.squares) { pin in
+                        startPin(pin, square: !large)
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(PinTile.label(pin))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("start-pin-\(pin.id.uuidString)")
-        case .folder(let folder, let rows):
-            Button {
-                Feel.tick.play()
-                opened = folder.id
-            } label: {
-                named(folder.name) { FolderTile(folder: folder, size: .shortcut) }
+            if !pins.rows.isEmpty {
+                LazyVGrid(columns: [large || pins.rows.count == 1 ? GridItem() : rows], spacing: 12) {
+                    ForEach(pins.rows) { place in
+                        switch place {
+                        case .pin(let pin): startPin(pin, square: false)
+                        case .folder(let folder, let pins): startFolder(folder, count: pins.count)
+                        }
+                    }
+                }
             }
-            .buttonStyle(.plain)
-            .contextMenu { FolderActions(browser: browser, folder: folder, asking: $asking) }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(folder.name), folder of \(rows.count) pinned \(rows.count == 1 ? "page" : "pages")")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityIdentifier("start-folder-\(folder.id.uuidString)")
         }
+        .buttonStyle(StartPinStyle())
+    }
+
+    private func startPin(_ pin: ShownPin, square: Bool) -> some View {
+        Button {
+            Feel.tick.play()
+            browser.select(pin.tab)
+        } label: {
+            let layout = square ? AnyLayout(VStackLayout(spacing: 7)) : AnyLayout(HStackLayout(spacing: 10))
+            let shared = Image(systemName: "square.on.square").font(.caption2).foregroundStyle(.secondary)
+            layout {
+                PinFace(pin: pin, size: square ? 28 : 22)
+                Text(pin.def.label)
+                    .font(square ? .footnote.weight(.medium) : .subheadline.weight(.medium))
+                    .lineLimit(square ? 1 : 2)
+                    .multilineTextAlignment(.leading)
+                if !square {
+                    Spacer(minLength: 0)
+                    if pin.shared { shared }
+                }
+            }
+            .padding(.horizontal, square ? 6 : 14)
+            .padding(.vertical, square ? 12 : 10)
+            .frame(maxWidth: .infinity, minHeight: square ? 80 : 54)
+            .overlay(alignment: .topTrailing) {
+                if square && pin.shared { shared.padding(7) }
+            }
+        }
+        .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(PinTile.label(pin))
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("start-pin-\(pin.id.uuidString)")
+    }
+
+    private func startFolder(_ folder: PinFolder, count: Int) -> some View {
+        Button {
+            Feel.tick.play()
+            opened = folder.id
+        } label: {
+            HStack(spacing: 10) {
+                FolderMark(folder: folder).frame(minWidth: 22)
+                Text(folder.name).lineLimit(2).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                Text(count, format: .number).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            }
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 54)
+        }
+        .contextMenu { FolderActions(browser: browser, folder: folder, asking: $asking) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(folder.name), folder of \(count) pinned \(count == 1 ? "page" : "pages")")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("start-folder-\(folder.id.uuidString)")
+    }
+}
+
+private struct StartPinStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Radius.startTile, style: .continuous)
+        configuration.label
+            .background(configuration.isPressed ? Palette.selection : Palette.raised, in: shape)
+            .contentShape(shape)
+            .contentShape(.contextMenuPreview, shape)
+            .hoverEffect(.highlight)
     }
 }
 

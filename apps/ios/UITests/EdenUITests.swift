@@ -437,6 +437,37 @@ final class EdenUITests: XCTestCase {
         """
     }
 
+    func testPadFullPagePins() throws {
+        try skipUnlessPad()
+        app.terminate()
+        try seedReturnCards()
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        app.launch()
+        let folder = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-folder-'")).firstMatch
+        XCTAssertFalse(folder.exists)
+        app.buttons["hide-column"].tap()
+        XCTAssertTrue(folder.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let pins = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-pin-'"))
+        let mail = pins.matching(NSPredicate(format: "label BEGINSWITH 'Mail,'")).firstMatch
+        let drive = pins.matching(NSPredicate(format: "label BEGINSWITH 'Drive,'")).firstMatch
+        XCTAssertEqual(pins.count, 7)
+        XCTAssertGreaterThanOrEqual(mail.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(folder.frame.minY, mail.frame.maxY)
+        XCTAssertGreaterThanOrEqual(drive.frame.minY, mail.frame.maxY)
+        XCTAssertEqual(folder.frame.minX, mail.frame.minX, accuracy: 1)
+        XCTAssertLessThanOrEqual(folder.frame.maxY, app.buttons["show-column"].frame.minY)
+        shot("Full-page pins")
+        mail.press(forDuration: 1)
+        tapShown("Show as Row")
+        XCTAssertTrue(mail.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(mail.frame.width, drive.frame.width, accuracy: 1)
+        folder.tap()
+        let child = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'folder-pin-'")).firstMatch
+        XCTAssertTrue(child.waitForExistence(timeout: 5))
+        child.tap()
+        expectPage("The winter garden")
+    }
+
     func testPadContinueFromNewTabDialog() throws {
         try XCTSkipIf(overview, "Uses the iPad New Tab dialog")
         app.terminate()
