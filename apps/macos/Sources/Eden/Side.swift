@@ -181,6 +181,7 @@ struct SideBar: View {
                             if !worked { browser.announce("macOS didn’t change the default browser", look: .problem) }
                         }
                     }
+                    .modifier(DefaultBrowserClose())
                     .onAppear { defaultOffer.appeared() }
                     .padding(.vertical, 8)
                 }

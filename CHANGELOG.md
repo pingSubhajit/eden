@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac and iPad, moving the pointer over the default browser card in the sidebar reveals a close button.
 - Eden waits until your third day of use to ask about opening links by default. The card sits at the foot of the sidebar on Mac and iPad, and on New Tab on iPhone and iPad. Not now gives you a month before it asks again.
 
 - On iPad, New Tab shows Continue and Last closed side by side when both cards fit.

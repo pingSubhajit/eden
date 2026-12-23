@@ -69,6 +69,7 @@ struct PadColumn: View {
             // New Tab has its own copy. Never put two invitations in one window.
             if visible, defaultOffer.visible, !isPrivate, tab?.url != nil {
                 DefaultAppsCard()
+                    .modifier(DefaultBrowserClose())
                     .onChange(of: sheet == nil && !composing, initial: true) { _, inFront in
                         if inFront { defaultOffer.appeared() }
                     }

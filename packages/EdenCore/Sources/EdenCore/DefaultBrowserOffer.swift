@@ -96,6 +96,41 @@ public final class DefaultBrowserOffer: ObservableObject {
     }
 }
 
+/// Only the sidebar has a pointer shortcut for “Not now”. Keep the whole
+/// hit area inside the card so crossing onto the button keeps it visible.
+public struct DefaultBrowserClose: ViewModifier {
+    @State private var hovering = false
+
+    public init() {}
+
+    public func body(content: Content) -> some View {
+        let mac = FirstPages.desktop
+        let size: CGFloat = mac ? 18 : 24
+        let target: CGFloat = mac ? 30 : 44
+        content
+            .overlay(alignment: .topTrailing) {
+                if hovering {
+                    Button { DefaultBrowserOffer.shared.respond(notNow: true) } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: mac ? 9 : 11, weight: .bold))
+                            .foregroundStyle(FirstPages.paper)
+                            .frame(width: size, height: size)
+                            .background(.black.opacity(0.6), in: Circle())
+                            .overlay { Circle().strokeBorder(.white.opacity(0.25), lineWidth: 1) }
+                            .frame(width: target, height: target)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss default browser suggestion")
+                    .accessibilityIdentifier("default-browser-close")
+                    .help("Not now")
+                }
+            }
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+    }
+}
+
 /// The paths meet at Eden's gate. The trees on the left continue into the
 /// shade behind the words, leaving the open sky for the rest of the card.
 public struct DefaultBrowserCard: View {
