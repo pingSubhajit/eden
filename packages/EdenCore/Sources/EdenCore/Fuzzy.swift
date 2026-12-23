@@ -10,8 +10,9 @@ import Foundation
 public enum Fuzzy {
     /// A page changes far less often than it is searched. Remember which
     /// letters can start a match, including a first-pair swap.
-    /// A shared bit only makes us check an extra page. Character hashes
-    /// agree for composed and decomposed spellings.
+    /// Three bits per letter keep unrelated words from passing too often.
+    /// Collisions only cost an extra check. Character hashes agree for
+    /// composed and decomposed spellings.
     struct Initials: Sendable {
         fileprivate let isASCII: Bool
         private var bits: UInt64 = 0
@@ -22,15 +23,19 @@ public enum Fuzzy {
             var position = 0
             for letter in text {
                 guard letter.isLetter || letter.isNumber else { position = 0; continue }
-                if position < 2 { bits |= Self.bit(letter) }
+                if position < 2 { bits |= Self.mask(letter) }
                 position += 1
             }
         }
 
-        fileprivate static func bit(_ letter: Character) -> UInt64 { 1 << (letter.hashValue & 63) }
+        fileprivate static func mask(_ letter: Character) -> UInt64 {
+            let hash = letter.hashValue
+            return (1 &<< hash) | (1 &<< (hash >> 6)) | (1 &<< (hash >> 12))
+        }
 
         fileprivate func admits(_ word: Word) -> Bool {
-            bits & word.initial != 0
+            if isASCII { return word.letters?.first?.isASCII ?? true }
+            return bits & word.initial == word.initial
         }
     }
 
@@ -47,7 +52,7 @@ public enum Fuzzy {
         public init(_ bytes: [UInt8]) {
             self.bytes = bytes
             letters = bytes.contains { $0 >= 0x80 } ? Array(String(decoding: bytes, as: UTF8.self)) : nil
-            initial = letters?.first.map(Initials.bit) ?? 0
+            initial = letters?.first.map(Initials.mask) ?? 0
             // Against an ASCII page, each other letter is a single
             // mismatch. No byte there can equal this placeholder.
             ascii = letters?.map { $0.asciiValue ?? 0xff } ?? bytes
@@ -63,6 +68,13 @@ public enum Fuzzy {
     /// forgiven, nil if one isn't there. Both are lowercased.
     public static func match(_ typed: [[UInt8]], in text: String) -> Int? {
         match(typed.map(Word.init), in: text)
+    }
+
+    /// History has already offered exact matches. Only one word needs
+    /// a plausible start here. The others may match inside a word.
+    static func hasTypo(_ typed: [Word], in text: String, initials: Initials) -> Bool {
+        guard typed.contains(where: { $0.allowsTypo && initials.admits($0) }) else { return false }
+        return match(typed, in: text, initials: initials) == 0
     }
 
     static func match(_ typed: [Word], in text: String, initials: Initials? = nil) -> Int? {

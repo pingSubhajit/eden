@@ -58,6 +58,17 @@ final class FuzzyTests: XCTestCase {
         XCTAssertNil(match("대한민국 서울"))
     }
 
+    func testOnlyTheMisspelledWordNeedsToStartAWord() {
+        let words = ["대한국민", "여행안내"].map { Fuzzy.Word(Array($0.utf8)) }
+        func hasTypo(_ text: String) -> Bool {
+            Fuzzy.hasTypo(words, in: text, initials: Fuzzy.Initials(text))
+        }
+        XCTAssertTrue(hasTypo("국내여행안내 대한민국"))
+        XCTAssertTrue(hasTypo("국내여행안내 한대국민"))
+        XCTAssertFalse(hasTypo("국내여행안내 대한국민"))
+        XCTAssertFalse(hasTypo("국내여행안내 x대한민국"))
+    }
+
     func testSlipsAtTheEdgesOfTheDistanceBand() {
         XCTAssertTrue(nearly("abcdefgh", "abefgh"))
         XCTAssertTrue(nearly("abcdefgh", "a12bcdefgh"))

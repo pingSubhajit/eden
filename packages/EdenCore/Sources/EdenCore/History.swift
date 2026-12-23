@@ -690,7 +690,7 @@ public final class History: ObservableObject {
         let fuzzy = words.map(Fuzzy.Word.init)
         guard fuzzy.contains(where: \.allowsTypo) else { return best.map(\.0) }
         for (key, text) in pageText {
-            guard Fuzzy.match(fuzzy, in: text.findable, initials: text.initials) == 0,
+            guard Fuzzy.hasTypo(fuzzy, in: text.findable, initials: text.initials),
                   let visit = visits[key] else { continue }
             visited(visit, text, 1)
         }
