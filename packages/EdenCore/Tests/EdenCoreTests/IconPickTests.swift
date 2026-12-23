@@ -2,9 +2,8 @@ import CoreGraphics
 import XCTest
 @testable import EdenCore
 
-/// A site's icon as iPhone and iPad find it (IconPick): which site an
-/// address is, which declared icon is tried first, and the colour an icon
-/// wears.
+/// A site's icon as every Eden finds it (IconPick): which site an address
+/// is, which declared icon is tried first, and the colour an icon wears.
 final class IconPickTests: XCTestCase {
     private let page = URL(string: "https://example.com/a/b")!
 
@@ -29,12 +28,37 @@ final class IconPickTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.path), ["/crisp.png", "/touch.png", "/tiny.png", "/favicon.ico"])
     }
 
-    func testWhatCannotBeDrawnFromItsBytesIsPassedOver() {
+    func testAnSVGIsTriedAfterThePicturesThatNeedNoDrawing() {
         let ranked = IconPick.rank([
-            icon("/mark.svg"),
-            icon("/any.png", sizes: "any"),
-            icon("/vector", type: "image/svg+xml"),
-            icon("data:image/png;base64,AAAA"),
+            icon("/any", sizes: "any"),
+            icon("/plain.png"),
+            icon("/crisp.png", sizes: "32x32"),
+            icon("/touch.png", rel: "apple-touch-icon"),
+        ], page: page, dark: false)
+        XCTAssertEqual(ranked.map(\.path), ["/crisp.png", "/touch.png", "/any", "/plain.png", "/favicon.ico"])
+    }
+
+    func testASiteWithOnlyAnSVGHasItTried() {
+        for only in [icon("/mark.svg"), icon("/vector", type: "image/svg+xml"), icon("/mark.svg", rel: "apple-touch-icon")] {
+            XCTAssertEqual(IconPick.rank([only], page: page, dark: false).map(\.absoluteString),
+                           ["https://example.com" + (only["href"] ?? ""), "https://example.com/favicon.ico"])
+        }
+    }
+
+    func testAnIconWrittenIntoThePageIsTriedAsItsBytes() throws {
+        let emoji = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><path fill='%2300f'/></svg>"
+        let ranked = IconPick.rank([icon(emoji), icon("data:image/png;base64,iVBO Rw0K")], page: page, dark: false)
+        XCTAssertEqual(ranked.count, 3)
+        let sent = try ranked.prefix(2).map { try Data(contentsOf: $0) }
+        XCTAssertTrue(sent.contains(Data("<svg xmlns='http://www.w3.org/2000/svg'><path fill='#00f'/></svg>".utf8)))
+        XCTAssertTrue(sent.contains(Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A])))
+    }
+
+    func testWhatIsNoPictureIsPassedOver() {
+        let ranked = IconPick.rank([
+            icon("/pinned.svg", rel: "mask-icon"),
+            icon("ftp://example.com/old.png"),
+            icon("data:image/png;base64," + String(repeating: "A", count: 1_000_000)),
         ], page: page, dark: false)
         XCTAssertEqual(ranked.map(\.absoluteString), ["https://example.com/favicon.ico"])
     }
@@ -52,6 +76,11 @@ final class IconPickTests: XCTestCase {
     func testTheSameIconTwiceIsAskedForOnce() {
         let ranked = IconPick.rank([icon("/favicon.ico"), icon("https://example.com/favicon.ico")], page: page, dark: false)
         XCTAssertEqual(ranked.map(\.absoluteString), ["https://example.com/favicon.ico"])
+    }
+
+    func testThePageStillLoadingHasOnlyWhatItDeclaredTried() {
+        XCTAssertEqual(IconPick.rank([icon("/a.png")], page: page, dark: false, root: false).map(\.path), ["/a.png"])
+        XCTAssertEqual(IconPick.rank([], page: page, dark: false, root: false), [])
     }
 
     func testASiteNeverSeenIsGuessedAtItsRoot() {

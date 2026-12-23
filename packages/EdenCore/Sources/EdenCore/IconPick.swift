@@ -1,10 +1,9 @@
 import CoreGraphics
 import Foundation
 
-// A site's own icon, as iPhone and iPad find it: what a page declares, the
-// best of it first, and the colour the icon wears. The Mac's Favicons finds
-// its icons the same way, by the same scores, with SVG and inline icons it
-// can draw besides.
+// A site's own icon, as the Mac (Favicons), iPhone and iPad (SiteIcons) find
+// it: what a page declares, the best of it first, and the colour the icon
+// wears.
 
 public enum IconPick {
     /// Which site an address is, for its icon: its host, and its port when
@@ -44,19 +43,23 @@ public enum IconPick {
     static let tried = 5
 
     /// Best first, of what `page` declared: a crisp icon around 32–64 pixels,
-    /// then the touch icon, then the file at the site's root that every site
-    /// has had since 1999. Only what can be drawn from its bytes alone: no
-    /// SVG, nothing written into the page as data:, nothing but http(s).
-    /// One meant for the other appearance is passed over; one meant for this
-    /// one comes first.
-    public static func rank(_ declared: [[String: String]], page: URL, dark: Bool) -> [URL] {
+    /// then the touch icon, then an SVG, which has to be drawn (SVGIcons),
+    /// and last the file at the site's root that every site has had since
+    /// 1999. One written into the page itself, as data: (an emoji in an SVG,
+    /// often), is tried like any other. One meant for the other appearance
+    /// is passed over; one meant for this one comes first, whatever its size.
+    /// Without the file at the root, only what was declared (`root`).
+    public static func rank(_ declared: [[String: String]], page: URL, dark: Bool, root: Bool = true) -> [URL] {
         var scored: [(URL, Int)] = []
         for entry in declared {
-            guard let href = entry["href"], let url = URL(string: href, relativeTo: page)?.absoluteURL,
-                  ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+            guard let href = entry["href"],
+                  let url = href.lowercased().hasPrefix("data:") ? inline(href)
+                      : URL(string: href, relativeTo: page)?.absoluteURL,
+                  ["http", "https", "data"].contains(url.scheme?.lowercased() ?? "")
             else { continue }
             let rel = entry["rel"] ?? "", sizes = entry["sizes"] ?? "", type = entry["type"] ?? ""
-            if sizes == "any" || type.contains("svg") || url.pathExtension.lowercased() == "svg" { continue }
+            // A black shape for a browser to colour in, not a picture.
+            if rel.contains("mask-icon") { continue }
             let scheme = appearance(entry["media"])
             if scheme == (dark ? .light : .dark) { continue }
             var score = 25
@@ -70,13 +73,34 @@ public enum IconPick {
                 default: score = 20
                 }
             }
+            if sizes == "any" || type.contains("svg") || url.pathExtension.lowercased() == "svg" { score = 35 }
             if scheme != .any { score += 40 }
             scored.append((url, score))
         }
         var list = Array(scored.sorted { $0.1 > $1.1 }.map(\.0).prefix(tried))
-        if let root = URL(string: "/favicon.ico", relativeTo: page)?.absoluteURL, site(root) != nil { list.append(root) }
+        if root, let file = URL(string: "/favicon.ico", relativeTo: page)?.absoluteURL, site(file) != nil { list.append(file) }
+        // The same address twice is a wasted request.
         var seen = Set<String>()
         return list.filter { seen.insert($0.absoluteString).inserted }
+    }
+
+    /// A data: address as a page writes it, `<` and spaces left as they
+    /// are, made into one Foundation reads: its bytes in base64. Nil past
+    /// the size an SVG icon may be.
+    private static func inline(_ href: String) -> URL? {
+        guard href.utf8.count <= SVGIcons.limit * 3, let comma = href.firstIndex(of: ",") else { return nil }
+        let meta = href[href.index(href.startIndex, offsetBy: 5)..<comma]
+        let body = String(href[href.index(after: comma)...])
+        var parts = meta.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+        let base64 = parts.last?.lowercased() == "base64"
+        if base64 { parts.removeLast() }
+        let bytes: Data? = base64
+            ? Data(base64Encoded: (body.removingPercentEncoding ?? body).filter { !$0.isWhitespace })
+            : (body.removingPercentEncoding ?? body).data(using: .utf8)
+        guard let bytes, bytes.count <= SVGIcons.limit else { return nil }
+        let type = parts.first.flatMap { $0.contains("/") && !$0.contains("=") ? $0 : nil } ?? "text/plain"
+        guard type.allSatisfy({ $0.isLetter || $0.isNumber || "+-./".contains($0) }) else { return nil }
+        return URL(string: "data:\(type);base64,\(bytes.base64EncodedString())")
     }
 
     /// Where a site keeps its icon by custom, for one whose page hasn't been
