@@ -400,3 +400,16 @@ struct DeckShortcuts: View {
         }
     }
 }
+
+extension View {
+    func deletePinQuestion(_ target: Binding<ShownPin?>, browser: Browser) -> some View {
+        self.alert("Delete Pin?",
+               isPresented: Binding(get: { target.wrappedValue != nil }, set: { if !$0 { target.wrappedValue = nil } }),
+               presenting: target.wrappedValue) { pin in
+            Button("Delete Pin", role: .destructive) { browser.deleteClosedPin(pin) }
+            Button("Cancel", role: .cancel) {}
+        } message: { pin in
+            Text("This removes “\(pin.def.label)” from everywhere it’s pinned, including synced devices.")
+        }
+    }
+}

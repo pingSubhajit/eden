@@ -180,8 +180,9 @@ struct ColumnPage: View {
     }
 
     private func lit(_ id: ColumnPlan.ID, by carry: ColumnState.Carry?) -> Bool {
+        if case .device(let device) = id { return carry?.device == device }
         guard case .block(let block) = id else { return false }
-        return carry?.place?.block == block
+        return carry?.device == nil && carry?.place?.block == block
     }
 
     // MARK: - lines
@@ -198,6 +199,7 @@ struct ColumnPage: View {
                 // ends with it.
                 .opacity(isCarried ? 0 : 1)
                 .accessibilityHidden(isCarried)
+                .modifier(SelectionClick(tab: selectionTab(line, holding: holding), browser: browser, column: column))
         }
         .environment(\.blockColour, line.block.map { blockColour($0, in: holding) } ?? headingColour(line.id, holding))
         .environment(\.lineSize, line.frame.size)
@@ -205,6 +207,11 @@ struct ColumnPage: View {
                         page: pageAddress(line, holding: holding), width: line.frame.width, isSquare: line.isSquare) {
             LineFace(line: line, page: self, holding: holding, isPreview: true)
         })
+    }
+
+    private func selectionTab(_ line: ColumnPlan.Line, holding: ColumnHolding) -> Tab? {
+        if case .tab(let id) = line.id { return holding.tabs[id] }
+        return nil
     }
 
     /// A heading's own colour, and another device's page's group's.
@@ -330,13 +337,30 @@ private struct ColumnDrop: DropDelegate {
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         guard move(info) else { return DropProposal(operation: .cancel) }
-        return DropProposal(operation: isLink(info) ? .copy : .move)
+        return DropProposal(operation: isLink(info) || column.carry?.device != nil ? .copy : .move)
     }
 
     func dropExited(info: DropInfo) { column.leave(in: browser) }
 
     func performDrop(info: DropInfo) -> Bool {
-        guard move(info), let carry = column.carry, let place = carry.place else {
+        let previous = column.carry?.device
+        guard validateDrop(info: info), move(info), let carry = column.carry else {
+            column.end(in: browser)
+            return false
+        }
+        // A refresh can remove the device just before release. Never pin
+        // the tab or send it somewhere else in its place.
+        if let previous, carry.device != previous {
+            column.end(in: browser)
+            return false
+        }
+        if let device = carry.device {
+            column.end(in: browser)
+            guard space == browser.spaceID else { return false }
+            browser.sendDraggedTab(carry.cargo.id, to: device)
+            return true
+        }
+        guard let place = carry.place else {
             column.end(in: browser)
             return false
         }
@@ -358,7 +382,12 @@ private struct ColumnDrop: DropDelegate {
 
     @discardableResult private func move(_ info: DropInfo) -> Bool {
         guard column.enter(space, isLink: isLink(info)), let carry = column.carry else { return false }
-        column.aim(at: aim(carry).place(at: info.location, holding: carry.place), in: browser)
+        let target = aim(carry)
+        if !carry.isLink, let device = target.device(at: info.location, holding: carry.place) {
+            column.aim(at: carry.place, device: device, in: browser)
+        } else {
+            column.aim(at: target.place(at: info.location, holding: carry.place), in: browser)
+        }
         return true
     }
 }
@@ -473,6 +502,7 @@ private struct LineFace: View {
                     Button("Open All in Tab Group", systemImage: "rectangle.stack.badge.plus") {
                         browser.importGroup(named, from: held)
                     }
+                    pages.copyLinks.button
                 }
             }
         case .page(let device, _):
@@ -480,7 +510,7 @@ private struct LineFace: View {
                 RemoteRow(browser: browser, column: column, device: held, page: page)
             }
         case .privateRoom:
-            PrivateHeading(browser: browser, newTab: { page.newTab(true) })
+            PrivateHeading(column: column, newTab: { page.newTab(true) })
         case .line:
             KeepLine(clears: holding.contents.open.contains { if case .row = $0 { true } else { false } }) {
                 browser.clearOpenTabs(in: page.space)
@@ -626,7 +656,13 @@ private struct ColumnRow: View {
     private var closes: Bool { (live || hovering) && !isPreview && !tab.putAway && !(pin != nil && tab.restsAtHome && !tab.isBuilt) }
     private var speaks: Bool { tab.mediaMuted != nil && !isPreview }
 
+    private var selected: Bool { column.selected.contains(tab.id) }
+
     private func open() {
+        if column.selecting, tab.canSelectInColumn {
+            column.toggle(tab, in: browser)
+            return
+        }
         browser.select(tab)
         column.pick()
     }
@@ -637,7 +673,8 @@ private struct ColumnRow: View {
     }
 
     private var ending: CGFloat {
-        (closes ? ColumnLook.cross : ColumnLook.edge) + (speaks ? 30 : 0) + (tab.isLoading ? 20 : 0)
+        if column.selecting { return ColumnLook.cross }
+        return (closes ? ColumnLook.cross : ColumnLook.edge) + (speaks ? 30 : 0) + (tab.isLoading ? 20 : 0)
     }
 
     var body: some View {
@@ -654,10 +691,16 @@ private struct ColumnRow: View {
             .padding(.leading, ColumnLook.edge)
             .padding(.trailing, ending)
         }
-        .buttonStyle(RowPress(live: live, hovering: hovering))
-        .overlay(alignment: .trailing) { controls }
+        .buttonStyle(RowPress(live: column.selecting ? selected : live, hovering: hovering))
+        .overlay(alignment: .trailing) {
+            if column.selecting, tab.canSelectInColumn {
+                SelectionMark(selected: selected)
+            } else {
+                controls
+            }
+        }
         .overlay(alignment: .leading) {
-            if away {
+            if away, !column.selecting {
                 // Over the icon, and as wide as a finger needs.
                 Button(action: goHome) { Color.clear.contentShape(Rectangle()) }
                     .buttonStyle(.plain)
@@ -676,7 +719,7 @@ private struct ColumnRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab.isPrivate ? "\(title), private" : pin.map { $0.shared ? "\(title), pinned in every space" : "\(title), pinned" } ?? title)
         .accessibilityValue(tab.putAway ? "Closed" : tab.isLoading ? "Loading" : "")
-        .accessibilityAddTraits(live ? [.isButton, .isSelected] : .isButton)
+        .accessibilityAddTraits((column.selecting ? selected : live) ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction { open() }
         .accessibilityActions {
             Button("Close Tab") { browser.closeWithUndo(tab) }
@@ -736,8 +779,8 @@ private struct ColumnRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        if pin != nil {
-            PinMenu(browser: browser, column: column, tab: tab)
+        if let pin {
+            PinMenu(browser: browser, column: column, pin: pin)
         } else {
             TabMenu(browser: browser, column: column, tab: tab)
         }
@@ -762,6 +805,10 @@ private struct ColumnSquare: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.pin, style: .continuous)
         Button {
+            if column.selecting, pin.tab.canSelectInColumn {
+                column.toggle(pin.tab, in: browser)
+                return
+            }
             // Pressed again, it goes back to its page, as on the Mac.
             if live { browser.goHome(pin.tab) } else { browser.select(pin.tab) }
             column.pick()
@@ -777,14 +824,20 @@ private struct ColumnSquare: View {
                 .contentShape(shape)
         }
         .buttonStyle(SquarePress())
+        .overlay {
+            if column.selecting, pin.tab.canSelectInColumn {
+                shape.fill(ChromeGround.base.opacity(0.85)).allowsHitTesting(false)
+                SelectionMark(selected: column.selected.contains(pin.tab.id))
+            }
+        }
         .onHover { hovering = $0 }
         .contextMenu {
-            PinMenu(browser: browser, column: column, tab: pin.tab)
+            PinMenu(browser: browser, column: column, pin: pin)
         } preview: {
             TabGlance(tab: pin.tab, title: pin.def.label)
         }
         .accessibilityLabel(PinTile.label(pin))
-        .accessibilityAddTraits(live ? .isSelected : [])
+        .accessibilityAddTraits((column.selecting ? column.selected.contains(pin.tab.id) : live) ? .isSelected : [])
         .accessibilityActions { Button("Close Tab") { browser.closeWithUndo(pin.tab) } }
         .accessibilityIdentifier("sidebar-pin-\(pin.id.uuidString)")
     }
@@ -910,7 +963,7 @@ private struct GroupMark: View {
 }
 
 private struct PrivateHeading: View {
-    let browser: Browser
+    let column: ColumnState
     let newTab: () -> Void
 
     var body: some View {
@@ -932,7 +985,9 @@ private struct PrivateHeading: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button("New Private Tab", systemImage: "plus", action: newTab)
-            Button("Close All Private Tabs", systemImage: "xmark", role: .destructive) { browser.closeAll(private: true) }
+            Button("Close All Private Tabs", systemImage: "xmark", role: .destructive) {
+                column.confirmingPrivateClose = true
+            }
         }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
@@ -1028,6 +1083,36 @@ private struct RemoteMark: View {
     }
 }
 
+/// Leave a clear ring around the dot so it shows on any site icon.
+private struct OpenHereDot: ViewModifier {
+    let on: Bool
+
+    func body(content: Content) -> some View {
+        let dot = (ColumnLook.mark * 0.32).rounded()
+        let ring = max(1.25, ColumnLook.mark * 0.08)
+        let out = dot * 0.2
+        content
+            .overlay(alignment: .bottomTrailing) {
+                if on {
+                    Circle()
+                        .frame(width: dot + ring * 2, height: dot + ring * 2)
+                        .offset(x: out + ring, y: out + ring)
+                        .blendMode(.destinationOut)
+                }
+            }
+            .compositingGroup()
+            .overlay(alignment: .bottomTrailing) {
+                if on {
+                    Circle()
+                        .fill(Color(uiColor: .systemGreen))
+                        .frame(width: dot, height: dot)
+                        .offset(x: out, y: out)
+                        .accessibilityHidden(true)
+                }
+            }
+    }
+}
+
 /// One of another device's pages: a tap brings it here, to its tab if it is
 /// open here already.
 private struct RemoteRow: View {
@@ -1046,15 +1131,29 @@ private struct RemoteRow: View {
         } label: {
             HStack(spacing: ColumnLook.spacing) {
                 RemoteMark(page: page).frame(width: ColumnLook.mark, height: ColumnLook.mark)
+                    .modifier(OpenHereDot(on: here))
                 FadingTitle(page.shownTitle).font(.subheadline)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(hovering ? Palette.ink.opacity(0.7) : greys.muted)
-            // Here already: quieter, as there is less to go to it for.
-            .opacity(here ? 0.5 : 1)
-            .padding(.horizontal, ColumnLook.edge)
+            .padding(.leading, ColumnLook.edge)
+            .padding(.trailing, hovering ? ColumnLook.cross : ColumnLook.edge)
         }
         .buttonStyle(RowPress(live: false, hovering: hovering))
+        .overlay(alignment: .trailing) {
+            if hovering {
+                Button(action: close) {
+                    Image(systemName: "xmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(greys.muted)
+                        .frame(width: ColumnLook.cross)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityHidden(true)
+            }
+        }
         .onHover { hovering = $0 }
         .heldMenu {
             Button("Open in New Tab", systemImage: "plus.square.on.square") {
@@ -1063,13 +1162,17 @@ private struct RemoteRow: View {
             }
             if let url = page.address {
                 Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
+                Button("Share", systemImage: "square.and.arrow.up") { ShareSheet.present(url) }
             }
             CloseElsewhere(browser: browser, device: device, page: page)
         }
-        .accessibilityLabel(page.shownTitle)
+        .accessibilityLabel(here ? "\(page.shownTitle), open here" : page.shownTitle)
         .accessibilityHint(here ? "Switches to it here" : "Opens it here")
+        .accessibilityAction(named: "Close Tab on \(device.name)", close)
         .accessibilityIdentifier("other-tab")
     }
+
+    private func close() { browser.sync?.close(page, on: device) }
 }
 
 // MARK: - menus
@@ -1097,6 +1200,7 @@ private struct TabMenu: View {
     let tab: Tab
 
     var body: some View {
+        SelectItem(browser: browser, column: column, tab: tab)
         if !tab.isPrivate {
             browser.moveToGroup(tab, asking: Bindable(column).askingGroup).menu
         }
@@ -1108,14 +1212,19 @@ private struct TabMenu: View {
 private struct PinMenu: View {
     let browser: Browser
     let column: ColumnState
-    let tab: Tab
+    let pin: ShownPin
+    private var tab: Tab { pin.tab }
 
     var body: some View {
         if let url = Continuity.page(tab.url) {
             Button("Copy Link", systemImage: "doc.on.doc") { UIPasteboard.general.url = url }
             Button("Share", systemImage: "square.and.arrow.up") { ShareSheet.present(url) }
         }
+        SelectItem(browser: browser, column: column, tab: tab)
         PinActions(browser: browser, tab: tab, asking: Bindable(column).asking)
+        if tab.restsAtHome, !tab.isBuilt, tab.id != browser.activeID {
+            Button("Delete Pin…", systemImage: "trash", role: .destructive) { column.deletingPin = pin }
+        }
     }
 }
 
@@ -1125,6 +1234,7 @@ private struct FolderMenu: View {
     let folder: PinFolder
 
     var body: some View {
+        if let copy = browser.copyFolderLinks(folder) { copy.button }
         TabActionItems(actions: [.colours(of: folder.colour) { browser.pins.colourFolder(folder.id, $0.rawValue) }])
         FolderActions(browser: browser, folder: folder, asking: Bindable(column).asking)
     }
@@ -1137,6 +1247,7 @@ private struct DeviceMenu: View {
 
     var body: some View {
         Button("Open All Here", systemImage: "square.stack") { browser.openAllHere(device) }
+        device.tabs.copyLinks.button
         ForEach(device.groups ?? [], id: \.id) { group in
             if device.tabs.contains(where: { $0.group == group.id }) {
                 Button("Open “\(group.name)” in Tab Group", systemImage: "rectangle.stack.badge.plus") {
@@ -1151,4 +1262,66 @@ private struct DeviceMenu: View {
 
 private extension TabAction {
     @ViewBuilder var menu: some View { TabActionItems(actions: [self]) }
+}
+
+private struct SelectItem: View {
+    let browser: Browser
+    let column: ColumnState
+    let tab: Tab
+
+    var body: some View {
+        if tab.canSelectInColumn {
+            Button(column.selected.contains(tab.id) ? "Deselect Tab" : "Select Tabs", systemImage: "checkmark.circle") {
+                column.toggle(tab, in: browser)
+            }
+        }
+    }
+}
+
+private struct SelectionMark: View {
+    let selected: Bool
+
+    var body: some View {
+        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(selected ? Palette.ink : Palette.muted)
+            .frame(width: ColumnLook.cross)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// SwiftUI's gesture modifiers are Mac-only. Reject ordinary taps before
+/// recognition so the row keeps its own press, drag and context menu.
+private struct SelectionClick: ViewModifier {
+    let tab: Tab?
+    let browser: Browser
+    let column: ColumnState
+
+    func body(content: Content) -> some View {
+        if let tab, tab.canSelectInColumn {
+            content.gesture(ModifiedTap { column.toggle(tab, in: browser, range: $0) })
+        } else {
+            content
+        }
+    }
+
+    private struct ModifiedTap: UIGestureRecognizerRepresentable {
+        let select: (Bool) -> Void
+
+        final class Click: UITapGestureRecognizer {
+            override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+                guard !event.modifierFlags.intersection([.command, .shift]).isEmpty else {
+                    state = .failed
+                    return
+                }
+                super.touchesBegan(touches, with: event)
+            }
+        }
+
+        func makeUIGestureRecognizer(context: Context) -> Click { Click() }
+
+        func handleUIGestureRecognizerAction(_ recognizer: Click, context: Context) {
+            select(recognizer.modifierFlags.contains(.shift))
+        }
+    }
 }

@@ -227,7 +227,11 @@ struct BrowserKeys: ViewModifier {
         Button("Open Address…") { take(.search) }.keyboardShortcut("l")
         Divider()
         ReopenButton(browser: browser, toasts: browser.toasts, privateRoom: privateRoom, reopen: reopen)
-        pageButton(.closeTab).keyboardShortcut("w")
+        if let column, column.selecting {
+            Button("Close Selected Tabs") { column.closeSelection(in: browser) }.keyboardShortcut("w")
+        } else {
+            pageButton(.closeTab).keyboardShortcut("w")
+        }
     }
 
     private func reopen() {
@@ -305,9 +309,10 @@ struct BrowserKeys: ViewModifier {
                     TabActionItems(actions: [browser.moveToGroup(tab, asking: Bindable(column).askingGroup)])
                 }
                 TabActionItems(actions: browser.destinations(for: tab))
-                if let close = browser.closeOthersAction(for: tab) {
+                let neighbours = browser.neighbourActions(for: tab)
+                if !neighbours.isEmpty {
                     Divider()
-                    close.button
+                    TabActionItems(actions: neighbours)
                 }
             }
         }

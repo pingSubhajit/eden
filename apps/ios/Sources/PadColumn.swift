@@ -76,12 +76,30 @@ struct PadColumn: View {
                     .padding(.horizontal, ColumnLook.gutter)
                     .padding(.bottom, 4)
             }
-            foot
+            if column.selecting {
+                SelectionBar(column: column, browser: browser)
+            } else {
+                foot
+            }
         }
         .environment(\.greys, .on(SpaceWash(browser.space), isPrivate: isPrivate, overPage: over))
         .chromeText()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("column")
+        .alert("Close all private tabs?", isPresented: Bindable(column).confirmingPrivateClose) {
+            Button("Close All Private Tabs", role: .destructive) {
+                column.finishSelecting()
+                browser.closeAll(private: true)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Private tabs can't be reopened.")
+        }
+        .onChange(of: browser.spaceID) { column.finishSelecting() }
+        .onChange(of: visible) { if !visible { column.finishSelecting() } }
+        .onChange(of: column.selection(in: browser).map(\.id)) {
+            column.pruneSelection(in: browser)
+        }
     }
 
     private var head: some View {
@@ -456,5 +474,56 @@ private struct SpaceStrip: View {
         .accessibilityHint(here ? "Shows every space" : "Goes to this space")
         .accessibilityAddTraits(here ? .isSelected : [])
         .accessibilityIdentifier(here ? "space-switcher" : "space-\(space.id.uuidString)")
+    }
+}
+
+private struct SelectionBar: View {
+    let column: ColumnState
+    let browser: Browser
+
+    var body: some View {
+        let tabs = column.selection(in: browser)
+        HStack {
+            Button("Done") { column.finishSelecting() }
+                .keyboardShortcut(.cancelAction)
+            Spacer()
+            Text("\(tabs.count) selected").font(.subheadline).lineLimit(1)
+            Spacer()
+            Menu {
+                Button("Copy All Links", systemImage: "doc.on.doc") {
+                    Browser.copyLinks(column.selection(in: browser).compactMap { Continuity.page($0.url) })
+                    column.finishSelecting()
+                }
+                .disabled(!tabs.contains { Continuity.page($0.url) != nil })
+                if !tabs.isEmpty, tabs.allSatisfy({ !$0.isPrivate && $0.pin == nil }) {
+                    Button("New Group…", systemImage: "rectangle.stack.badge.plus") {
+                        column.askingGroup = .new(holding: column.selection(in: browser))
+                        column.finishSelecting()
+                    }
+                    if !browser.elsewhere.isEmpty {
+                        Menu("Send to", systemImage: "paperplane") {
+                            ForEach(browser.elsewhere, id: \.device) { device in
+                                Button(device.name, systemImage: device.kind.symbol) {
+                                    for tab in column.selection(in: browser) {
+                                        browser.sendDraggedTab(tab.id, to: device.device)
+                                    }
+                                    column.finishSelecting()
+                                }
+                            }
+                        }
+                    }
+                }
+                Button("Close Selected Tabs", systemImage: "xmark", role: .destructive) {
+                    column.closeSelection(in: browser)
+                }
+            } label: {
+                Image(systemName: "ellipsis.circle").frame(width: 40, height: ColumnLook.foot)
+            }
+            .accessibilityLabel("Selected Tab Actions")
+            .accessibilityIdentifier("selected-tab-actions")
+        }
+        .padding(.horizontal, ColumnLook.gutter)
+        .foregroundStyle(Palette.ink)
+        .frame(height: ColumnLook.foot)
     }
 }

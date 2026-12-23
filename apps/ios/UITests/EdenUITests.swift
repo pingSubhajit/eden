@@ -1093,6 +1093,66 @@ final class EdenUITests: XCTestCase {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom != .pad, "The iPad's column")
     }
 
+    func testPadMarksRemoteTabsAlreadyOpenHere() throws {
+        try skipUnlessPad()
+        app.terminate()
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"Office","kind":"mac","at":\(Date().timeIntervalSince1970),"front":0,"tabs":[
+          {"title":"Garden","url":"https://garden.example/"}]}]
+        """
+        app.launch()
+        let device = all("sidebar-device").firstMatch
+        XCTAssertTrue(device.waitForExistence(timeout: 8))
+        device.tap()
+        let row = all("other-tab").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertEqual(row.label, "Garden")
+        device.press(forDuration: 1)
+        tapShown("Open All Here")
+        XCTAssertTrue(row.wait(for: \.label, toEqual: "Garden, open here", timeout: 5))
+        shot("Open here dot")
+        app.buttons["sidebar-clear"].tap()
+        XCTAssertTrue(row.wait(for: \.label, toEqual: "Garden", timeout: 5))
+    }
+
+    func testPadDeviceActionsAndSelection() throws {
+        try skipUnlessPad()
+        app.terminate()
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"Office","kind":"mac","at":\(Date().timeIntervalSince1970),"front":0,"tabs":[
+          {"title":"First","url":"https://one.example/"},
+          {"title":"Second","url":"https://two.example/"},
+          {"title":"Third","url":"https://three.example/"},
+          {"title":"Work only","url":"https://four.example/"}]}]
+        """
+        app.launch()
+        let device = all("sidebar-device").firstMatch
+        XCTAssertTrue(device.waitForExistence(timeout: 8))
+        device.tap()
+        XCTAssertEqual(device.value as? String, "Open, 3 tabs")
+        let remote = all("other-tab")
+        XCTAssertTrue(remote.firstMatch.waitForExistence(timeout: 5))
+        remote.firstMatch.press(forDuration: 1)
+        XCTAssertTrue(labelled("Share").waitForExistence(timeout: 5))
+        tapShown("Close Tab on Office")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: remote)
+        waitForExpectations(timeout: 5)
+        device.press(forDuration: 1)
+        XCTAssertTrue(labelled("Copy All Links").waitForExistence(timeout: 5))
+        tapShown("Open All Here")
+        let rows = all("tab-row")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: rows)
+        waitForExpectations(timeout: 5)
+        rows.firstMatch.press(forDuration: 1)
+        XCTAssertTrue(labelled("Close Tabs Below").waitForExistence(timeout: 5))
+        tapShown("Select Tabs")
+        rows.element(boundBy: 1).tap()
+        app.buttons["selected-tab-actions"].tap()
+        tapShown("Close Selected Tabs")
+        XCTAssertTrue(rows.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(remote.count, 2)
+    }
+
     /// Its tabs: a new one is typed over the page in front, and has its row
     /// once there is a page in it; given up, there is none.
     func testThePadShowsItsTabsInTheSidebar() throws {
@@ -2415,6 +2475,36 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["stack-back"].waitForExistence(timeout: 5))
         XCTAssertEqual(pinTiles.count, 2)
         shot("Dropped into folder")
+    }
+
+    func testPhoneDeviceActions() throws {
+        try XCTSkipUnless(overview, "Uses the phone deck")
+        app.terminate()
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"Office","kind":"mac","at":\(Date().timeIntervalSince1970),"front":0,"tabs":[
+          {"title":"First","url":"https://one.example/"},
+          {"title":"Second","url":"https://two.example/"}]}]
+        """
+        app.launch()
+        showTabs()
+        app.buttons["other-devices"].tap()
+        labelled("Office").tap()
+        let menu = app.buttons["stack-menu"]
+        XCTAssertTrue(menu.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        menu.tap()
+        XCTAssertTrue(labelled("Copy All Links").waitForExistence(timeout: 5))
+        tapShown("Open All Here")
+        let local = all("tab-card")
+        expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: local)
+        waitForExpectations(timeout: 5)
+        labelled("First").press(forDuration: 1)
+        // A tall card leaves room for just the first few menu items.
+        let below = labelled("Close Tabs Below")
+        XCTAssertTrue(below.waitForExistence(timeout: 5))
+        if !below.isHittable { labelled("Pin Tab").swipeUp() }
+        tapShown("Close Tabs Below")
+        expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: local)
+        waitForExpectations(timeout: 5)
     }
 
     func testSwipeRemotePage() throws {

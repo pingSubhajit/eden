@@ -26,6 +26,10 @@ struct TabAction: Identifiable {
         self.perform = perform
     }
 
+    static func copyLinks(_ links: [URL]) -> TabAction {
+        TabAction("Copy All Links", "doc.on.doc") { Browser.copyLinks(links) }
+    }
+
     var element: UIMenuElement {
         if !choices.isEmpty { return UIMenu(title: title, image: image, children: choices.map(\.element)) }
         return UIAction(title: title, image: image, attributes: destructive ? .destructive : [],
@@ -70,6 +74,17 @@ extension Tab {
 }
 
 extension Browser {
+    func copyFolderLinks(_ folder: PinFolder) -> TabAction? {
+        guard let pins = pinFolder(folder.id)?.rows else { return nil }
+        let links = pins.compactMap { Continuity.page($0.def.homeURL) }
+        return links.isEmpty ? nil : .copyLinks(links)
+    }
+
+    static func copyLinks(_ links: [URL]) {
+        guard !links.isEmpty else { return }
+        UIPasteboard.general.string = links.map(\.absoluteString).joined(separator: "\n")
+    }
+
     func matchingTabs(_ query: String, private isPrivate: Bool) -> [Tab] {
         let tabs = isPrivate ? privateTabs : looseTabs
         let words = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -111,7 +126,7 @@ extension Browser {
             list.append(TabAction("Rename…", "pencil", perform: rename))
             list += destinations(for: tab)
         }
-        if let close = closeOthersAction(for: tab) { list.append(close) }
+        list += neighbourActions(for: tab)
         list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))
         return list
     }
@@ -131,6 +146,32 @@ extension Browser {
             }))
         }
         return list
+    }
+
+    /// The same neighbours as Close Other Tabs. A folded group, a pin
+    /// or a tab in another Space is never swept up with the loose tabs.
+    func neighbourActions(for tab: Tab) -> [TabAction] {
+        guard let others = closeOthersAction(for: tab) else { return [] }
+        var actions = [others]
+        let group = tab.group?.id
+        let peers = (tab.isPrivate ? privateTabs : looseTabs).filter { !$0.putAway && $0.group?.id == group }
+        guard let index = peers.firstIndex(where: { $0 === tab }) else { return actions }
+        for above in [true, false] {
+            let targets = above ? peers[..<index] : peers[(index + 1)...]
+            guard !targets.isEmpty else { continue }
+            let ids = Set(targets.map(\.id))
+            actions.append(TabAction(above ? "Close Tabs Above" : "Close Tabs Below",
+                                     above ? "arrow.up.to.line" : "arrow.down.to.line", destructive: true) {
+                // A menu may outlast a sync, a reorder or a change of Space.
+                guard tab.group?.id == group else { return }
+                let current = (tab.isPrivate ? self.privateTabs : self.looseTabs)
+                    .filter { !$0.putAway && $0.group?.id == group }
+                guard let pivot = current.firstIndex(where: { $0 === tab }) else { return }
+                let side = above ? current[..<pivot] : current[(pivot + 1)...]
+                self.closeWithUndo(side.filter { ids.contains($0.id) })
+            })
+        }
+        return actions
     }
 
     func closeOthersAction(for tab: Tab) -> TabAction? {

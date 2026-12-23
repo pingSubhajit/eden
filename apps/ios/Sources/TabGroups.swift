@@ -4,9 +4,9 @@ import SwiftUI
 extension Browser {
     /// Resolve both ends again at release. Sync can replace the device
     /// snapshot, remove a folder or close the tab while it is held.
-    func sendFromDeck(_ id: UUID, to device: String) {
+    func sendDraggedTab(_ id: UUID, to device: String) {
         guard let tab = spaceTabs.first(where: { $0.id == id }),
-              let url = Continuity.page(tab.url) else { return }
+              !tab.putAway, let url = Continuity.page(tab.url) else { return }
         guard let sync, let target = elsewhere.first(where: { $0.device == device }) else {
             announce("Device unavailable", symbol: "exclamationmark.triangle")
             return
@@ -224,14 +224,17 @@ enum GroupAsk: Identifiable {
 extension Browser {
     /// A tab group's menu, in the iPhone's deck and the iPad's column.
     func groupActions(_ group: DeviceTabs.Group, asking: Binding<GroupAsk?>) -> [TabAction] {
-        [TabAction("Rename Group…", "pencil") { asking.wrappedValue = .rename(group) },
-         .colours(of: group.colour) { colour in
-             var coloured = group
-             coloured.colour = colour.rawValue
-             self.assign(coloured, to: self.members(of: group.id))
-         },
-         TabAction("Ungroup", "rectangle.split.3x1") { self.assign(nil, to: self.members(of: group.id)) },
-         TabAction("Close Group…", "xmark", destructive: true) { asking.wrappedValue = .close(group) }]
+        var actions = [TabAction("Rename Group…", "pencil") { asking.wrappedValue = .rename(group) }]
+        let links = members(of: group.id).compactMap { Continuity.page($0.url) }
+        if !links.isEmpty { actions.append(.copyLinks(links)) }
+        actions.append(.colours(of: group.colour) { colour in
+            var coloured = group
+            coloured.colour = colour.rawValue
+            self.assign(coloured, to: self.members(of: group.id))
+        })
+        actions.append(TabAction("Ungroup", "rectangle.split.3x1") { self.assign(nil, to: self.members(of: group.id)) })
+        actions.append(TabAction("Close Group…", "xmark", destructive: true) { asking.wrappedValue = .close(group) })
+        return actions
     }
 
     /// Into one of the space's other tab groups or a new one, or out of the
