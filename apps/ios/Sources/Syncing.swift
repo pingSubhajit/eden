@@ -272,7 +272,7 @@ final class Syncing {
         guard opening || otherTabs.first(where: { $0.device == target.device })?.tabs.contains(where: {
             $0.tabID == page.tabID && $0.space == page.space && $0.url == page.url
         }) == true else {
-            browser.announce("Tab no longer listed", symbol: "xmark")
+            browser.announce("Tab no longer listed", symbol: "exclamationmark.triangle")
             return
         }
         if !opening && page.tabID == nil {

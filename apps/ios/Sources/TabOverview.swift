@@ -745,7 +745,7 @@ struct TabOverview: View {
             let thrown = Thrown(title: Self.name(tab.displayTitle, url) ?? url.absoluteString,
                                 nickname: tab.nickname, url: url,
                                 owner: tab.owner, after: at > 0 ? ids[at - 1] : nil, group: tab.group)
-            browser.announce(tab.isPrivate ? "Private tab closed" : "Closed “\(thrown.title)”", symbol: "xmark",
+            browser.announce(tab.isPrivate ? "Private tab closed" : "Closed “\(thrown.title)”",
                              action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
                              key: Browser.reopenKey(url, owner: tab.owner))
         }

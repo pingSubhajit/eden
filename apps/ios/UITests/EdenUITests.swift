@@ -2253,6 +2253,36 @@ final class EdenUITests: XCTestCase {
         waitForExpectations(timeout: 5)
     }
 
+    /// The cross that empties the field is small, and takes a tap a finger's
+    /// width round it.
+    func testClearTakesATapBesideIt() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        app.buttons["address"].tap()
+        let clear = app.buttons["Clear"]
+        XCTAssertTrue(clear.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(clear.frame.height, 40)
+        clear.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.08)).tap()
+        XCTAssertTrue(clear.waitForNonExistence(timeout: 2))
+        XCTAssertTrue(app.textFields["address-field"].exists, "still typing")
+    }
+
+    /// The cross on a closed tab's toast puts it away, well before its time
+    /// is up, wherever in a finger's room round it the tap lands.
+    func testTheCrossOnAToastPutsItAway() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        newTab()
+        try open("page-two.html", showing: "PAGE-TWO")
+        let cross = app.buttons["toast-dismiss"]
+        closeFromKeyboard { cross.waitForExistence(timeout: 2) }
+        shot("closed, a cross to dismiss")
+        XCTAssertGreaterThanOrEqual(cross.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(cross.frame.height, 44)
+        cross.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.1)).tap()
+        XCTAssertTrue(cross.waitForNonExistence(timeout: 1))
+        XCTAssertFalse(app.buttons["reopen-tab"].exists)
+        expectPage("PAGE-ONE")
+    }
+
     func testKeyboardReopensASecondCopyAfterTheNoticeExpires() throws {
         try XCTSkipUnless(overview, "Uses the phone deck")
         try open("page-one.html", showing: "PAGE-ONE")

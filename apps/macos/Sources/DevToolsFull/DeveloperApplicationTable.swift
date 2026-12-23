@@ -165,7 +165,7 @@ struct DeveloperApplicationTable<RowMenu: View>: View {
             Text(problem).textSelection(.enabled).lineLimit(3)
             Spacer(minLength: 0)
             Button { self.problem = nil } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain).accessibilityLabel("Dismiss message")
+                .reach(6).accessibilityLabel("Dismiss message")
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, DeveloperToolsStyle.gutter)

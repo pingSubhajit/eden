@@ -113,7 +113,7 @@ private struct DownloadRow: View {
                     .labelStyle(.iconOnly)
                     .font(.title3)
                     .foregroundStyle(Palette.muted)
-                    .buttonStyle(.plain)
+                    .reach(11)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

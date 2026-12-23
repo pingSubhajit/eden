@@ -1,4 +1,23 @@
+import EdenCore
 import SwiftUI
+
+/// The answer a question offers first: a capsule of ink, all of which
+/// presses it.
+struct AnswerStyle: ButtonStyle {
+    /// How far past their words the other answers take a click: half the
+    /// room between two, so neither takes the other's.
+    static let reach: CGFloat = 5
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(Palette.ground)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 5)
+            .background(Palette.ink, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
 
 /// The same site permission question in a browser or a small popup window.
 struct CaptureQuestion: View {
@@ -17,7 +36,6 @@ struct CaptureQuestion: View {
             }
         }
         .font(.system(size: 12))
-        .buttonStyle(.plain)
         .padding(.leading, 16)
         .padding(.trailing, 10)
         .padding(.vertical, 9)
@@ -49,19 +67,16 @@ struct CaptureQuestion: View {
 
     @ViewBuilder
     private var buttons: some View {
-        Button { ask.once ? browser.allowCaptureOnce() : browser.allowCapture() } label: {
-            Text(ask.once ? "Allow once" : "Allow")
-                .foregroundStyle(Palette.ground)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 5)
-                .background(Palette.ink, in: Capsule())
-        }
+        Button(ask.once ? "Allow once" : "Allow") { ask.once ? browser.allowCaptureOnce() : browser.allowCapture() }
+            .buttonStyle(AnswerStyle())
         if ask.once, ask.keeps {
             Button("Always allow") { browser.allowCapture() }
                 .foregroundStyle(Palette.ink)
+                .reach(AnswerStyle.reach)
         }
         Button("Don't allow") { browser.denyCapture() }
             .foregroundStyle(Palette.muted)
+            .reach(AnswerStyle.reach)
     }
 }
 
@@ -146,7 +161,6 @@ struct PasswordOffer: View {
             }
         }
         .font(.system(size: 12))
-        .buttonStyle(.plain)
         .padding(.leading, 16)
         .padding(.trailing, 12)
         .padding(.vertical, 9)
@@ -195,15 +209,14 @@ struct PasswordOffer: View {
     @ViewBuilder
     private var buttons: some View {
         saveButton
-            .foregroundStyle(Palette.ground)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(Palette.ink, in: Capsule())
+            .buttonStyle(AnswerStyle())
         Button("Not now") { browser.dropOffer() }
             .foregroundStyle(Palette.muted)
+            .reach(AnswerStyle.reach)
         if !offer.changed {
             Button("Never here") { browser.neverOffer() }
                 .foregroundStyle(Palette.muted)
+                .reach(AnswerStyle.reach)
         }
     }
 }

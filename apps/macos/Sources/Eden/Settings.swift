@@ -193,7 +193,7 @@ struct SettingsPanel: View {
                             .font(.system(size: 11))
                             .foregroundStyle(Palette.faint)
                     }
-                    .buttonStyle(.plain)
+                    .reach(7)
                 }
             }
             .padding(.horizontal, 9)
@@ -946,7 +946,7 @@ struct SettingsPanel: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(Palette.faint)
                 }
-                .buttonStyle(.plain)
+                .reach(6)
             }
             .font(.system(size: 12.5))
             .foregroundStyle(Palette.ink)

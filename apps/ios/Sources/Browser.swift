@@ -429,7 +429,7 @@ final class Browser {
         else if pages.count > 1 { message = "Closed \(pages.count) tabs" }
         else { message = first.isPrivate ? "Private tab closed" : "Tab closed" }
         let key = pages.count == 1 ? pages[0].url.flatMap { Self.reopenKey($0, owner: first.owner) } : nil
-        announce(message, symbol: "xmark", action: Toast.Action("Reopen", identifier: "reopen-tab") { [weak self] in
+        announce(message, action: Toast.Action("Reopen", identifier: "reopen-tab") { [weak self] in
             guard let self else { return }
             var last: Tab?
             for (owner, pin, title, nickname, group, url) in pages {

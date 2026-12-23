@@ -403,9 +403,7 @@ struct PhoneBrowser: View {
                     .onSubmit(searchTheWeb)
                     .accessibilityIdentifier("tabs-search")
                 if !tabQuery.isEmpty {
-                    Button("Clear", systemImage: "xmark.circle.fill") { tabQuery = "" }
-                        .labelStyle(.iconOnly)
-                        .foregroundStyle(.secondary)
+                    ClearButton { tabQuery = "" }
                 }
             }
             .padding(.horizontal, DeckFoot.searchEdge)

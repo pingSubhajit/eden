@@ -525,13 +525,26 @@ struct AddressEditor: View {
                 .onSubmit(submit)
                 .accessibilityIdentifier("address-field")
             if !typing.text.isEmpty {
-                Button("Clear", systemImage: "xmark.circle.fill") { typing.text = "" }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
+                ClearButton { typing.text = "" }
             }
         }
         .padding(.horizontal, isAligned ? Metrics.floatingPadding + Metrics.suggestionInset : 14)
         .frame(height: height)
+    }
+}
+
+/// The cross that empties a field, at its end: small to look at, with a
+/// finger's room round it.
+struct ClearButton: View {
+    let clear: () -> Void
+
+    var body: some View {
+        Button("Clear", systemImage: "xmark.circle.fill", action: clear)
+            .labelStyle(.iconOnly)
+            .foregroundStyle(.secondary)
+            // Up to the field's words and no further: a tap at their end is
+            // for the cursor.
+            .reach(12, across: 8)
     }
 }
 

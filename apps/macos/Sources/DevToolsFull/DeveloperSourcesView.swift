@@ -676,7 +676,7 @@ struct DeveloperSourcePane: View {
         Button(action: action) {
             Image(systemName: "xmark").font(.system(size: 9, weight: .semibold))
         }
-        .buttonStyle(.plain).foregroundStyle(.secondary).help("Close")
+        .reach(6).foregroundStyle(.secondary).help("Close")
     }
 
     /// Chrome's: "Line 3, Column 7", or "12 characters selected", or

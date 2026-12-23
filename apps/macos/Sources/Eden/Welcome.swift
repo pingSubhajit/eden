@@ -191,10 +191,11 @@ struct FirstTabOffers: View {
                 } label: {
                     Label("Eden Field Guide", systemImage: "book")
                 }
+                .reach(6)
                 Spacer()
-                Button("Dismiss", systemImage: "xmark") { guide = false }.labelStyle(.iconOnly)
+                Button("Dismiss", systemImage: "xmark") { guide = false }.labelStyle(.iconOnly).reach(6)
             }
-            .buttonStyle(.plain).padding(14)
+            .padding(14)
         }
     }
 }

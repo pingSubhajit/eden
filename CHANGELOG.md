@@ -11,6 +11,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On Mac and iPad, moving the pointer over the default browser card in the sidebar reveals a close button.
+- On iPhone and iPad, the cross on the message about a closed tab puts it away. It looked like a button and did nothing. On every device, Reopen and the like take a press anywhere at their end of the message.
+- Save, Add and Not now in the Mac's prompts, and the small crosses across Eden, no longer need such careful aim.
 - Eden waits until your third day of use to ask about opening links by default. The card sits at the foot of the sidebar on Mac and iPad, and on New Tab on iPhone and iPad. Not now gives you a month before it asks again.
 
 - On iPad, New Tab shows Continue and Last closed side by side when both cards fit.

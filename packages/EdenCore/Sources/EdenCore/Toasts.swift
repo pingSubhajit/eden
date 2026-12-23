@@ -30,7 +30,8 @@ public struct Toast: Identifiable {
     public var text: String
     public var look: Look
     /// An SF Symbol before the text, for a note or a problem; something done
-    /// wears the check.
+    /// wears the check. A note that offers something and has no symbol starts
+    /// with a cross that puts it away, so a cross is never only a picture.
     public var symbol: String?
     public var action: Action?
     /// Toasts of one key are one: shown again, it changes where it stands
@@ -56,7 +57,9 @@ public final class Toasts: ObservableObject {
 
     private var waiting: Toast?
     private var leaving: Task<Void, Never>?
-    private var held = false
+    /// The toast the pointer is on. Kept by its id: one gone from under the
+    /// pointer may never hear it leave, and mustn't hold the next one.
+    private var held: Toast.ID?
 
     public init() {}
 
@@ -101,8 +104,10 @@ public final class Toasts: ObservableObject {
     }
 
     /// Kept while the pointer is on it; its time starts again once it leaves.
-    public func hold(_ on: Bool) {
-        held = on
+    /// Only the toast showing: one on its way out has no say in the next.
+    func hold(_ on: Bool, _ id: Toast.ID) {
+        guard current?.id == id else { return }
+        held = on ? id : nil
         on ? leaving?.cancel() : schedule()
     }
 
@@ -115,7 +120,7 @@ public final class Toasts: ObservableObject {
 
     private func schedule() {
         leaving?.cancel()
-        guard let toast = current, !held else { return }
+        guard let toast = current, held != toast.id else { return }
         let lifetime = Self.lifetime(toast)
         leaving = Task { [weak self] in
             try? await Task.sleep(for: .seconds(lifetime))
@@ -197,26 +202,52 @@ private struct ToastCapsule: View {
     let toast: Toast
 
     var body: some View {
-        HStack(spacing: 8) {
-            icon
-            Text(toast.text)
-                .font(ToastCapsule.font)
-                .lineLimit(2)
-                .multilineTextAlignment(.leading)
+        HStack(spacing: 0) {
+            if dismisses {
+                Button { toasts.dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.leading, Self.edge)
+                        .padding(.trailing, Self.gap)
+                        .frame(minWidth: Self.reach, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss")
+                .accessibilityIdentifier("toast-dismiss")
+            }
+            HStack(spacing: Self.gap) {
+                icon
+                Text(toast.text)
+                    .font(Self.font)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .padding(.leading, dismisses ? 0 : Self.edge)
+            .padding(.trailing, toast.action == nil ? Self.edge : 0)
+            .padding(.vertical, 10)
+            .frame(minHeight: toast.action == nil ? 38 : Self.reach)
             if let action = toast.action {
-                Button(action.title) { toasts.perform(action) }
-                    .buttonStyle(.plain)
-                    .font(ToastCapsule.font.weight(.semibold))
-                    .foregroundStyle(.tint)
-                    .accessibilityIdentifier(action.identifier ?? "toast-action")
+                // The whole end of the capsule presses it, not its word alone.
+                Button { toasts.perform(action) } label: {
+                    Text(action.title)
+                        .font(Self.font.weight(.semibold))
+                        .foregroundStyle(.tint)
+                        .padding(.leading, Self.gap)
+                        .padding(.trailing, Self.edge)
+                        .frame(minWidth: Self.reach, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier(action.identifier ?? "toast-action")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .frame(minHeight: 38)
+        // As tall as its text: its buttons, as tall as it, would otherwise
+        // take whatever height they are offered.
+        .fixedSize(horizontal: false, vertical: true)
         .modifier(ToastGlass())
         .contentShape(Capsule())
-        .onHover { toasts.hold($0) }
+        .onHover { toasts.hold($0, toast.id) }
         // As wide as it has to be, up to a line a long title can't stretch
         // across the window.
         .frame(maxWidth: 440)
@@ -224,6 +255,21 @@ private struct ToastCapsule: View {
         .accessibilityElement(children: toast.action == nil ? .combine : .contain)
         .accessibilityIdentifier("toast")
     }
+
+    private static let edge: CGFloat = 14
+    private static let gap: CGFloat = 8
+    /// The least its buttons take a press in, and how tall that makes a
+    /// toast with any: what a finger needs, or on the Mac its usual height.
+    private static var reach: CGFloat {
+        #if os(iOS)
+        44
+        #else
+        38
+        #endif
+    }
+
+    /// Whether it starts with a cross that puts it away (Toast.symbol).
+    private var dismisses: Bool { toast.look == .note && toast.symbol == nil && toast.action != nil }
 
     @ViewBuilder
     private var icon: some View {

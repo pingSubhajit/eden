@@ -74,7 +74,7 @@ struct DeveloperDrawerView: View {
                 Button { shell.closeDrawerTab(item) } label: {
                     Image(systemName: "xmark").font(.system(size: 8, weight: .semibold))
                 }
-                .buttonStyle(.plain)
+                .reach(3)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("Close " + item.title)
             }

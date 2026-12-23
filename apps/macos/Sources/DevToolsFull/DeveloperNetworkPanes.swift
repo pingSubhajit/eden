@@ -164,16 +164,16 @@ struct DeveloperNetworkBlockingView: View {
                     adding = true
                     focused = true
                 } label: { Image(systemName: "plus") }
-                    .buttonStyle(.borderless)
+                    .reach()
                     .help("Add pattern")
                     .accessibilityLabel("Add pattern")
                 Button { tools.blockPatterns.removeAll() } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless)
+                    .reach()
                     .help("Remove all patterns")
                     .disabled(tools.blockPatterns.isEmpty)
                 Spacer(minLength: 0)
                 Button(action: close) { Image(systemName: "xmark") }
-                    .buttonStyle(.borderless)
+                    .reach()
                     .help("Close")
             }
             .foregroundStyle(.secondary)
@@ -209,7 +209,7 @@ struct DeveloperNetworkBlockingView: View {
                             Button {
                                 tools.blockPatterns.removeAll { $0.id == item.id }
                             } label: { Image(systemName: "xmark.circle") }
-                                .buttonStyle(.borderless)
+                                .reach()
                                 .help("Remove")
                         }
                         .font(.system(size: 10.5))

@@ -223,7 +223,7 @@ struct Hunt: View {
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.faint)
                 }
-                .buttonStyle(.plain)
+                .reach(7)
             }
         }
         .padding(.horizontal, 12)

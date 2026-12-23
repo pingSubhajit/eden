@@ -53,6 +53,26 @@ enum Motion {
     static var quick: Animation? { reduced ? nil : .easeOut(duration: Tokens.Motion.quick) }
 }
 
+extension View {
+    /// Has a small button take a press past its edges, looking as it did
+    /// (EdenCore's reach). In place of a button style, on the button.
+    func reach(_ by: CGFloat = 4) -> some View {
+        buttonStyle(ReachStyle(by: by)).padding(-by)
+    }
+}
+
+private struct ReachStyle: ButtonStyle {
+    let by: CGFloat
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .padding(by)
+            .contentShape(Rectangle())
+            .opacity(!enabled ? 0.4 : configuration.isPressed ? 0.6 : 1)
+    }
+}
+
 /// The arrow over a sheet's dimmed ground (Eden's CursorGround).
 struct CursorGround: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Ground() }

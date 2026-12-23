@@ -289,12 +289,8 @@ struct StoreOffer: View {
                         Ring(size: 10)
                     } else {
                         Button("Add") { extensions.install(from: id) }
-                            .buttonStyle(.plain)
+                            .buttonStyle(AnswerStyle())
                             .font(.system(size: 12))
-                            .foregroundStyle(Palette.ground)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5)
-                            .background(Palette.ink, in: Capsule())
                     }
                 }
                 .padding(.leading, 16)

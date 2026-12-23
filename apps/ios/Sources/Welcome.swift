@@ -59,11 +59,17 @@ struct FirstTabOffers: View {
                     browser.openFieldGuide()
                 } label: {
                     Label("Eden Field Guide", systemImage: "book")
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 Spacer()
-                Button("Dismiss", systemImage: "xmark") { guide = false }.labelStyle(.iconOnly)
+                Button { guide = false } label: {
+                    Label("Dismiss", systemImage: "xmark").labelStyle(.iconOnly)
+                        .frame(width: 44, height: 44, alignment: .trailing)
+                        .contentShape(Rectangle())
+                }
             }
-            .buttonStyle(.plain).frame(minHeight: 44)
+            .buttonStyle(.plain)
         }
     }
 }

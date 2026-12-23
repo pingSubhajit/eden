@@ -80,7 +80,8 @@ struct DeveloperNetworkHeaderColumnsSheet: View {
                                     options.showHeaderColumn(name, false)
                                     options.customHeaders.removeAll { $0 == name }
                                 } label: { Image(systemName: "xmark.circle") }
-                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(.secondary)
+                                    .reach()
                                     .help("Remove " + DeveloperNetworkListColumn.title(forHeader: name))
                             }
                         }
