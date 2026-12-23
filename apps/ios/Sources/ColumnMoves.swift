@@ -70,20 +70,28 @@ extension Browser {
         for device in elsewhere {
             let sections = sections(of: device, in: space)
             guard !sections.isEmpty else { continue }
-            out.devices[device.device] = device
+            // Counts and bulk actions belong to the same Space as the rows.
+            var visible = device
+            visible.tabs = []
+            visible.groups = []
             var seen = Set<String>()
-            out.contents.devices.append(.init(id: device.device, sections: sections.map { section in
+            out.contents.devices.append(.init(id: device.device, sections: sections.compactMap { section in
                 let keys = section.pages.compactMap { page -> String? in
                     // Two of its tabs can be on one page. An Eden from
                     // before doesn't tell them apart, and one row will do.
                     let key = page.tabID?.uuidString ?? page.url
                     guard seen.insert(key).inserted else { return nil }
+                    visible.tabs.append(page)
                     out.pages[.page(device.device, key)] = page
                     return key
                 }
+                guard !keys.isEmpty else { return nil }
+                if let group = section.group { visible.groups?.append(group) }
                 let folded = section.group.map { shown.folded.contains(.section(device.device, $0.id)) } ?? false
                 return .init(group: section.group?.id, pages: keys, folded: folded)
             }, opened: shown.opened.contains(device.device)))
+            visible.front = device.frontPage.flatMap { visible.tabs.firstIndex(of: $0) }
+            out.devices[device.device] = visible
         }
         return out
     }

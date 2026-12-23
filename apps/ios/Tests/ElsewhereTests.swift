@@ -303,6 +303,24 @@ struct ElsewhereTests {
                    front: front, seen: seen, closed: closed)
     }
 
+    @Test func columnDeviceActionsOnlySeeTheListedSpace() throws {
+        let (browser, syncing) = launch()
+        let work = browser.addSpace(named: "Work", sharesSignIns: true)
+        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
+        let personal = DeviceTabs.Page(url: a.absoluteString, title: "A", space: Space.firstID, group: group.id)
+        let here = DeviceTabs.Page(url: b.absoluteString, title: "B", space: work.id)
+        var device = mac([personal, here], front: 0)
+        device.groups = [group]
+        syncing.showOtherTabs([device])
+        let visible = try #require(browser.columnHolding(in: work.id).devices["mac"])
+        #expect(visible.tabs == [here])
+        #expect(visible.groups?.isEmpty == true)
+        #expect(visible.frontPage == nil)
+        browser.openAllHere(visible)
+        #expect(browser.looseTabs.compactMap(\.url) == [b])
+        #expect(syncing.otherTabs.first == device)
+    }
+
     @Test func openAllReusesAClosedGroupMemberWithoutSwitchingTabs() throws {
         let (browser, _) = launch()
         let active = try #require(browser.active)

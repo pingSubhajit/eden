@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, a device's tab count, groups and Open All Here now follow the Space shown in the sidebar.
+
 - Continue and Last Closed use compact cards on iPad New Tab, with larger previews on iPhone and in narrow iPad windows.
 
 - With the iPad sidebar hidden, New Tab shows pinned shortcuts together and gives pages and folders their own rows.
