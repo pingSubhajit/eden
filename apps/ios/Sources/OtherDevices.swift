@@ -42,6 +42,14 @@ extension Browser {
     /// yet, to open it in rather than beside.
     func open(_ offer: Elsewhere.Offer, in empty: Tab? = nil) {
         guard let url = offer.page.address else { return }
+        // A handoff can arrive while another profile is in front. Route it
+        // before looking up an existing tab, even if both have this URL.
+        if let id = offer.page.space, let owner = siblings.first(where: { $0.library.space(id) != nil }),
+           owner !== self {
+            profiles?.open(owner.profile.id)
+            owner.open(offer, in: owner.active.flatMap { $0.url == nil && !$0.isPrivate ? $0 : nil })
+            return
+        }
         let space = space(of: offer.page)
         let identity = History.identity(for: url)
         let arrival = Tab.Arrival(page: url, scroll: offer.page.scroll, reading: offer.page.reading == true,

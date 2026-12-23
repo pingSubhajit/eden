@@ -36,6 +36,7 @@ final class SpaceSwipe {
 
     /// How long after a space comes before another can.
     static let rest: TimeInterval = 0.4
+    static let travel = Animation.easeOut(duration: 0.22)
 
     /// How far the fingers have to go for the next space to come.
     static let enough: CGFloat = 50
@@ -112,7 +113,7 @@ final class SpaceSwipe {
             // The other window has already faded to this space.
             next.spaceSwipeOffset.toward = next.wash
             withTransaction(still) { next.spaceSwipe = CGFloat(step) * width }
-            withAnimation(.easeOut(duration: 0.22)) { next.spaceSwipe = 0 }
+            withAnimation(Self.travel) { next.spaceSwipe = 0 }
         }
     }
 
@@ -122,7 +123,7 @@ final class SpaceSwipe {
     /// snaps back without moving (Motion.settle).
     private func carry(_ browser: Browser, to offset: CGFloat, then arrived: @escaping () -> Void) {
         guard !Motion.reduced else { return arrived() }
-        withAnimation(.easeOut(duration: 0.22), completionCriteria: .removed) {
+        withAnimation(Self.travel, completionCriteria: .removed) {
             browser.spaceSwipe = offset
         } completion: {
             arrived()
@@ -289,130 +290,170 @@ final class SpaceSwipe {
     }
 }
 
-// MARK: - the card
+// MARK: - the sidebar editor
 
-/// A new space, made where the next one would have been: its name, its
-/// icon, and on its way. Escape, Cancel or two fingers back leave it.
-struct NewSpaceCard: View {
+/// Each window keeps its own unsaved changes. A cancelled swipe never
+/// installs the preview of the incoming page as an editor.
+struct SpaceEditor {
+    let original: Space?
+    var draft: Space
+    let initialLook: Look
+    var look: Look
+    var creating: Bool { original == nil }
+    var name: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var scheme: ColorScheme? {
+        get {
+            switch look {
+            case .system: nil
+            case .light: .light
+            case .dark: .dark
+            }
+        }
+        set { look = newValue == .light ? .light : newValue == .dark ? .dark : .system }
+    }
+
+    @MainActor init(browser: Browser, original: Space? = nil) {
+        self.original = original
+        draft = original ?? Space(id: UUID(), name: "", colour: 0, icon: browser.freeIcon, sharesSignIns: true,
+                                  profile: browser.profileID == Profile.personalID ? nil : browser.profileID)
+        initialLook = browser.prefs.look
+        look = initialLook
+    }
+}
+
+struct SpaceEditorView: View {
     @ObservedObject var browser: Browser
-    @State private var name = ""
-    @State private var icon = "briefcase"
+    let editor: SpaceEditor?
     @State private var choosing = false
-    /// Signed in where the other spaces are, or starting afresh.
-    @State private var shared = true
-    @State private var hovering = false
     @FocusState private var typing: Bool
 
-    private var saying: String {
-        shared ? "Signed in wherever your other spaces are." : "Its own cookies and sign-ins, starting from none."
+    private var form: Binding<SpaceEditor> {
+        let value = editor ?? SpaceEditor(browser: browser)
+        return Binding(get: {
+            guard let active = browser.spaceEditor, active.draft.id == value.draft.id else { return value }
+            return active
+        }, set: { updated in
+            guard editor != nil, updated.draft.id == browser.spaceEditor?.draft.id else { return }
+            browser.spaceEditor = updated
+        })
     }
 
     var body: some View {
-        VStack(spacing: 12) {
-            pick(size: 20, box: CGSize(width: 44, height: 40))
-            VStack(spacing: 4) {
-                Text("New space")
+        let fields = form
+        let creating = editor?.creating ?? true
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button(action: cancel) {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .medium))
+                        .frame(width: 22, height: 28).contentShape(Rectangle())
+                }
+                .help("Cancel")
+                .accessibilityLabel("Cancel")
+                Text(creating ? "New Space" : "Edit Space")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Palette.ink)
-                Text("Its own tabs.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
+                    .padding(.leading, 6)
+                Spacer(minLength: 4)
+                Pill(creating ? "Create" : "Save", filled: true, action: browser.saveSpaceEditor)
+                    .fixedSize()
+                    .disabled(fields.wrappedValue.name.isEmpty)
             }
-            field
-            // Most people want Google and the rest to know them here too;
-            // some want a clean slate.
-            VStack(spacing: 6) {
-                Segmented(options: [(true, "Signed in"), (false, "Signed out")], selection: $shared, wide: true)
-                Text(saying)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Palette.muted)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .padding(.bottom, 14)
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(Motion.quick) { choosing.toggle() }
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: fields.wrappedValue.draft.symbol)
+                            .font(.system(size: 14, weight: .medium))
+                        Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(choosing ? 180 : 0))
+                    }
+                    .frame(width: 36, height: 32).contentShape(Rectangle())
+                }
+                .help("Choose an icon")
+                .accessibilityLabel("Choose an icon")
+                TextField("Space name", text: fields.draft.name)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13, weight: .medium))
+                    .focused($typing)
+                    .onSubmit(browser.saveSpaceEditor)
             }
-            HStack(spacing: 8) {
-                Pill("Cancel") { cancel() }
-                Pill("Create", filled: true) { create() }
+            .padding(.leading, 4)
+            .padding(.trailing, 8)
+            .background(.primary.opacity(0.085), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 8)
+            ScrollView {
+                VStack(spacing: 0) {
+                    if choosing {
+                        icons(fields.draft)
+                    } else {
+                        SpaceThemePicker(space: fields.draft, scheme: fields.scheme, sidebar: true, tick: {
+                            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                        }) { EmptyView() }
+                    }
+                    signIns(fields.draft, creating: creating)
+                }
             }
+            .scrollBounceBehavior(.basedOnSize)
         }
-        .padding(16)
-        .frame(maxWidth: .infinity)
-        .onAppear {
-            icon = browser.freeIcon
-            DispatchQueue.main.async { typing = true }
-        }
+        .buttonStyle(.plain)
+        .disabled(editor == nil)
+        .onAppear { typing = editor?.creating == true }
         .onExitCommand(perform: cancel)
     }
 
-    /// The space's icon, and a click on it for the others: they aren't all
-    /// laid out in the card.
-    private func pick(size: CGFloat, box: CGSize) -> some View {
-        Button { choosing = true } label: {
-            Image(systemName: icon)
-                .font(.system(size: size, weight: .medium))
-                .foregroundStyle(Palette.ink)
-                .frame(width: box.width, height: box.height)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(hovering || choosing ? Palette.hover : .clear)
-                )
-                .contentShape(Rectangle())
-                .id(icon)
-                .transition(.opacity)
-        }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .help("Choose an icon")
-        .popover(isPresented: $choosing, arrowEdge: .bottom) { icons }
-    }
-
-    private var field: some View {
-        TextField("Name", text: $name)
-            .textFieldStyle(.plain)
-            .font(.system(size: 13))
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.wash))
-            .focused($typing)
-            .onSubmit(create)
-    }
-
-    /// Every icon, a few to a row, the chosen one on a grey of its own;
-    /// picking one puts the list away.
-    private var icons: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.fixed(28), spacing: 4), count: 6), spacing: 4) {
+    private func icons(_ draft: Binding<Space>) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 28), spacing: 3)], spacing: 4) {
             ForEach(Array(zip(SpaceAppearance.icons, SpaceAppearance.iconNames)), id: \.0) { symbol, name in
-                Image(systemName: symbol)
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(symbol == icon ? Palette.ink : Palette.muted)
-                    .frame(width: 28, height: 28)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .fill(symbol == icon ? Palette.wash : .clear)
-                    )
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(Motion.quick) { icon = symbol }
-                        choosing = false
-                        typing = true
-                    }
-                    .help(name)
+                Button {
+                    draft.wrappedValue.icon = symbol
+                    withAnimation(Motion.quick) { choosing = false }
+                    typing = true
+                } label: {
+                    Image(systemName: symbol)
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
+                        .background(.primary.opacity(symbol == draft.wrappedValue.symbol ? 0.12 : 0),
+                                    in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .help(name)
+                .accessibilityLabel(name)
             }
         }
         .padding(10)
     }
 
-    private func create() {
-        let named = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !named.isEmpty else { typing = true; return }
-        browser.addSpace(named: named, icon: icon, sharesSignIns: shared)
+    private func signIns(_ draft: Binding<Space>, creating: Bool) -> some View {
+        let shared = creating ? draft.wrappedValue.sharesSignIns == true : !Spaces.ownsStore(draft.wrappedValue.id)
+        let profile = Profiles.shared.profile(browser.profileID).name
+        return VStack(alignment: .leading, spacing: 6) {
+            if creating {
+                Toggle("Share Sign-Ins with \(profile)", isOn: Binding(
+                    get: { draft.wrappedValue.sharesSignIns == true },
+                    set: { draft.wrappedValue.sharesSignIns = $0 }
+                ))
+                .toggleStyle(.checkbox)
+                .fixedSize(horizontal: false, vertical: true)
+                SpaceSignInNote(shared: shared)
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                    .padding(.leading, 21)
+            } else {
+                Label(shared ? "Shared with \(profile)" : "Separate sign-ins", systemImage: shared ? "person" : "lock")
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
     }
 
-    /// Back to the space it was made from, the way it came.
     private func cancel() {
-        browser.cancelSpaceCreation()
-        let back = browser.spaces.firstIndex { $0.id == browser.spaceID } ?? 0
-        SpaceSwipe.shared.slide(browser, to: back, from: browser.spaces.count)
+        guard editor != nil else { return }
+        if browser.makingSpace { browser.cancelSpaceCreation() }
+        browser.spaceEditor = nil
     }
 }
 
@@ -429,8 +470,9 @@ final class SwipeOffset: ObservableObject {
 struct SwipeShift: ViewModifier {
     @ObservedObject var offset: SwipeOffset
     var by: CGFloat = 0
+    var moving = true
 
     func body(content: Content) -> some View {
-        content.offset(x: offset.value + by)
+        content.offset(x: moving ? offset.value + by : 0)
     }
 }

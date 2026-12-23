@@ -20,6 +20,15 @@ struct SideBar: View {
     @ObservedObject var browser: Browser
     @ObservedObject var prefs: Preferences
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var scheme
+
+    private var sidebarScheme: ColorScheme {
+        guard let editor = browser.spaceEditor else { return scheme }
+        if let forced = editor.scheme { return forced }
+        // The window can still be using Eden's override until Save.
+        if prefs.look == .system { return scheme }
+        return UserDefaults.standard.string(forKey: "AppleInterfaceStyle") == "Dark" ? .dark : .light
+    }
     @ObservedObject var spotify = SpotifyPlayer.shared
     @State private var tabPlayerHeight: CGFloat?
     @ObservedObject private var defaultOffer = DefaultBrowserOffer.shared
@@ -136,7 +145,7 @@ struct SideBar: View {
         return ZStack(alignment: .top) {
             // Not under the card for a new space: it isn't made of views that
             // would take the click first.
-            DragStrip(below: browser.makingSpace ? .greatestFiniteMagnitude : rowsEnd(rest), onDoubleClick: browser.newTab,
+            DragStrip(below: browser.spaceEditor != nil ? .greatestFiniteMagnitude : rowsEnd(rest), onDoubleClick: browser.newTab,
                       menu: columnMenu)
 
             // The band the lights sit in is the window's title bar: the
@@ -163,10 +172,6 @@ struct SideBar: View {
                     Spacer(minLength: 0)
                 }
                 .frame(height: Metrics.strip)
-
-                // Where the page you are on is, and what can be done to it.
-                AddressBar(browser: browser, prefs: prefs)
-                    .padding(.bottom, Metrics.barGap)
 
                 // The spaces side by side, as pages: two fingers sideways move
                 // the one on screen and the next one together, the next one
@@ -255,6 +260,7 @@ struct SideBar: View {
                 .offset(x: onFrame ? 0 : onRight ? -4 : 4)
                 .frame(width: 9)
         }
+        .environment(\.colorScheme, sidebarScheme)
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
             browser.take(providers)
         }
@@ -323,20 +329,39 @@ struct SideBar: View {
         let swipe = browser.spaceSwipeSide
         let offset = browser.spaceSwipeOffset
         let at = spaceAt
+        let incoming = swipe < 0 && browser.drawsPage(after: at)
+        let creating = incoming && at + 1 == browser.spaces.count
         return ZStack(alignment: .topLeading) {
-            page(at, rest: rest)
-                .modifier(SwipeShift(offset: offset))
-            // Only while the fingers are bringing one in: the one they are
-            // bringing, a page's width away.
+            // The address stays still between tabs. Only a full editor
+            // takes its place, travelling with the rest of the column.
+            if let editor = browser.spaceEditor {
+                SpaceEditorView(browser: browser, editor: editor)
+                    .frame(width: width)
+                    .modifier(SwipeShift(offset: offset))
+                    .transition(.move(edge: .trailing))
+            } else {
+                VStack(spacing: 0) {
+                    AddressBar(browser: browser, prefs: prefs)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, Metrics.barGap)
+                        .modifier(SwipeShift(offset: offset, moving: creating))
+                    page(at, rest: rest)
+                        .modifier(SwipeShift(offset: offset))
+                }
+                .transition(.move(edge: .leading))
+            }
             if swipe > 0, at > 0 {
-                page(at - 1, rest: rest)
+                neighbour(at - 1, rest: rest)
                     .modifier(SwipeShift(offset: offset, by: -width))
             }
-            if swipe < 0, browser.drawsPage(after: at) {
-                page(at + 1, rest: rest)
+            if incoming {
+                neighbour(at + 1, rest: rest)
                     .modifier(SwipeShift(offset: offset, by: width))
             }
         }
+        // A trackpad swipe already moved the pages. Its final handoff
+        // disables animations, so only a menu or button starts this slide.
+        .animation(Motion.reduced ? nil : SpaceSwipe.travel, value: browser.spaceEditor != nil)
         // The pages are the column's whole width, each with its own margin.
         .padding(.horizontal, -10)
         // The room there is, and never more: another space's rows, drawn
@@ -347,21 +372,30 @@ struct SideBar: View {
         .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
     }
 
-    /// One space's page: the rows on screen, another space's rows as they
-    /// were left, or past the last the card for a new one. `rest`: the
-    /// space on screen's column at rest.
+    @ViewBuilder
+    private func neighbour(_ index: Int, rest: ColumnLayout<Tab>) -> some View {
+        if index == browser.spaces.count {
+            SpaceEditorView(browser: browser, editor: nil)
+                .frame(width: width)
+        } else {
+            VStack(spacing: 0) {
+                if browser.spaceEditor != nil {
+                    AddressBar(browser: browser, prefs: prefs)
+                        .padding(.horizontal, 10)
+                        .padding(.bottom, Metrics.barGap)
+                } else {
+                    Color.clear.frame(height: Metrics.bar + Metrics.barGap)
+                }
+                page(index, rest: rest)
+            }
+        }
+    }
+
+    /// One space's rows, live or as they were left.
     @ViewBuilder
     private func page(_ index: Int, rest: ColumnLayout<Tab>) -> some View {
         Group {
-            if index == browser.spaces.count {
-                VStack(spacing: 0) {
-                    Spacer(minLength: 0)
-                    NewSpaceCard(browser: browser)
-                    Spacer(minLength: 0)
-                    Spacer(minLength: 0)
-                }
-                .frame(maxHeight: .infinity)
-            } else if browser.spaces[index].id == browser.spaceID {
+            if browser.spaces[index].id == browser.spaceID {
                 VStack(alignment: .leading, spacing: 0) {
                     if !browser.squarePins.isEmpty || ghostSquare != nil {
                         pinned

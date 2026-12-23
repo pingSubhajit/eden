@@ -24,7 +24,7 @@ struct DownloadsSheet: View {
                 }
             }
             .overlay {
-                if downloads.items.isEmpty {
+                if downloads.ordinaryItems.isEmpty && downloads.privateItems.isEmpty {
                     ContentUnavailableView("No Downloads", systemImage: "arrow.down.circle",
                                            description: Text("Files you download from pages are kept here, and in the Files app."))
                 }

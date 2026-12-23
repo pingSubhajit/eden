@@ -80,7 +80,17 @@ final class Settings {
 
     /// Told when a setting that syncs changes, here or from another device.
     @ObservationIgnored var changed: (() -> Void)?
-    @ObservationIgnored private let store: UserDefaults
+    @ObservationIgnored let store: UserDefaults
+
+    func selection(for profile: Profile) -> UUID {
+        if profile.isPersonal { return currentSpace }
+        return store.string(forKey: "space.current.\(profile.id)").flatMap(UUID.init) ?? profile.home
+    }
+
+    func select(_ space: UUID, for profile: Profile) {
+        if profile.isPersonal { currentSpace = space }
+        else { store.set(space.uuidString, forKey: "space.current.\(profile.id)") }
+    }
 
     enum Keys {
         static let engine = "search.engine"

@@ -10,6 +10,7 @@ import SwiftUI
 struct PadBrowser: View {
     let browser: Browser
     @State private var column = ColumnState()
+    @Binding private var spaceEditor: SidebarEditor?
     @State private var typing = Typing()
     @FocusState private var focused: Bool
     /// The field was raised by the address in the column, and stands there.
@@ -24,8 +25,9 @@ struct PadBrowser: View {
     @State private var shape: ColumnShape
     @Environment(\.colorScheme) private var scheme
 
-    init(browser: Browser) {
+    init(browser: Browser, spaceEditor: Binding<SidebarEditor?>) {
         self.browser = browser
+        _spaceEditor = spaceEditor
         _shape = State(initialValue: browser.settings.phone.columnHidden ? .away : .beside)
     }
 
@@ -66,6 +68,14 @@ struct PadBrowser: View {
         .pinQuestions($column.asking, browser: browser)
         .groupQuestions($column.askingGroup, browser: browser)
         .modifier(BrowserKeys(browser: browser, typing: typing, sheet: $sheet, column: column,
+                              sidebarSpace: { action in
+                                  if standing == .away { stand(.over) }
+                                  if action == .newSpace {
+                                      withAnimation(Motion.glide) { spaceEditor = SidebarEditor(space: nil) }
+                                  } else {
+                                      column.showingSpaces = true
+                                  }
+                              }, editingSpace: spaceEditor != nil,
                               toggleColumn: { stand(hidden ? .beside : .away) }) {
             browser.dropPeek()
             sheet = nil
@@ -73,6 +83,17 @@ struct PadBrowser: View {
             if standing == .over { stand(.away) }
         })
         .sheet(item: $sheet) { BrowserSheets(which: $0, browser: browser) }
+        .environment(\.sidebarEditor, $spaceEditor.animation(Motion.glide))
+        .onChange(of: spaceEditor?.id) {
+            guard spaceEditor != nil else { return }
+            sheet = nil
+            typing.cancel()
+            if standing == .away { stand(.over) }
+        }
+        .onChange(of: browser.settings.usesSpaces) { if !browser.settings.usesSpaces { closeSpaceEditor() } }
+        .onChange(of: browser.switchableSpaces.map(\.id)) {
+            if let space = spaceEditor?.space, !browser.switchableSpaces.contains(where: { $0.id == space.id }) { closeSpaceEditor() }
+        }
         .onChange(of: typing.editing) { _, editing in
             focused = editing
             guard !editing else {
@@ -95,6 +116,10 @@ struct PadBrowser: View {
         .onChange(of: typing.editing || browser.picking != nil || !browser.settings.phone.collapseBar, initial: true) { _, busy in
             tuck.held = busy
         }
+    }
+
+    private func closeSpaceEditor() {
+        withAnimation(Motion.glide) { spaceEditor = nil }
     }
 
     // MARK: - the window
@@ -122,6 +147,7 @@ struct PadBrowser: View {
             }
             .opacity(standing == .away && (typing.editing || browser.picking != nil) ? 0 : 1)
             .allowsHitTesting(standing == .away && !typing.editing && browser.picking == nil)
+            .accessibilityHidden(standing != .away || typing.editing || browser.picking != nil)
             .animation(Motion.quick, value: typing.editing)
 
             Group {
@@ -142,12 +168,29 @@ struct PadBrowser: View {
                 .frame(width: width)
                 .padding(.top, insets.top)
                 .padding(.bottom, Self.columnFoot)
+                // Keep the tab list mounted so Cancel returns to the same scroll position.
+                .offset(x: spaceEditor == nil || Motion.reduced ? 0 : -width)
+                .opacity(spaceEditor == nil || !Motion.reduced ? 1 : 0)
+                .accessibilityHidden(spaceEditor != nil)
+                .allowsHitTesting(spaceEditor == nil)
+                .overlay {
+                    if let editor = spaceEditor {
+                        SpaceForm(browser: browser, editing: editor.space, sidebarTop: insets.top,
+                                  closeSidebarEditor: closeSpaceEditor) {}
+                            .id(editor.id)
+                            .transition(Motion.reduced ? .opacity : .move(edge: .trailing))
+                    }
+                }
+                .clipped()
                 .onColumnGlass(shape, stage: stage, as: .rows)
                 // Still there, out of sight, so it comes back as it was left.
                 .allowsHitTesting(standing != .away)
                 .accessibilityHidden(standing == .away)
                 .accessibilityAddTraits(standing == .over ? .isModal : [])
-                .accessibilityAction(.escape) { if standing == .over { stand(.away) } }
+                .accessibilityAction(.escape) {
+                    if spaceEditor != nil { closeSpaceEditor() }
+                    else if standing == .over { stand(.away) }
+                }
             }
             .environment(\.colorScheme, columnScheme)
 
@@ -173,7 +216,7 @@ struct PadBrowser: View {
             Color.black.opacity(scheme == .dark ? 0.36 : 0.16).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .keyboardShortcut(standing == .over ? .cancelAction : nil)
+        .keyboardShortcut(standing == .over && spaceEditor == nil ? .cancelAction : nil)
         .accessibilityLabel("Close Sidebar")
         .accessibilityIdentifier("close-column")
     }
@@ -265,6 +308,7 @@ struct PadBrowser: View {
     private func stand(_ now: Standing) {
         let was = standing
         guard now != was else { return }
+        if now == .away { closeSpaceEditor() }
         tuck.untuck()
         withAnimation(Motion.land) {
             browser.settings.phone.columnHidden = now != .beside
@@ -440,7 +484,7 @@ private struct PadBar: View {
         let height = address.height, room = height * (1 - fold), gap = ColumnStage.gap(fold)
         let first = address.minX - (room + gap) * 2
         func from(_ end: CGFloat, to x: CGFloat, _ shown: CGFloat) -> CGFloat { end + (x - end) * shown }
-        // The last one waits for the address to have its place, or it would
+        // The trailing pair waits for the address to have its place, or it would
         // cross the words in it.
         let late = max(0, shown * 2 - 1)
         return ZStack(alignment: .topLeading) {
@@ -459,8 +503,15 @@ private struct PadBar: View {
                 .offset(x: from(glass.minX, to: first + room + gap, shown))
             // Its slot shrinks toward its far side, so it runs into the
             // address's round end from there.
-            piece(fold, height: height, shown: late) { BrowserMenu(browser: browser, tab: tab, sheet: $sheet, newTab: newTab) }
-                .offset(x: from(glass.maxX - height, to: address.maxX + gap + room - height, late))
+            let end = address.maxX + gap + room - height
+            piece(fold, height: height, shown: late) {
+                BarNewTab(isPrivate: tab?.isPrivate == true, open: newTab)
+            }
+            .offset(x: from(glass.maxX - height, to: end, late))
+            piece(fold, height: height, shown: late) {
+                BrowserMenu(browser: browser, tab: tab, sheet: $sheet, newTab: newTab)
+            }
+            .offset(x: from(glass.maxX - height, to: end + room + gap, late))
         }
         .offset(y: address.minY)
     }

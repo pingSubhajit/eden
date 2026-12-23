@@ -3211,6 +3211,7 @@ final class Browser: NSObject, ObservableObject {
     /// The window's profile's spaces only: another profile's never show
     /// here (see Profiles.swift).
     @Published var spaces: [Space]
+    @Published var themePreview: Space?
     /// The profile this window is in, for its whole life: its spaces, its
     /// sign-ins, its history.
     let profileID: UUID
@@ -3233,7 +3234,17 @@ final class Browser: NSObject, ObservableObject {
             if side != spaceSwipeSide { spaceSwipeSide = side }
         }
     }
-    @Published var makingSpace = false
+    @Published var spaceEditor: SpaceEditor?
+    var makingSpace: Bool {
+        get { spaceEditor?.creating == true }
+        set {
+            if newValue {
+                if !makingSpace { spaceEditor = SpaceEditor(browser: self) }
+            } else {
+                spaceEditor = nil
+            }
+        }
+    }
     /// A tab being sent into the Space being made from its context menu.
     var afterSpaceCreated: ((Space) -> Void)?
     /// A link's page, peeked at over this one (see Peek.swift).

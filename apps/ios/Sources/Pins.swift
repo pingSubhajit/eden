@@ -5,7 +5,7 @@ import Observation
 // Pins on iPhone and iPad, as on the Mac: a tab kept at the head of its
 // space, with its letter, its name and the page it was pinned at — its home.
 // What makes a pin a pin is kept in the Mac's pins.json, by the same rules
-// (PinsFile, PinLists): each space's own, and Personal's shared ones, which
+// (PinsFile, PinLists): each space's own, and the profile’s shared ones, which
 // every space shows first while spaces are on.
 //
 // Each space has its own tab for each pin it shows, wherever you took it: a
@@ -22,9 +22,39 @@ import Observation
 /// pins.json: what every pin is; and pin-folders.json, each space's folders.
 @Observable
 final class PinStore {
-    private(set) var catalog: PinCatalog
-    /// Each space's folders of pinned rows, in order.
-    private(set) var folders: [UUID: [PinFolder]]
+    // All browsers must write the same snapshot, even when a sync arrives
+    // for a profile that isn't on screen.
+    @Observable fileprivate final class Contents {
+        var catalog = PinCatalog()
+        var folders: [UUID: [PinFolder]] = [:]
+    }
+
+    private let contents: Contents
+    private let profile: UUID
+    @ObservationIgnored weak var library: SpaceLibrary?
+
+    // Pin ids can also come from imported bookmarks. Only search and edit
+    // rows in this profile, even if an import reused an id elsewhere.
+    private func owns(_ space: UUID) -> Bool {
+        library == nil || library?.space(space) != nil
+    }
+
+    var catalog: PinCatalog { contents.catalog }
+    var folders: [UUID: [PinFolder]] { contents.folders }
+
+    init(sharing pins: PinStore, profile: UUID) {
+        self.profile = profile
+        contents = pins.contents
+        file = pins.file
+        foldersFile = pins.foldersFile
+        store = pins.store
+        damaged = Backups.Recovery.pins.pending(profile, in: store)
+    }
+
+    func forgetProfile() {
+        change { $0.sharedByProfile[profile] = nil }
+    }
+
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private let foldersFile: URL?
     @ObservationIgnored private let store: UserDefaults
@@ -40,6 +70,8 @@ final class PinStore {
 
     /// `file`: nil keeps nothing (tests). The folders are kept beside it.
     init(file: URL? = Store.file("pins.json"), store: UserDefaults = Store.settings) {
+        profile = Space.personalProfileID
+        contents = Contents()
         self.file = file
         foldersFile = file?.deletingLastPathComponent().appendingPathComponent(PinFoldersFile.name)
         self.store = store
@@ -69,20 +101,20 @@ final class PinStore {
             if complete == nil, existed || store.bool(forKey: PinStore.foldersKeptKey) {
                 lost()
             }
-            damaged = Backups.Recovery.pins.pending(Space.personalProfileID, in: store)
+            damaged = Backups.Recovery.pins.pending(profile, in: store)
         }
-        self.catalog = catalog
-        self.folders = folders
+        contents.catalog = catalog
+        contents.folders = folders
     }
 
     /// What it holds is known again (Syncing).
     func recovered() {
-        if damaged { Backups.Recovery.pins.finish(Space.personalProfileID, in: store) }
+        if damaged { Backups.Recovery.pins.finish(profile, in: store) }
         damaged = false
     }
 
-    /// Personal's shared pins.
-    var shared: [PinDef] { catalog.shared(by: Space.personalProfileID) }
+    /// the profile’s shared pins.
+    var shared: [PinDef] { catalog.shared(by: profile) }
 
     /// What a space's row shows: the shared pins first while they show,
     /// then its own.
@@ -92,7 +124,11 @@ final class PinStore {
 
     /// A pin, wherever it is kept.
     func def(_ id: UUID) -> PinDef? {
-        shared.first { $0.id == id } ?? catalog.bySpace.values.lazy.compactMap { $0.first { $0.id == id } }.first
+        if let pin = shared.first(where: { $0.id == id }) { return pin }
+        for (space, pins) in catalog.bySpace where owns(space) {
+            if let pin = pins.first(where: { $0.id == id }) { return pin }
+        }
+        return nil
     }
 
     /// Whether `space` has the pin, shown or not: its own, or shared.
@@ -110,10 +146,10 @@ final class PinStore {
     /// One pin as `edit` leaves it, wherever it is kept.
     func edit(_ id: UUID, _ edit: (inout PinDef) -> Void) {
         change { catalog in
-            if let at = catalog.sharedByProfile[Space.personalProfileID]?.firstIndex(where: { $0.id == id }) {
-                edit(&catalog.sharedByProfile[Space.personalProfileID]![at])
+            if let at = catalog.sharedByProfile[profile]?.firstIndex(where: { $0.id == id }) {
+                edit(&catalog.sharedByProfile[profile]![at])
             }
-            for space in catalog.bySpace.keys {
+            for space in catalog.bySpace.keys where owns(space) {
                 if let at = catalog.bySpace[space]?.firstIndex(where: { $0.id == id }) { edit(&catalog.bySpace[space]![at]) }
             }
         }
@@ -122,26 +158,26 @@ final class PinStore {
     /// A pin gone, wherever it was kept.
     func remove(_ id: UUID) {
         change { catalog in
-            catalog.sharedByProfile[Space.personalProfileID]?.removeAll { $0.id == id }
-            for space in catalog.bySpace.keys { catalog.bySpace[space]?.removeAll { $0.id == id } }
+            catalog.sharedByProfile[profile]?.removeAll { $0.id == id }
+            for space in catalog.bySpace.keys where owns(space) { catalog.bySpace[space]?.removeAll { $0.id == id } }
         }
     }
 
     /// One of a space's own shown by every space from now on (PinLists.share).
     func share(_ id: UUID, from space: UUID) {
         change { catalog in
-            let moved = PinLists.share(id, own: catalog.pins(of: space), shared: catalog.shared(by: Space.personalProfileID))
+            let moved = PinLists.share(id, own: catalog.pins(of: space), shared: catalog.shared(by: profile))
             catalog.bySpace[space] = moved.own
-            catalog.sharedByProfile[Space.personalProfileID] = moved.shared
+            catalog.sharedByProfile[profile] = moved.shared
         }
     }
 
     /// A shared one kept by `space` alone (PinLists.keep).
     func keep(_ id: UUID, in space: UUID) {
         change { catalog in
-            let moved = PinLists.keep(id, own: catalog.pins(of: space), shared: catalog.shared(by: Space.personalProfileID))
+            let moved = PinLists.keep(id, own: catalog.pins(of: space), shared: catalog.shared(by: profile))
             catalog.bySpace[space] = moved.own
-            catalog.sharedByProfile[Space.personalProfileID] = moved.shared
+            catalog.sharedByProfile[profile] = moved.shared
         }
     }
 
@@ -154,7 +190,7 @@ final class PinStore {
                     .map(\.element)
             }
             catalog.bySpace[space] = ordered(catalog.pins(of: space))
-            catalog.sharedByProfile[Space.personalProfileID] = ordered(catalog.shared(by: Space.personalProfileID))
+            catalog.sharedByProfile[profile] = ordered(catalog.shared(by: profile))
         }
     }
 
@@ -166,12 +202,12 @@ final class PinStore {
     }
 
     /// The pins as another device left them (Syncing): each of `spaces`
-    /// given its list, and Personal its shared one; not told back as a
+    /// given its list, and the profile its shared one; not told back as a
     /// change of this device's.
     func adopt(_ bySpace: [UUID: [PinDef]], in spaces: [UUID], shared: [PinDef]) {
         change(told: false) { catalog in
             for space in spaces { catalog.bySpace[space] = bySpace[space] }
-            catalog.sharedByProfile[Space.personalProfileID] = shared
+            catalog.sharedByProfile[profile] = shared
         }
     }
 
@@ -204,7 +240,7 @@ final class PinStore {
     /// A folder named anew.
     func renameFolder(_ id: UUID, to name: String) {
         changeFolders { folders in
-            for space in folders.keys {
+            for space in folders.keys where owns(space) {
                 if let at = folders[space]?.firstIndex(where: { $0.id == id }) { folders[space]?[at].name = PinFolder.name(name) }
             }
         }
@@ -213,7 +249,7 @@ final class PinStore {
     /// A folder folded, or opened: this device's own, never told to sync.
     func foldFolder(_ id: UUID, _ folded: Bool) {
         changeFolders(told: false) { folders in
-            for space in folders.keys {
+            for space in folders.keys where owns(space) {
                 if let at = folders[space]?.firstIndex(where: { $0.id == id }) { folders[space]?[at].folded = folded }
             }
         }
@@ -222,7 +258,7 @@ final class PinStore {
     /// A folder in another colour, by name.
     func colourFolder(_ id: UUID, _ colour: String?) {
         changeFolders { folders in
-            for space in folders.keys {
+            for space in folders.keys where owns(space) {
                 if let at = folders[space]?.firstIndex(where: { $0.id == id }) { folders[space]?[at].colour = colour }
             }
         }
@@ -261,7 +297,7 @@ final class PinStore {
         }
         change { catalog in
             catalog.bySpace[space] = laid(catalog.pins(of: space), filed: true)
-            catalog.sharedByProfile[Space.personalProfileID] = laid(catalog.shared(by: Space.personalProfileID), filed: false)
+            catalog.sharedByProfile[profile] = laid(catalog.shared(by: profile), filed: false)
         }
         let stands = Dictionary(order.enumerated().map { ($1, $0) }) { first, _ in first }
         changeFolders { folders in
@@ -273,7 +309,7 @@ final class PinStore {
 
     /// A folder gone, its rows kept where they stood, in no folder.
     func deleteFolder(_ id: UUID) {
-        guard let space = folders.first(where: { $0.value.contains { $0.id == id } })?.key else { return }
+        guard let space = folders.first(where: { owns($0.key) && $0.value.contains { $0.id == id } })?.key else { return }
         change { catalog in
             catalog.bySpace[space] = catalog.pins(of: space).map { def in
                 var def = def
@@ -343,7 +379,7 @@ final class PinStore {
         edit(&next)
         for (space, list) in next where list.isEmpty { next[space] = nil }
         guard next != folders else { return }
-        folders = next
+        contents.folders = next
         saveFolders()
         if told { changed?() }
     }
@@ -354,7 +390,7 @@ final class PinStore {
         for (space, defs) in next.bySpace where defs.isEmpty { next.bySpace[space] = nil }
         for (profile, defs) in next.sharedByProfile where defs.isEmpty { next.sharedByProfile[profile] = nil }
         guard next != catalog else { return }
-        catalog = next
+        contents.catalog = next
         savePins()
         if told { changed?() }
     }

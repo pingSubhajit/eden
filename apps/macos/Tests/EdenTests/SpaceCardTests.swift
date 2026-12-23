@@ -10,6 +10,75 @@ final class SpaceCardTests: XCTestCase {
         super.setUp()
     }
 
+    func testSidebarDraftPreviewsThenCreatesWithTheSameLook() throws {
+        _ = NSApplication.shared
+        let original = Spaces.read()
+        let browser = Browser(record: WindowRecord())
+        let enabled = browser.prefs.usesSpaces
+        let look = browser.prefs.look
+        defer {
+            browser.closeAll()
+            browser.prefs.usesSpaces = enabled
+            Spaces.write(original)
+        }
+        browser.prefs.usesSpaces = true
+        let current = browser.space
+        let gradient = SpaceGradient(colours: ["094294", "028347"], angle: 120, grain: true)
+        browser.makingSpace = true
+        browser.spaceEditor?.draft.gradient = gradient
+        browser.spaceEditor?.look = look == .light ? .dark : .light
+        XCTAssertEqual(browser.wash.look, .gradient(gradient))
+        XCTAssertEqual(browser.prefs.look, look)
+        XCTAssertEqual(browser.space, current)
+        browser.enter(current.id)
+        XCTAssertNil(browser.spaceEditor)
+        XCTAssertEqual(browser.wash, SpaceWash(current))
+        XCTAssertEqual(browser.prefs.look, look)
+
+        var made: Space?
+        browser.afterSpaceCreated = { made = $0 }
+        browser.makingSpace = true
+        browser.spaceEditor?.draft.name = "  "
+        browser.saveSpaceEditor()
+        XCTAssertNil(made)
+        XCTAssertTrue(browser.makingSpace)
+        browser.spaceEditor?.draft.name = "  Garden  "
+        browser.spaceEditor?.draft.gradient = gradient
+        browser.spaceEditor?.draft.strength = .vivid
+        browser.spaceEditor?.draft.sharesSignIns = false
+        browser.saveSpaceEditor()
+        let saved = try XCTUnwrap(made)
+        XCTAssertEqual(saved.name, "Garden")
+        XCTAssertEqual(saved.gradient, gradient)
+        XCTAssertEqual(saved.strength, .vivid)
+        XCTAssertEqual(saved.sharesSignIns, false)
+        XCTAssertEqual(Spaces.read().first { $0.id == saved.id }, saved)
+        XCTAssertNil(browser.spaceEditor)
+        XCTAssertEqual(browser.spaceID, current.id)
+    }
+
+    func testEditingMergesWithChangesFromAnotherWindow() {
+        _ = NSApplication.shared
+        let original = Spaces.read()
+        let browser = Browser(record: WindowRecord())
+        let enabled = browser.prefs.usesSpaces
+        defer {
+            browser.closeAll()
+            browser.prefs.usesSpaces = enabled
+            Spaces.write(original)
+        }
+        browser.prefs.usesSpaces = true
+        browser.spaceEditor = SpaceEditor(browser: browser, original: browser.space)
+        browser.spaceEditor?.draft.icon = "book"
+        browser.spaceEditor?.draft.chooseLook(.preset(3))
+        browser.renameSpace(browser.spaceID, to: "Changed elsewhere")
+        browser.saveSpaceEditor()
+        XCTAssertEqual(browser.space.name, "Changed elsewhere")
+        XCTAssertEqual(browser.space.icon, "book")
+        XCTAssertEqual(browser.space.lookChoice, .preset(3))
+        XCTAssertNil(browser.spaceEditor)
+    }
+
     /// ⌃1–⌃9 or the dot menu, with the card for a new space up: the card goes,
     /// and what it was asked to do with the space it would have made goes too.
     func testGoingToAnotherSpacePutsTheNewSpaceCardAway() {

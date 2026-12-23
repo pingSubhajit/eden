@@ -17,8 +17,8 @@ struct RemotePicture: Hashable {
         space = page.space
         if let space, let known = browser.library.space(space) {
             canRecall = true
-            switch known.storeKey(profileHome: Space.firstID) {
-            case .profile: store = Tab.ordinaryStore.identifier
+            switch known.storeKey(profileHome: browser.library.profile.home) {
+            case .profile(let id): store = id == Space.personalProfileID ? Tab.ordinaryStore.identifier : browser.stores.identifier(for: id)
             case .space(let id): store = browser.stores.identifier(for: id)
             }
         } else {

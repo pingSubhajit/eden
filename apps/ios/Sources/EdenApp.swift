@@ -9,7 +9,7 @@ import WebKit
 
 @main
 struct EdenApp: App {
-    @State private var browser: Browser
+    @State private var profiles: Profiles
     @UIApplicationDelegateAdaptor private var delegate: AppDelegate
     @Environment(\.scenePhase) private var phase
 
@@ -51,11 +51,12 @@ struct EdenApp: App {
             }
         }
         #endif
-        AppDelegate.browser = made
+        let profiles = Profiles(personal: made)
+        AppDelegate.browser = profiles.current
         AppDelegate.syncing = made.sync
         // With sync, wait for the pins and deletions from other devices.
         if !(settings.syncs && Syncing.possible) { made.bringBookmarks() }
-        _browser = State(initialValue: made)
+        _profiles = State(initialValue: profiles)
         // Pictures of pages not seen for a month (PagePictures).
         PagePictures.shared.prune()
         RemotePictures.saved.prune()
@@ -66,7 +67,7 @@ struct EdenApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(browser: browser)
+            RootView(browser: profiles.current).id(profiles.current.library.profile.id)
         }
         .commands {
             if UIDevice.current.userInterfaceIdiom == .pad { BrowserCommands() }
@@ -76,17 +77,17 @@ struct EdenApp: App {
             // asked to be written is written, and synced.
             if now == .background {
                 DefaultBrowserOffer.shared.leave()
-                browser.protectPrivateTabs()
+                for browser in profiles.browsers { browser.protectPrivateTabs() }
                 SessionWrite().start(.shared)
-                browser.flush()
+                for browser in profiles.browsers { browser.flush() }
             }
-            browser.sync?.active(now == .active)
+            profiles.personal.sync?.active(now == .active)
             // In front, the phone is unlocked: whatever waited on it is read.
             if now == .active {
                 DefaultBrowserOffer.shared.active(isDefault: try? UIApplication.shared.isDefault(.webBrowser))
                 SessionCookies.shared.protectedData(open: UIApplication.shared.isProtectedDataAvailable)
-                browser.expireInactiveTabs()
-                browser.active?.resumeSessionChecks()
+                for browser in profiles.browsers { browser.expireInactiveTabs() }
+                profiles.current.active?.resumeSessionChecks()
             }
         }
     }
@@ -248,6 +249,7 @@ struct RootView: View {
     @AppStorage(FirstRun.seen, store: Store.settings) private var welcomed = false
     let browser: Browser
     @Environment(\.horizontalSizeClass) private var width
+    @State private var spaceEditor: SidebarEditor?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var needsWelcome: Bool {
@@ -275,6 +277,8 @@ struct RootView: View {
         }
         .tint(Palette.ink)
         .preferredColorScheme(browser.settings.phone.theme.scheme)
+        // Locking removes the form and its draft. Drop its route at the same time.
+        .onChange(of: browser.privateLocked) { if browser.privateLocked { spaceEditor = nil } }
         // Here and not in the pages, which are made again as the window goes
         // between the two layouts.
         .onChange(of: browser.locksWhenIdle, initial: true) { _, on in browser.idle.watch(on) }
@@ -287,8 +291,9 @@ struct RootView: View {
 
     private var pages: some View {
         Group {
-            if width == .regular {
-                PadBrowser(browser: browser)
+            // Finish the draft in the same column even if the window gets narrower.
+            if width == .regular || spaceEditor != nil {
+                PadBrowser(browser: browser, spaceEditor: $spaceEditor)
             } else {
                 PhoneBrowser(browser: browser)
                     .safeAreaPadding(.top, browser.windowButtons)

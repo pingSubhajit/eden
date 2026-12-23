@@ -59,11 +59,12 @@ struct ColumnStage: Equatable {
     static func gap(_ fold: CGFloat) -> CGFloat { Metrics.barGap * (1 - fold) }
     static func lift(_ fold: CGFloat) -> CGFloat { Metrics.barLift - (Metrics.barLift - Metrics.barLiftFolded) * fold }
 
-    /// The bar's address, among its round pieces: two before it, one after.
+    /// Two controls on each side keep the address centred as the bar folds.
     func address(_ fold: CGFloat) -> CGRect {
-        let height = Self.height(fold), width = Self.address + (name - Self.address) * fold
-        let piece = height * (1 - fold) + Self.gap(fold)
-        return CGRect(x: (window.width - width + piece) / 2, y: window.height - bottom - Self.lift(fold) - height,
+        let available = window.width - 2 * Metrics.gutter - 4 * (Metrics.bar + Metrics.barGap)
+        let open = min(Self.address, max(1, available))
+        let height = Self.height(fold), width = open + (name - open) * fold
+        return CGRect(x: (window.width - width) / 2, y: window.height - bottom - Self.lift(fold) - height,
                       width: width, height: height)
     }
 

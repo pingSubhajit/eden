@@ -60,8 +60,12 @@ extension Browser {
                                                       folded: foldedGroups.contains(group.id))))
             }
         }
-        for tab in privateTabs { out.tabs[tab.id] = tab }
-        out.contents.privates = privateTabs.map(\.id)
+        // A neighbouring space can belong to a different profile. Its
+        // private tabs must never appear in the swipe preview.
+        if profiles == nil || profiles?.current === self {
+            for tab in privateTabs { out.tabs[tab.id] = tab }
+            out.contents.privates = privateTabs.map(\.id)
+        }
         out.contents.front = underDraft?.id ?? activeID
         for device in elsewhere {
             let sections = sections(of: device, in: space)
@@ -95,12 +99,12 @@ extension Browser {
 
     /// Another device's pages in one of the spaces here, by the tab groups
     /// they are in there. A page of a space this device hasn't got, or from
-    /// an Eden that doesn't say, is among Personal's.
+    /// an Eden that doesn't say, is shown in the profile's home.
     func sections(of device: DeviceTabs, in space: UUID) -> [Elsewhere.Section] {
         guard settings.usesSpaces else { return Elsewhere.byGroup(device.tabs, groups: device.groups) }
         let known = Set(spaces.map(\.id))
         let pages = device.tabs.filter { page in
-            page.space == space || (space == Space.firstID && page.space.map { !known.contains($0) } ?? true)
+            page.space == space || (space == library.profile.home && page.space.map { !known.contains($0) } ?? true)
         }
         return Elsewhere.byGroup(pages, groups: device.groups)
     }

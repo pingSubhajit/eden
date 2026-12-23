@@ -16,10 +16,10 @@ import os
 //     suggestions switch, blocker and spaces switch, as
 //     the Mac's own settings items; and this device's open tabs, one item
 //     written by it alone (DeviceTabs) — never a private tab.
-//   "profile-<Personal>" (PersonalScope): the bookmarks, as the same tree
-//     the Mac keeps, history, and Personal's spaces, pins and the folders
+//   "profile-<id>" (ProfileScope): the bookmarks, as the same tree
+//     the Mac keeps, history, and the profile's spaces, pins and the folders
 //     of pinned rows.
-// What it doesn't keep — the Mac's other settings, other profiles — it
+// What it doesn't keep — the Mac's other settings, unknown profiles — it
 // carries along untouched: only what this device owns can be found missing
 // here and deleted everywhere.
 //
@@ -127,17 +127,29 @@ final class Syncing {
             }
         }
         made.stoppedItself = { [weak self] problem in self?.stopped(by: problem) }
-        made.scopes = [AppScope(syncing: self, browser: browser), PersonalScope(browser: browser)]
         cloud = made
+        profilesChanged()
         browser.selectionChanged = { [weak self] in self?.cloud?.tabSelectionChanged() }
         browser.changed = { [weak self] in self?.cloud?.localChange() }
         browser.settings.changed = { [weak self] in self?.cloud?.localChange() }
-        browser.library.changed = { [weak self] in self?.cloud?.localChange() }
-        browser.pins.changed = { [weak self] in self?.cloud?.localChange() }
-        browser.history.recentChanges.sink { [weak self] in self?.cloud?.localChange() }.store(in: &bag)
         UIApplication.shared.registerForRemoteNotifications()
         Task { await made.start() }
         active(UIApplication.shared.applicationState == .active)
+    }
+
+    /// Only Personal publishes tabs. Each profile contributes its own
+    /// spaces, pins, bookmarks and history under its stable identifier.
+    func profilesChanged() {
+        guard let cloud else { return }
+        bag.removeAll()
+        var scopes: [SyncScope] = [AppScope(syncing: self, browser: browser)]
+        for owner in browser.siblings {
+            scopes.append(ProfileScope(browser: owner))
+            owner.library.changed = { [weak self] in self?.cloud?.localChange() }
+            owner.pins.changed = { [weak self] in self?.cloud?.localChange() }
+            owner.history.recentChanges.sink { [weak self] in self?.cloud?.localChange() }.store(in: &bag)
+        }
+        cloud.scopes = scopes
     }
 
     func turnOn() {
@@ -167,8 +179,10 @@ final class Syncing {
         browser.selectionChanged = nil
         browser.changed = nil
         browser.settings.changed = nil
-        browser.library.changed = nil
-        browser.pins.changed = nil
+        for owner in browser.siblings {
+            owner.library.changed = nil
+            owner.pins.changed = nil
+        }
     }
 
     /// Eden's data deleted from iCloud: the switch turns off, and Settings says why.
@@ -249,7 +263,8 @@ final class Syncing {
     }
 
     func send(_ tab: Tab, to device: DeviceTabs) {
-        guard tab.browser === browser, case .space(let space) = tab.owner,
+        guard let owner = tab.browser, browser.siblings.contains(where: { $0 === owner }),
+              case .space(let space) = tab.owner, owner.library.space(space) != nil,
               let url = Continuity.page(tab.url) else { return }
         let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
                                    scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil)
@@ -262,6 +277,7 @@ final class Syncing {
 
     private func request(_ page: DeviceTabs.Page, on device: DeviceTabs, opening: Bool) {
         guard let url = page.address else { return }
+        let browser = browser.profiles?.current ?? browser
         let identity = History.identity(for: url)
         guard browser.settings.syncs, let target = heardTabs.first(where: { $0.device == device.device }) else {
             browser.announce("Device unavailable", symbol: "exclamationmark.triangle")
@@ -480,8 +496,7 @@ final class AppScope: SyncScope {
         settings.applySynced(live)
         if settings.blocks != blocked { browser.applyBlocking() }
         if settings.usesSpaces != spaces {
-            if !settings.usesSpaces { browser.leaveSpaces() }
-            browser.pinsChanged()
+            browser.spacesPreferenceChanged()
         }
     }
 
@@ -510,7 +525,7 @@ final class AppScope: SyncScope {
             let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
                                        scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil,
                                        group: tab.group?.id, tabID: tab.id)
-            let inFront = tab.id == browser.frontForSync
+            let inFront = tab.id == browser.frontForSync && (browser.profiles?.current ?? browser) === browser
             // Each page once: the tab in front, when it is one of two.
             if let at = listed[page.url] {
                 if inFront {
@@ -543,18 +558,22 @@ final class AppScope: SyncScope {
     }
 }
 
-/// The Personal profile's bookmarks, as the Mac's tree, history, and its
+/// A profile's bookmarks, as the Mac's tree, history, and its
 /// spaces and pins.
-final class PersonalScope: SyncScope {
-    let name = Syncing.personal
+final class ProfileScope: SyncScope {
+    let name: String
     private unowned let browser: Browser
     /// The spaces whose pins it speaks for: those it has, and those every
     /// device last agreed on — so a space deleted here takes its pins with
     /// it everywhere. Set at each snapshot, which comes before what it owns
     /// is asked.
     private var spokenFor: Set<String> = []
+    /// A gradient can arrive before its space. Until both have arrived,
+    /// its absence from the local list must not delete it.
+    private var agreedLooks = Set<String>()
 
     init(browser: Browser) {
+        name = "profile-" + browser.library.profile.id.uuidString
         self.browser = browser
     }
 
@@ -591,13 +610,18 @@ final class PersonalScope: SyncScope {
         var items = SyncItems.bookmarks(browser.bookmarks.roots)
         items.merge(browser.history.syncItems()) { mine, _ in mine }
         guard owned else { return items }
+        agreedLooks = Set(agreed.keys.filter { key in
+            guard let id = SyncItems.appearanceSpace(key), let text = agreed[SyncItems.spaceKey(id)] else { return false }
+            return SyncMerge.value(SyncedSpace.self, text) != nil
+        })
+        browser.library.adoptLooks(agreed)
         let spaces = browser.library.spaces
         items.merge(SyncItems.spaces(spaces, base: agreed)) { mine, _ in mine }
         let bySpace = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, browser.pins.catalog.pins(of: $0.id)) })
         items.merge(SyncItems.pins(bySpace: bySpace, shared: browser.pins.shared, base: agreed)) { mine, _ in mine }
         let folders = Dictionary(uniqueKeysWithValues: spaces.map { ($0.id, browser.pins.folders(in: $0.id)) })
         items.merge(SyncItems.pinFolders(folders)) { mine, _ in mine }
-        BookmarkPins.record(browser.settings.broughtBookmarks, in: &items)
+        BookmarkPins.record(browser.broughtBookmarks, in: &items)
         return folderStep.snapshot(items, agreed: agreed)
     }
 
@@ -608,7 +632,7 @@ final class PersonalScope: SyncScope {
         let mark = Disk.mark()
         let library = browser.library, pins = browser.pins
         adoptSpaces(SyncItems.restoringSpaces(agreed, local: library.spaces,
-                                              profile: Space.personalProfileID, home: Space.firstID,
+                                              profile: library.profile.id, home: library.profile.home,
                                               entries: library.damaged ? entries : [:]))
 
         let ids = library.spaces.map(\.id)
@@ -635,6 +659,9 @@ final class PersonalScope: SyncScope {
     func owns(_ key: String, _ text: String) -> Bool {
         if key.hasPrefix("bm:") || key.hasPrefix("kids:") { return SyncItems.understood(key, text) }
         if browser.history.understands(key) { return true }
+        if SyncItems.appearanceSpace(key) != nil {
+            return owned && agreedLooks.contains(key) && SyncItems.understood(key, text)
+        }
         if SyncItems.isPinFolderItem(key), !folderStep.owns(key, text) { return false }
         return owned && ownsSpaceOrPin(key, text)
     }
@@ -669,13 +696,13 @@ final class PersonalScope: SyncScope {
         settled(live)
         guard owned, browser.settings.foldersFingerprint(of: name) == PinFolderSync.digest(live) else { return }
         let recorded = BookmarkPins.recorded(in: live)
-        if !recorded.isSubset(of: browser.settings.broughtBookmarks) {
-            browser.settings.broughtBookmarks.formUnion(recorded)
+        if !recorded.isSubset(of: browser.broughtBookmarks) {
+            browser.broughtBookmarks.formUnion(recorded)
         }
         browser.bringBookmarks(entries: entries)
     }
 
-    /// Personal's spaces and pins, as this build reads them: a space, their
+    /// This profile's spaces and pins, as this build reads them: a space, their
     /// order, and a pin, its title and each list's order — of a space it
     /// speaks for, or the shared ones. Anything else is carried.
     private func ownsSpaceOrPin(_ key: String, _ text: String) -> Bool {
@@ -720,7 +747,7 @@ final class PersonalScope: SyncScope {
         // The spaces first — one deleted elsewhere goes as one deleted here
         // does — then the pins of those left, then the tabs to match.
         let library = browser.library
-        let spaces = SyncItems.applySpaces(live, to: library.spaces, profile: Space.personalProfileID, home: Space.firstID)
+        let spaces = SyncItems.applySpaces(live, to: library.spaces, profile: library.profile.id, home: library.profile.home)
         adoptSpaces(spaces)
         let ids = library.spaces.map(\.id)
         let before = (bySpace: browser.pins.catalog.bySpace, shared: browser.pins.shared)

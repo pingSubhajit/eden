@@ -38,6 +38,7 @@ struct PhoneBrowser: View {
     @FocusState private var searchingTabs: Bool
     /// The page menu, held up out of the pill.
     @State private var menuShown = false
+    @State private var showingSpaces = false
     /// A question a pin asks, from the page menu: its name, a new folder.
     @State private var asking: PinAsk?
     /// The find bar is up over the page: the bar steps aside for it.
@@ -112,6 +113,7 @@ struct PhoneBrowser: View {
             sheet = nil
             if director.shown { leaveTabs(to: nil) }
         })
+        .sheet(isPresented: $showingSpaces) { SpacesSheet(browser: browser) }
         .onChange(of: finding) { followFoot() }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The overview over the page, under the bar, which is the overview's
@@ -328,7 +330,12 @@ struct PhoneBrowser: View {
                 } lift: {
                     showTabs(tab)
                 } tabs: {
-                    tabsButton(tab)
+                    HStack(spacing: 0) {
+                        BarNewTab(isPrivate: tab?.isPrivate == true) { isPrivate in
+                            typing.start(over: browser.newTab(private: isPrivate))
+                        }
+                        tabsButton(tab)
+                    }
                 }
             }
         }
@@ -476,6 +483,17 @@ struct PhoneBrowser: View {
             }
             Button("New Private Tab", systemImage: "eye.slash") {
                 typing.start(over: browser.newTab(private: true))
+            }
+            if browser.settings.usesSpaces {
+                Divider()
+                Button(browser.space.name, systemImage: browser.space.symbol) { showingSpaces = true }
+            }
+            if let profiles = browser.profiles, profiles.several {
+                Menu(browser.profile.name, systemImage: "person.crop.circle") {
+                    ForEach(profiles.list) { profile in
+                        Button(profile.name) { profiles.open(profile.id) }
+                    }
+                }
             }
             if let tab {
                 Divider()
@@ -781,14 +799,14 @@ struct AddressSlide {
     }
 }
 
-/// Back · the pill · Tabs, folding with the page (`BarTuck.fold`): the pill
+/// Back · the pill · New Tab and Tabs, folding with the page (`BarTuck.fold`): the pill
 /// closes in on the site's name as Back and Tabs fold into its ends.
 /// The page's scrolling draws every step in between. Swiping sideways
 /// walks to the next tab or the one before (Walk). Swiping up lifts
 /// the page into the deck, point for point
 /// (DeckDirector). As the page goes into its card, and back, each piece
 /// turns into the deck's in its place, by how far the zoom has come: Back
-/// into +, the pill into the search, Tabs into Done.
+/// into +, the pill into the search, the tab controls into Done.
 private struct PageRow<Tabs: View>: View {
     let tab: Tab?
     let tuck: BarTuck
@@ -889,8 +907,10 @@ private struct PageRow<Tabs: View>: View {
         let m = min(1, max(0, director.progress))
         let nameWidth = f > 0 ? AddressPill.foldedNameWidth(tab, at: typeSize) : 0
         let bar = BarFold(width: width, nameWidth: nameWidth, fold: f)
-        // Tabs widens into Done, the pill making way.
-        let widened = (DeckFoot.doneWidth - Metrics.bar) * m
+        // New Tab and Tabs share one capsule. It becomes Done in the deck
+        // and folds down to one round end as the address closes.
+        let tabsWidth = 2 * Metrics.bar + (DeckFoot.doneWidth - 2 * Metrics.bar) * m
+        let extra = (tabsWidth - Metrics.bar) * (1 - f)
         return ZStack(alignment: .bottom) {
             // Folded, the bar is small: a tap anywhere about it opens it
             // again, and a hold opens it with the page menu.
@@ -914,7 +934,7 @@ private struct PageRow<Tabs: View>: View {
             .glassEffect(.regular, in: .capsule)
             .glassEffectID("address", in: glass)
             .padding(.leading, bar.inset)
-            .padding(.trailing, bar.inset + widened)
+            .padding(.trailing, bar.inset + extra)
             // Keep the glass moving, but remove each menu when its
             // symbol disappears so it cannot take a tap or VoiceOver focus.
             HStack(spacing: 0) {
@@ -944,7 +964,7 @@ private struct PageRow<Tabs: View>: View {
                     if f < 0.5 {
                         tabs()
                             .modifier(Handover(progress: m, leaving: true, shrink: DeckFoot.shrink))
-                            .frame(width: Metrics.bar + widened)
+                            .frame(width: tabsWidth)
                             .overlay {
                                 if m > 0 {
                                     DeckFoot.done("Done")
@@ -956,7 +976,7 @@ private struct PageRow<Tabs: View>: View {
                             .opacity(bar.ink)
                     }
                 }
-                .frame(width: bar.height + widened, height: bar.height)
+                .frame(width: bar.height + extra, height: bar.height)
                 .glassEffect(.regular, in: .capsule)
                 .glassEffectID("tabs", in: glass)
                 .offset(x: -bar.offset)

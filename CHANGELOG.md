@@ -10,6 +10,28 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Tap + beside the address on iPhone or with the iPad sidebar hidden to open a new tab. Hold + to choose a regular or private tab.
+
+- Share Sign-Ins stays in place when switched on or off in the space editor on Mac, iPhone and iPad.
+
+- Save a space with a larger checkmark on iPhone and iPad or a filled button on Mac. Feel each grain adjustment on iPhone and supported Mac trackpads.
+
+- On iPhone and iPad, swipe through larger colour and gradient swatches when creating or editing a space.
+
+- On Mac and iPad, the space editor slides over the full sidebar below the window controls, with more room above the name.
+
+- The space switcher lists spaces without profile headings. On iPhone and iPad, choose the profile when you create a space.
+
+- Create and edit a space in the Mac sidebar. The sidebar and the full iPhone editor preview its colour, gradient and grain as you work.
+
+- On iPhone, the space switcher takes less room. A new space opens with the name ready to type and a separate icon button.
+
+- On Mac, iPhone and iPad, drag colours to build a space’s gradient, turn it, and adjust its opacity and texture in a live preview.
+
+- On iPad, create and edit spaces in the sidebar, with a live preview beside the open page. The space and profile menus fit the sidebar.
+
+- On iPhone and iPad, tap the current space to manage it. Create profiles in Settings to keep separate spaces, sign-ins, history and bookmarks.
+
 - On iPad, use the menu bar to manage tabs and Spaces, change how a site looks, reopen closed pages and reach History, Downloads and Settings.
 
 - On Mac, clearing the New Tab field brings the cards back in the same order, even if another device synced while you typed.

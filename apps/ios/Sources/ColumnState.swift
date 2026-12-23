@@ -25,6 +25,7 @@ final class ColumnState {
     }
 
     var devices = ColumnDevices()
+    var showingSpaces = false
     /// Counts the times something in the column sent the reader to the page,
     /// the one already in front among them: a column over the page then goes
     /// (PadBrowser).

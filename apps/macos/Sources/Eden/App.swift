@@ -1697,7 +1697,7 @@ struct ContentView: View {
                 browser.closePeek()
                 return true
             }
-            if browser.makingSpace {
+            if browser.spaceEditor != nil {
                 browser.cancelSpaceCreation()
                 withAnimation(Motion.glide) { browser.makingSpace = false }
                 return true

@@ -122,7 +122,7 @@ struct SyncOwnershipTests {
         for _ in 0..<500 where !browser.history.isLoaded { try? await Task.sleep(for: .milliseconds(10)) }
         let syncing = Syncing(browser: browser)
         browser.sync = syncing
-        let cloud = await sync([AppScope(syncing: syncing, browser: browser), PersonalScope(browser: browser)],
+        let cloud = await sync([AppScope(syncing: syncing, browser: browser), ProfileScope(browser: browser)],
                                as: "iphone", replica: "iphone.sqlite")
         return (cloud, syncing)
     }
@@ -131,6 +131,83 @@ struct SyncOwnershipTests {
     /// itself) left out.
     private var held: [String: SyncEntry] {
         server.records.filter { !$0.key.contains("/tabs:") }.mapValues(\.entry)
+    }
+
+    @Test func adoptingLooksKeepsOfflineChoicesAndWaitsForTheirSpace() throws {
+        let browser = browser()
+        let scope = ProfileScope(browser: browser)
+        browser.settings.setOwnership(SyncOwnership.version, of: scope.name)
+        var coloured = home
+        coloured.chooseLook(.preset(0))
+        coloured.setStrength(.bold)
+        var other = work
+        other.chooseLook(.preset(2))
+        let agreed = SyncItems.spaces([coloured, other])
+        browser.library.adopt([coloured, work])
+        browser.library.edit(home.id) { $0.chooseLook(.none) }
+        let items = scope.snapshot(agreed: agreed)
+        #expect(items[SyncItems.gradientKey(home.id)] == nil)
+        #expect(items[SyncItems.strengthKey(home.id)] == nil)
+        #expect(browser.library.space(work.id)?.gradient == other.gradient)
+        let key = SyncItems.gradientKey(work.id)
+        let text = try #require(agreed[key])
+        #expect(scope.owns(key, text))
+        _ = scope.snapshot(agreed: [key: text])
+        #expect(!scope.owns(key, text))
+    }
+
+    @Test func aGradientSentFromThePhoneCanBeClearedThere() async throws {
+        await upgradeFrom()
+        let browser = browser()
+        let (cloud, syncing) = await upgraded(browser)
+        defer { withExtendedLifetime(syncing) {} }
+        browser.library.edit(work.id) { space in
+            space.chooseLook(.preset(3))
+            space.gradient?.grain = true
+            space.gradient?.angle = 270
+            space.setStrength(.vivid)
+        }
+        await cloud.refresh()
+        let gradient = Syncing.personal + "/" + SyncItems.gradientKey(work.id)
+        let strength = Syncing.personal + "/" + SyncItems.strengthKey(work.id)
+        let text = try #require(server.value(gradient))
+        #expect(SyncMerge.value(SpaceGradient.self, text) == browser.library.space(work.id)?.gradient)
+        #expect(server.value(strength) != nil)
+        browser.library.edit(work.id) { $0.chooseLook(.none) }
+        await cloud.refresh()
+        #expect(server.value(gradient) == nil)
+        #expect(server.value(strength) == nil)
+    }
+
+    @Test func eachProfilesSpacesAndPinsUseTheirOwnScope() async throws {
+        let personal = browser()
+        personal.settings.usesSpaces = true
+        let profiles = Profiles(personal: personal, file: folder.appendingPathComponent("profiles.json"))
+        let profile = try #require(profiles.add("Work"))
+        let owner = profiles.current
+        let extra = owner.addSpace(named: "Team", sharesSignIns: true)
+        owner.pins.add(docs, in: extra.id)
+        personal.pins.add(news, in: Space.firstID)
+        for _ in 0..<500 where !owner.history.isLoaded || !personal.history.isLoaded {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let syncing = Syncing(browser: personal)
+        let cloud = await sync([AppScope(syncing: syncing, browser: personal),
+                                ProfileScope(browser: personal), ProfileScope(browser: owner)],
+                               as: "iphone", replica: "iphone.sqlite")
+        defer { _ = cloud.stop(forgetting: false) }
+        let mine = Syncing.personal + "/"
+        let theirs = "profile-\(profile.id)/"
+        let ownPin = SyncItems.pinKey(Space.firstID.uuidString, news.id)
+        let otherPin = SyncItems.pinKey(extra.id.uuidString, docs.id)
+        #expect(server.value(mine + ownPin) != nil)
+        #expect(server.value(theirs + otherPin) != nil)
+        #expect(server.value(mine + otherPin) == nil)
+        #expect(server.value(theirs + ownPin) == nil)
+        #expect(server.value(theirs + SyncItems.spaceKey(extra.id)) != nil)
+        #expect(server.value(mine + SyncItems.spaceKey(extra.id)) == nil)
+        #expect(owner.spaces.map(\.id) == [profile.home, extra.id])
+        #expect(personal.spaces.map(\.id) == [Space.firstID])
     }
 
     @Test func suggestionsFollowTheEngineBothWays() async {
@@ -279,7 +356,7 @@ struct SyncOwnershipTests {
         Disk.drain()
         #expect(again.spaceID == work.id)
         #expect(again.tabs.contains { $0.owner == .space(work.id) })
-        let scope = PersonalScope(browser: again)
+        let scope = ProfileScope(browser: again)
         let deleted = SyncEntry(v: nil, t: Date().timeIntervalSince1970, d: "mac")
         _ = scope.snapshot(agreed: SyncItems.spaces([home]), entries: [SyncItems.spaceKey(work.id): deleted])
         #expect(again.spaceID == home.id)
