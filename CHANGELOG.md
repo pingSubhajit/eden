@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, a page that asks for just the room above the address bar now gets it. Its last button or line used to sit behind the bar.
 - On iPad, with the sidebar hidden, its button on the bar opens it over the page. Choose a tab or tap the page to put it away, or keep it open with the button at its top.
 - On iPad, the bar's glass grows into the sidebar and shrinks back into the bar.
 - On iPad, every page starts below the clock. Sites that ask for the whole screen had their headers under it.

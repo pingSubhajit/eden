@@ -15,7 +15,7 @@ struct BarTests {
         let host = PageHost()
         host.frame = stage.bounds
         host.overrideUserInterfaceStyle = .dark
-        host.edges(bottom: 80)
+        host.edges(top: 0, bottom: 80)
         stage.addSubview(host)
         defer { host.removeFromSuperview() }
         host.layoutIfNeeded()

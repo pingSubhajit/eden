@@ -45,7 +45,6 @@ struct PageView: UIViewRepresentable {
             host.show(page)
             context.coordinator.follow(page.scrollView)
         }
-        host.edges(bottom: covered)
         host.lightness(tab.isLight)
         // The strip under the bar lower as the bar folds, told by the bar's
         // own fold rather than through this view, which isn't drawn again
@@ -57,6 +56,7 @@ struct PageView: UIViewRepresentable {
         let scroll = page.scrollView
         scroll.contentInsetAdjustmentBehavior = .never
         let pageTop = tab.drawsUnderClock ? 0 : top
+        host.edges(top: pageTop, bottom: covered)
         if scroll.verticalScrollIndicatorInsets.top != top {
             scroll.verticalScrollIndicatorInsets.top = top
         }
@@ -81,6 +81,8 @@ struct PageView: UIViewRepresentable {
 final class PageHost: UIView {
     private let blur = LayeredBlur()
     private var blurHeight: NSLayoutConstraint?
+    /// What the page keeps clear of at its top.
+    private var top: CGFloat = 0
     /// What the bar covers open, the home indicator's room beneath it
     /// included.
     private var covered: CGFloat = 0
@@ -121,11 +123,45 @@ final class PageHost: UIView {
         page.scrollView.bottomEdgeEffect.isHidden = true
     }
 
-    /// How much the bar covers of the page's foot, open.
-    func edges(bottom: CGFloat) {
-        guard bottom != covered else { return }
+    /// How much of the page's top is covered, and of its foot by the bar,
+    /// open.
+    func edges(top: CGFloat, bottom: CGFloat) {
+        guard top != self.top || bottom != covered else { return }
+        self.top = top
         covered = bottom
+        setNeedsLayout()
         place(animated: false)
+    }
+
+    // Once the page has its size: it is often shown before it has one.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        measure()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        setNeedsLayout()
+    }
+
+    /// Tells the page the least and the most that can lie over it, which
+    /// its `lvh` and `svh` are worked out from. At the least, nothing at its
+    /// foot, not the folded bar: a page shows down to the screen's edge
+    /// under the glass, and a picture as tall as the window has to reach it.
+    /// At the most, the bar open, but never the keyboard a page's own field
+    /// brings up, which `covered` has in it: a page sized in `svh` would
+    /// shrink under the typing.
+    private func measure() {
+        guard let window, let page = subviews.first(where: { $0 is WKWebView }) as? WKWebView else { return }
+        let bar = min(covered, Tokens.Metrics.foot(safe: window.safeAreaInsets.bottom))
+        let least = UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
+        let most = UIEdgeInsets(top: top, left: 0, bottom: bar, right: 0)
+        guard page.minimumViewportInset != least || page.maximumViewportInset != most else { return }
+        // WebKit may raise an exception for insets that leave no page
+        // between them. A page that small is told once it has the room, and
+        // one that shrinks later is WebKit's own to look after.
+        guard page.frame.width > 0, page.frame.height > top + bar else { return }
+        page.setMinimumViewportInset(least, maximumViewportInset: most)
     }
 
     /// The bar folded this far: the blur lower with it, on the bar's own
