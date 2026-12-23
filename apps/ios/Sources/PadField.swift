@@ -45,12 +45,26 @@ struct PadField: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { typing.cancel() }
                     .accessibilityIdentifier("cancel")
-                panel
-                    // As tall as what it holds: the list whole where there is
-                    // room for it, and scrolling where there isn't.
-                    .frame(width: frame.width)
-                    .frame(maxHeight: frame.height, alignment: .top)
-                    .offset(x: frame.minX, y: frame.minY)
+                VStack(spacing: 10) {
+                    panel
+                    if place == .page, browser.active?.url == nil, !isPrivate {
+                        // Clearing the field brings the cards back in the
+                        // same order even if another device synced meanwhile.
+                        ContinuePages(browser.elsewhere) { pages in
+                            if !typing.searching, !pages.isEmpty {
+                                PadContinueRow(browser: browser, pages: pages, width: frame.width,
+                                               room: frame.height - Self.height - 10) { offer in
+                                    typing.pick(Suggestion(offer), in: browser)
+                                }
+                                .chromeText()
+                            }
+                        }
+                        .id(browser.activeID)
+                    }
+                }
+                .frame(width: frame.width)
+                .frame(maxHeight: frame.height, alignment: .top)
+                .offset(x: frame.minX, y: frame.minY)
             }
         }
         .environment(\.colorScheme, isPrivate ? .dark : scheme)
@@ -119,6 +133,104 @@ struct PadField: View {
         guard !offers.isEmpty else { return .ignored }
         typing.mark(by: step, in: offers)
         return .handled
+    }
+}
+
+/// Below the empty New Tab field, clear of the software keyboard.
+private struct PadContinueRow: View {
+    let browser: Browser
+    let pages: [Elsewhere.Offer]
+    let width: CGFloat
+    let room: CGFloat
+    let open: (Elsewhere.Offer) -> Void
+    @ScaledMetric(relativeTo: .subheadline) private var cardHeight: CGFloat = 86
+    @ScaledMetric(relativeTo: .subheadline) private var minimumWidth: CGFloat = 250
+
+    var body: some View {
+        let height = min(room, max(80, cardHeight))
+        let gap: CGFloat = 10
+        let pair = pages.count > 1 && width >= minimumWidth * 2 + gap
+        let scrolls = pages.count > (pair ? 2 : 1)
+        let available = width - (scrolls ? 36 : 0)
+        let cardWidth = pair ? (available - gap) / 2 : min(available, pages.count == 1 ? 420 : width)
+        if height >= 60, cardWidth > 0 {
+            let cards = HStack(spacing: gap) {
+                ForEach(pages, id: \.device) { offer in
+                    Button { open(offer) } label: {
+                        card(offer, width: cardWidth, height: height)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("pad-continue-\(offer.device)")
+                }
+            }
+            Group {
+                if scrolls {
+                    ScrollView(.horizontal) {
+                        cards.scrollTargetLayout()
+                    }
+                    .scrollTargetBehavior(.viewAligned)
+                    .scrollIndicators(.hidden)
+                    .scrollDismissesKeyboard(.never)
+                } else {
+                    cards
+                }
+            }
+            .frame(height: height)
+            .shadow(color: .black.opacity(0.14), radius: 10, y: 4)
+        }
+    }
+
+    private func card(_ offer: Elsewhere.Offer, width: CGFloat, height: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: PadField.radius, style: .continuous)
+        let compact = width < 300
+        return HStack(spacing: 10) {
+            if width >= 215 {
+                ReturnPicture(browser: browser, offer: offer) { image in
+                    Palette.wash.overlay {
+                        if let image {
+                            Image(uiImage: image).resizable().scaledToFill()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        } else {
+                            Image(systemName: offer.kind.symbol).font(.title2).foregroundStyle(Palette.muted)
+                        }
+                    }
+                }
+                .frame(width: compact ? 54 : 80, height: height - 20)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(offer.page.shownTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(height < 80 ? 1 : 2)
+                    .multilineTextAlignment(.leading)
+                HStack(spacing: 5) {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Continue from \(offer.deviceName)").fixedSize()
+                        Text(offer.deviceName)
+                    }
+                    .accessibilityLabel("Continue from \(offer.deviceName)")
+                    if let scroll = offer.page.scroll, scroll.isFinite, scroll > 0 {
+                        Text("· \(Int(min(1, scroll) * 100))% read").fixedSize()
+                    }
+                }
+                .font(.footnote)
+                .lineLimit(1)
+                .foregroundStyle(Palette.ink.opacity(0.68))
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if !compact {
+                Image(systemName: "arrow.up.right").font(.footnote.weight(.medium))
+                    .foregroundStyle(Palette.muted).accessibilityHidden(true)
+            }
+        }
+        .foregroundStyle(Palette.ink)
+        .padding(.leading, 10)
+        .padding(.trailing, 14)
+        .frame(width: width, height: height)
+        .background(Palette.ground, in: shape)
+        .overlay(shape.strokeBorder(Palette.hairline, lineWidth: 1))
+        .contentShape(shape)
     }
 }
 
