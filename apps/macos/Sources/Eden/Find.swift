@@ -136,9 +136,10 @@ struct FindBar: View {
     /// the Mac's keyboard navigation on, the keyboard went to the first
     /// button instead — the back button — until ⌘F was pressed again (#172).
     private func focus() {
+        guard !browser.namingGroup else { return }
         focused = true
         DispatchQueue.main.async {
-            if !focused { focused = true }
+            if !focused, !browser.namingGroup { focused = true }
         }
     }
 

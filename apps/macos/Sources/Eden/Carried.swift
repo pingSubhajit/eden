@@ -87,7 +87,7 @@ struct Carried: ViewModifier {
     /// another device, called off) rather than by moving this one back to
     /// where it was, which leaves the tabs picked with it, moved with it,
     /// where they went.
-    var keep: (() -> () -> Bool)? = nil
+    var keep: (() -> Browser.Arrangement)? = nil
     /// Down the column: kept within the scrolling column's view however far
     /// the hand goes. Carried past the last row, or above the first, it was
     /// drawn outside the view and cut off at its edge where it went. What is
@@ -125,7 +125,7 @@ struct Carried: ViewModifier {
     /// The tab to go back to once the carry is over (`back`).
     @State private var backTo: Tab.ID?
     /// The column as it stood at pick-up (`keep`).
-    @State private var kept: (() -> Bool)?
+    @State private var kept: Browser.Arrangement?
 
     func body(content: Content) -> some View {
         // What it has travelled, less the ground its new place has already
@@ -301,6 +301,7 @@ struct Carried: ViewModifier {
                                     }
                                 case .cancelled:
                                     if reordered { giveBack() }
+                                    kept = nil
                                 }
                             }
                         } else {
@@ -310,6 +311,7 @@ struct Carried: ViewModifier {
                                                         drawn: origin.map { $0 + travel }, point: value.location))
                             }
                         }
+                        if reordered { kept?.finish() }
                         // Told now, not only when `held` changes: the drop
                         // may have taken this row away, and that change with it.
                         holding?(false)
@@ -439,7 +441,7 @@ struct Carried: ViewModifier {
     /// The places it took on the way given back: the column as it stood
     /// at pick-up, or else this one back where it was.
     private func giveBack() {
-        if kept?() == true { return }
+        if kept?.restore() == true { return }
         if index != from { move(from) }
     }
 

@@ -152,21 +152,35 @@ extension Browser {
     }
 
     /// New Folder: a kept group after the kept groups there are, holding
-    /// `tab` if one is given. Its name arrives selected, as a new group's
-    /// does, unless `rename` is false. Nil for a tab that can't go in one.
+    /// the rows picked with `tab` if given. Its name arrives selected
+    /// unless `rename` is false. Nil for a tab that can't go in one.
     @discardableResult
     func newKeptGroup(named name: String = "New Folder", holding tab: Tab? = nil, rename: Bool = true) -> UUID? {
-        if let tab, !fitsKeptGroup(tab) { return nil }
+        if let tab, !fitsKeptGroup(tab) || !tabs.contains(where: { $0 === tab }) { return nil }
         let made = TabGroup(id: UUID(), name: PinFolder.name(name), collapsed: false)
         saveKeptGroups(keptGroups + [made])
         if let tab {
-            move(tab, to: ColumnPlace(area: .kept, group: made.id))
+            moveRows(with: tab, toFolder: made.id)
         } else {
             arrangeKept()
             writeSession(now: true)
         }
         if rename { editingGroupID = made.id }
         return made.id
+    }
+
+    /// A folder's menu takes just this space's pinned rows. A mixed
+    /// selection can also contain squares, shared pins and open tabs.
+    func folderRows(with tab: Tab) -> [Tab] {
+        carried(with: tab).filter(fitsKeptGroup)
+    }
+
+    func moveRows(with tab: Tab, toFolder id: UUID?) {
+        let rows = folderRows(with: tab).filter { $0.keptGroupID != id }
+        guard !rows.isEmpty else { return }
+        movingSelection(rows) {
+            _ = move(together: rows, carrying: tab, to: ColumnPlace(area: .kept, group: id))
+        }
     }
 
     /// Delete Folder, a kept group's Separate Tabs: its rows stay pinned
@@ -387,6 +401,21 @@ extension Browser {
         }
     }
 
+    /// Finish a menu action or a drop only if a picked tab actually changed
+    /// area or group. A refused move, a reorder along the same run and the
+    /// moves made on the way to a drop all leave the selection alone.
+    func movingSelection<Result>(_ moving: [Tab], _ move: () -> Result) -> Result {
+        let picked = moving.filter { selectedTabIDs.contains($0.id) }
+        let before = picked.map { (area(of: $0), $0.groupID, $0.keptGroupID) }
+        let result = move()
+        if zip(picked, before).contains(where: { tab, place in
+            (area(of: tab), tab.groupID, tab.keptGroupID) != place
+        }) {
+            clearTabSelection()
+        }
+        return result
+    }
+
     /// What is carried with `tab` put at `place` (the column's carry): the
     /// tab alone, or with its pair, as move(_:to:detaching:) puts it; with
     /// several picked, everything picked that can stand there, pins of
@@ -395,12 +424,14 @@ extension Browser {
     /// already carried together by those moves (carried(with:)).
     @discardableResult
     func move(carrying tab: Tab, to place: ColumnPlace, detaching: Bool = false) -> Bool {
-        let moving = travelling(with: tab)
-        guard !detaching, isPickedAmongOthers(tab), moving.count > 1,
-              !(place.area == .open && moving.allSatisfy { $0.pin == nil }) else {
-            return move(tab, to: place, detaching: detaching)
+        let moving = detaching ? [tab] : travelling(with: tab)
+        return movingSelection(moving) {
+            guard moving.count > 1, isPickedAmongOthers(tab),
+                  !(place.area == .open && moving.allSatisfy { $0.pin == nil }) else {
+                return move(tab, to: place, detaching: detaching)
+            }
+            return move(together: moving, carrying: tab, to: place)
         }
-        return move(together: moving, carrying: tab, to: place)
     }
 
     /// Several tabs, picked together, put at `place` as one, in their order:
@@ -501,7 +532,13 @@ extension Browser {
     @discardableResult
     func square(carrying tab: Tab, at slot: Int) -> Bool {
         let moving = travelling(with: tab)
-        guard isPickedAmongOthers(tab), moving.count > 1 else { return square(tab, at: slot) }
+        return movingSelection(moving) {
+            guard isPickedAmongOthers(tab), moving.count > 1 else { return square(tab, at: slot) }
+            return square(together: moving, carrying: tab, at: slot)
+        }
+    }
+
+    private func square(together moving: [Tab], carrying tab: Tab, at slot: Int) -> Bool {
         let going = moving.filter { $0.pin == nil ? pinsByDrag($0) : true }
         guard !going.isEmpty else { return false }
         let ids = Set(going.map(\.id))
@@ -528,17 +565,23 @@ extension Browser {
         return true
     }
 
+    struct Arrangement {
+        let restore: () -> Bool
+        let finish: () -> Void
+    }
+
     /// The column as it stands, and what puts it back so: the row's order
     /// and each tab's group, in either area, and the groups under the line.
     /// For a carry that moved tabs on its way and is then kept where it
     /// was (Carried.keep): picked tabs moved with the one in hand, and one
     /// move back of that one alone left them where they went. False, and
     /// nothing changed, when a tab has come or gone since.
-    func arrangement() -> () -> Bool {
+    func arrangement() -> Arrangement {
         let order = tabs.map(\.id)
         let groups = Dictionary(tabs.map { ($0.id, ($0.groupID, $0.keptGroupID)) }, uniquingKeysWith: { first, _ in first })
         let open = tabGroups
-        return { [weak self] in
+        let picked = selectedTabIDs
+        return Arrangement(restore: { [weak self] in
             guard let self else { return false }
             let byID = Dictionary(self.tabs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             let row = order.compactMap { byID[$0] }
@@ -552,7 +595,17 @@ extension Browser {
             self.rearrangeTabs(row)
             self.writeSession(now: true)
             return true
-        }
+        }, finish: { [weak self] in
+            // A row dragged along its own run can already have pulled a
+            // picked tab out of another group before the button comes up.
+            guard let self, !picked.isEmpty, picked == self.selectedTabIDs else { return }
+            for tab in self.tabs where picked.contains(tab.id) {
+                if let before = groups[tab.id], before != (tab.groupID, tab.keptGroupID) {
+                    self.clearTabSelection()
+                    return
+                }
+            }
+        })
     }
 
     /// A pinned row carried along its run of the kept area — its folder, or

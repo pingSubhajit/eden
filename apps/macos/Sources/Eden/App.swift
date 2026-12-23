@@ -1094,7 +1094,7 @@ struct ContentView: View {
             }
             .onChange(of: browser.fieldShowing) { _, showing in
                 if showing {
-                    DispatchQueue.main.async { browser.askFocus() }
+                    DispatchQueue.main.async { if !browser.namingGroup { browser.askFocus() } }
                 } else {
                     handBack()
                 }
@@ -1106,7 +1106,7 @@ struct ContentView: View {
         .onAppear {
             watchKeys()
             if NSApp.isActive { DefaultBrowserOffer.shared.active(isDefault: Links.isDefault) }
-            browser.askFocus()
+            if !browser.namingGroup { browser.askFocus() }
             // Over a page, the page has the keys from the start. Left with
             // the window, the Mac's keyboard navigation handed them to the
             // first button that takes them, Reload, ringed.
@@ -1125,9 +1125,9 @@ struct ContentView: View {
     /// WebAuthn refuses to run on a document that isn't focused, and so do a
     /// number of paste and shortcut handlers pages install for themselves.
     private func handBack() {
-        guard !browser.fieldShowing, browser.editingTab == nil, browser.styling == nil else { return }
+        guard !browser.fieldShowing, !browser.namingInColumn, browser.styling == nil else { return }
         DispatchQueue.main.async {
-            guard !browser.fieldShowing, browser.editingTab == nil, browser.styling == nil else { return }
+            guard !browser.fieldShowing, !browser.namingInColumn, browser.styling == nil else { return }
             // Eden's own pages have no web view to hand the keys to.
             guard browser.active?.page == nil, let web = browser.active?.web, let window = web.window else { return }
             if let responder = window.firstResponder as? NSView,
@@ -1837,6 +1837,7 @@ struct ContentView: View {
         }
         if event.keyCode == 48, !flags.contains(.command), !flags.contains(.option), !flags.contains(.control) {
             if browser.editingTab != nil { return true }
+            if browser.namingGroup { return false }
             // "red" then Tab: Reddit, in the field (SiteSearch.swift).
             if browser.fieldShowing, !flags.contains(.shift), browser.lockSiteOffer() { return true }
             if browser.fieldShowing, !browser.offers.isEmpty {

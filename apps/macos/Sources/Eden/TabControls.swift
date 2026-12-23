@@ -36,6 +36,9 @@ struct NameField: NSViewRepresentable {
     var placeholder: String?
     /// What VoiceOver calls it.
     let label: String
+    /// A heading can lose its editor while the menu closes or the column
+    /// settles. Only the heading still being named can ask for it back.
+    var namingGroup: (() -> Bool)?
     /// Both may be called more than once for one edit, and after the other:
     /// Return, then the field losing its focus as it goes. Each owner checks
     /// that the edit it ends is still the one under way.
@@ -45,7 +48,7 @@ struct NameField: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> NSTextField {
-        let field = NSTextField()
+        let field = Field()
         field.delegate = context.coordinator
         field.isBordered = false
         field.drawsBackground = false
@@ -88,29 +91,66 @@ struct NameField: NSViewRepresentable {
         if !coordinator.typing, field.stringValue != text {
             field.stringValue = text
         }
-        guard !coordinator.claimed else { return }
-        coordinator.claimed = true
-        let ink = ink
-        DispatchQueue.main.async {
-            field.window?.makeFirstResponder(field)
-            guard let editor = field.currentEditor() as? NSTextView else { return }
-            editor.selectedTextAttributes = [
-                .backgroundColor: NSColor(ink.opacity(0.11)),
-                .foregroundColor: NSColor(ink),
-            ]
-            editor.selectAll(nil)
+    }
+
+    /// SwiftUI can update the field before it has a window to ask.
+    final class Field: NSTextField {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window != nil { (delegate as? Coordinator)?.arrived(self) }
         }
     }
 
+    @MainActor
     final class Coordinator: NSObject, NSTextFieldDelegate {
         var owner: NameField
-        var claimed = false
         var typing = false
+        private var ended = false
+        private var claimed = false
+        private var changed = false
+        private let askedAt = ProcessInfo.processInfo.systemUptime
 
         init(_ owner: NameField) { self.owner = owner }
 
+        func arrived(_ field: NSTextField) {
+            let previous = field.window?.firstResponder
+            DispatchQueue.main.async { [weak self, weak field, weak previous] in
+                guard let self, let field else { return }
+                self.focus(field, replacing: self.claimed ? nil : previous)
+            }
+        }
+
+        /// The first request replaces the old responder. After that, only
+        /// take the keys back if nobody else has taken them. A menu still
+        /// tracking can refuse the first request.
+        private func focus(_ field: NSTextField, replacing previous: NSResponder? = nil, retries: Int = 2) {
+            guard !ended, let window = field.window, field.currentEditor() == nil else { return }
+            guard owner.namingGroup?() != false,
+                  window.firstResponder == nil || window.firstResponder === window || window.firstResponder === previous
+            else { finish(); return }
+            window.makeFirstResponder(field)
+            guard let editor = field.currentEditor() as? NSTextView else {
+                guard retries > 0, owner.namingGroup != nil else { finish(); return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self, weak field, weak previous] in
+                    if let field { self?.focus(field, replacing: previous, retries: retries - 1) }
+                }
+                return
+            }
+            claimed = true
+            editor.selectedTextAttributes = [
+                .backgroundColor: NSColor(owner.ink.opacity(0.11)),
+                .foregroundColor: NSColor(owner.ink),
+            ]
+            if changed {
+                editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+            } else {
+                editor.selectAll(nil)
+            }
+        }
+
         func controlTextDidChange(_ note: Notification) {
             guard let field = note.object as? NSTextField else { return }
+            changed = true
             typing = true
             defer { typing = false }
             owner.text = field.stringValue
@@ -123,9 +163,11 @@ struct NameField: NSViewRepresentable {
         ) -> Bool {
             switch command {
             case #selector(NSResponder.insertNewline(_:)):
+                ended = true
                 owner.commit()
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
+                ended = true
                 owner.cancel()
                 return true
             default:
@@ -133,8 +175,26 @@ struct NameField: NSViewRepresentable {
             }
         }
 
-        /// Clicking anywhere else keeps what was typed, as Return does.
         func controlTextDidEndEditing(_ note: Notification) {
+            guard !ended, owner.namingGroup != nil, let field = note.object as? NSTextField else {
+                finish()
+                return
+            }
+            // The click or shortcut that opened the menu predates this
+            // field. A later Tab or shortcut can deliberately leave it.
+            if let event = NSApp.currentEvent, event.timestamp > askedAt, event.type == .keyDown,
+               event.keyCode == 48 || !event.modifierFlags.isDisjoint(with: [.command, .control]) {
+                finish()
+                return
+            }
+            DispatchQueue.main.async { [weak self, weak field] in
+                if let field { self?.focus(field) }
+            }
+        }
+
+        private func finish() {
+            guard !ended else { return }
+            ended = true
             let commit = owner.commit
             DispatchQueue.main.async { commit() }
         }
@@ -152,13 +212,13 @@ struct NameField: NSViewRepresentable {
                 guard let self, let field, event.window === field.window,
                       !field.bounds.contains(field.convert(event.locationInWindow, from: nil))
                 else { return event }
-                let commit = self.owner.commit
-                DispatchQueue.main.async { commit() }
+                self.finish()
                 return event
             }
         }
 
         @MainActor func unwatch() {
+            ended = true
             if let watcher { NSEvent.removeMonitor(watcher) }
             watcher = nil
         }
@@ -183,18 +243,15 @@ struct TabMenu: View {
             // a drag onto a group takes them (see carried).
             let moving = browser.carried(with: tab)
             Menu("Move to Group") {
-                Button("New Group") {
-                    let id = browser.addTabGroup(containing: tab)
-                    for other in moving where other !== tab { browser.move(other, toGroup: id) }
-                }
+                Button("New Group") { browser.addTabGroup(containing: moving) }
                 if !browser.tabGroups.isEmpty { Divider() }
                 ForEach(browser.tabGroups) { group in
-                    Button(group.name) { for each in moving { browser.move(each, toGroup: group.id) } }
+                    Button(group.name) { browser.move(moving, toGroup: group.id) }
                         .disabled(moving.allSatisfy { $0.groupID == group.id })
                 }
                 if moving.contains(where: { $0.groupID != nil }) {
                     Divider()
-                    Button("Remove from Group") { for each in moving { browser.move(each, toGroup: nil) } }
+                    Button("Remove from Group") { browser.move(moving, toGroup: nil) }
                 }
             }
         }
@@ -212,17 +269,18 @@ struct TabMenu: View {
             // A row of this space's own into a kept group, a new one or one
             // there is.
             if browser.fitsKeptGroup(tab) {
+                let rows = browser.folderRows(with: tab)
                 Button("New Folder") { browser.newKeptGroup(holding: tab) }
                 let groups = browser.keptGroups.filter { !$0.isLive }
                 if !groups.isEmpty {
                     Menu("Move to Folder") {
                         ForEach(groups) { group in
-                            Button(group.name) { browser.move(tab, to: ColumnPlace(area: .kept, group: group.id)) }
-                                .disabled(tab.keptGroupID == group.id)
+                            Button(group.name) { browser.moveRows(with: tab, toFolder: group.id) }
+                                .disabled(rows.allSatisfy { $0.keptGroupID == group.id })
                         }
-                        if browser.keptGroup(of: tab) != nil {
+                        if rows.contains(where: { $0.keptGroupID != nil }) {
                             Divider()
-                            Button("Remove from Folder") { browser.move(tab, to: ColumnPlace(area: .kept)) }
+                            Button("Remove from Folder") { browser.moveRows(with: tab, toFolder: nil) }
                         }
                     }
                 }
