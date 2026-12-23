@@ -730,7 +730,9 @@ private struct ColumnRow: View {
     }
 
     @ViewBuilder private var mark: some View {
-        if let pin {
+        if tab.historyPage != nil {
+            Image(systemName: "clock").foregroundStyle(colour)
+        } else if let pin {
             PinMark(pin: pin, size: ColumnLook.mark).foregroundStyle(colour)
         } else if let url = tab.url {
             if FieldGuide(url: url) != nil {

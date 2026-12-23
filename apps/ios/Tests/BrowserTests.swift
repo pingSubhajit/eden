@@ -86,6 +86,27 @@ struct BrowserTests {
                        icons: SiteIcons(folder: folder.appendingPathComponent("icons")), sessionFile: session)
     }
 
+    @Test func historyTabIsReusedAndStaysOutOfTheSession() throws {
+        let app = browser()
+        let url = try #require(URL(string: "https://example.org/article"))
+        let original = app.newTab(url: url)
+        app.showHistory(onPad: true)
+        let tab = try #require(app.active)
+        let state = try #require(tab.historyPage)
+        state.query = "read"
+        app.select(original)
+        app.showHistory(onPad: true)
+        #expect(app.active === tab)
+        #expect(app.active?.historyPage?.query == "read")
+        #expect(app.session(of: app.spaceID).tabs.map(\.url) == [url.absoluteString])
+        app.openFromHistory(url, state: state)
+        #expect(app.active?.canGoBack == true)
+        #expect(original.url == url)
+        #expect(tab.historyPage === state)
+        tab.load(url)
+        #expect(tab.historyPage == nil)
+    }
+
     @Test func firstGuidesStayBehindAnIncomingLinkAndRestoreWithIt() throws {
         let file = folder.appendingPathComponent("welcome.json")
         let app = browser(session: file)

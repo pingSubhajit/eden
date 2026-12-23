@@ -328,6 +328,7 @@ struct PadBrowser: View {
     /// the page behind them.
     private var statusBar: UIStatusBarStyle {
         guard sheet == nil else { return .default }
+        if shown?.historyPage != nil { return scheme == .dark ? .lightContent : .darkContent }
         if standing == .over { return isPrivate || scheme == .dark ? .lightContent : .darkContent }
         guard standing == .away else { return isPrivate ? .lightContent : .default }
         guard let tab = shown else { return .default }

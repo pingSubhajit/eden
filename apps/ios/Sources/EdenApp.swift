@@ -25,6 +25,16 @@ struct EdenApp: App {
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
         #if DEBUG
+        if Store.testing, let count = Int(ProcessInfo.processInfo.environment["EDEN_HISTORY_DAYS"] ?? ""), count > 0 {
+            let today = Calendar.current.startOfDay(for: Date())
+            for day in 1...count {
+                guard let date = Calendar.current.date(byAdding: .day, value: -day, to: today) else { continue }
+                for (index, title) in ["Field Notes", "Reading List", "Weekly Review"].enumerated() {
+                    guard let url = URL(string: "https://example.org/\(day)/\(index)") else { continue }
+                    made.history.take(url, title: title, count: 1, last: date.addingTimeInterval(Double(index + 9) * 3600))
+                }
+            }
+        }
         // UI tests use snapshots in their own store, without contacting iCloud.
         if Store.testing, let json = ProcessInfo.processInfo.environment["EDEN_REMOTE_TABS"],
            var devices = try? JSONDecoder().decode([DeviceTabs].self, from: Data(json.utf8)) {

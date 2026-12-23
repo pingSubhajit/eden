@@ -307,6 +307,23 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(app.buttons["reload"].exists)
     }
 
+    func testNewTabTilesClearTheAddressBar() throws {
+        try XCTSkipUnless(overview, "Uses the phone start page")
+        app.terminate()
+        try seedTwoDevices()
+        app.launchEnvironment["EDEN_DECK_PINS"] = try fixture("")
+        app.launch()
+        let mac = app.buttons["start-device-mac"]
+        XCTAssertTrue(mac.waitForExistence(timeout: 8))
+        let studio = app.buttons["start-device-studio"]
+        XCTAssertTrue(studio.waitForExistence(timeout: 5))
+        let address = app.buttons["address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 5))
+        shot("New tab tiles")
+        let lastTile = max(mac.frame.maxY, studio.frame.maxY)
+        XCTAssertGreaterThanOrEqual(address.frame.minY - lastTile, 15)
+    }
+
     func testNewTabDeckDestinations() throws {
         try XCTSkipUnless(overview, "Uses the phone start page")
         app.terminate()
@@ -1300,8 +1317,15 @@ final class EdenUITests: XCTestCase {
 
     func testPadMenuCommandsOpenSheetsInTheSameWindow() throws {
         try skipUnlessPad()
-        for (key, modifiers, title) in [("y", XCUIElement.KeyModifierFlags.command, "History"),
-                                        ("j", [.command, .shift], "Downloads"),
+        app.typeKey("y", modifierFlags: .command)
+        XCTAssertTrue(all("history-title").firstMatch.waitForExistence(timeout: 5))
+        app.typeKey("y", modifierFlags: .command)
+        XCTAssertEqual(all("tab-row").matching(NSPredicate(format: "label CONTAINS %@", "History")).count, 1)
+        app.typeKey("f", modifierFlags: .command)
+        app.typeText("example")
+        XCTAssertTrue(labelled("Nothing Found").waitForExistence(timeout: 5))
+        app.typeKey("w", modifierFlags: .command)
+        for (key, modifiers, title) in [("j", XCUIElement.KeyModifierFlags([.command, .shift]), "Downloads"),
                                         (",", .command, "Settings")] {
             app.typeKey(key, modifierFlags: modifiers)
             let bar = app.navigationBars[title]
@@ -1408,7 +1432,7 @@ final class EdenUITests: XCTestCase {
         try open("page-one.html", showing: "PAGE-ONE")
         // It isn't in history.
         openMenu("History")
-        XCTAssertTrue(app.navigationBars["History"].waitForExistence(timeout: 5))
+        XCTAssertTrue(all("history-title").firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(all("history-row").count, 0)
     }
 
@@ -2159,13 +2183,272 @@ final class EdenUITests: XCTestCase {
         shot("start")
     }
 
+    func testPhoneHistoryClockFollowsHistoryAndThenThePage() throws {
+        try XCTSkipUnless(overview, "The phone pushes History over a page")
+        try open("header.html", showing: "Light header")
+        openMenu("Settings")
+        all("settings-appearance").firstMatch.tap()
+        all("theme").firstMatch.tap()
+        app.buttons["Dark"].firstMatch.tap()
+        app.buttons["Done"].firstMatch.tap()
+        openMenu("History")
+        XCTAssertTrue(all("history-row").firstMatch.waitForExistence(timeout: 5))
+        shot("history dark clock")
+
+        // The clock is left of the camera. Sample the ink as well as the
+        // background so an all-black status bar can't pass as dark mode.
+        let band = CGRect(x: 8, y: 8, width: app.frame.width * 0.3, height: 34)
+        let dark = try greySample(XCUIScreen.main.screenshot().image, in: band)
+        XCTAssertLessThan(dark.filter { $0 > 120 }.count, dark.count / 2)
+        XCTAssertGreaterThan(dark.filter { $0 > 190 }.count, 20)
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        expectPage("Light header")
+        shot("history back to page")
+        let light = try greySample(XCUIScreen.main.screenshot().image, in: band)
+        XCTAssertGreaterThan(light.filter { $0 > 120 }.count, light.count / 2)
+        XCTAssertGreaterThan(light.filter { $0 < 70 }.count, 20)
+    }
+
+    func testHistoryLeavesRoomAroundDates() throws {
+        app.terminate()
+        app.launchEnvironment["EDEN_HISTORY_DAYS"] = "2"
+        app.launch()
+        try open("page-one.html", showing: "PAGE-ONE")
+        openMenu("History")
+        let rows = all("history-row")
+        XCTAssertTrue(rows.element(boundBy: 3).waitForExistence(timeout: 5))
+        shot("history days")
+        let today = rows.element(boundBy: 0).frame
+        let days = all("history-day")
+        let heading = days.element(boundBy: 1).frame
+        let yesterday = rows.element(boundBy: 1).frame
+        let next = rows.element(boundBy: 2).frame
+        XCTAssertEqual(yesterday.height, today.height, accuracy: 1)
+        XCTAssertEqual(next.minY, yesterday.maxY, accuracy: 1)
+        // The full date row includes the space above its button.
+        XCTAssertGreaterThanOrEqual(heading.height - days.firstMatch.frame.height, 28)
+        XCTAssertGreaterThanOrEqual(yesterday.minY - today.maxY, 84)
+
+        days.element(boundBy: 1).tap()
+        XCTAssertTrue(rows.element(boundBy: 4).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rows.element(boundBy: 3).exists)
+        XCTAssertTrue(rows.firstMatch.label.contains("Page One"))
+        shot("history folded")
+        days.element(boundBy: 1).tap()
+        XCTAssertTrue(rows.element(boundBy: 6).waitForExistence(timeout: 5))
+    }
+
+    func testHistoryFilterCalendarAndSelection() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        try open("page-two.html", showing: "PAGE-TWO")
+        openMenu("History")
+        let visits = all("history-row")
+        let row = visits.firstMatch
+        XCTAssertTrue(visits.element(boundBy: 1).waitForExistence(timeout: 5))
+
+        // Tap the site under the title, then take the filter off.
+        row.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 56, dy: 32)).tap()
+        let site = all("history-site").firstMatch
+        XCTAssertTrue(site.waitForExistence(timeout: 5))
+        shot("history site")
+        site.tap()
+        XCTAssertTrue(site.waitForNonExistence(timeout: 5))
+        let calendar = all("history-calendar").firstMatch
+        let compact = calendar.exists
+        let today = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Today,'")).firstMatch
+        // The second tap on today's date must still reopen the day.
+        for attempt in 1...2 {
+            all("history-day").firstMatch.tap()
+            XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+            if compact { calendar.tap() }
+            XCTAssertTrue(today.waitForExistence(timeout: 5))
+            if attempt == 1 { shot("history calendar") }
+            today.tap()
+            if compact { XCTAssertTrue(today.waitForNonExistence(timeout: 5)) }
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+        }
+
+        all("history-options").firstMatch.tap()
+        tapShown("Select")
+        let remove = all("history-remove").firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        XCTAssertFalse(remove.isEnabled)
+        row.tap()
+        XCTAssertTrue(row.isSelected)
+        XCTAssertTrue(remove.isEnabled)
+        shot("history selected")
+        row.tap()
+        XCTAssertFalse(remove.isEnabled)
+        row.tap()
+        remove.tap()
+        tapShown("Remove 1")
+        XCTAssertTrue(visits.element(boundBy: 1).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(row.label.contains("Page One"))
+        XCTAssertFalse(row.isSelected)
+    }
+
+    private var historySearch: XCUIElement {
+        device == "iPhone" ? app.textFields["history-search"] : app.searchFields["Search History"].firstMatch
+    }
+
+    func testPhoneHistoryBarSurvivesCancelledBack() throws {
+        try XCTSkipUnless(overview, "The phone shares its bar across the stack")
+        try open("page-one.html", showing: "PAGE-ONE")
+        openMenu("History")
+        XCTAssertTrue(historySearch.waitForExistence(timeout: 5))
+        XCTAssertTrue(all("history-title").firstMatch.waitForExistence(timeout: 5))
+        shot("history before swipe")
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.005, dy: 0.45))
+        let end = start.withOffset(CGVector(dx: 48, dy: 8))
+        start.press(forDuration: 0.08, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.5)
+        XCTAssertTrue(historySearch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertFalse(app.buttons["address"].exists)
+        XCTAssertTrue(all("history-title").firstMatch.exists)
+        shot("history after cancelled swipe")
+        start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.45)))
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        XCTAssertFalse(historySearch.exists)
+    }
+
+    func testHistoryClearingSearchDropsHiddenSelections() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        openMenu("History")
+        let row = all("history-row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        all("history-day").firstMatch.tap()
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let search = historySearch
+        search.tap()
+        search.typeText("page-one\n")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        all("history-options").firstMatch.tap()
+        tapShown("Select")
+        row.tap()
+        let remove = all("history-remove").firstMatch
+        XCTAssertTrue(remove.isEnabled)
+        search.tap()
+        if device == "iPhone" { app.buttons["Clear"].tap() }
+        else { search.buttons.firstMatch.tap() }
+        XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(remove.isEnabled)
+    }
+
+    func testHistoryReturnsToSearch() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        try open("page-two.html", showing: "PAGE-TWO")
+        openMenu("History")
+        let search = historySearch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("page-one\n")
+        let row = all("history-row").firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        expectPage("PAGE-ONE")
+        all("back").firstMatch.tap()
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertEqual(search.value as? String, "page-one")
+        row.press(forDuration: 0.8)
+        tapShown("Show surrounding pages")
+        XCTAssertTrue(saying("Page Two").waitForExistence(timeout: 5))
+        shot("history-context")
+    }
+
+    func testPadHistoryHeaderWhileScrolling() throws {
+        try skipUnlessPad()
+        app.terminate()
+        app.launchEnvironment["EDEN_HISTORY_DAYS"] = "12"
+        app.launch()
+        app.typeKey("y", modifierFlags: .command)
+        let rows = all("history-row")
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 5))
+        app.buttons["hide-column"].tap()
+        XCTAssertTrue(app.buttons["show-column"].waitForExistence(timeout: 5))
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(rows.firstMatch.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.79))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.23))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0.25)
+        let screen = XCUIScreen.main.screenshot()
+        let scrolled = XCTAttachment(screenshot: screen)
+        scrolled.name = "history scrolled"
+        scrolled.lifetime = .keepAlways
+        add(scrolled)
+        // Between the short titles and their times, the header and the
+        // list should share one background even with visits underneath.
+        let title = all("history-title").firstMatch.frame
+        let gap = CGRect(x: app.frame.midX, y: title.midY, width: 4, height: 4)
+        let header = try XCTUnwrap(greySample(screen.image, in: gap).first)
+        let page = try XCTUnwrap(greySample(screen.image, in: gap.offsetBy(dx: 0, dy: 80)).first)
+        XCTAssertEqual(Int(header), Int(page), accuracy: 3)
+    }
+
+    func testPadHistoryFitsBesideTheSidebarAndAcrossTheWindow() throws {
+        try skipUnlessPad()
+        try open("page-one.html", showing: "PAGE-ONE")
+        try open("page-two.html", showing: "PAGE-TWO")
+        app.typeKey("y", modifierFlags: .command)
+        let rows = all("history-row")
+        XCTAssertTrue(rows.element(boundBy: 1).waitForExistence(timeout: 5))
+        let tab = all("tab-row").firstMatch
+        let first = rows.element(boundBy: 0).frame
+        let second = rows.element(boundBy: 1).frame
+        let step = second.minY - first.minY
+        XCTAssertGreaterThanOrEqual(step, 44)
+        XCTAssertLessThanOrEqual(step, tab.frame.height + 8, "Short visits should fit like sidebar tabs")
+        // The space between the short title and the time should be the same
+        // colour as the page below the list, including in dark mode.
+        let screen = XCUIScreen.main.screenshot().image
+        let gap = CGRect(x: first.midX, y: first.midY, width: 4, height: 4)
+        let below = gap.offsetBy(dx: 0, dy: second.maxY - first.midY + 12)
+        let rowGrey = try XCTUnwrap(greySample(screen, in: gap).first)
+        let pageGrey = try XCTUnwrap(greySample(screen, in: below).first)
+        XCTAssertEqual(Int(rowGrey), Int(pageGrey), accuracy: 3)
+        shot("history beside tabs")
+
+        app.buttons["hide-column"].tap()
+        XCTAssertTrue(app.buttons["show-column"].waitForExistence(timeout: 5))
+        let day = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Today,'")).firstMatch
+        if day.exists {
+            shot("history tall calendar")
+            XCTAssertLessThanOrEqual(day.frame.height, 50)
+        }
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(rows.element(boundBy: 1).wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        XCTAssertLessThanOrEqual(day.frame.height, 50, "Week rows should stay compact")
+        let landscape = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        landscape.name = "history across window"
+        landscape.lifetime = .keepAlways
+        add(landscape)
+        // Check the same small target in the wider layout, then search
+        // straight after jumping to a day while the visit is marked.
+        rows.firstMatch.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 56, dy: 32)).tap()
+        let site = all("history-site").firstMatch
+        XCTAssertTrue(site.waitForExistence(timeout: 5))
+        site.tap()
+        let today = app.buttons.matching(NSPredicate(format: "label == 'Today' AND identifier != 'history-day'")).firstMatch
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        today.tap()
+        today.tap()
+        let search = historySearch
+        search.tap()
+        search.typeText("page-one\n")
+        XCTAssertTrue(rows.element(boundBy: 1).waitForNonExistence(timeout: 5))
+        XCTAssertTrue(rows.firstMatch.label.contains("Page One"))
+    }
+
     func testHistoryKeepsPlacesAndForgetsThem() throws {
         try open("page-one.html", showing: "PAGE-ONE")
         openMenu("History")
         let row = all("history-row").firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         shot("history")
-        app.buttons["clear-history"].tap()
+        all("history-options").firstMatch.tap()
+        tapShown("Clear History")
+        tapShown("All history")
         let clear = labelled("Clear History")
         XCTAssertTrue(clear.waitForExistence(timeout: 5))
         clear.tap()
@@ -2919,7 +3202,7 @@ final class EdenUITests: XCTestCase {
             let title = app.staticTexts[heading]
             XCTAssertTrue(title.waitForExistence(timeout: 4))
             // The accessibility tree can still find white text on a white sheet.
-            let ink = try welcomeSample(XCUIScreen.main.screenshot().image, in: title.frame)
+            let ink = try greySample(XCUIScreen.main.screenshot().image, in: title.frame)
             XCTAssertGreaterThan(Int(ink.max() ?? 0) - Int(ink.min() ?? 0), 100)
             shot(label)
             app.buttons["welcome-legal-done"].tap()
@@ -2945,7 +3228,7 @@ final class EdenUITests: XCTestCase {
         XCTAssertFalse(next.exists)
     }
 
-    private func welcomeSample(_ image: UIImage, in area: CGRect) throws -> [UInt8] {
+    private func greySample(_ image: UIImage, in area: CGRect) throws -> [UInt8] {
         let pixels = area.applying(CGAffineTransform(scaleX: image.scale, y: image.scale))
         let sample = try XCTUnwrap(image.cgImage?.cropping(to: pixels))
         let width = Int(area.width), height = Int(area.height)
@@ -2981,7 +3264,7 @@ final class EdenUITests: XCTestCase {
         // The accessibility frame ends at the last button when all rows
         // fit. Check the visible edge of the paper instead.
         let strip = CGRect(x: card.midX, y: card.maxY - 24, width: 1, height: 24)
-        let edge = try welcomeSample(XCUIScreen.main.screenshot().image, in: strip)
+        let edge = try greySample(XCUIScreen.main.screenshot().image, in: strip)
         XCTAssertEqual(edge.filter { $0 < 225 }.count, 12, accuracy: 1)
         XCTAssertTrue(app.buttons["Kagi"].exists)
         XCTAssertTrue(app.buttons["Qwant"].isHittable)
@@ -3028,7 +3311,7 @@ final class EdenUITests: XCTestCase {
         // just after the magnifying glass, above the second line.
         func labelOrigin(_ panel: XCUIElement) throws -> CGPoint {
             let area = CGRect(x: 46, y: 10, width: 94, height: 48)
-            let bytes = try welcomeSample(panel.screenshot().image, in: area)
+            let bytes = try greySample(panel.screenshot().image, in: area)
             let ink = bytes.indices.filter { bytes[$0] < 128 }
             let x = try XCTUnwrap(ink.map { $0 % Int(area.width) }.min())
             let y = try XCTUnwrap(ink.first) / Int(area.width)

@@ -59,10 +59,14 @@ final class Tab: NSObject, Identifiable {
     /// True for a page you muted, false for one heard now, nil for neither:
     /// what a site plays in silence is its own business (MediaRelay).
     var mediaMuted: Bool?
-    var displayTitle: String { nickname ?? title }
+    var historyPage: HistoryState?
+    var returnToHistory: HistoryState?
+    var historySource: UUID?
+    var displayTitle: String { historyPage == nil ? nickname ?? title : "History" }
     private(set) var progress = 0.0
     private(set) var isLoading = false
-    private(set) var canGoBack = false
+    private var webBack = false
+    var canGoBack: Bool { webBack || returnToHistory != nil }
     private(set) var canGoForward = false
     /// Why the page never arrived, shown in place of the page.
     private(set) var failure: PageFailure?
@@ -310,6 +314,7 @@ final class Tab: NSObject, Identifiable {
 
     /// The tab goes to `url`, now if its page is made, else when it is.
     func load(_ url: URL) {
+        historyPage = nil
         putAway = false
         failure = nil
         self.url = url
@@ -352,14 +357,18 @@ final class Tab: NSObject, Identifiable {
     /// once the page gone to commits, after it has loaded, so the buttons
     /// would lag behind the tap. What WebKit says later stands (`settled`).
     func goBack() {
+        if let state = returnToHistory, built?.canGoBack != true {
+            browser?.returnToHistory(from: self, state: state)
+            return
+        }
         guard let built, built.goBack() != nil else { return }
         canGoForward = true
-        canGoBack = built.backForwardList.backList.count > 1
+        webBack = built.backForwardList.backList.count > 1
     }
 
     func goForward() {
         guard let built, built.goForward() != nil else { return }
-        canGoBack = true
+        webBack = true
         canGoForward = built.backForwardList.forwardList.count > 1
     }
 
@@ -377,9 +386,9 @@ final class Tab: NSObject, Identifiable {
         guard built.go(to: item) != nil else { return }
         if let behind {
             canGoForward = true
-            canGoBack = behind > 0
+            webBack = behind > 0
         } else if let ahead {
-            canGoBack = true
+            webBack = true
             canGoForward = ahead < list.forwardList.count - 1
         }
     }
@@ -387,7 +396,7 @@ final class Tab: NSObject, Identifiable {
     /// Back and forward as WebKit has them, once a step has landed or come
     /// to nothing.
     private func settled(_ webView: WKWebView) {
-        if canGoBack != webView.canGoBack { canGoBack = webView.canGoBack }
+        if webBack != webView.canGoBack { webBack = webView.canGoBack }
         if canGoForward != webView.canGoForward { canGoForward = webView.canGoForward }
     }
 
@@ -623,6 +632,7 @@ final class Tab: NSObject, Identifiable {
 
     /// The system's find bar over the page, its keyboard with it.
     func find() {
+        if let historyPage { historyPage.focus += 1; return }
         built?.findInteraction?.presentFindNavigator(showingReplace: false)
     }
 
@@ -674,7 +684,7 @@ final class Tab: NSObject, Identifiable {
                 MainActor.assumeIsolated { self?.isLoading = view.isLoading }
             },
             view.observe(\.canGoBack, options: [.new]) { [weak self] view, _ in
-                MainActor.assumeIsolated { self?.canGoBack = view.canGoBack }
+                MainActor.assumeIsolated { self?.webBack = view.canGoBack }
             },
             view.observe(\.canGoForward, options: [.new]) { [weak self] view, _ in
                 MainActor.assumeIsolated { self?.canGoForward = view.canGoForward }

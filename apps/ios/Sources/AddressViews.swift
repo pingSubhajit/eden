@@ -398,6 +398,7 @@ extension Address {
     /// rest; the page's own address when it has no host; `empty` for a tab
     /// that has no page.
     static func label(for tab: Tab?, empty: String = "Search or enter address") -> String {
+        if tab?.historyPage != nil { return "History" }
         guard let url = tab?.url else { return empty }
         if FieldGuide(url: url) != nil { return "Eden Field Guide" }
         if let host = url.host(), !host.isEmpty { return Address.withoutWWW(host) }
@@ -793,6 +794,6 @@ struct SuggestionRows: View {
 
 /// The sheets the menu opens.
 enum BrowserSheet: String, Identifiable {
-    case history, downloads, settings, hidden, spaces, newSpace
+    case downloads, settings, hidden, spaces, newSpace
     var id: String { rawValue }
 }

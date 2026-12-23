@@ -83,7 +83,12 @@ final class SiteIcons {
 
     /// Building a deck must not start a fetch for every tab on every device.
     func knownIcon(for page: DeviceTabs.Page) -> UIImage? {
-        guard let url = page.address, let site = IconPick.site(url) else { return nil }
+        guard let url = page.address else { return nil }
+        return knownIcon(for: url)
+    }
+
+    func knownIcon(for url: URL) -> UIImage? {
+        guard let site = IconPick.site(url) else { return nil }
         if let image = found[site] { return image }
         if checkedDisk.insert(site).inserted {
             let time = clears

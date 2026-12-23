@@ -20,8 +20,7 @@ enum PageAction: Hashable, Identifiable {
 struct PageActions {
     let browser: Browser
     let tab: Tab
-    /// A sheet of the browser's opened: History, Downloads, Settings, what
-    /// is hidden.
+    /// Sheets for Downloads, Settings and what is hidden.
     let show: (BrowserSheet) -> Void
 
     /// Under the address: the ways about the page, and two things done to
@@ -128,7 +127,7 @@ struct PageActions {
         case .back: tab.canGoBack
         case .forward: tab.canGoForward
         case .copyLink, .share, .reading: page != nil
-        case .find: page != nil && tab.isBuilt
+        case .find: tab.historyPage != nil || (page != nil && tab.isBuilt)
         case .reload: tab.url != nil
         case .pin: pinned || browser.canPin(tab)
         case .hideElements: tab.shown != nil
@@ -150,7 +149,7 @@ struct PageActions {
         case .reading: browser.toggleReading(tab)
         case .hideElements: browser.startHiding(tab)
         case .hiddenHere: show(.hidden)
-        case .history: show(.history)
+        case .history: browser.showHistory()
         case .downloads: show(.downloads)
         case .settings: show(.settings)
         case .closeTab: browser.closeWithUndo(tab)
@@ -458,7 +457,7 @@ struct BrowserMenu: View {
                     }
                 }
             } else {
-                Button("History", systemImage: "clock") { sheet = .history }
+                Button("History", systemImage: "clock") { browser.showHistory() }
                 Button("Downloads", systemImage: "arrow.down.circle") { sheet = .downloads }
                 Button("Settings", systemImage: "gearshape") { sheet = .settings }
             }
