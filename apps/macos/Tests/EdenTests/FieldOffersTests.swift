@@ -45,6 +45,38 @@ final class FieldOffersTests: XCTestCase {
         return tab
     }
 
+    func testContinueCardsReplaceTheShortcutOnlyOnNewTab() throws {
+        let browser = browser()
+        try page(browser, "https://local.example/", title: "Local")
+        let now = Date().timeIntervalSince1970
+        let remote = DeviceTabs.Page(url: "https://remote.example/", title: "Remote", scroll: 0.4)
+        let phone = DeviceTabs(device: "phone", name: "Phone", kind: .iphone, tabs: [remote],
+                               at: now, front: 0, seen: now)
+        let sync = Sync.shared
+        let previous = (sync.otherTabs, sync.on)
+        defer { sync.pretend(previous.0, on: previous.1) }
+        sync.pretend([phone], on: true)
+
+        browser.edit()
+        XCTAssertFalse(browser.showsContinueCards)
+        XCTAssertEqual(browser.offers.compactMap(\.elsewhere).first?.page, remote)
+        browser.dismiss()
+        browser.launch()
+        XCTAssertTrue(browser.showsContinueCards)
+        XCTAssertTrue(browser.offers.compactMap(\.elsewhere).isEmpty)
+        browser.typed = "remote"
+        XCTAssertFalse(browser.showsContinueCards)
+        browser.typed = ""
+        XCTAssertTrue(browser.showsContinueCards)
+        browser.take(Suggestion(Elsewhere.Offer(device: phone, page: remote)))
+        XCTAssertFalse(browser.fieldShowing)
+        XCTAssertEqual(browser.active?.arrival?.scroll, 0.4)
+
+        browser.newShyTab()
+        XCTAssertFalse(browser.showsContinueCards)
+        XCTAssertTrue(browser.elsewhereOffers().isEmpty)
+    }
+
     /// Open tabs come before anything else on the empty field, most recent
     /// first and never the one in front; they come after the row Return
     /// takes once something is typed.

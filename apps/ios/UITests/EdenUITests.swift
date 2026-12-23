@@ -426,6 +426,35 @@ final class EdenUITests: XCTestCase {
         """
     }
 
+    func testContinueFromTwoDevices() throws {
+        app.terminate()
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"MacBook","kind":"mac","at":\(now),"seen":\(now - 120),"front":0,
+          "tabs":[{"title":"The winter garden","url":"\(try fixture("garden.html"))"}]},
+         {"device":"studio","name":"Studio","kind":"mac","at":\(now),"seen":\(now - 60),"front":0,
+          "tabs":[{"title":"Page One","url":"\(try fixture("page-one.html"))"}],
+          "closed":[{"title":"Page Two","url":"\(try fixture("page-two.html"))","at":\(now - 1)}]}]
+        """
+        app.launch()
+        let cards = all("continue-elsewhere")
+        let first = cards.element(boundBy: 0)
+        let second = cards.element(boundBy: 1)
+        XCTAssertTrue(first.wait(for: \.isHittable, toEqual: true, timeout: 8))
+        XCTAssertTrue(first.label.contains("Studio"))
+        if !second.isHittable { first.swipeLeft() }
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(second.label.contains("MacBook"))
+        shot("Continue on two devices")
+        second.swipeLeft()
+        let closed = all("last-closed").firstMatch
+        XCTAssertTrue(closed.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if !second.isHittable { closed.swipeRight() }
+        XCTAssertTrue(second.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        second.tap()
+        expectPage("The winter garden")
+    }
+
     func testReturnCardsFitBesideTheSidebar() throws {
         try XCTSkipIf(overview, "Uses the iPad sidebar")
         app.terminate()

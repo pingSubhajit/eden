@@ -169,7 +169,7 @@ public struct DeviceTabs: Codable, Equatable, Sendable {
     }
 }
 
-/// Your other devices' pages as this one offers them: one to carry on with,
+/// Your other devices' pages as this one offers them: those to carry on with,
 /// the ones just closed, and those answering to what is typed. Pure, so the
 /// tests can hold it; each app draws them.
 public enum Elsewhere {
@@ -195,14 +195,30 @@ public enum Elsewhere {
         }
     }
 
-    /// The page in front on the device put down most lately, in the last
-    /// quarter of an hour — unless it is already the page in front here.
-    /// `frontHere`: the page in front here, by History.identity.
+    /// One front page per recent device. Keep visible devices in place
+    /// as sync catches up, appending newcomers in order of last use.
+    public static func continuations(from devices: [DeviceTabs], now: Double,
+                                     keeping order: [String] = [], frontHere: String? = nil) -> [Offer] {
+        var included = Set<String>()
+        return devices.sorted { left, right in
+            let a = order.firstIndex(of: left.device) ?? order.endIndex
+            let b = order.firstIndex(of: right.device) ?? order.endIndex
+            if a != b { return a < b }
+            // Activity is rounded to the minute. A sync write within it
+            // shouldn't change which device comes first.
+            if left.seen == right.seen { return left.device < right.device }
+            return (left.seen ?? 0) > (right.seen ?? 0)
+        }.compactMap { device in
+            guard let seen = device.seen, now - seen < DeviceTabs.continueLife,
+                  let page = device.frontPage, let url = Continuity.page(URL(string: page.url)),
+                  History.identity(for: url) != frontHere, included.insert(device.device).inserted else { return nil }
+            return Offer(device: device, page: page)
+        }
+    }
+
+    /// Setup and the address field only have room for one page.
     public static func continuing(from devices: [DeviceTabs], now: Double, frontHere: String?) -> Offer? {
-        let lately = devices.filter { device in device.seen.map { now - $0 < DeviceTabs.continueLife } ?? false }
-        guard let device = lately.max(by: { ($0.seen ?? 0) < ($1.seen ?? 0) }), let page = device.frontPage,
-              let url = URL(string: page.url) else { return nil }
-        return History.identity(for: url) == frontHere ? nil : Offer(device: device, page: page)
+        continuations(from: devices, now: now, frontHere: frontHere).first
     }
 
     /// The pages closed on the other devices in the last few minutes, newest

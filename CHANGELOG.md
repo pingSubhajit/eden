@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, Continue cards sit below the New Tab field. On iPhone and iPad, swipe through them before Last closed. Each device used in the last 15 minutes gets its own card, and the cards stay in order while New Tab is open.
+- A device with no page to share no longer hides a recent page from another device.
+
 - On Mac and iPad, moving the pointer over the default browser card in the sidebar reveals a close button.
 - On iPhone and iPad, the cross on the message about a closed tab puts it away. It looked like a button and did nothing. On every device, Reopen and the like take a press anywhere at their end of the message.
 - Save, Add and Not now in the Mac's prompts, and the small crosses across Eden, no longer need such careful aim.

@@ -134,7 +134,12 @@ struct StartPage: View {
                         if visible { defaultOffer.appeared() }
                     }
             }
-            elsewhere
+            ContinuePages(browser.elsewhere) { pages in
+                elsewhere(pages)
+            }
+            // Two empty spaces can replace one draft with another
+            // without taking StartPage out of the view hierarchy.
+            .id(tab?.id ?? browser.spaceID)
             let pending = browser.pendingBookmarks
             if !pending.isEmpty {
                 section("Saved Pages") {
@@ -181,17 +186,15 @@ struct StartPage: View {
         return Elsewhere.closed(on: [here] + browser.elsewhere, now: now, openHere: browser.openHere, limit: 12)
     }
 
-    @ViewBuilder private var elsewhere: some View {
-        let now = Date().timeIntervalSince1970
-        let carry = Elsewhere.continuing(from: browser.elsewhere, now: now, frontHere: nil)
-        let closed = lastClosed(now: now)
-        if carry != nil || !closed.isEmpty {
-            let paired = carry != nil && !closed.isEmpty
+    @ViewBuilder private func elsewhere(_ pages: [Elsewhere.Offer]) -> some View {
+        let closed = lastClosed(now: Date().timeIntervalSince1970)
+        let count = pages.count + (closed.isEmpty ? 0 : 1)
+        if count > 0 {
             let gap: CGFloat = 12
             // Measure inside the page margins, after the sidebar has taken its share.
-            // When both cards fit, the row has nothing to scroll.
+            // A wide iPad shows two at a time, with more a swipe away.
             let cardWidth: (CGFloat, Axis) -> CGFloat = { width, _ in
-                guard paired else { return width }
+                guard count > 1 else { return width }
                 let half = (width - gap) / 2
                 return DeviceTabs.Kind.here == .ipad && half >= minimumCardWidth ? half : width - 28
             }
@@ -200,7 +203,7 @@ struct StartPage: View {
             let height = type == nil ? min(490, max(310, cardHeight)) : min(360, max(230, cardHeight * 0.7))
             ScrollView(.horizontal) {
                 HStack(spacing: gap) {
-                    if let carry {
+                    ForEach(pages, id: \.device) { carry in
                         Button { browser.open(carry, in: tab) } label: {
                             ReturnCard(browser: browser, offer: carry).frame(height: height)
                         }
