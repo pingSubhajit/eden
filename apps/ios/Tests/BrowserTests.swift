@@ -181,6 +181,58 @@ struct BrowserTests {
         #expect(browser.idle.used == before, "and it isn't use")
     }
 
+    /// A site's silent video used to show its tab as muted, and Unmute then
+    /// turned its sound on.
+    @Test func onlyWhatIsHeardOrMutedByHandShowsInItsTab() async throws {
+        let browser = browser(), tab = browser.newTab()
+        // In a window, without which nothing plays.
+        let stage = try #require(CardPictures.shared.stageInWindow())
+        stage.addSubview(tab.webView)
+        tab.webView.frame = stage.bounds
+        defer {
+            tab.webView.removeFromSuperview()
+            browser.close(tab)
+        }
+        // A second of 8-bit silence, which has a soundtrack all the same.
+        func bytes(_ value: Int, _ count: Int) -> [UInt8] { (0..<count).map { UInt8(value >> (8 * $0) & 255) } }
+        let head = Array("RIFF".utf8) + bytes(8036, 4) + Array("WAVEfmt ".utf8) + bytes(16, 4) + bytes(1, 2) + bytes(1, 2)
+        let wav = head + bytes(8000, 4) + bytes(8000, 4) + bytes(1, 2) + bytes(8, 2) + Array("data".utf8) + bytes(8000, 4)
+            + [UInt8](repeating: 128, count: 8000)
+        let source = "src='data:audio/wav;base64,\(Data(wav).base64EncodedString())'"
+        tab.webView.loadHTMLString("<title>In</title><audio muted loop \(source)></audio><audio loop \(source)></audio>",
+                                   baseURL: a)
+        for _ in 0..<300 where tab.title != "In" || tab.isLoading { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(tab.title == "In" && !tab.isLoading)
+        // Among the browser's tabs, which a blank one isn't yet.
+        browser.admitDestination(tab)
+        try #require(browser.tabs.contains { $0 === tab })
+        func become(_ state: Bool?) async throws {
+            for _ in 0..<500 where tab.mediaMuted != state { try await Task.sleep(for: .milliseconds(10)) }
+            try #require(tab.mediaMuted == state)
+        }
+        func ask(_ question: String) async -> Bool {
+            await tab.ask("(([site, song]) => \(question))(document.querySelectorAll('audio'))") as? Bool == true
+        }
+
+        #expect(await ask("(site.play(), true)"))
+        for _ in 0..<500 where await !ask("site.currentTime > 0.3") { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(await ask("site.currentTime > 0.3"))
+        #expect(tab.mediaMuted == nil, "the site plays it in silence")
+
+        #expect(await ask("(song.play(), true)"))
+        try await become(false)
+        tab.toggleMuted()
+        try await become(true)
+        #expect(await ask("song.muted && !song.paused"))
+        #expect(await ask("(song.pause(), true)"))
+        try await become(nil)
+        #expect(await ask("(song.play(), true)"))
+        try await become(true)
+        tab.toggleMuted()
+        try await become(false)
+        #expect(await ask("!song.muted && site.muted"), "only what was muted by hand is heard again")
+    }
+
     @Test func theIdleLockWaitsForUse() async throws {
         let patience = Duration.milliseconds(150)
         // How long nothing had been done each time it locked.

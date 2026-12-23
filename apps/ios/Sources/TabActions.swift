@@ -172,9 +172,10 @@ struct OpenInNewTab: View {
     }
 }
 
-/// WebKit on iOS has no public per-tab audio switch. Offer it for playing
-/// audio and video in the main document. A popup shares its opener's
-/// controller, so route each change by the web view that sent it.
+/// WebKit on iOS has no public per-tab audio switch. Offer it for audio and
+/// video in the main document: what is heard, and what it muted, as long as
+/// that plays on. A popup shares its opener's controller, so route each
+/// change by the web view that sent it.
 final class MediaRelay: NSObject, WKScriptMessageHandler {
     static let name = "edenPlayback"
     weak var browser: Browser?
@@ -189,13 +190,24 @@ final class MediaRelay: NSObject, WKScriptMessageHandler {
         tab?.mediaMuted = state == "idle" ? nil : state == "muted"
     }
 
+    /// Whether `m` is heard. Many sites have a video turning over in silence,
+    /// so one that is muted or has no soundtrack isn't.
+    static let heard = "m => !m.paused && !m.ended && !m.muted && m.volume > 0 && m.audioTracks?.length > 0"
+
     static let script = """
     (() => {
-      const playing = () => Array.from(document.querySelectorAll('audio,video')).filter(m => !m.paused && !m.ended);
+      const heard = \(heard);
+      const all = () => Array.from(document.querySelectorAll('audio,video'));
+      // What was muted from its tab, never what the site mutes itself: only
+      // this shows as muted, and only this is turned up again.
+      const hushed = new WeakSet();
       let last = 'idle';
       function update() {
-        const media = playing();
-        const state = !media.length ? 'idle' : media.every(m => m.muted) ? 'muted' : 'playing';
+        const media = all();
+        // Turned up again in the page's own player.
+        for (const item of media) if (!item.muted) hushed.delete(item);
+        const state = media.some(heard) ? 'playing'
+          : media.some(m => hushed.has(m) && !m.paused && !m.ended) ? 'muted' : 'idle';
         if (state !== last) {
           last = state;
           window.webkit.messageHandlers.edenPlayback.postMessage(state);
@@ -203,8 +215,13 @@ final class MediaRelay: NSObject, WKScriptMessageHandler {
       }
       for (const event of ['playing', 'pause', 'ended', 'emptied', 'volumechange'])
         document.addEventListener(event, update, true);
+      // A soundtrack can turn up after its video has begun.
+      document.addEventListener('timeupdate', ({ target }) => { if (last !== 'playing' && heard(target)) update(); }, true);
       globalThis.edenMute = muted => {
-        for (const item of playing()) item.muted = muted;
+        for (const item of all().filter(m => muted ? heard(m) : hushed.has(m))) {
+          if (muted) hushed.add(item);
+          item.muted = muted;
+        }
         update();
       };
     })();

@@ -205,10 +205,10 @@ final class UseRelay: NSObject, WKScriptMessageHandler {
         said = Date.now();
         window.webkit.messageHandlers.edenUse.postMessage(null);
       };
-      const heard = ({ target: m }) => !m.paused && !m.muted && m.volume > 0 && m.audioTracks?.length > 0;
+      const heard = \(MediaRelay.heard);
       addEventListener('keydown', tell, { capture: true, passive: true });
       // Sent a few times a second by whatever is playing.
-      addEventListener('timeupdate', event => { if (heard(event)) tell(event); }, { capture: true, passive: true });
+      addEventListener('timeupdate', event => { if (heard(event.target)) tell(event); }, { capture: true, passive: true });
     })();
     """
 }

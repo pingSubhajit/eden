@@ -56,6 +56,8 @@ final class Tab: NSObject, Identifiable {
     }
     var putAway = false
     @ObservationIgnored var lastUsed = Date()
+    /// True for a page you muted, false for one heard now, nil for neither:
+    /// what a site plays in silence is its own business (MediaRelay).
     var mediaMuted: Bool?
     var displayTitle: String { nickname ?? title }
     private(set) var progress = 0.0
