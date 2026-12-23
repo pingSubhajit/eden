@@ -19,6 +19,17 @@ final class IconPickTests: XCTestCase {
         XCTAssertNil(IconPick.site(URL(string: "file:///tmp/a.html")!))
     }
 
+    func testAPagesAnswerSaysWhichPageItIsAndWhetherAllOfItIsIn() throws {
+        let declared = [icon("https://example.com/a.png")]
+        let whole = try XCTUnwrap(IconPick.Answer(["url": "https://example.com/a/b", "finished": true, "icons": declared]))
+        XCTAssertEqual(whole.page, page)
+        XCTAssertTrue(whole.finished)
+        XCTAssertEqual(whole.icons, declared)
+        XCTAssertEqual(IconPick.Answer(["url": "https://example.com/", "finished": false, "icons": declared])?.finished, false)
+        XCTAssertNil(IconPick.Answer(["finished": true, "icons": declared]))
+        XCTAssertNil(IconPick.Answer(nil))
+    }
+
     func testACrispIconComesBeforeATinyOneAndTheTouchIcon() {
         let ranked = IconPick.rank([
             icon("/tiny.png", sizes: "16x16"),

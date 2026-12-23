@@ -154,6 +154,8 @@ extension Browser {
         }
         controller.addUserScript(WKUserScript(source: Veiling.picker, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: Tab.world))
+        controller.addUserScript(WKUserScript(source: IconRelay.script, injectionTime: .atDocumentEnd,
+                                              forMainFrameOnly: true, in: Tab.world))
         // A web link held is Eden's to preview, not the system's (LinkHold).
         controller.addUserScript(WKUserScript(source: LinkHold.callout, injectionTime: .atDocumentStart,
                                               forMainFrameOnly: true, in: Tab.world))

@@ -171,7 +171,14 @@ final class Tab: NSObject, Identifiable {
             return
         }
         browser?.history.record(url, title: title)
-        if built != nil { MainActor.assumeIsolated { SiteIcons.shared.learn(from: self, at: url) } }
+        MainActor.assumeIsolated { learnIcon(at: url) }
+    }
+
+    /// What its page declares as its site's icon, for its browser's to keep.
+    /// Not from a link's preview, which leaves no trace until it is kept.
+    @MainActor func learnIcon(at url: URL) {
+        guard isBuilt, !peeking else { return }
+        (browser?.icons ?? .shared).learn(from: self, at: url)
     }
 
     func keepPreview() {
@@ -257,6 +264,8 @@ final class Tab: NSObject, Identifiable {
         let scripts = configuration.userContentController
         scripts.removeScriptMessageHandler(forName: "edenPicture", contentWorld: Self.world)
         scripts.add(PictureRelay(), contentWorld: Self.world, name: "edenPicture")
+        scripts.removeScriptMessageHandler(forName: IconRelay.name, contentWorld: Self.world)
+        scripts.add(IconRelay(), contentWorld: Self.world, name: IconRelay.name)
         Shield.shared.protect(configuration.userContentController)
         browser?.prepare(configuration.userContentController, for: self)
         built = view

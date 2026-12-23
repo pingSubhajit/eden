@@ -18,7 +18,7 @@ public enum IconPick {
     }
 
     /// Asks the page what icons it declares, each as rel, href (made whole
-    /// by the page), sizes, type and media.
+    /// by the page), sizes, type and media (`Answer`).
     public static let probe = """
     (function () {
       var out = [];
@@ -35,9 +35,28 @@ public enum IconPick {
           media: (l.getAttribute('media') || '').toLowerCase()
         });
       }
-      return out;
+      return { url: document.URL, finished: document.readyState === 'complete', icons: out };
     })();
     """
+
+    /// What a page said to `probe`. Its own address comes with it, since the
+    /// page asked may have been left for another before it could answer.
+    public struct Answer {
+        public let page: URL
+        /// Whether all of it was in. Its scripts can declare another icon
+        /// until then.
+        public let finished: Bool
+        public let icons: [[String: String]]
+
+        public init?(_ answer: Any?) {
+            guard let answer = answer as? [String: Any],
+                  let page = (answer["url"] as? String).flatMap(URL.init(string:)),
+                  let icons = answer["icons"] as? [[String: String]] else { return nil }
+            self.page = page
+            self.icons = icons
+            finished = answer["finished"] as? Bool == true
+        }
+    }
 
     /// Declared icons tried for one page, best first; favicon.ico makes six.
     static let tried = 5

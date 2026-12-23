@@ -290,7 +290,8 @@ struct ElsewhereTests {
                               settings: settings, curtain: Curtain(file: folder.appendingPathComponent("hidden.json")),
                               library: SpaceLibrary(file: nil, store: defaults), pins: PinStore(file: nil, store: defaults),
                               stores: WebsiteStores(settings: defaults),
-                              pictures: CardPictures(fronts: ownFronts()), sessionFile: nil)
+                              pictures: CardPictures(fronts: ownFronts()),
+                              icons: SiteIcons(folder: folder.appendingPathComponent("icons")), sessionFile: nil)
         let syncing = Syncing(browser: browser)
         browser.sync = syncing
         return (browser, syncing)
