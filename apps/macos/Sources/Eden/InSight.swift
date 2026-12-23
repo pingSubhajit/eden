@@ -63,15 +63,28 @@ struct ColumnSight: Equatable {
 
     /// The band built for what the scroll shows, `seen`, in the rows' space:
     /// half a room more either side, so a row is there before it comes into
-    /// sight, its ends moved a sixth of a room at a time, so a scroll builds
-    /// a few rows at a time and lets a few go, rather than some on every
-    /// frame of it.
-    static func band(seen: CGRect, room: CGFloat) -> ClosedRange<CGFloat> {
+    /// sight. Move in sixths of a room. Keep up to one room behind the
+    /// scroll so reversing doesn't rebuild the same groups.
+    static func band(seen: CGRect, room: CGFloat,
+                     retaining previous: ClosedRange<CGFloat>? = nil) -> ClosedRange<CGFloat> {
         let room = max(room, minimumRoom)
-        let step = room / 6
-        let top = (seen.minY / step).rounded(.down) * step - room / 2
-        let bottom = (seen.maxY / step).rounded(.up) * step + room / 2
-        return top...max(top, bottom)
+        let steps: CGFloat = 6
+        let step = room / steps
+        // Count in whole steps before converting to points. A fractional
+        // step must give the same edge on the way back.
+        let first = (seen.minY / step).rounded(.down) - steps / 2
+        let last = max(first, (seen.maxY / step).rounded(.up) + steps / 2)
+        let top = first * step, bottom = last * step
+        // A jump past the next step starts afresh at its destination.
+        guard let previous, previous.lowerBound <= (first + 1) * step,
+              previous.upperBound >= (last - 1) * step else { return top...bottom }
+        if top < previous.lowerBound {
+            return top...max(bottom, min(previous.upperBound, (last + steps) * step))
+        }
+        if bottom > previous.upperBound {
+            return max(previous.lowerBound, (first - steps) * step)...bottom
+        }
+        return previous
     }
 
     /// The band around a line at `frame`, a room either side: the tab in
@@ -104,6 +117,12 @@ struct ColumnSight: Equatable {
 /// and every space's page drawn with it.
 @MainActor
 final class RowsInSight: ObservableObject {
+    /// A change of space counts even if the scroll shows the same rectangle.
+    struct Viewport: Equatable {
+        let rect: CGRect
+        let space: UUID
+    }
+
     /// The band built for what the scroll last showed (ColumnSight.band),
     /// and the space it showed it in: another space's band is not this
     /// one's.
@@ -111,20 +130,23 @@ final class RowsInSight: ObservableObject {
     /// How tall the scroll's room is, under the pins, as last measured.
     private(set) var room: CGFloat = 900
     /// What the scroll last showed, and of which space's rows.
-    private var seen: (rect: CGRect, space: UUID)?
+    private var seen: Viewport?
 
-    /// The scroll shows `seen`, in the rows' space, of `space`'s rows. No
-    /// more of it than the room: rows that fit stand in a scroll as tall as
-    /// they are, and so does a column that doesn't fit until it knows it
-    /// doesn't; taken whole, its first drawing built every row.
-    func saw(_ seen: CGRect, in space: UUID) {
-        self.seen = (seen, space)
-        let shown = CGRect(x: seen.minX, y: seen.minY, width: seen.width, height: min(seen.height, room))
-        let rows = ColumnSight.band(seen: shown, room: room)
-        guard band?.space != space || band?.rows != rows else { return }
+    func saw(_ view: Viewport) {
+        seen = view
+        draw(view, retaining: band?.space == view.space ? band?.rows : nil)
+    }
+
+    /// Limit the first drawing to the room under the pins. Until the
+    /// column knows it won't fit, the scroll can be as tall as every row.
+    private func draw(_ view: Viewport, retaining previous: ClosedRange<CGFloat>?) {
+        var shown = view.rect
+        shown.size.height = min(shown.height, room)
+        let rows = ColumnSight.band(seen: shown, room: room, retaining: previous)
+        guard band?.space != view.space || band?.rows != rows else { return }
         // Rows that come with a scroll come at once: they are out of sight,
         // and nothing about them is to be animated.
-        Self.still { band = (space, rows) }
+        Self.still { band = (view.space, rows) }
     }
 
     /// The room under the pins, measured: it sets the margins and whether
@@ -136,7 +158,7 @@ final class RowsInSight: ObservableObject {
             objectWillChange.send()
             self.room = room
         }
-        if let seen { saw(seen.rect, in: seen.space) }
+        if let seen { draw(seen, retaining: nil) }
     }
 
     /// A change to what is built, with nothing animated.

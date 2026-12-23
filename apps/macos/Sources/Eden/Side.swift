@@ -429,9 +429,9 @@ struct SideBar: View {
                             }
                             // What the scroll shows, for the lines built
                             // round it (InSight).
-                            .onGeometryChange(for: CGRect.self, of: { $0.bounds(of: .scrollView) ?? .zero }) {
-                                [inSight, space = browser.spaceID] seen in inSight.saw(seen, in: space)
-                            }
+                            .onGeometryChange(for: RowsInSight.Viewport.self, of: { [space = browser.spaceID] proxy in
+                                .init(rect: proxy.bounds(of: .scrollView) ?? .zero, space: space)
+                            }) { [inSight] view in inSight.saw(view) }
                         }
                         // While the rows fit: still, and only as tall as they
                         // are, the room under them the window's to be dragged
