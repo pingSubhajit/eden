@@ -53,6 +53,7 @@ struct AddressPill: View {
     /// Held: the page menu. None, on the iPad, whose bar has its own.
     var hold: (() -> Void)?
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.greys) private var greys
 
     var body: some View {
         let f = max(0, min(1, fold))
@@ -195,6 +196,9 @@ struct AddressPill: View {
     /// the pill, so its tap is never the pill's.
     private func reloadButton(_ tab: Tab, shown: CGFloat) -> some View {
         ReloadButton(tab: tab, size: CGSize(width: Metrics.pillEnd, height: height))
+            .font(.footnote.weight(.semibold))
+            .foregroundStyle(greys.muted)
+            .buttonStyle(.plain)
             // In from the end, as far as the capsule's curve.
             .padding(.trailing, Metrics.pillGap)
             .opacity(Double(shown))
@@ -227,11 +231,12 @@ struct AddressMark: View {
     }
 }
 
-/// Reload, or Stop while the page loads.
+/// Reload, or Stop while the page loads, drawn as its place has it.
 struct ReloadButton: View {
-    let tab: Tab
+    let tab: Tab?
     let size: CGSize
-    @Environment(\.greys) private var greys
+
+    private var stops: Bool { tab?.isLoading == true }
 
     /// Stop always, Reload where Settings hasn't taken it away.
     static func shows(for tab: Tab?) -> Bool {
@@ -242,17 +247,15 @@ struct ReloadButton: View {
     var body: some View {
         Button {
             Feel.tick.play()
-            if tab.isLoading { tab.stop() } else { tab.reload() }
+            if stops { tab?.stop() } else { tab?.reload() }
         } label: {
-            Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+            Label(stops ? "Stop" : "Reload", systemImage: stops ? "xmark" : "arrow.clockwise")
+                .labelStyle(.iconOnly)
                 .transaction { $0.animation = nil }
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(greys.muted)
                 .frame(width: size.width, height: size.height)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(tab.isLoading ? "Stop" : "Reload")
+        .disabled(tab?.url == nil)
         .accessibilityIdentifier("reload")
     }
 }

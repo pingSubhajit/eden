@@ -2,8 +2,8 @@ import EdenCore
 import SwiftUI
 
 // The iPad's column round its pages of tabs (PadRows.swift): over them the
-// way to put it away, Back and Forward, and the address; under them the
-// spaces and Settings.
+// way to put it away, Reload, Back and Forward, and the address; under them
+// the spaces and Settings.
 
 extension ColumnLook {
     /// The band across the top, and the address under it.
@@ -81,6 +81,9 @@ struct PadColumn: View {
                 .accessibilityIdentifier(over ? "keep-column" : "hide-column")
             Spacer(minLength: 0)
             Group {
+                if tab?.isLoading == true || browser.settings.phone.showReload {
+                    ReloadButton(tab: tab, size: ColumnPress.size)
+                }
                 TravelButton(tab: tab, way: .back, size: ColumnPress.size)
                 TravelButton(tab: tab, way: .forward, size: ColumnPress.size)
             }
@@ -122,9 +125,11 @@ struct PadColumn: View {
 }
 
 /// One of the column's own buttons: its symbol alone, a ground coming under
-/// it with the pointer or a finger.
+/// it with the pointer or a finger. A little narrower where the column is at
+/// its narrowest and a window's own buttons are beside them.
 struct ColumnPress: ButtonStyle {
     static let size = CGSize(width: ColumnLook.button, height: ColumnLook.head)
+    private static let narrowest: CGFloat = 30
 
     func makeBody(configuration: Configuration) -> some View {
         Pressed(configuration: configuration)
@@ -143,7 +148,8 @@ struct ColumnPress: ButtonStyle {
                 // On a bold colour even the faint grey is strong: what can't
                 // be pressed is fainter still there.
                 .foregroundStyle(isEnabled ? greys.muted : greys.strong ? greys.muted.opacity(0.4) : greys.faint)
-                .frame(width: size.width, height: size.height)
+                .frame(minWidth: narrowest, maxWidth: size.width)
+                .frame(height: size.height)
                 .background {
                     RoundedRectangle(cornerRadius: ColumnLook.radius - 2, style: .continuous)
                         .fill(isEnabled && (hovering || configuration.isPressed) ? greys.hover : .clear)
@@ -158,7 +164,8 @@ struct ColumnPress: ButtonStyle {
 // MARK: - the address
 
 /// The page in front's address, at the head of the column: a tap types over
-/// it. Reload and the page's menu are at its end.
+/// it. The page's menu is at its end, on its own: with Reload beside it, one
+/// was often pressed for the other.
 private struct ColumnAddress: View {
     let browser: Browser
     let column: ColumnState
@@ -201,18 +208,12 @@ private struct ColumnAddress: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction { tap() }
             .accessibilityIdentifier("address")
-            if let tab, ReloadButton.shows(for: tab) {
-                ReloadButton(tab: tab, size: CGSize(width: 34, height: ColumnLook.address))
-            }
-            BrowserMenu(browser: browser, tab: tab, sheet: $sheet, besideNewTab: true, onPage: column.pick, newTab: newTab)
-                .labelStyle(.iconOnly)
+            BrowserMenu(browser: browser, tab: tab, sheet: $sheet, besideNewTab: true, onPage: column.pick, newTab: newTab,
+                        size: CGSize(width: 44, height: ColumnLook.address))
                 .font(.system(size: 15, weight: .medium))
                 .foregroundStyle(greys.muted)
-                .frame(width: 38, height: ColumnLook.address)
-                .contentShape(Rectangle())
                 .menuStyle(.button)
                 .buttonStyle(.plain)
-                .padding(.trailing, 2)
         }
         .frame(height: ColumnLook.address)
         .background { shape.fill(hovering ? greys.wash : greys.tile) }

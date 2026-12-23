@@ -439,8 +439,14 @@ private struct PadBar: View {
         let late = max(0, shown * 2 - 1)
         return ZStack(alignment: .topLeading) {
             piece(fold, height: height, shown: shown) {
-                Button("Show Sidebar", systemImage: "sidebar.leading", action: show)
-                    .accessibilityIdentifier("show-column")
+                Button(action: show) {
+                    // All of the glass takes the tap, not the symbol alone.
+                    Label("Show Sidebar", systemImage: "sidebar.leading")
+                        .labelStyle(.iconOnly)
+                        .frame(width: Metrics.bar, height: Metrics.bar)
+                        .contentShape(Circle())
+                }
+                .accessibilityIdentifier("show-column")
             }
             .offset(x: from(glass.minX, to: first, shown))
             piece(fold, height: height, shown: shown) { TravelButton(tab: tab, way: .back) }
@@ -460,11 +466,8 @@ private struct PadBar: View {
         ZStack {
             if fold < 0.5 {
                 content()
-                    .labelStyle(.iconOnly)
                     .font(.title3.weight(.medium))
                     .buttonStyle(.plain)
-                    .frame(width: Metrics.bar, height: Metrics.bar)
-                    .contentShape(Circle())
                     .scaleEffect(height / Metrics.bar)
                     .opacity(1 - fold * 2)
                     .modifier(Leaving(shown: shown))

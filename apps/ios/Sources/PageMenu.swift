@@ -437,6 +437,8 @@ struct BrowserMenu: View {
     var onPage: () -> Void = {}
     /// A new tab, private when asked, with the field up to type in.
     let newTab: (_ private: Bool) -> Void
+    /// All of it opens the menu, not its three dots alone.
+    var size = CGSize(width: Metrics.bar, height: Metrics.bar)
     @State private var asking: PinAsk?
 
     var body: some View {
@@ -462,6 +464,9 @@ struct BrowserMenu: View {
             }
         } label: {
             Label("More", systemImage: "ellipsis")
+                .labelStyle(.iconOnly)
+                .frame(width: size.width, height: size.height)
+                .contentShape(Rectangle())
         }
         .accessibilityIdentifier("menu")
         .pinQuestions($asking, browser: browser)
