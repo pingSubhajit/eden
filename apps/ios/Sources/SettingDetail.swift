@@ -26,7 +26,7 @@ struct SettingDetail: View {
             case .history: history
             case .data, .cookies:
                 WebsiteData(browser: browser, all: setting == .cookies)
-                    .id(browser.space.storeKey(profileHome: Space.firstID))
+                    .id(browser.space.storeKey(profileHome: browser.library.profile.home))
             case .privacy: privacy
             default: EmptyView()
             }
@@ -273,8 +273,8 @@ private struct WebsiteData: View {
 
     var body: some View {
         let store = browser.store(for: .space(browser.spaceID))
-        let key = browser.space.storeKey(profileHome: Space.firstID)
-        let names = browser.spaces.filter { $0.storeKey(profileHome: Space.firstID) == key }.map(\.name)
+        let key = browser.space.storeKey(profileHome: browser.library.profile.home)
+        let names = browser.spaces.filter { $0.storeKey(profileHome: browser.library.profile.home) == key }.map(\.name)
         List {
             Section {
                 if working { ProgressView() }
@@ -310,7 +310,7 @@ private struct WebsiteData: View {
         .confirmationDialog(target.map { "Remove data for \($0.displayName)?" } ?? "Clear cookies and cache?",
                             isPresented: $asking, titleVisibility: .visible) {
             Button("Clear data", role: .destructive) {
-                guard browser.space.storeKey(profileHome: Space.firstID) == key else { return }
+                guard browser.space.storeKey(profileHome: browser.library.profile.home) == key else { return }
                 let record = target
                 working = true
                 Task {

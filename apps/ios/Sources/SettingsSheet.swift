@@ -11,7 +11,13 @@ struct SettingsSheet: View {
     var body: some View {
         NavigationStack {
             page(nil)
-                .navigationDestination(for: SettingsPage.self) { section in page(section) }
+                .navigationDestination(for: SettingsPage.self) { section in
+                    if section == .spaces {
+                        SpaceSettings(browser: browser) { dismiss() }
+                    } else {
+                        page(section)
+                    }
+                }
                 .navigationDestination(for: PhoneSetting.self) { setting in
                     SettingDetail(setting: setting, browser: browser, settings: settings)
                         .toolbar { done }
@@ -23,14 +29,13 @@ struct SettingsSheet: View {
         .onChange(of: settings.phone.textSize) { applyPageStyles() }
         .onChange(of: settings.phone.sharePictures) { browser.sync?.picturePreferenceChanged() }
         .onChange(of: settings.blocks) { browser.applyBlocking() }
-        .onChange(of: settings.usesSpaces) { _, enabled in
-            if !enabled { browser.leaveSpaces() }
-            browser.pinsChanged()
+        .onChange(of: settings.usesSpaces) { _, _ in
+            browser.spacesPreferenceChanged()
         }
     }
 
     private func applyPageStyles() {
-        for tab in browser.tabs where tab.isBuilt { tab.applyPageStyle() }
+        for tab in browser.siblings.flatMap(\.tabs) where tab.isBuilt { tab.applyPageStyle() }
     }
 
     private var done: some ToolbarContent {
@@ -120,7 +125,7 @@ struct SettingsSheet: View {
                     HStack(spacing: 12) {
                         SettingIcon(symbol: item.page.icon)
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(item.page.title).font(.body.weight(.medium))
+                            Text(item.page == .spaces ? "Spaces and Profiles" : item.page.title).font(.body.weight(.medium))
                             Text(item.subtitle).font(.footnote).foregroundStyle(Palette.ink.opacity(0.68))
                         }
                         Spacer(minLength: 0)
@@ -137,6 +142,75 @@ struct SettingsSheet: View {
     }
 
     private var divider: some View { Divider().padding(.leading, 62) }
+}
+
+/// Keep the same setting rows and bindings as search. In their own page,
+/// the two management links show the space and profile in front.
+private struct SpaceSettings: View {
+    let browser: Browser
+    let done: () -> Void
+    @Environment(\.dismiss) private var back
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Settings", systemImage: "chevron.left") { back() }
+                    .labelStyle(.titleAndIcon)
+                Spacer()
+                Button("Done", action: done).fontWeight(.semibold)
+            }
+            .buttonStyle(.plain)
+            .font(.subheadline)
+            .frame(minHeight: 44)
+            .padding(.horizontal, 24)
+            .padding(.top, 12)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("Spaces and Profiles").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
+                        .padding(.horizontal, 14).padding(.vertical, 16)
+                    ForEach(SettingGroup.groups(on: .spaces, matching: "")) { group in
+                        ForEach(group.rows) { line in
+                            Divider().padding(.horizontal, 14)
+                            SettingRow(line: line, browser: browser, settings: browser.settings, onPaper: true)
+                        }
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.bottom, 24)
+            }
+        }
+        .foregroundStyle(Paper.ink)
+        .background(Paper.page)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+struct SpaceSwitch: ToggleStyle {
+    var showsLabel = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            Feel.tick.play()
+            withAnimation(Motion.quick) { configuration.isOn.toggle() }
+        } label: {
+            HStack {
+                if showsLabel {
+                    configuration.label
+                    Spacer(minLength: 0)
+                }
+                Capsule().fill(configuration.isOn ? Paper.ink : Paper.rule)
+                    .frame(width: 48, height: 28)
+                    .overlay(alignment: configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(Paper.page).frame(width: 22, height: 22).padding(3)
+                    }
+            }
+            .frame(minHeight: 44).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch)
+        }
+    }
 }
 
 private extension View {
@@ -167,9 +241,11 @@ private struct SettingRow: View {
     let line: SettingLine
     let browser: Browser
     @Bindable var settings: Settings
+    var onPaper = false
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.openURL) private var openURL
     @State private var expanded = false
+    @State private var showingProfiles = false
     @State private var showingSpaces = false
     @State private var showingWelcome = false
 
@@ -182,10 +258,10 @@ private struct SettingRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("setting-" + line.id.rawValue)
-            case .manageSpaces, .welcome, .defaultBrowser, .report:
+            case .manageSpaces, .profiles, .welcome, .defaultBrowser, .report:
                 Button(action: open) {
                     layout {
-                        if line.id == .manageSpaces || line.id == .welcome { Chevron() }
+                        if line.id == .manageSpaces || line.id == .profiles || line.id == .welcome { Chevron() }
                         else { Image(systemName: "arrow.up.right").foregroundStyle(Palette.ink.opacity(0.68)) }
                     }
                 }
@@ -208,6 +284,9 @@ private struct SettingRow: View {
         .padding(14)
         .disabled((line.id == .manageSpaces || line.id == .external) && !settings.usesSpaces)
         .opacity((line.id == .manageSpaces || line.id == .external) && !settings.usesSpaces ? 0.45 : 1)
+        .sheet(isPresented: $showingProfiles) {
+            if let profiles = browser.profiles { ProfilesSheet(profiles: profiles) }
+        }
         .sheet(isPresented: $showingSpaces) { SpacesSheet(browser: browser) }
         .fullScreenCover(isPresented: $showingWelcome) { Welcome(browser: browser, replay: true) { showingWelcome = false } }
     }
@@ -215,6 +294,7 @@ private struct SettingRow: View {
     private func open() {
         switch line.id {
         case .manageSpaces: showingSpaces = true
+        case .profiles: showingProfiles = true
         case .welcome: showingWelcome = true
         case .defaultBrowser:
             if let url = URL(string: UIApplication.openDefaultApplicationsSettingsURLString) { openURL(url) }
@@ -230,6 +310,8 @@ private struct SettingRow: View {
         case .downloads:
             let folder = settings.phone.downloadFolder
             return folder.isEmpty ? Downloads.place : "Downloads › " + folder
+        case .manageSpaces where onPaper && settings.usesSpaces: return browser.space.name
+        case .profiles where onPaper || browser.profiles?.several == true: return "Using " + browser.profile.name
         case .pins: return "Rows and squares in " + browser.space.name
         case .external where !settings.usesSpaces: return "Turn on Spaces to choose."
         default: return line.detail
@@ -238,7 +320,18 @@ private struct SettingRow: View {
 
     private func layout<T: View>(@ViewBuilder trailing: () -> T) -> some View {
         HStack(alignment: .center, spacing: 12) {
-            SettingIcon(symbol: line.icon)
+            if onPaper {
+                switch line.id {
+                case .profiles:
+                    ProfileMark(name: browser.profile.name, size: 36)
+                case .manageSpaces:
+                    SpaceMark(space: browser.space, size: 36)
+                default:
+                    Image(systemName: line.icon).frame(width: 36).accessibilityHidden(true)
+                }
+            } else {
+                SettingIcon(symbol: line.icon)
+            }
             let layout = type.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
                 : AnyLayout(HStackLayout(spacing: 8))
             layout {
@@ -311,11 +404,18 @@ private struct SettingRow: View {
             .labelsHidden().tint(Palette.ink)
         case .desktop: toggle($settings.phone.desktop)
         case .twins: toggle($settings.readsTwins, "reads-twins")
-        case .spaces: toggle($settings.usesSpaces, "uses-spaces")
+        case .spaces:
+            Toggle("Spaces", isOn: $settings.usesSpaces).toggleStyle(SpaceSwitch())
+                .accessibilityIdentifier("uses-spaces")
         case .external:
             Picker(line.title, selection: $settings.phone.externalSpace) {
                 Text("Current").tag(nil as UUID?)
-                ForEach(browser.spaces) { space in Text(space.name).tag(Optional(space.id)) }
+                ForEach(browser.siblings, id: \.library.profile.id) { owner in
+                    ForEach(owner.spaces) { space in
+                        Text(browser.siblings.count > 1 ? "\(owner.profile.name) › \(space.name)" : space.name)
+                            .tag(Optional(space.id))
+                    }
+                }
             }
             .labelsHidden().tint(Palette.ink)
         case .blocks: toggle($settings.blocks)

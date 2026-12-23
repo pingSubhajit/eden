@@ -4,13 +4,11 @@ import Observation
 import WebKit
 
 // Spaces on iPhone and iPad, as on the Mac: separate sets of tabs, each with
-// its name, icon and colour, signed in where Personal is or with cookies and
-// sign-ins of its own. Off unless turned on in Settings; until then there is
-// one space, Personal, and nothing about it shows.
+// its name, icon and colour. When spaces are off each profile shows its
+// home, keeping the others for when they are turned back on.
 //
-// The spaces are the Mac's spaces.json, by the same rules (SpacesFile); this
-// device shows Personal's, and keeps any other profile's as the file has
-// them. Each space keeps its tabs in a file of its own — Personal's in
+// All profiles use one spaces.json, by the Mac's rules (SpacesFile).
+// Each space keeps its tabs in a file of its own — Personal's in
 // tabs.json, as before spaces, the others' beside it — and every space's tabs
 // come back at launch, each page made only once it is shown. A private tab
 // belongs to no space, and is never written anywhere.
@@ -23,14 +21,30 @@ enum TabOwner: Hashable {
     case `private`
 }
 
-/// The spaces, as spaces.json keeps them: every profile's, though this
-/// device shows Personal's alone.
+/// All profiles edit one file. A browser sees only its own spaces.
 @Observable
 final class SpaceLibrary {
-    /// Every profile's, repaired (SpacesFile).
-    private(set) var all: [Space]
-    /// Whether one has been moved: the order is the user's from then on.
-    @ObservationIgnored private var orderKept: Bool
+    @Observable fileprivate final class Contents {
+        var all: [Space] = []
+        var orderKept = false
+    }
+
+    let profile: Profile
+    private let contents: Contents
+    var all: [Space] { contents.all }
+    private var orderKept: Bool { contents.orderKept }
+
+    init(sharing library: SpaceLibrary, profile: Profile) {
+        self.profile = profile
+        contents = library.contents
+        file = library.file
+        store = library.store
+        damaged = Backups.Recovery.spaces.pending(profile.id, in: store)
+        if space(profile.home) == nil {
+            replace([profile.first] + spaces, told: false)
+        }
+    }
+
     @ObservationIgnored private let file: URL?
     @ObservationIgnored private let store: UserDefaults
     /// The file wouldn't read, or is gone though it was written: what it
@@ -45,9 +59,11 @@ final class SpaceLibrary {
 
     /// `file`: nil keeps nothing (tests).
     init(file: URL? = Store.file("spaces.json"), store: UserDefaults = Store.settings) {
+        profile = .personal
+        contents = Contents()
         self.file = file
         self.store = store
-        orderKept = store.bool(forKey: SpaceLibrary.orderKeptKey)
+        contents.orderKept = store.bool(forKey: SpaceLibrary.orderKeptKey)
         var saved: [Space] = []
         if let file {
             let existed = FileManager.default.fileExists(atPath: file.path)
@@ -59,27 +75,29 @@ final class SpaceLibrary {
             }
             damaged = Backups.Recovery.spaces.pending(Space.personalProfileID, in: store)
         }
-        all = SpacesFile.spaces(from: saved, orderKept: orderKept) { _ in nil }
+        contents.all = SpacesFile.spaces(from: saved, orderKept: contents.orderKept) { _ in nil }
     }
 
     /// What it holds is known again (Syncing).
     func recovered() {
-        if damaged { Backups.Recovery.spaces.finish(Space.personalProfileID, in: store) }
+        if damaged { Backups.Recovery.spaces.finish(profile.id, in: store) }
         damaged = false
     }
 
-    /// Personal's spaces, in their order.
+    /// This profile's spaces, in their order.
     var spaces: [Space] {
-        SpacesFile.spaces(of: Space.personalProfileID, in: all, saved: all, orderKept: orderKept) { _ in nil }
+        SpacesFile.spaces(of: profile.id, in: all, saved: all, orderKept: orderKept) { _ in profile.home }
     }
 
-    func space(_ id: UUID) -> Space? { all.first { $0.id == id } }
+    func space(_ id: UUID) -> Space? { all.first { $0.id == id && $0.profileID == profile.id } }
 
     /// A new space, at the end.
     @discardableResult
-    func add(named name: String, icon: String?, colour: Int, sharesSignIns: Bool) -> Space {
+    func add(named name: String, icon: String?, colour: Int, sharesSignIns: Bool,
+             gradient: SpaceGradient? = nil, strength: SpaceStrength? = nil) -> Space {
         let made = Space(id: UUID(), name: name, colour: colour, icon: icon ?? SpaceAppearance.freeIcon(among: spaces),
-                         sharesSignIns: sharesSignIns)
+                         sharesSignIns: sharesSignIns, profile: profile.isPersonal ? nil : profile.id,
+                         gradient: gradient, strength: strength)
         replace(spaces + [made])
         return made
     }
@@ -90,32 +108,59 @@ final class SpaceLibrary {
     func edit(_ id: UUID, _ edit: (inout Space) -> Void) {
         var list = spaces
         guard let at = list.firstIndex(where: { $0.id == id }) else { return }
-        let signIns = list[at].sharesSignIns
+        let before = list[at]
         edit(&list[at])
-        list[at].sharesSignIns = signIns
+        list[at].sharesSignIns = before.sharesSignIns
         if list[at].name.trimmingCharacters(in: .whitespaces).isEmpty { return }
+        if !store.bool(forKey: looksKey), before.look != list[at].look || before.strength != list[at].strength {
+            var touched = Set(store.stringArray(forKey: editsKey) ?? [])
+            touched.insert(id.uuidString)
+            store.set(Array(touched), forKey: editsKey)
+        }
         replace(list)
     }
 
-    /// Moved to `index` among Personal's spaces; the order is the user's
-    /// from then on.
-    func move(_ id: UUID, to index: Int) {
-        var list = spaces
-        guard let from = list.firstIndex(where: { $0.id == id }), list.indices.contains(index), from != index else { return }
-        list.move(fromOffsets: IndexSet(integer: from), toOffset: index > from ? index + 1 : index)
-        orderKept = true
+    private var looksKey: String { "sync.spaceLooks." + profile.id.uuidString }
+    private var editsKey: String { looksKey + ".edited" }
+
+    /// Older builds carried appearance records without editing them. Take
+    /// those in once before a missing look can mean a deletion. Leave alone
+    /// any space the user already recoloured offline after the upgrade.
+    func adoptLooks(_ agreed: [String: String]) {
+        guard !store.bool(forKey: looksKey) else { return }
+        let touched = Set(store.stringArray(forKey: editsKey) ?? [])
+        let before = spaces
+        let after = SyncItems.adoptingSpaceLooks(agreed, in: before)
+        let mark = Disk.mark()
+        adopt(zip(before, after).map { touched.contains($0.id.uuidString) ? $0 : $1 })
+        guard Disk.drain(since: mark) else { return }
+        store.set(true, forKey: looksKey)
+        store.removeObject(forKey: editsKey)
+    }
+
+    /// The switcher can put spaces from different profiles side by side.
+    /// Only the moved space's profile can have changed its own sync order.
+    func move(_ id: UUID, before next: UUID?) {
+        var list = all
+        guard let from = list.firstIndex(where: { $0.id == id && $0.profileID == profile.id }) else { return }
+        let to = next.flatMap { next in list.firstIndex { $0.id == next } } ?? list.endIndex
+        guard to != from, to != from + 1 else { return }
+        list.move(fromOffsets: IndexSet(integer: from), toOffset: to)
+        contents.orderKept = true
         store.set(true, forKey: SpaceLibrary.orderKeptKey)
-        replace(list)
+        contents.all = list
+        save()
+        changed?()
     }
 
     /// Gone from the list. Never the first space: it is where everything was
     /// before there were spaces.
     func remove(_ id: UUID) {
-        guard id != Space.firstID else { return }
+        guard id != profile.home else { return }
         replace(spaces.filter { $0.id != id })
     }
 
-    /// Personal's spaces as another device left them (Syncing): not told
+    /// This profile's spaces as another device left them (Syncing): not told
     /// back as a change of this device's.
     func adopt(_ spaces: [Space]) {
         guard spaces != self.spaces else { return }
@@ -131,8 +176,18 @@ final class SpaceLibrary {
         store.set(true, forKey: SpaceLibrary.keptKey)
     }
 
-    private func replace(_ personal: [Space], told: Bool = true) {
-        all = SpacesFile.replacing(profile: Space.personalProfileID, in: all, with: personal)
+    private func replace(_ spaces: [Space], told: Bool = true) {
+        // Sync delivers one profile at a time. Refill its places in the
+        // switcher so a rename or a sync never regroups the other spaces.
+        let updated = SpacesFile.replacing(profile: profile.id, in: [], with: spaces)
+        let kept = Set(updated.map(\.id))
+        var next = updated.makeIterator()
+        var result = all.compactMap { old -> Space? in
+            guard old.profileID == profile.id else { return old }
+            return kept.contains(old.id) ? next.next() : nil
+        }
+        result.append(contentsOf: next)
+        contents.all = result
         save()
         if told { changed?() }
     }
@@ -160,7 +215,12 @@ final class WebsiteStores {
     }
 
     func store(for key: SpaceStoreKey) -> WKWebsiteDataStore {
-        guard case .space(let id) = key else { return Tab.ordinaryStore }
+        let id: UUID
+        switch key {
+        case .profile(Space.personalProfileID): return Tab.ordinaryStore
+        case .profile(let profile): id = profile
+        case .space(let space): id = space
+        }
         if let store = made[id] { return store }
         let store = WKWebsiteDataStore(forIdentifier: identifier(for: id))
         SessionCookies.shared.keep(store, restoring: true)
@@ -237,11 +297,28 @@ final class WebsiteStores {
 }
 
 extension Browser {
-    /// Personal's spaces, in their order.
+    /// This profile's spaces, in their order.
     var spaces: [Space] { library.spaces }
 
+    /// Only the switcher spans profiles. A profile missing on this device
+    /// keeps its records on disk but cannot open a space here.
+    var switchableSpaces: [Space] {
+        guard let profiles, profiles.several else { return spaces }
+        return library.all.filter { profiles.browser($0.profileID) != nil }
+    }
+
+    func spaceOwner(_ profileID: UUID) -> Browser? {
+        profileID == library.profile.id ? self : profiles?.browser(profileID)
+    }
+
+    func selectSpace(_ space: Space) {
+        guard let owner = spaceOwner(space.profileID), owner.library.space(space.id) != nil else { return }
+        owner.enter(space.id)
+        profiles?.open(space.profileID)
+    }
+
     /// The space in front.
-    var space: Space { library.space(spaceID) ?? Space.first() }
+    var space: Space { library.space(spaceID) ?? library.profile.first }
 
     /// The tabs of the space in front, in their order.
     var spaceTabs: [Tab] { spaceTabs(in: spaceID) }
@@ -256,15 +333,17 @@ extension Browser {
         case .space(let id):
             // A space gone meanwhile never borrows Personal's sign-ins.
             guard let space = library.space(id) else { return .nonPersistent() }
-            return stores.store(for: space.storeKey(profileHome: Space.firstID))
+            return stores.store(for: space.storeKey(profileHome: library.profile.home))
         }
     }
 
-    /// A new space, signed in where Personal is or starting afresh with
+    /// A new space, sharing the profile’s sign-ins or starting afresh with
     /// cookies and sign-ins of its own, in front.
     @discardableResult
-    func addSpace(named name: String, icon: String? = nil, colour: Int = 0, sharesSignIns: Bool) -> Space {
-        let made = library.add(named: name, icon: icon, colour: colour, sharesSignIns: sharesSignIns)
+    func addSpace(named name: String, icon: String? = nil, colour: Int = 0, sharesSignIns: Bool,
+                  gradient: SpaceGradient? = nil, strength: SpaceStrength? = nil) -> Space {
+        let made = library.add(named: name, icon: icon, colour: colour, sharesSignIns: sharesSignIns,
+                               gradient: gradient, strength: strength)
         // With the pins every space shows, beside an empty tab.
         pinsChanged()
         enter(made.id)
@@ -279,10 +358,17 @@ extension Browser {
         if inFront { announce("“\(space.name)” was deleted on another device") }
     }
 
-    /// Spaces turned off: back to Personal. The others keep their tabs,
+    func spacesPreferenceChanged() {
+        for owner in siblings {
+            if !settings.usesSpaces { owner.leaveSpaces() }
+            owner.pinsChanged()
+        }
+    }
+
+    /// Spaces turned off: back to the profile’s home. The others keep their tabs,
     /// files and sign-ins, for when they are turned on again.
     func leaveSpaces() {
-        enter(Space.firstID)
+        enter(library.profile.home)
         // A shared pin in front waits with the others, out of sight.
         if let tab = active, tab.pin != nil, !shownPins.contains(where: { $0.tab === tab }) {
             selectLastOpenTab()

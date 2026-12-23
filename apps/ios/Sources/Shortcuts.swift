@@ -154,6 +154,8 @@ struct BrowserKeys: ViewModifier {
     let typing: Typing
     let sheet: Binding<BrowserSheet?>
     var column: ColumnState? = nil
+    var sidebarSpace: ((BrowserSheet) -> Void)? = nil
+    var editingSpace = false
     var deckPrivate: Bool? = nil
     /// Puts the iPad's column away, or back.
     var toggleColumn: (() -> Void)? = nil
@@ -184,11 +186,16 @@ struct BrowserKeys: ViewModifier {
     }
 
     private var available: Bool {
-        !browser.privateLocked && browser.peek == nil && browser.picking == nil && sheet.wrappedValue == nil
+        !editingSpace && column?.showingSpaces != true && !browser.privateLocked && browser.peek == nil && browser.picking == nil && sheet.wrappedValue == nil
             && column?.renaming == nil && column?.asking == nil && column?.askingGroup == nil
     }
 
     fileprivate func show(_ which: BrowserSheet) {
+        if let sidebarSpace, which == .spaces || which == .newSpace {
+            typing.cancel()
+            sidebarSpace(which)
+            return
+        }
         prepare()
         typing.cancel()
         sheet.wrappedValue = which
@@ -307,11 +314,11 @@ struct BrowserKeys: ViewModifier {
     }
 
     @ViewBuilder fileprivate var spaces: some View {
-        let choices = UIDevice.current.userInterfaceIdiom == .pad ? browser.spaces : Array(browser.spaces.prefix(9))
+        let choices = UIDevice.current.userInterfaceIdiom == .pad ? browser.switchableSpaces : Array(browser.switchableSpaces.prefix(9))
         ForEach(Array(choices.enumerated()), id: \.element.id) { index, space in
             Button(space.name) {
                 typing.cancel()
-                browser.enter(space.id)
+                browser.selectSpace(space)
                 prepare()
             }
             .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .control) : nil)

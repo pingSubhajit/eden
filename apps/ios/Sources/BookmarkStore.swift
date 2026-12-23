@@ -44,14 +44,25 @@ final class BookmarkStore {
 }
 
 /// Bookmarks are pins now (#8). The bookmarks this device hasn't brought in
-/// yet come into Personal's first space as pinned rows, those at the top in
+/// yet come into the profile's home as pinned rows, those at the top in
 /// a folder named Bookmarks and each folder's in a folder of its name
 /// (EdenCore's BookmarkPins), each once: one brought before and unpinned
 /// since doesn't come back.
 extension Browser {
+    var broughtBookmarks: Set<UUID> {
+        get {
+            if library.profile.isPersonal { return settings.broughtBookmarks }
+            return Set((settings.store.stringArray(forKey: "bookmarks.brought.\(library.profile.id)") ?? []).compactMap(UUID.init))
+        }
+        set {
+            if library.profile.isPersonal { settings.broughtBookmarks = newValue }
+            else { settings.store.set(newValue.map(\.uuidString), forKey: "bookmarks.brought.\(library.profile.id)") }
+        }
+    }
+
     /// Local pages stay reachable even before the first cloud fetch.
     var pendingBookmarks: [Bookmark] {
-        let brought = settings.broughtBookmarks
+        let brought = broughtBookmarks
         return BookmarkPins.sites(bookmarks.roots).filter { !brought.contains($0.id) }
     }
 
@@ -59,7 +70,7 @@ extension Browser {
     func removePendingPage(_ url: URL) {
         let matching = pendingBookmarks.filter { $0.address.map(PinDef.page) == PinDef.page(url) }
         guard !matching.isEmpty else { return }
-        settings.broughtBookmarks.formUnion(matching.map(\.id))
+        broughtBookmarks.formUnion(matching.map(\.id))
     }
 
     /// A row has its bookmark's id even if it moved to another space.
@@ -68,7 +79,7 @@ extension Browser {
         let pending = pendingBookmarks
         guard !pending.isEmpty else { return }
         var known = Set(pins.shared.map(\.id))
-        for rows in pins.catalog.bySpace.values { known.formUnion(rows.map(\.id)) }
+        for space in spaces { known.formUnion(pins.catalog.pins(of: space.id).map(\.id)) }
         for (key, entry) in entries where entry.v == nil && key.hasPrefix("pin:") {
             if let last = key.split(separator: ":").last, let id = UUID(uuidString: String(last)) {
                 known.insert(id)
@@ -76,15 +87,15 @@ extension Browser {
         }
         // Older devices only sent the deletion of the one row that kept
         // a page. The backup can have more than one bookmark for that URL.
-        known.formUnion(settings.broughtBookmarks)
+        known.formUnion(broughtBookmarks)
         let sites = BookmarkPins.sites(bookmarks.roots)
         let handled = Set(sites.filter { known.contains($0.id) }.compactMap { $0.address.map(PinDef.page) })
         let duplicates = pending.filter { site in
             guard let url = site.address else { return false }
             return handled.contains(PinDef.page(url))
         }
-        let brought = settings.broughtBookmarks.union(duplicates.map(\.id))
-        let space = Space.firstID
+        let brought = broughtBookmarks.union(duplicates.map(\.id))
+        let space = library.profile.home
         let made = BookmarkPins.bring(bookmarks.roots, brought: brought, own: pins.catalog.pins(of: space),
                                       folders: pins.folders(in: space), besides: pins.shared)
         let mark = Disk.mark()
@@ -92,6 +103,6 @@ extension Browser {
         pinsChanged()
         pins.save()
         guard Disk.drain(since: mark) else { return }
-        settings.broughtBookmarks = made.brought
+        broughtBookmarks = made.brought
     }
 }

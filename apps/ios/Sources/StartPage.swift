@@ -110,7 +110,13 @@ struct StartPage: View {
             .onChange(of: browser.spaceID) { showingClosed = false }
         }
         .scrollDismissesKeyboard(.immediately)
-        .background(Palette.ground)
+        .background {
+            if type == nil, !isPrivate, browser.settings.usesSpaces, browser.space.look != nil {
+                ChromeGround(wash: SpaceWash(browser.space))
+            } else {
+                Palette.ground
+            }
+        }
         .pinQuestions($asking, browser: browser)
         .sheet(item: Binding(get: { opened.map(StartFolder.init) }, set: { opened = $0?.id })) { open in
             PinFolderSheet(browser: browser, folder: open.id)

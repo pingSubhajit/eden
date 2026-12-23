@@ -8,7 +8,7 @@ enum PhoneSetting: String, CaseIterable {
     case theme, darkPages, reload, collapse
     case placement, lifetime, lock, close
     case engine, suggestions, shortcuts, swipe, size, desktop, twins
-    case spaces, manageSpaces, pins, external
+    case spaces, profiles, manageSpaces, pins, external
     case blocks, exceptions, filters, camera, microphone, data, history, cookies, pictures
     case welcome, version, privacy, report
 }
@@ -49,7 +49,7 @@ struct SettingGroup: Identifiable {
         (.appearance, "Light and dark, address bar"),
         (.tabs, "New tabs, time limits, private tabs"),
         (.browsing, "Search, gestures, reading"),
-        (.spaces, "Sign-ins, pins, opening links"),
+        (.spaces, "Profiles, pinned pages, opening links"),
         (.privacy, "Blocking, permissions, website data"),
         (.about, "Welcome, version, help")
     ]
@@ -117,10 +117,11 @@ struct SettingGroup: Identifiable {
             .init(.twins, "doc.plaintext", "Prefer Markdown", "Ask for the site’s own article first.",
                   more: "If the site has no Markdown copy, Eden builds the article from the page.", keywords: "reader")
         ]),
-        SettingGroup(.spaces, "Spaces and profiles", [
+        SettingGroup(.spaces, "Spaces", [
             .init(.spaces, "square.stack", "Spaces", "Keep separate tabs and sign-ins.",
-                  more: "A space can share Personal’s sign-ins or keep its own. Turning Spaces off returns to Personal and keeps your other spaces."),
+                  more: "A space can share its profile’s sign-ins or keep its own. Turning Spaces off returns to the home space and keeps your other spaces."),
             .init(.manageSpaces, "rectangle.3.group", "Manage spaces", "Create, edit or reorder spaces."),
+            .init(.profiles, "person.2", "Profiles", "Separate spaces, sign-ins, history and bookmarks.", keywords: "account switch new profile"),
             .init(.external, "link", "External links", "Where to open links from other apps.", keywords: "default space")
         ]),
         SettingGroup(.spaces, "Pinned pages", [

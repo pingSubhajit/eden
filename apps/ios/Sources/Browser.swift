@@ -5,12 +5,16 @@ import UIKit
 import WebKit
 
 /// The tabs, which one is in front, and what they share: history, bookmarks,
-/// settings, the spaces. One per app; on iPad, every window shows the same
+/// settings, the spaces. One per profile; on iPad, every window shows the same
 /// tabs.
 @Observable
 final class Browser {
     var homeAction: HomeAction?
-    var privateLocked = false
+    var privateLocked = false {
+        didSet {
+            if downloads.browser === self { downloads.measure() }
+        }
+    }
     /// What the window's own buttons take of its top, past the safe area's:
     /// an iPad's window has them in its corner while it doesn't fill the
     /// screen, over whatever is there. None in a full window, or on iPhone.
@@ -46,8 +50,12 @@ final class Browser {
     @ObservationIgnored private(set) lazy var idle = IdleLock { [weak self] in self?.protectPrivateTabs() }
 
     func openExternal(_ url: URL) {
-        if settings.usesSpaces, let target = settings.phone.externalSpace, library.space(target) != nil {
-            enter(target)
+        if settings.usesSpaces, let target = settings.phone.externalSpace,
+           let owner = siblings.first(where: { $0.library.space(target) != nil }) {
+            profiles?.open(owner.profile.id)
+            owner.enter(target)
+            owner.newTab(url: url)
+            return
         }
         newTab(url: url)
     }
@@ -93,12 +101,15 @@ final class Browser {
     /// The tab groups folded in the iPad's column, on this device alone, as
     /// a folder of pins is (PinFolder.folded).
     private(set) var foldedGroups: Set<UUID> = []
-    /// The space in front (Spaces.swift): Personal while spaces are off.
+    /// The space in front (Spaces.swift): the profile's home while spaces are off.
     private(set) var spaceID: UUID
     /// The tab each space had in front when it was left.
     @ObservationIgnored private var selections: [UUID: Tab.ID] = [:]
     /// The spaces (Spaces.swift).
     let library: SpaceLibrary
+    weak var profiles: Profiles?
+    var profile: Profile { profiles?.profile(library.profile.id) ?? library.profile }
+    var siblings: [Browser] { profiles?.browsers ?? [self] }
     /// What every pin is (Pins.swift).
     let pins: PinStore
     /// The spaces' website stores (Spaces.swift).
@@ -165,21 +176,26 @@ final class Browser {
         self.curtain = curtain
         self.library = library
         self.pins = pins
+        pins.library = library
         self.stores = stores
         self.sessionFile = sessionFile
-        spaceID = Space.firstID
+        let home = library.profile.home
+        spaceID = home
         mediaRelay.browser = self
         useRelay.browser = self
         veilRelay.received = { [weak self] said, origin in self?.heard(said, from: origin) }
         downloads.browser = self
         // A deletion a crash cut short, finished before any of its tabs
         // could come back — and before the space to show is chosen.
-        for (id, reason) in settings.deletingSpaces { finishDeleting(id, reason) }
-        let asked = settings.currentSpace
+        for (id, reason) in settings.deletingSpaces {
+            let owner = library.all.first { $0.id == id }?.profileID ?? Space.personalProfileID
+            if owner == library.profile.id { finishDeleting(id, reason) }
+        }
+        let asked = settings.selection(for: library.profile)
         if settings.usesSpaces, library.space(asked) != nil {
             spaceID = asked
-        } else if asked != Space.firstID {
-            settings.currentSpace = Space.firstID
+        } else if asked != home {
+            settings.select(home, for: library.profile)
         }
         restore()
         // A first launch starts at New Tab without putting a blank card in the deck.
@@ -540,7 +556,7 @@ final class Browser {
             let now = Date().timeIntervalSince1970
             let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
             let picture = tab.closingPicture(for: url)
-            sync?.keepClosed(page, store: tab.storeID, image: picture?.cgImage)
+            if library.profile.isPersonal { sync?.keepClosed(page, store: tab.storeID, image: picture?.cgImage) }
             recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
             let entry = Session.Entry(url: page.url, title: tab.title, closedAt: Date(timeIntervalSince1970: now), nickname: tab.nickname, group: tab.group)
             closedTabs[space] = Array(((closedTabs[space] ?? []) + [entry]).suffix(12))
@@ -692,11 +708,11 @@ final class Browser {
     /// Another space in front, with the tab that was in front there when it
     /// was left — or an empty one, for a space with none.
     func enter(_ id: UUID) {
-        guard library.space(id) != nil, id == Space.firstID || settings.usesSpaces else { return }
+        guard library.space(id) != nil, id == library.profile.home || settings.usesSpaces else { return }
         let leavingPrivate = active?.isPrivate == true
         guard id != spaceID || leavingPrivate else { return }
         spaceID = id
-        settings.currentSpace = id
+        settings.select(id, for: library.profile)
         let row = spaceTabs
         if let kept = selections[id], row.contains(where: { $0.id == kept }) {
             activeID = kept
@@ -709,10 +725,9 @@ final class Browser {
     }
 
     /// A space, its tabs, and its own cookies and sign-ins, gone: the same
-    /// whether deleted here or on another device. Personal stays. Its pages
-    /// are never opened again under Personal's sign-ins.
+    /// whether deleted here or on another device. The profile's home stays.
     func deleteSpace(_ id: UUID, _ going: Backups.Going = .byYou) {
-        guard id != Space.firstID, library.space(id) != nil else { return }
+        guard id != library.profile.home, library.space(id) != nil else { return }
         // Written down before anything goes, so a launch after a crash
         // finishes the job (init).
         if let peek, peek.tab.owner == .space(id) {
@@ -720,7 +735,7 @@ final class Browser {
             peek.tab.close()
         }
         settings.deletingSpaces[id] = going
-        if spaceID == id { enter(Space.firstID) }
+        if spaceID == id { enter(library.profile.home) }
         if let session = picking, tabs.first(where: { $0.id == session.tab })?.owner == .space(id) { stopHiding() }
         for tab in tabs where tab.owner == .space(id) { tab.close() }
         tabs.removeAll { $0.owner == .space(id) }
@@ -735,11 +750,11 @@ final class Browser {
     /// next launch does it again.
     private func finishDeleting(_ id: UUID, _ going: Backups.Going) {
         if settings.phone.externalSpace == id { settings.phone.externalSpace = nil }
-        guard id != Space.firstID else {
+        guard id != library.profile.home else {
             settings.deletingSpaces[id] = nil
             return
         }
-        if let gone = library.space(id), case .space = gone.storeKey(profileHome: Space.firstID) {
+        if let gone = library.space(id), case .space = gone.storeKey(profileHome: library.profile.home) {
             stores.erase(id)
         }
         let mark = Disk.mark()
@@ -753,6 +768,30 @@ final class Browser {
         let landed = Disk.drain(since: mark)
         let gone = sessionFile(of: id).map { !FileManager.default.fileExists(atPath: $0.path) } ?? true
         if landed && gone { settings.deletingSpaces[id] = nil }
+    }
+
+    /// Called after the profile has been detached from sync.
+    func retireProfile(_ ids: [UUID]) {
+        guard !library.profile.isPersonal else { return }
+        peek?.tab.close()
+        peek = nil
+        draft?.close()
+        activeID = nil
+        for tab in tabs { tab.close() }
+        tabs.removeAll()
+        for id in ids {
+            if let space = library.space(id), case .space = space.storeKey(profileHome: library.profile.home) {
+                stores.erase(id)
+            }
+            if settings.phone.externalSpace == id { settings.phone.externalSpace = nil }
+            forgetSession(of: id, .byYou)
+            pins.forget(space: id)
+        }
+        stores.erase(library.profile.id)
+        pins.forgetProfile()
+        library.adopt([])
+        pins.save()
+        history.retire()
     }
 
     // MARK: - pins (Pins.swift)

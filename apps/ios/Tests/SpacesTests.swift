@@ -44,6 +44,161 @@ struct SpacesTests {
         return try JSONDecoder().decode(Browser.Session.self, from: Data(contentsOf: file))
     }
 
+    @Test func aNewGradientIsSavedWithItsSpaceAndFallsBackToItsColour() throws {
+        let browser = launch()
+        var look = SpaceGradient.presets[3].gradient
+        look.angle = 315
+        look.grain = true
+        let made = browser.addSpace(named: "Study", colour: 2, sharesSignIns: false, gradient: look, strength: .bold)
+        Disk.drain()
+        let again = launch()
+        let space = try #require(again.library.space(made.id))
+        #expect(space.gradient == look)
+        #expect(space.lookName == "Dusk")
+        #expect(space.washStrength == .bold)
+        again.library.edit(made.id) { $0.chooseLook(.preset(2)) }
+        let changed = try #require(again.library.space(made.id))
+        #expect(changed.lookName == "Orchard")
+        #expect(changed.gradient?.angle == 315)
+        #expect(changed.gradient?.grain == true)
+        again.library.edit(made.id) { $0.setGradient(nil) }
+        #expect(again.library.space(made.id)?.look == .colour(2))
+        #expect(again.library.space(made.id)?.strength == .bold)
+        #expect(again.library.space(made.id)?.sharesSignIns == false)
+    }
+
+    @Test func switchingAndReorderingSpacesAcrossProfiles() throws {
+        let file = folder.appendingPathComponent("profiles.json")
+        let personal = launch()
+        let profiles = Profiles(personal: personal, file: file)
+        let garden = personal.addSpace(named: "Garden", sharesSignIns: false)
+        let studio = try #require(profiles.add("Studio"))
+        let work = profiles.current
+        let trip = work.addSpace(named: "Trip", sharesSignIns: true)
+        work.library.move(trip.id, before: garden.id)
+        let order = [Space.firstID, trip.id, garden.id, studio.home]
+        #expect(personal.switchableSpaces.map(\.id) == order)
+        let privateTab = work.newTab(url: a, private: true)
+        #expect(work.columnHolding(in: trip.id).contents.privates == [privateTab.id])
+        work.selectSpace(garden)
+        #expect(work.columnHolding(in: trip.id).contents.privates.isEmpty)
+        #expect(profiles.current === personal)
+        #expect(personal.spaceID == garden.id)
+        personal.selectSpace(studio.first)
+        #expect(profiles.current === work)
+        #expect(work.spaceID == studio.home)
+        personal.library.edit(garden.id) { $0.name = "Plants" }
+        var renamed = trip
+        renamed.name = "Travel"
+        work.library.adopt([renamed, studio.first])
+        #expect(work.switchableSpaces.map(\.id) == order)
+        Disk.drain()
+        let next = Profiles(personal: launch(), file: file)
+        #expect(next.current.switchableSpaces.map(\.id) == order)
+        #expect(next.current.switchableSpaces.map(\.name) == ["Personal", "Travel", "Plants", "Studio"])
+        next.personal.deleteSpace(garden.id)
+        #expect(next.current.switchableSpaces.map(\.id) == [Space.firstID, trip.id, studio.home])
+        next.current.selectSpace(garden)
+        #expect(next.current.profile.id == studio.id)
+    }
+
+    @Test func profilesKeepTheirOwnStoresPinsAndLastSpace() throws {
+        let file = folder.appendingPathComponent("profiles.json")
+        let personal = launch()
+        let profiles = Profiles(personal: personal, file: file)
+        let leisure = personal.addSpace(named: "Leisure", sharesSignIns: true)
+        let work = try #require(profiles.add("  Work  "))
+        let owner = profiles.current
+        #expect(work.name == "Work")
+        #expect(owner.spaces == [work.first])
+        #expect(owner.bookmarks !== personal.bookmarks)
+        #expect(owner.history !== personal.history)
+        #expect(owner.settings === personal.settings)
+        owner.enter(leisure.id)
+        owner.deleteSpace(work.home)
+        personal.deleteSpace(work.home)
+        #expect(owner.spaceID == work.home)
+        let store = owner.store(for: .space(work.home))
+        #expect(store !== Tab.ordinaryStore)
+        let tab = owner.newTab(url: a)
+        owner.pin(tab)
+        owner.showEverywhere(tab)
+        let research = owner.addSpace(named: "Research", sharesSignIns: false)
+        #expect(owner.store(for: .space(research.id)) !== store)
+        let team = owner.addSpace(named: "Team", sharesSignIns: true)
+        #expect(owner.store(for: .space(team.id)) === store)
+        #expect(owner.shownPins.count == 1)
+        #expect(personal.shownPins.isEmpty)
+        #expect(personal.pins.shared.isEmpty)
+        owner.library.move(team.id, before: work.home)
+        profiles.rename(work.id, to: "Studio")
+        profiles.open(Space.personalProfileID)
+        #expect(profiles.current.spaceID == leisure.id)
+        profiles.open(work.id)
+        #expect(profiles.current.spaceID == team.id)
+        owner.flush()
+        let next = Profiles(personal: launch(), file: file)
+        #expect(next.current.profile.name == "Studio")
+        #expect(next.current.spaces.map(\.id) == [team.id, work.home, research.id])
+        #expect(next.current.spaceID == team.id)
+        #expect(next.current.shownPins.count == 1)
+        #expect(next.personal.spaceID == leisure.id)
+        next.current.settings.usesSpaces = false
+        next.current.spacesPreferenceChanged()
+        #expect(next.current.spaceID == work.home)
+        #expect(next.personal.spaceID == Space.firstID)
+        #expect(next.current.spaces.count == 3)
+    }
+
+    @Test func editingAnImportedPinDoesNotChangeAnotherProfilesCopy() throws {
+        let personal = launch()
+        let profiles = Profiles(personal: personal, file: folder.appendingPathComponent("profiles.json"))
+        let pin = PinDef(id: UUID(), letter: "A", home: a.absoluteString, title: "A")
+        personal.pins.add(pin, in: Space.firstID)
+        let work = try #require(profiles.add("Work"))
+        let owner = profiles.current
+        #expect(owner.pins.def(pin.id) == nil)
+        owner.pins.add(pin, in: work.home)
+        owner.pins.edit(pin.id) { $0.name = "Work only" }
+        #expect(owner.pins.def(pin.id)?.name == "Work only")
+        #expect(personal.pins.def(pin.id) == pin)
+        owner.pins.remove(pin.id)
+        #expect(personal.pins.def(pin.id) == pin)
+    }
+
+    @Test func deletingTheActiveProfileReturnsToPersonalAndKeepsItsData() throws {
+        let file = folder.appendingPathComponent("profiles.json")
+        let personal = launch()
+        let profiles = Profiles(personal: personal, file: file)
+        let page = personal.newTab(url: a)
+        personal.pin(page)
+        let work = try #require(profiles.add("Work"))
+        let owner = profiles.current
+        let tab = owner.newTab(url: b)
+        owner.pin(tab)
+        owner.showEverywhere(tab)
+        let extra = owner.addSpace(named: "Other", sharesSignIns: false)
+        owner.newTab(url: c)
+        personal.settings.phone.externalSpace = extra.id
+        profiles.open(Space.personalProfileID)
+        personal.openExternal(b)
+        #expect(profiles.current === owner)
+        #expect(personal.active === page)
+        profiles.delete(Space.personalProfileID)
+        profiles.delete(work.id)
+        #expect(profiles.current === personal)
+        #expect(profiles.list == [.personal])
+        #expect(personal.shownPins.first?.tab === page)
+        #expect(personal.settings.phone.externalSpace == nil)
+        #expect(personal.library.all.map(\.id) == [Space.firstID])
+        #expect(personal.pins.catalog.shared(by: work.id).isEmpty)
+        #expect(tab.browser == nil)
+        for id in [work.home, extra.id] {
+            #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("tabs-\(id).json").path))
+        }
+        #expect(Profiles(personal: launch(), file: file).list == [.personal])
+    }
+
     @Test func backgroundReadsAnUnannouncedSessionEvenWhenNothingIsPending() async throws {
         let key = SymmetricKey(size: .bits256)
         let first = SessionCookies(folder: folder, key: { key })
@@ -246,10 +401,10 @@ struct SpacesTests {
         try SpacesFile.encode([work, Space.first(), theirs]).write(to: folder.appendingPathComponent("spaces.json"))
         let library = SpaceLibrary(file: folder.appendingPathComponent("spaces.json"), store: defaults)
         #expect(library.spaces.map(\.id) == [work.id, Space.firstID], "moved on the Mac, Personal's alone")
-        library.move(work.id, to: 1)
+        library.move(work.id, before: nil)
         Disk.drain()
         let written = try SpacesFile.decode(Data(contentsOf: folder.appendingPathComponent("spaces.json")))
-        #expect(written.map(\.id) == [theirs.id, Space.firstID, work.id], "another profile's kept")
+        #expect(written.map(\.id) == [Space.firstID, theirs.id, work.id], "another profile's kept")
     }
 
     // MARK: - pins
@@ -568,7 +723,7 @@ struct SpacesTests {
         browser.movePins([try #require(tab.pin)])
         let work = browser.addSpace(named: "Work", sharesSignIns: true)
         browser.library.edit(work.id) { $0.name = "Office" }
-        browser.library.move(work.id, to: 0)
+        browser.library.move(work.id, before: Space.firstID)
         #expect(told == 6, "pin, rename, home, space, its name, its place (the order was already so)")
         browser.library.adopt([Space.first()])
         browser.pins.adopt([:], in: [Space.firstID], shared: [])

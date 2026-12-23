@@ -1237,6 +1237,16 @@ struct BrowserTests {
             return
         }
         #expect(try Data(contentsOf: file) == Data("Hello".utf8))
+        b.settings.phone.lockPrivate = true
+        let profiles = Profiles(personal: b, file: folder.appendingPathComponent("profiles.json"))
+        let work = try #require(profiles.add("Work"))
+        #expect(b.privateLocked)
+        #expect(profiles.current.downloads.privateItems.isEmpty)
+        profiles.open(Space.personalProfileID)
+        #expect(b.downloads.privateItems.isEmpty)
+        b.privateLocked = false
+        #expect(b.downloads.privateItems.first?.file == file)
+        profiles.delete(work.id)
         b.closeAll(private: true)
         #expect(page.browser == nil)
         #expect(b.downloads.privateItems.isEmpty)

@@ -259,7 +259,7 @@ final class EdenUITests: XCTestCase {
         let toggle = app.switches[identifier]
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         if toggle.value as? String != "1" {
-            toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+            toggle.tap()
         }
         expectation(for: NSPredicate(format: "value == '1'"), evaluatedWith: toggle)
         waitForExpectations(timeout: 5)
@@ -1533,11 +1533,14 @@ final class EdenUITests: XCTestCase {
     private func makeWorkSpace() {
         showTabs()
         manageSpaces()
+        shot("Space switcher")
         app.buttons["space-new"].tap()
         let name = app.textFields["space-name"]
         XCTAssertTrue(name.waitForExistence(timeout: 5))
         name.tap()
-        name.typeText("Work")
+        name.typeText("Work\n")
+        app.buttons["Green"].tap()
+        shot("New Space")
         app.buttons["space-save"].tap()
         XCTAssertTrue(app.buttons["space-switcher"].waitForExistence(timeout: 5))
         XCTAssertEqual(app.buttons["space-switcher"].label, "Space: Work")
@@ -1557,6 +1560,299 @@ final class EdenUITests: XCTestCase {
         app.launchEnvironment["EDEN_FRESH"] = nil
         app.launch()
         expectPage("Signed in")
+    }
+
+    func testNewSpaceFromSettingsUsesTheSidebar() throws {
+        try skipUnlessPad()
+        turnOn("uses-spaces")
+        openMenu("Settings")
+        all("settings-spaces").firstMatch.tap()
+        all("setting-manageSpaces").firstMatch.tap()
+        app.buttons["space-new"].tap()
+        let name = app.textFields["space-name"]
+        XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(name.frame.maxX, app.frame.width / 2)
+        XCTAssertFalse(app.buttons["space-save"].isEnabled)
+        app.buttons["space-icon"].tap()
+        app.buttons["panel-close"].tap()
+        XCTAssertTrue(app.buttons["space-switcher"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+    }
+
+    func testNewSpaceInSidebarCanBeCancelled() throws {
+        try skipUnlessPad()
+        turnOn("uses-spaces")
+        try open("page-one.html", showing: "PAGE-ONE")
+        manageSpaces()
+        let create = app.buttons["space-new"]
+        XCTAssertTrue(create.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(create.frame.maxX, app.frame.midX)
+        XCTAssertGreaterThan(create.frame.midY, app.frame.midY)
+        shot("Sidebar popover")
+        create.tap()
+        let name = app.textFields["space-name"]
+        XCTAssertTrue(name.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertLessThan(name.frame.maxX, app.frame.width / 2)
+        name.tap()
+        name.typeText("Draft\n")
+        app.buttons["Green"].tap()
+        expectPage("PAGE-ONE")
+        let sharing = app.switches["space-share-signins"].firstMatch
+        XCTAssertGreaterThan(sharing.frame.minY, all("theme-grain").firstMatch.frame.maxY)
+        shot("Sidebar preview")
+        app.buttons["panel-close"].tap()
+        let chip = app.buttons["space-switcher"]
+        XCTAssertTrue(chip.wait(for: \.label, toEqual: "Space: Personal", timeout: 5))
+        expectPage("PAGE-ONE")
+        manageSpaces()
+        XCTAssertTrue(app.buttons["space-new"].waitForExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space-option-'")).count, 1)
+    }
+
+    func testPhoneSpaceDrawerAndNameFocus() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone, "Phone drawer")
+        turnOn("uses-spaces")
+        showTabs()
+        app.buttons["space-switcher"].tap()
+        let new = app.buttons["space-new"]
+        XCTAssertTrue(new.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let heading = app.staticTexts["Spaces"].firstMatch
+        XCTAssertFalse(app.buttons["space-profile"].exists)
+        let current = app.buttons["space-option-00000000-0000-0000-0000-000000000001"]
+        // List exposes the entire row as a button, including its 22-point inset.
+        XCTAssertEqual(heading.frame.minX, current.frame.minX + 22, accuracy: 2)
+        XCTAssertEqual(new.frame.minX, current.frame.minX, accuracy: 2)
+        XCTAssertLessThan(app.frame.maxY - heading.frame.minY, 220)
+        shot("Phone space drawer")
+        new.tap()
+        let field = app.textFields["space-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["space-save"].isEnabled)
+        shot("Name ready to type")
+        field.typeText("Garden")
+        let icon = app.buttons["space-icon"]
+        XCTAssertLessThan(icon.frame.maxX, field.frame.minX)
+        icon.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["Code"].tap()
+        XCTAssertTrue(app.buttons["Green"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(field.value as? String, "Garden")
+        shot("Icon selected")
+        app.buttons["panel-close"].tap()
+        XCTAssertTrue(new.waitForExistence(timeout: 5))
+        XCTAssertTrue(current.isSelected)
+        app.buttons["Edit"].firstMatch.tap()
+        current.tap()
+        XCTAssertTrue(field.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(field.value as? String, "Personal")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+
+    func testSpaceSharingStaysInPlace() {
+        turnOn("uses-spaces")
+        showTabs()
+        app.buttons["space-switcher"].tap()
+        app.buttons["space-new"].tap()
+        let name = app.textFields["space-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Garden\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let sharing = app.switches["space-share-signins"].firstMatch
+        XCTAssertTrue(sharing.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let frame = sharing.frame
+        XCTAssertGreaterThanOrEqual(frame.height, 44)
+        XCTAssertEqual(sharing.value as? String, "0")
+        shot("Separate sign-ins")
+        sharing.tap()
+        XCTAssertEqual(sharing.value as? String, "1")
+        XCTAssertEqual(sharing.frame, frame)
+        shot("Shared sign-ins")
+        sharing.tap()
+        XCTAssertEqual(sharing.value as? String, "0")
+        XCTAssertEqual(sharing.frame, frame)
+    }
+
+    func testSwipeSpaceSwatches() {
+        turnOn("uses-spaces")
+        showTabs()
+        app.buttons["space-switcher"].tap()
+        app.buttons["space-new"].tap()
+        let name = app.textFields["space-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Garden\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        let green = app.buttons["Green"]
+        XCTAssertTrue(green.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        green.tap()
+        XCTAssertTrue(green.isSelected)
+        XCTAssertGreaterThanOrEqual(green.frame.height, 43)
+        shot("Solid swatches")
+
+        let previous = app.buttons["Previous colours"]
+        let next = app.buttons["Next colours"]
+        let left = previous.coordinate(withNormalizedOffset: CGVector(dx: 1.5, dy: 0.5))
+        let right = next.coordinate(withNormalizedOffset: CGVector(dx: -0.5, dy: 0.5))
+        right.press(forDuration: 0.05, thenDragTo: left)
+        let orchard = app.buttons["Orchard"]
+        XCTAssertTrue(orchard.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        shot("Gradient swatches")
+        left.press(forDuration: 0.05, thenDragTo: right)
+        XCTAssertTrue(green.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertTrue(green.isSelected)
+        XCTAssertFalse(previous.isEnabled)
+        next.tap()
+        orchard.tap()
+        XCTAssertTrue(orchard.isSelected)
+        for colour in ["Amber", "Cyan", "Sand"] {
+            right.press(forDuration: 0.05, thenDragTo: left)
+            XCTAssertTrue(app.buttons[colour].wait(for: \.isHittable, toEqual: true, timeout: 5))
+        }
+        XCTAssertFalse(next.isEnabled)
+        shot("Last swatches")
+        app.buttons["Sand"].tap()
+        previous.tap()
+        XCTAssertTrue(app.buttons["Cyan"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            defer { XCUIDevice.shared.orientation = .portrait }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(app.buttons["Cyan"].wait(for: \.isHittable, toEqual: true, timeout: 5))
+            let landscape = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            landscape.name = "Landscape swatches"
+            landscape.lifetime = .keepAlways
+            add(landscape)
+        }
+    }
+
+    func testAdjustSpaceBackground() {
+        turnOn("uses-spaces")
+        showTabs()
+        app.buttons["space-switcher"].tap()
+        app.buttons["space-new"].tap()
+        let name = app.textFields["space-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Orchard\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        app.buttons["Next colours"].tap()
+        let orchard = app.buttons["Orchard"]
+        orchard.tap()
+        XCTAssertTrue(orchard.wait(for: \.isSelected, toEqual: true, timeout: 5))
+        let grain = all("theme-grain").firstMatch
+        defer { XCUIDevice.shared.orientation = .portrait }
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(grain.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            XCTAssertTrue(app.buttons["Add a Colour"].isHittable)
+            shot("Adjustments in landscape")
+        }
+        grain.tap()
+        XCTAssertEqual(grain.value as? String, "Grain, 10 of 15")
+        all("gradient-direction").firstMatch.tap()
+        app.buttons["Add a Colour"].tap()
+        app.buttons["Change harmony"].tap()
+        let opacity = all("theme-opacity").firstMatch
+        opacity.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        let savedOpacity = opacity.value as? String
+        XCTAssertNotNil(savedOpacity)
+        shot("Custom gradient")
+        let save = app.buttons["space-save"]
+        XCTAssertEqual(save.label, "Create")
+        XCTAssertGreaterThanOrEqual(save.frame.width, 48)
+        XCTAssertGreaterThanOrEqual(save.frame.height, 48)
+        save.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.15)).tap()
+        let chip = app.buttons["space-switcher"]
+        XCTAssertTrue(chip.wait(for: \.label, toEqual: "Space: Orchard", timeout: 5))
+        XCUIDevice.shared.orientation = .portrait
+        shot("Adjusted space")
+        chip.tap()
+        app.buttons["Edit"].firstMatch.tap()
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space-option-' AND label BEGINSWITH 'Orchard'")).firstMatch.tap()
+        XCTAssertTrue(grain.waitForExistence(timeout: 5))
+        XCTAssertEqual(grain.value as? String, "Grain, 10 of 15")
+        XCTAssertEqual(opacity.value as? String, savedOpacity)
+        XCTAssertEqual(all("gradient-direction").firstMatch.value as? String, "180°")
+        XCTAssertFalse(app.buttons["Add a Colour"].isEnabled)
+        app.buttons["Remove Last Colour"].tap()
+        XCTAssertTrue(app.buttons["Add a Colour"].isEnabled)
+        XCTAssertEqual(save.label, "Save")
+        grain.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertEqual(grain.value as? String, "Grain, 4 of 15")
+        shot("Edit space checkmark")
+        save.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.85)).tap()
+        XCTAssertTrue(save.waitForNonExistence(timeout: 5))
+    }
+
+    func testSwitchProfilesFromTabs() throws {
+        turnOn("uses-spaces")
+        openMenu("Settings")
+        all("settings-spaces").firstMatch.tap()
+        all("setting-profiles").firstMatch.tap()
+        all("profile-new").firstMatch.tap()
+        let field = app.textFields["profile-name"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Studio")
+        app.buttons["profile-save"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        showTabs()
+        let current = app.buttons["space-switcher"]
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Space: Studio", timeout: 5))
+        XCTAssertFalse(all("profile-switcher").firstMatch.exists)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            defer { XCUIDevice.shared.orientation = .portrait }
+            XCUIDevice.shared.orientation = .landscapeLeft
+            XCTAssertTrue(current.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            shot("Studio in landscape")
+        }
+        XCTAssertTrue(current.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        current.tap()
+        let personal = app.buttons["space-option-00000000-0000-0000-0000-000000000001"]
+        XCTAssertTrue(personal.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        XCTAssertEqual(personal.label, "Personal")
+        shot("Spaces from both profiles")
+        personal.tap()
+        showTabs()
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Space: Personal", timeout: 5))
+        current.tap()
+        app.buttons["space-new"].tap()
+        let name = app.textFields["space-name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("Research\n")
+        let picker = app.buttons["space-profile"]
+        XCTAssertTrue(picker.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        picker.tap()
+        tapShown("Studio")
+        XCTAssertEqual(picker.value as? String, "Studio")
+        shot("Profile attached to new space")
+        app.buttons["space-save"].tap()
+        showTabs()
+        XCTAssertTrue(current.wait(for: \.label, toEqual: "Space: Research", timeout: 5))
+        current.tap()
+        let research = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'space-option-' AND label BEGINSWITH 'Research'")).firstMatch
+        XCTAssertTrue(research.waitForExistence(timeout: 5))
+        XCTAssertFalse(research.label.contains("Studio"))
+        XCTAssertTrue(research.isSelected)
+        shot("All spaces")
+        app.buttons["Edit"].firstMatch.tap()
+        research.tap()
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        XCTAssertEqual(name.value as? String, "Research")
+        XCTAssertTrue(all("space-attached-profile").firstMatch.waitForExistence(timeout: 5))
+        shot("Profile shown in editor")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            app.buttons["panel-close"].tap()
+            XCTAssertTrue(current.wait(for: \.isHittable, toEqual: true, timeout: 5))
+            app.typeKey("1", modifierFlags: .control)
+            XCTAssertTrue(current.wait(for: \.label, toEqual: "Space: Personal", timeout: 5))
+            let row = app.buttons["new-tab"].firstMatch
+            let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: -190, dy: 0)))
+            XCTAssertTrue(current.wait(for: \.label, toEqual: "Space: Studio", timeout: 5))
+        }
     }
 
     /// Spaces turned on, one made, each with its own tabs, and deleted.
@@ -1579,16 +1875,24 @@ final class EdenUITests: XCTestCase {
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'space-option-'"))
         expectation(for: NSPredicate(format: "count == 2"), evaluatedWith: rows)
         waitForExpectations(timeout: 5)
-        rows.element(boundBy: 1).swipeLeft()
+        let work = rows.element(boundBy: 1)
+        // XCTest reports an empty visible frame for a swipe on a button
+        // inside a popover. Drag across the same row using its screen frame.
+        let frame = work.frame
+        XCTAssertFalse(frame.isEmpty)
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let start = origin.withOffset(CGVector(dx: frame.midX + frame.width * 0.35, dy: frame.midY))
+        let end = origin.withOffset(CGVector(dx: frame.midX - frame.width * 0.25, dy: frame.midY))
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 0)
         labelled("Delete").tap()
         let confirm = app.buttons["space-delete-confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: rows)
         waitForExpectations(timeout: 5)
-        // The deck behind the sheet also has a Done button.
-        app.navigationBars["Spaces"].buttons["Done"].tap()
-        XCTAssertTrue(app.navigationBars["Spaces"].waitForNonExistence(timeout: 5))
+        if app.buttons["panel-close"].exists { app.buttons["panel-close"].tap() }
+        else { rows.firstMatch.tap() }
+        XCTAssertTrue(app.buttons["space-new"].waitForNonExistence(timeout: 5))
         XCTAssertEqual(app.buttons["space-switcher"].label, "Space: Personal")
         hideTabs()
         expectPage("PAGE-ONE")
@@ -2777,7 +3081,7 @@ final class EdenUITests: XCTestCase {
             all("settings-appearance").firstMatch.tap()
             let toggle = app.switches["darkPages"]
             XCTAssertTrue(toggle.waitForExistence(timeout: 5))
-            toggle.switches.firstMatch.exists ? toggle.switches.firstMatch.tap() : toggle.tap()
+            toggle.tap()
             app.buttons["Done"].firstMatch.tap()
             XCTAssertTrue(app.buttons["address"].wait(for: \.isHittable, toEqual: true, timeout: 5))
         }

@@ -187,13 +187,13 @@ struct TabOverview: View {
                 }
             }
         }
-        // The deck's own grey, the same in every room; the private room is
-        // told it is dark below, and so takes the dark grey whatever the
-        // phone's appearance.
+        // The private room never borrows the ordinary space's background.
         .background {
-            Palette.deck
-                .ignoresSafeArea()
-                .animation(Motion.glide, value: showingPrivate)
+            if browser.settings.usesSpaces, !showingPrivate, browser.space.look != nil {
+                ChromeGround(wash: SpaceWash(browser.space))
+            } else {
+                Palette.deck.ignoresSafeArea()
+            }
         }
         .environment(\.colorScheme, showingPrivate ? .dark : colorScheme)
         .pinQuestions($asking, browser: browser)
@@ -607,8 +607,8 @@ struct TabOverview: View {
         let previous = levels.dropLast().last
         return OverviewHeader(current: current, previous: previous, stacks: stacks, back: pop) {
             ViewThatFits(in: .horizontal) {
-                rooms.fixedSize(horizontal: true, vertical: false)
-                ScrollView(.horizontal) { rooms }.scrollIndicators(.hidden)
+                rooms(compact: false).fixedSize(horizontal: true, vertical: false)
+                rooms(compact: true)
             }
         } shortcut: {
             if !pins.squares.isEmpty && searchWords.isEmpty {
@@ -792,10 +792,8 @@ struct TabOverview: View {
             // private, and a space with none, are grey.
             let tint = browser.settings.usesSpaces && !showingPrivate ? browser.space.tint : nil
             Image(systemName: showingPrivate ? "eye.slash" : browser.space.symbol)
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(tint ?? Palette.muted)
-                .frame(width: 84, height: 84)
-                .glassEffect(.regular, in: .circle)
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(browser.space.washStrength == .bold ? Palette.ink : tint ?? Palette.muted)
             VStack(spacing: 6) {
                 Text(showingPrivate ? "Nothing private open" : "Nothing open here").font(.title3.weight(.semibold))
                 Text(showingPrivate
@@ -805,9 +803,10 @@ struct TabOverview: View {
             }
             .padding(.horizontal, 32)
             // As the bar's +: a new tab with the field up to type in.
-            CapsuleButton(action: newTab) {
+            Button(action: newTab) {
                 Label(showingPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
             }
+            .buttonStyle(PaperAction())
             .accessibilityIdentifier("empty-new-tab")
         }
         .frame(maxWidth: .infinity)
@@ -831,17 +830,24 @@ struct TabOverview: View {
                         band: tab.url == nil ? nil : tab.behindClock, group: tab.group, address: tab.url, putAway: tab.putAway)
     }
 
-    /// Tap to enter a space, hold any chip to manage spaces.
-    private var rooms: some View {
+    /// Tap the selected space to manage it, or another to switch.
+    private func rooms(compact: Bool) -> some View {
         HStack(spacing: 4) {
+            if !browser.settings.usesSpaces, let profiles = browser.profiles, profiles.several {
+                ProfileButton(profiles: profiles)
+            }
             if browser.settings.usesSpaces {
-                ForEach(browser.spaces) { space in
+                ForEach(compact ? [browser.space] : browser.switchableSpaces) { space in
                     let on = !showingPrivate && space.id == browser.spaceID
                     chip(space.name, symbol: space.symbol, tint: space.tint, on: on, named: on,
                          id: on ? "space-switcher" : "room-\(space.id.uuidString)",
                          label: on ? "Space: \(space.name)" : space.name) {
+                        if on {
+                            managingSpaces = true
+                            return
+                        }
                         showingPrivate = false
-                        browser.enter(space.id)
+                        browser.selectSpace(space)
                         focus = browser.activeID
                     }
                     .contextMenu {
@@ -863,10 +869,8 @@ struct TabOverview: View {
         .padding(2)
     }
 
-    /// A room to pick. The one shown is lit in the grey of a selection,
-    /// never a colour: a space's colour is on its icon alone, which says
-    /// which space it is. The lit capsule is one, sliding to the room
-    /// picked, so the eye follows it there.
+    /// The active space has its window and name. Private and ordinary
+    /// tabs without spaces share a sliding selection.
     private func chip(_ title: String, symbol: String, tint: Color?, on: Bool, named: Bool, id: String,
                       label: String? = nil, pick: @escaping () -> Void) -> some View {
         Button {
@@ -874,15 +878,24 @@ struct TabOverview: View {
             withAnimation(Motion.glide) { pick() }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: symbol).foregroundStyle(tint ?? (on ? Palette.ink : Palette.muted))
-                if named { Text(title).lineLimit(1) }
+                if id == "space-switcher" {
+                    SpaceIcon(space: browser.space)
+                } else {
+                    Image(systemName: symbol).foregroundStyle(tint ?? (on ? Palette.ink : Palette.muted))
+                }
+                if named {
+                    Text(title).lineLimit(1)
+                }
+                if id == "space-switcher" {
+                    Image(systemName: "chevron.down").font(.caption2.weight(.semibold))
+                }
             }
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(on ? Palette.ink : Palette.muted)
             .padding(.horizontal, named ? 14 : 12)
             .frame(height: Self.chipHeight)
             .background {
-                if on {
+                if on && id != "space-switcher" {
                     Capsule().fill(Palette.selection)
                         .matchedGeometryEffect(id: "selected-room", in: roomSpace)
                 }
@@ -1017,7 +1030,7 @@ private struct RoomCapsule: Layout {
     }
 }
 
-/// The room control and Back share one piece of glass. The menu stays in
+/// The room control shrinks into Back. The menu stays in
 /// place while the shortcut retreats into it. The name travels between its
 /// actual card label and the header, including when opening from an edge.
 private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
@@ -1029,41 +1042,33 @@ private struct OverviewHeader<Rooms: View, Shortcut: View, Menu: View>: View {
     @ViewBuilder let shortcut: Shortcut
     @ViewBuilder let menu: Menu
     @Environment(\.stackFold) private var fold
-    @Namespace private var glass
 
     var body: some View {
         let nested = previous?.device != nil
         let depth: CGFloat = current == nil ? 0 : nested ? 1 : 1 - fold
         let move = Motion.reduced ? 0 : depth
-        GlassEffectContainer(spacing: Metrics.barGap) {
-            HStack(spacing: Metrics.barGap) {
-                RoomCapsule(depth: Motion.reduced ? (current == nil ? 0 : 1) : move) {
-                    rooms
-                        .opacity(max(0, 1 - depth * 2.5))
-                        .allowsHitTesting(current == nil)
-                        .accessibilityHidden(current != nil)
-                }
-                .clipped()
-                .glassEffect(.regular, in: .capsule)
-                .glassEffectID("rooms", in: glass)
-                Spacer(minLength: 0)
-                shortcut
+        HStack(spacing: Metrics.barGap) {
+            RoomCapsule(depth: Motion.reduced ? (current == nil ? 0 : 1) : move) {
+                rooms
                     .opacity(max(0, 1 - depth * 2.5))
-                    .scaleEffect(1 - 0.35 * move)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .glassEffectID("shortcut", in: glass)
-                    .offset(x: move * (44 + Metrics.barGap))
                     .allowsHitTesting(current == nil)
                     .accessibilityHidden(current != nil)
-                Color.clear.frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-                    .glassEffectID("more", in: glass)
-                    .accessibilityHidden(true)
             }
+            .clipped()
+            .background(Paper.page, in: Capsule())
+            Spacer(minLength: 0)
+            shortcut
+                .background(Paper.page, in: Circle())
+                .opacity(max(0, 1 - depth * 2.5))
+                .scaleEffect(1 - 0.35 * move)
+                .offset(x: move * (44 + Metrics.barGap))
+                .allowsHitTesting(current == nil)
+                .accessibilityHidden(current != nil)
+            Color.clear.frame(width: 44, height: 44)
+                .background(Paper.page, in: Circle())
+                .accessibilityHidden(true)
         }
         .frame(height: 44)
-        // Glass can assign the whole header to its only accessible button.
-        // Keep both actions over their glass, each with its own tap area.
         .overlay(alignment: .trailing) { menu }
         .overlay(alignment: .leading) {
             Button(action: back) {

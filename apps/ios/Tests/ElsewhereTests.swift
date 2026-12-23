@@ -509,6 +509,33 @@ struct ElsewhereTests {
         #expect(again == item)
     }
 
+    @Test func handoffAndSendRespectTheProfileThatOwnsThePage() throws {
+        let (personal, syncing) = launch()
+        personal.settings.syncs = true
+        let profiles = Profiles(personal: personal, file: folder.appendingPathComponent("profiles.json"))
+        let tab = personal.newTab(url: a)
+        let work = try #require(profiles.add("Work"))
+        let owner = profiles.current
+        let duplicate = owner.newTab(url: a)
+        let target = mac([DeviceTabs.Page(url: b.absoluteString, title: "B")])
+        syncing.showOtherTabs([target])
+        #expect(owner.elsewhere == [target])
+        owner.sendFromDeck(duplicate.id, to: target.device)
+        let scope = AppScope(syncing: syncing, browser: personal)
+        let items = scope.snapshot(agreed: [:])
+        #expect(items.keys.filter(SyncItems.isAsk).count == 1)
+        let item = try #require(items[SyncItems.tabsKey(syncing.device)])
+        let mine = try #require(SyncMerge.value(DeviceTabs.self, item))
+        #expect(mine.frontPage == nil)
+        #expect(mine.tabs.map(\.space) == [Space.firstID])
+        let info = Continuity.info(scroll: nil, reading: false, space: Space.firstID, device: "Mac", kind: .mac)
+        owner.open(Continuity.offer(a, title: "A", info: info))
+        #expect(profiles.current === personal)
+        #expect(personal.active === tab)
+        #expect(owner.active === duplicate)
+        #expect(owner.spaceID == work.home)
+    }
+
     @Test func thePageInFrontIsKeptWhenItIsOpenTwice() throws {
         let (browser, syncing) = launch()
         let first = try #require(browser.active)

@@ -38,6 +38,7 @@ struct PhoneBrowser: View {
     @FocusState private var searchingTabs: Bool
     /// The page menu, held up out of the pill.
     @State private var menuShown = false
+    @State private var showingSpaces = false
     /// A question a pin asks, from the page menu: its name, a new folder.
     @State private var asking: PinAsk?
     /// The find bar is up over the page: the bar steps aside for it.
@@ -112,6 +113,7 @@ struct PhoneBrowser: View {
             sheet = nil
             if director.shown { leaveTabs(to: nil) }
         })
+        .sheet(isPresented: $showingSpaces) { SpacesSheet(browser: browser) }
         .onChange(of: finding) { followFoot() }
         .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { top = $0 }
         // The overview over the page, under the bar, which is the overview's
@@ -476,6 +478,17 @@ struct PhoneBrowser: View {
             }
             Button("New Private Tab", systemImage: "eye.slash") {
                 typing.start(over: browser.newTab(private: true))
+            }
+            if browser.settings.usesSpaces {
+                Divider()
+                Button(browser.space.name, systemImage: browser.space.symbol) { showingSpaces = true }
+            }
+            if let profiles = browser.profiles, profiles.several {
+                Menu(browser.profile.name, systemImage: "person.crop.circle") {
+                    ForEach(profiles.list) { profile in
+                        Button(profile.name) { profiles.open(profile.id) }
+                    }
+                }
             }
             if let tab {
                 Divider()

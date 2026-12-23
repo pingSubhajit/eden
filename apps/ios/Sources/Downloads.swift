@@ -122,7 +122,9 @@ final class Downloads: NSObject {
     /// times a download, not on every piece that comes.
     private(set) var tenths: Int?
     /// Who is told when one comes or doesn't (Browser.announce).
-    @ObservationIgnored weak var browser: Browser?
+    weak var browser: Browser? {
+        didSet { measure() }
+    }
     // Progress changes often. Keep the work proportional to the files
     // in flight, even when Downloads holds years of finished files.
     @ObservationIgnored private var active: [Download] = []
@@ -161,8 +163,15 @@ final class Downloads: NSObject {
         items = Self.savedFiles(in: folder)
     }
 
-    /// The private ones, while their tabs are open.
-    var privateItems: [Download] { items.filter { $0.privateTab != nil } }
+    /// Ordinary files are shared. A private file and its notice follow
+    /// the tab that owns it, even if the download finishes after a switch.
+    private func visible(_ item: Download) -> Bool {
+        guard let id = item.privateTab else { return true }
+        guard let browser, !browser.privateLocked else { return false }
+        return browser.draft?.id == id || browser.tabs.contains { $0.id == id }
+    }
+
+    var privateItems: [Download] { items.filter { $0.privateTab != nil && visible($0) } }
     var ordinaryItems: [Download] { items.filter { $0.privateTab == nil } }
 
     // MARK: - coming
@@ -190,14 +199,15 @@ final class Downloads: NSObject {
 
     /// Each one coming, and all of them as one: one whose size isn't known
     /// counts as a sliver, so the ring shows something has begun.
-    private func measure() {
+    func measure() {
         var sum = 0.0
         active.removeAll { !$0.isGoing }
-        for item in active {
+        var count = 0
+        for item in active where visible(item) {
+            count += 1
             item.measure()
             sum += item.fraction ?? 0.04
         }
-        let count = active.count
         let now = count > 0 ? (min(1, sum / Double(count)) * 100).rounded() / 100 : nil
         if now != part { part = now }
         let said = now.map { Int($0 * 10) }
@@ -351,6 +361,7 @@ extension Downloads: WKDownloadDelegate {
         }
         item.ended(.done(file))
         measure()
+        guard visible(item) else { return }
         Feel.done.play()
         browser?.announce("Downloaded \(item.name)", look: .done,
                           action: Toast.Action("Open", identifier: "download-open") { FileActions.open(file) },
@@ -367,6 +378,7 @@ extension Downloads: WKDownloadDelegate {
     private func failed(_ item: Download) {
         item.ended(.failed)
         measure()
+        guard visible(item) else { return }
         Feel.refuse.play()
         browser?.announce("\(item.name) didn't download", look: .problem, symbol: "exclamationmark.triangle",
                           key: Self.noticeKey(item.privateTab))

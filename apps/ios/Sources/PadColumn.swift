@@ -112,7 +112,10 @@ struct PadColumn: View {
 
     private var foot: some View {
         HStack(spacing: 0) {
-            if browser.settings.usesSpaces { SpaceStrip(browser: browser) }
+            if !browser.settings.usesSpaces, let profiles = browser.profiles, profiles.several {
+                ProfileButton(profiles: profiles, sidebar: true)
+            }
+            if browser.settings.usesSpaces { SpaceStrip(browser: browser, column: column) }
             Spacer(minLength: 0)
             if browser.downloads.busy {
                 Button { sheet = .downloads } label: {
@@ -285,10 +288,10 @@ private struct ColumnPages: View {
     @State private var phase = ScrollPhase.idle
 
     var body: some View {
-        if browser.settings.usesSpaces, browser.spaces.count > 1 {
+        if browser.settings.usesSpaces, browser.switchableSpaces.count > 1 {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 0) {
-                    ForEach(browser.spaces) { space in
+                    ForEach(browser.switchableSpaces) { space in
                         self.page(of: space)
                             .accessibilityHidden(space.id != browser.spaceID)
                     }
@@ -320,11 +323,14 @@ private struct ColumnPages: View {
         }
     }
 
-    private func page(of space: Space) -> some View {
-        ColumnPage(browser: browser, column: column, space: space.id, size: size, newTab: newTab,
-                   composing: composing && space.id == browser.spaceID)
-            .frame(width: size.width, height: size.height)
-            .environment(\.greys, .on(SpaceWash(space), isPrivate: browser.active?.isPrivate == true, overPage: over))
+    @ViewBuilder private func page(of space: Space) -> some View {
+        if let owner = browser.spaceOwner(space.profileID) {
+            ColumnPage(browser: owner, column: column, space: space.id, size: size, newTab: newTab,
+                       composing: composing && space.id == browser.spaceID)
+                .frame(width: size.width, height: size.height)
+                .environment(\.greys, .on(SpaceWash(space), isPrivate: browser.active?.isPrivate == true, overPage: over))
+                .allowsHitTesting(owner === browser)
+        }
     }
 
     /// The space swiped to comes to the front once the finger has let go and
@@ -332,7 +338,7 @@ private struct ColumnPages: View {
     /// stopped.
     private func land() {
         guard phase != .interacting, phase != .animating, let page, page != browser.spaceID else { return }
-        browser.enter(page)
+        if let space = browser.switchableSpaces.first(where: { $0.id == page }) { browser.selectSpace(space) }
     }
 }
 
@@ -346,7 +352,7 @@ struct PadGround: View {
 
     var body: some View {
         let isPrivate = browser.active?.isPrivate == true
-        let spaces = browser.spaces
+        let spaces = browser.switchableSpaces
         let (from, to, share) = sides(spaces.count)
         ZStack {
             ChromeGround(wash: SpaceWash(from.map { spaces[$0] } ?? browser.space),
@@ -374,9 +380,8 @@ struct PadGround: View {
 /// another goes there, on the one in front opens them all.
 private struct SpaceStrip: View {
     let browser: Browser
-    @State private var showing = false
-    @State private var making = false
-    @State private var editing: Space?
+    @Bindable var column: ColumnState
+    @Environment(\.sidebarEditor) private var sidebarEditor
     /// Which ends have more of them past the edge, to fade out there.
     @State private var past = Past()
     @Environment(\.greys) private var greys
@@ -390,7 +395,7 @@ private struct SpaceStrip: View {
         ScrollViewReader { scroll in
             ScrollView(.horizontal) {
                 HStack(spacing: 2) {
-                    ForEach(browser.spaces) { space in mark(space).id(space.id) }
+                    ForEach(browser.switchableSpaces) { space in mark(space).id(space.id) }
                 }
             }
             .scrollIndicators(.hidden)
@@ -410,36 +415,42 @@ private struct SpaceStrip: View {
             .onAppear { scroll.scrollTo(browser.spaceID, anchor: .center) }
         }
         .animation(Motion.glide, value: browser.spaceID)
-        .sheet(isPresented: $showing) { SpacesSheet(browser: browser) }
-        .sheet(isPresented: $making) { SpaceForm(browser: browser, editing: nil) {} }
-        .sheet(item: $editing) { SpaceForm(browser: browser, editing: $0) {} }
+        .popover(isPresented: $column.showingSpaces, arrowEdge: .bottom) {
+            SpacesSheet(browser: browser, sidebar: true)
+                .presentationCompactAdaptation(.popover)
+        }
     }
 
     private func mark(_ space: Space) -> some View {
         let here = space.id == browser.spaceID
         return Button {
-            if here { showing = true } else { browser.enter(space.id) }
+            Feel.tick.play()
+            if here { column.showingSpaces = true } else { browser.selectSpace(space) }
         } label: {
             HStack(spacing: 7) {
-                Image(systemName: space.symbol)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(here ? Palette.ink : greys.muted)
                 if here {
-                    Text(space.name).font(.footnote.weight(.medium)).foregroundStyle(Palette.ink).lineLimit(1)
+                    Image(systemName: space.symbol).font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.ink)
+                } else {
+                    Image(systemName: space.symbol)
+                        .font(.system(size: 15, weight: .medium))
+                        .foregroundStyle(space.tint ?? greys.muted)
+                }
+                if here {
+                    Text(space.name).font(.footnote.weight(.semibold)).foregroundStyle(Palette.ink).lineLimit(1)
                         .frame(maxWidth: 110)
                         .fixedSize(horizontal: true, vertical: false)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.medium))
                 }
             }
-            .padding(.horizontal, here ? 11 : 0)
+            .padding(.horizontal, here ? 5 : 0)
             .frame(minWidth: 36, minHeight: 32)
-            .background(here ? greys.hover : .clear, in: Capsule())
             .frame(height: ColumnLook.foot)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button("Edit Space…", systemImage: "pencil") { editing = space }
-            Button("New Space…", systemImage: "plus") { making = true }
+            Button("Edit Space…", systemImage: "pencil") { sidebarEditor?.wrappedValue = SidebarEditor(space: space) }
+            Button("New Space…", systemImage: "plus") { sidebarEditor?.wrappedValue = SidebarEditor(space: nil) }
         }
         .accessibilityLabel(here ? "Space: \(space.name)" : space.name)
         .accessibilityHint(here ? "Shows every space" : "Goes to this space")

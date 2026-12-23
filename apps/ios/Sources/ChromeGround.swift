@@ -95,7 +95,7 @@ struct ChromeGround: View {
 }
 
 /// A space's colour or gradient over the window's grey, with its grain.
-private struct WashLayer: View {
+struct WashLayer: View {
     let wash: SpaceWash
     @Environment(\.colorScheme) private var scheme
 
@@ -106,7 +106,7 @@ private struct WashLayer: View {
             switch wash.look {
             case .colour(let index):
                 if let c = SpaceAppearance.toned(index, wash.strength, dark: dark) {
-                    Color(.sRGB, red: c.red, green: c.green, blue: c.blue).opacity(wash.strength.opacity(dark: dark))
+                    Color(.sRGB, red: c.red, green: c.green, blue: c.blue).opacity(wash.opacity(dark: dark))
                 }
             case .gradient(let gradient):
                 GeometryReader { room in
@@ -115,9 +115,9 @@ private struct WashLayer: View {
                         .map { Gradient.Stop(color: Color($0.colour), location: $0.at) }
                     LinearGradient(stops: stops, startPoint: UnitPoint(x: ends.start.x, y: ends.start.y),
                                    endPoint: UnitPoint(x: ends.end.x, y: ends.end.y))
-                        .opacity(wash.strength.opacity(dark: dark))
-                    if gradient.grain, let tile = Grain.tile {
-                        Image(uiImage: tile).resizable(resizingMode: .tile).opacity(wash.strength.grain(dark: dark))
+                        .opacity(wash.opacity(dark: dark))
+                    if gradient.grain, let tile = Grain.image(gradient.texture) {
+                        tile.opacity(gradient.noiseOpacity(strength: wash.strength, dark: dark))
                     }
                 }
             case nil:
@@ -125,20 +125,6 @@ private struct WashLayer: View {
             }
         }
     }
-}
-
-extension Grain {
-    /// The tile (Grain.pixels), at two pixels a point: one grain to a pixel
-    /// on an iPad's screen.
-    @MainActor static let tile: UIImage? = {
-        let space = CGColorSpaceCreateDeviceRGB()
-        guard let provider = CGDataProvider(data: Data(pixels()) as CFData),
-              let image = CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: side * 4,
-                                  space: space, bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                                  provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-        else { return nil }
-        return UIImage(cgImage: image, scale: 2, orientation: .up)
-    }()
 }
 
 // MARK: - a block's colour
