@@ -2963,12 +2963,16 @@ final class Browser: NSObject, ObservableObject {
     /// Pin, or Pin as Row: each of the tabs that can be, in the column's
     /// order. Not a private tab, nor one without a page.
     func pin(_ tabs: [Tab], listed: Bool) {
-        for tab in tabs where tab.pin == nil && tab.isWeb && !tab.shy { pin(tab, listed: listed) }
+        movingSelection(tabs) {
+            for tab in tabs where tab.pin == nil && tab.isWeb && !tab.shy { pin(tab, listed: listed) }
+        }
     }
 
     /// Unpin: each pin among the tabs.
     func unpin(_ tabs: [Tab]) {
-        for tab in tabs where tab.pin != nil { unpin(tab) }
+        movingSelection(tabs) {
+            for tab in tabs where tab.pin != nil { unpin(tab) }
+        }
     }
 
     /// Those of `tabs` Move to Space can take: not a script's tab, nor an
@@ -7010,7 +7014,27 @@ final class Browser: NSObject, ObservableObject {
         writeSession(now: true)
     }
 
-    /// A section can be made empty, then filled from a tab's menu.
+    /// Move to Group from a tab's menu. Start with the first eligible
+    /// tab in column order, wherever the menu was opened.
+    @discardableResult
+    func addTabGroup(containing moving: [Tab]) -> UUID? {
+        guard prefs.usesTabGroups, let first = moving.first(where: { tab in
+            tab.pin == nil && !tab.shy && !tab.bench && tabs.contains { $0 === tab }
+        }) else { return nil }
+        return movingSelection(moving) {
+            let id = addTabGroup(containing: first)
+            for tab in moving where tab !== first { move(tab, toGroup: id) }
+            return id
+        }
+    }
+
+    func move(_ moving: [Tab], toGroup id: UUID?) {
+        guard prefs.usesTabGroups else { return }
+        movingSelection(moving) {
+            for tab in moving { move(tab, toGroup: id) }
+        }
+    }
+
     @discardableResult
     func addTabGroup(containing tab: Tab) -> UUID {
         let id = UUID()

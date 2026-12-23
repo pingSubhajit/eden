@@ -183,18 +183,15 @@ struct TabMenu: View {
             // a drag onto a group takes them (see carried).
             let moving = browser.carried(with: tab)
             Menu("Move to Group") {
-                Button("New Group") {
-                    let id = browser.addTabGroup(containing: tab)
-                    for other in moving where other !== tab { browser.move(other, toGroup: id) }
-                }
+                Button("New Group") { browser.addTabGroup(containing: moving) }
                 if !browser.tabGroups.isEmpty { Divider() }
                 ForEach(browser.tabGroups) { group in
-                    Button(group.name) { for each in moving { browser.move(each, toGroup: group.id) } }
+                    Button(group.name) { browser.move(moving, toGroup: group.id) }
                         .disabled(moving.allSatisfy { $0.groupID == group.id })
                 }
                 if moving.contains(where: { $0.groupID != nil }) {
                     Divider()
-                    Button("Remove from Group") { for each in moving { browser.move(each, toGroup: nil) } }
+                    Button("Remove from Group") { browser.move(moving, toGroup: nil) }
                 }
             }
         }
@@ -212,17 +209,18 @@ struct TabMenu: View {
             // A row of this space's own into a kept group, a new one or one
             // there is.
             if browser.fitsKeptGroup(tab) {
+                let rows = browser.folderRows(with: tab)
                 Button("New Folder") { browser.newKeptGroup(holding: tab) }
                 let groups = browser.keptGroups.filter { !$0.isLive }
                 if !groups.isEmpty {
                     Menu("Move to Folder") {
                         ForEach(groups) { group in
-                            Button(group.name) { browser.move(tab, to: ColumnPlace(area: .kept, group: group.id)) }
-                                .disabled(tab.keptGroupID == group.id)
+                            Button(group.name) { browser.moveRows(with: tab, toFolder: group.id) }
+                                .disabled(rows.allSatisfy { $0.keptGroupID == group.id })
                         }
-                        if browser.keptGroup(of: tab) != nil {
+                        if rows.contains(where: { $0.keptGroupID != nil }) {
                             Divider()
-                            Button("Remove from Folder") { browser.move(tab, to: ColumnPlace(area: .kept)) }
+                            Button("Remove from Folder") { browser.moveRows(with: tab, toFolder: nil) }
                         }
                     }
                 }

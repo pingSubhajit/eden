@@ -115,6 +115,8 @@ final class ColumnHandsTests: XCTestCase {
         try await settle()
         XCTAssertEqual(browser.listedPins.map(\.id), rows)
 
+        pick([t[0], t[1]], in: browser)
+        try await settle()
         SideBar.shownGap = nil
         try await carry(from: 44, to: 150, in: window, letGo: false)
         try await settle()
@@ -126,6 +128,7 @@ final class ColumnHandsTests: XCTestCase {
         try await settle()
         XCTAssertNotNil(t[1].pin, "still a pin")
         XCTAssertEqual(browser.listedPins.map(\.id), rows)
+        XCTAssertEqual(browser.selectedTabIDs, [t[0].id, t[1].id])
     }
 
     /// A group carried by its heading up over the line: Escape closes the
@@ -214,6 +217,37 @@ final class ColumnHandsTests: XCTestCase {
 
     // MARK: - picked tabs go together
 
+    /// Moving along the loose rows can pull a picked tab out of a group
+    /// before release, without ever opening a drop gap.
+    func testPickedTabsLeavingAGroupDuringReorderStayPickedUntilRelease() async throws {
+        let browser = makeBrowser()
+        browser.prefs.usesTabGroups = true
+        browser.prefs.splitView = false
+        let t = browser.tabs
+        let group = browser.addTabGroup(containing: t[3])
+        browser.editingGroupID = nil
+        pick([t[0], t[3]], in: browser)
+        let window = makeWindow(browser)
+        try await ready(browser)
+
+        for cancel in [true, false] {
+            // Carry one past two, staying among the loose rows.
+            try await carry(from: 14, to: 44, in: window, letGo: false)
+            XCTAssertNil(t[3].groupID)
+            XCTAssertEqual(browser.selectedTabIDs, [t[0].id, t[3].id])
+            if cancel { XCTAssertTrue(CarryGuard.escape()) }
+            try await send(.leftMouseUp, at: point(y: 44, in: window), in: window)
+            try await settle()
+            if cancel {
+                XCTAssertEqual(t[3].groupID, group)
+                XCTAssertEqual(browser.selectedTabIDs, [t[0].id, t[3].id])
+            } else {
+                XCTAssertNil(t[3].groupID)
+                XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+            }
+        }
+    }
+
     /// Two tabs picked, one carried up over the line: both pinned there, in
     /// their order; the two carried back down, both unpinned there.
     func testPickedTabsCrossTheLineTogether() async throws {
@@ -230,18 +264,19 @@ final class ColumnHandsTests: XCTestCase {
         try await carry(from: 124, to: 8, in: window)
         try await settle()
         XCTAssertEqual(browser.listedPins.map(\.id), [t[2], t[3], t[0]].map(\.id), "both pinned, in order")
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
 
         // three 0–28, four 30–58, one 60–88; the line 90–108; two 110–138,
         // five 140–168. "four" carried down between two and five: past
         // "one" on its way, and not past "three", which keeps the two in
         // their order along the kept rows.
-        browser.clearTabSelection()
         browser.select(t[2])
         browser.extendTabSelection(to: t[3], modifiers: [.command])
         try await settle()
         try await carry(from: 44, to: 152, in: window)
         try await settle()
         XCTAssertEqual(browser.listedPins.map(\.id), [t[0].id], "both unpinned")
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
         XCTAssertEqual(browser.tabs.filter { $0.pin == nil }.map(\.id), [t[1], t[2], t[3], t[4]].map(\.id),
                        "together, in their order")
     }
@@ -270,6 +305,7 @@ final class ColumnHandsTests: XCTestCase {
         pick([t[0], t[1]], in: browser)
 
         XCTAssertTrue(browser.square(carrying: t[1], at: 1))
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
         XCTAssertEqual(browser.squarePins.map(\.id), [t[1], t[0]].map(\.id), "both squares, the shared one first")
 
         pick([t[0], t[1]], in: browser)

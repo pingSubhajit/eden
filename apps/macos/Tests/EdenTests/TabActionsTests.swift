@@ -80,6 +80,78 @@ final class TabActionsTests: XCTestCase {
 
     // MARK: - picked tabs
 
+    func testGroupMenuFinishesTheSelectionAndStartsTheNextRangeAtTheActiveTab() throws {
+        let browser = makeBrowser()
+        browser.prefs.usesTabGroups = true
+        let tabs = browser.tabs
+        browser.select(tabs[0])
+        browser.extendTabSelection(to: tabs[2], modifiers: .command)
+        let id = try XCTUnwrap(browser.addTabGroup(containing: browser.carried(with: tabs[2])))
+        XCTAssertEqual(browser.tabs(in: id).map(\.id), [tabs[0].id, tabs[2].id])
+        XCTAssertEqual(browser.editingGroupID, id)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+        browser.editingGroupID = nil
+
+        browser.extendTabSelection(to: tabs[1], modifiers: .shift)
+        XCTAssertEqual(browser.selectedTabIDs, Set(tabs.prefix(3).map(\.id)))
+        browser.move(browser.carried(with: tabs[1]), toGroup: id)
+        XCTAssertEqual(tabs[1].groupID, id)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+
+        browser.extendTabSelection(to: tabs[2], modifiers: .command)
+        browser.move(browser.carried(with: tabs[2]), toGroup: nil)
+        XCTAssertNil(tabs[0].groupID)
+        XCTAssertNil(tabs[2].groupID)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+        XCTAssertEqual(browser.activeID, tabs[0].id)
+    }
+
+    func testRefusedMovesAndOtherTabsLeaveTheSelectionAlone() throws {
+        let browser = makeBrowser()
+        browser.prefs.usesTabGroups = true
+        let tabs = browser.tabs
+        browser.select(tabs[0])
+        browser.extendTabSelection(to: tabs[1], modifiers: .command)
+        let picked = Set(tabs.prefix(2).map(\.id))
+        let id = try XCTUnwrap(browser.addTabGroup(containing: browser.carried(with: tabs[3])))
+        XCTAssertEqual(browser.selectedTabIDs, picked)
+        browser.move(browser.frontTabs, toGroup: UUID())
+        browser.unpin(browser.frontTabs)
+        XCTAssertNil(browser.newKeptGroup(holding: tabs[0]))
+        XCTAssertFalse(browser.move(carrying: tabs[1], to: ColumnPlace(area: .open, group: UUID())))
+        XCTAssertEqual(browser.selectedTabIDs, picked)
+        XCTAssertTrue(browser.move(carrying: tabs[1], to: ColumnPlace(area: .open, group: id)))
+        XCTAssertEqual(browser.tabs(in: id).count, 3)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+    }
+
+    func testFolderMenuMovesPickedRowsAndLeavesOpenTabsAlone() throws {
+        let browser = makeBrowser()
+        let tabs = browser.tabs
+        browser.select(tabs[0])
+        browser.extendTabSelection(to: tabs[1], modifiers: .shift)
+        browser.pin(browser.frontTabs, listed: true)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+        browser.extendTabSelection(to: tabs[2], modifiers: .shift)
+        let first = try XCTUnwrap(browser.newKeptGroup(holding: tabs[1]))
+        XCTAssertEqual(browser.editingGroupID, first)
+        XCTAssertEqual(browser.members(ofGroup: first).map(\.id), tabs.prefix(2).map(\.id))
+        XCTAssertNil(tabs[2].pin)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+
+        let second = try XCTUnwrap(browser.newKeptGroup(rename: false))
+        browser.extendTabSelection(to: tabs[1], modifiers: .shift)
+        browser.moveRows(with: tabs[0], toFolder: UUID())
+        XCTAssertEqual(browser.selectedTabIDs.count, 2)
+        browser.moveRows(with: tabs[0], toFolder: second)
+        XCTAssertEqual(browser.members(ofGroup: second).map(\.id), tabs.prefix(2).map(\.id))
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+        browser.extendTabSelection(to: tabs[1], modifiers: .shift)
+        browser.moveRows(with: tabs[1], toFolder: nil)
+        XCTAssertTrue(browser.members(ofGroup: second).isEmpty)
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+    }
+
     /// Right-clicked among tabs picked with ⌘-click, every action acts on
     /// all of them; right-clicked on one not picked, on it alone.
     func testActionsApplyToEveryPickedTab() {
@@ -570,8 +642,12 @@ final class TabActionsTests: XCTestCase {
         browser.extendTabSelection(to: tabs[2], modifiers: [.command])
         browser.togglePinRow()
         XCTAssertTrue([tabs[1], tabs[2]].allSatisfy { $0.pin != nil && $0.listed }, "both pinned as rows")
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+        browser.extendTabSelection(to: tabs[2], modifiers: .shift)
         browser.togglePinRow()
         XCTAssertTrue([tabs[1], tabs[2]].allSatisfy { $0.pin == nil }, "both unpinned")
+        XCTAssertTrue(browser.selectedTabIDs.isEmpty)
+        browser.extendTabSelection(to: tabs[2], modifiers: .command)
         browser.pin(tabs[1], listed: true)
         browser.togglePinRow()
         XCTAssertTrue([tabs[1], tabs[2]].allSatisfy { $0.pin != nil }, "one not a pin: both pinned")
