@@ -102,11 +102,58 @@ extension Browser {
     }
 }
 
-/// Named buttons give the system both a shortcut and its discoverability
-/// title. They occupy no space in the touch interface.
+/// The focused window supplies its own field, sheets and sidebar to the
+/// menu bar. A locked window and Welcome have no browser commands.
+private extension FocusedValues {
+    @Entry var browserKeys: BrowserKeys?
+}
+
+struct BrowserCommands: Commands {
+    @FocusedValue(\.browserKeys) private var keys
+
+    var body: some Commands {
+        // iPadOS already assigns Command-comma to its Settings item.
+        CommandGroup(replacing: .appSettings) {
+            if let keys { Button("Settings…") { keys.show(.settings) }.keyboardShortcut(",") }
+        }
+        CommandGroup(replacing: .newItem) {
+            if let keys {
+                keys.file
+                Divider()
+                keys.pageButton(.share)
+            }
+        }
+        CommandGroup(after: .pasteboard) {
+            if let keys {
+                keys.pageButton(.copyLink).keyboardShortcut("c", modifiers: [.command, .shift])
+                keys.pageButton(.find).keyboardShortcut("f")
+            }
+        }
+        CommandGroup(after: .toolbar) {
+            if let keys { keys.view }
+        }
+        CommandMenu("Tabs") {
+            if let keys { keys.tabs }
+        }
+        if let keys, keys.browser.settings.usesSpaces {
+            CommandMenu("Spaces") {
+                keys.spaces
+                Divider()
+                Button("New Space…") { keys.show(.newSpace) }
+                Button("Manage Spaces…") { keys.show(.spaces) }
+            }
+        }
+        CommandMenu("History") {
+            if let keys { keys.history }
+        }
+    }
+}
+
 struct BrowserKeys: ViewModifier {
     let browser: Browser
     let typing: Typing
+    let sheet: Binding<BrowserSheet?>
+    var column: ColumnState? = nil
     var deckPrivate: Bool? = nil
     /// Puts the iPad's column away, or back.
     var toggleColumn: (() -> Void)? = nil
@@ -136,63 +183,174 @@ struct BrowserKeys: ViewModifier {
         prepare()
     }
 
+    private var available: Bool {
+        !browser.privateLocked && browser.peek == nil && browser.picking == nil && sheet.wrappedValue == nil
+            && column?.renaming == nil && column?.asking == nil && column?.askingGroup == nil
+    }
+
+    fileprivate func show(_ which: BrowserSheet) {
+        prepare()
+        typing.cancel()
+        sheet.wrappedValue = which
+    }
+
+    private var page: PageActions? {
+        front.map { PageActions(browser: browser, tab: $0, show: show) }
+    }
+
+    @ViewBuilder fileprivate func pageButton(_ action: PageAction) -> some View {
+        if let actions = page {
+            Button(actions.title(action)) {
+                guard available, let page, page.isEnabled(action) else { return }
+                prepare()
+                typing.cancel()
+                page.perform(action)
+            }
+            .disabled(!actions.isEnabled(action))
+        }
+    }
+
+    @ViewBuilder private var newTabs: some View {
+        Button("New Tab") { take(privateRoom ? .newPrivateTab : .newTab) }.keyboardShortcut("t")
+        Button("New Private Tab") { take(.newPrivateTab) }.keyboardShortcut("n", modifiers: [.command, .shift])
+    }
+
+    @ViewBuilder fileprivate var file: some View {
+        newTabs
+        Button("Open Address…") { take(.search) }.keyboardShortcut("l")
+        Divider()
+        ReopenButton(browser: browser, toasts: browser.toasts, privateRoom: privateRoom, reopen: reopen)
+        pageButton(.closeTab).keyboardShortcut("w")
+    }
+
+    private func reopen() {
+        typing.cancel()
+        browser.reopenLast(privateRoom: privateRoom)
+        prepare()
+    }
+
+    @ViewBuilder fileprivate var view: some View {
+        if let toggleColumn {
+            Button(browser.settings.phone.columnHidden ? "Show Sidebar" : "Hide Sidebar", action: toggleColumn)
+                .keyboardShortcut("s")
+            Divider()
+        }
+        Button("Reload Page") { front?.reload() }.keyboardShortcut("r")
+            .disabled(front?.url == nil)
+        if front?.isLoading == true {
+            Button("Stop Loading") { front?.stop() }
+        }
+        pageButton(.reading).keyboardShortcut("r", modifiers: [.command, .shift])
+        if let page, let host = page.page?.host()?.lowercased() {
+            SiteControls(tab: page.tab, host: host)
+                .environment(\.horizontalSizeClass, .regular)
+        }
+        Divider()
+        pageButton(.hideElements)
+        if page?.tools.contains(.hiddenHere) == true { pageButton(.hiddenHere) }
+    }
+
+    private var pin: some View {
+        Button(front?.pin == nil ? "Pin Tab" : "Unpin Tab") {
+            guard let tab = front else { return }
+            if tab.pin != nil { browser.unpin(tab) } else if browser.canPin(tab) { browser.pin(tab) }
+        }
+        .keyboardShortcut("d")
+        .disabled(page?.isEnabled(.pin) != true)
+    }
+
+    @ViewBuilder private var neighbours: some View {
+        Button("Next Tab") { step(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
+        Button("Previous Tab") { step(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
+    }
+
+    @ViewBuilder fileprivate var tabs: some View {
+        pageButton(.back).keyboardShortcut("[")
+        pageButton(.forward).keyboardShortcut("]")
+        Divider()
+        neighbours
+        Divider()
+        pin
+        if let tab = front, page?.page != nil {
+            if let column, tab.pin != nil {
+                Menu("Pinned Page") {
+                    PinActions(browser: browser, tab: tab, asking: Bindable(column).asking)
+                }
+            }
+            if let column, tab.pin == nil {
+                Button("Rename Tab…") {
+                    guard let tab = front, tab.pin == nil else { return }
+                    prepare()
+                    typing.cancel()
+                    column.renaming = tab
+                }
+            }
+            Button("Duplicate Tab") {
+                guard let tab = front, let url = Continuity.page(tab.url) else { return }
+                browser.newTab(url: url, private: tab.isPrivate, select: false, after: tab)
+            }
+            if let muted = tab.mediaMuted {
+                Button(muted ? "Unmute Tab" : "Mute Tab") { front?.toggleMuted() }
+                    .keyboardShortcut("m", modifiers: [.command, .shift])
+            }
+            if tab.pin == nil {
+                if let column, !tab.isPrivate {
+                    TabActionItems(actions: [browser.moveToGroup(tab, asking: Bindable(column).askingGroup)])
+                }
+                TabActionItems(actions: browser.destinations(for: tab))
+                if let close = browser.closeOthersAction(for: tab) {
+                    Divider()
+                    close.button
+                }
+            }
+        }
+    }
+
+    @ViewBuilder fileprivate var spaces: some View {
+        let choices = UIDevice.current.userInterfaceIdiom == .pad ? browser.spaces : Array(browser.spaces.prefix(9))
+        ForEach(Array(choices.enumerated()), id: \.element.id) { index, space in
+            Button(space.name) {
+                typing.cancel()
+                browser.enter(space.id)
+                prepare()
+            }
+            .keyboardShortcut(index < 9 ? KeyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .control) : nil)
+        }
+    }
+
+    @ViewBuilder fileprivate var history: some View {
+        Button("Show History…") { show(.history) }.keyboardShortcut("y")
+        Button("Downloads…") { show(.downloads) }.keyboardShortcut("j", modifiers: [.command, .shift])
+        if !privateRoom, browser.active?.isPrivate != true, let closed = browser.closedHere[browser.spaceID], !closed.isEmpty {
+            Menu("Recently Closed") {
+                ForEach(closed.reversed(), id: \.url) { entry in
+                    Button(entry.nickname ?? (entry.title.isEmpty ? entry.url : entry.title)) {
+                        guard !privateRoom, entry.space == browser.spaceID, let url = URL(string: entry.url) else { return }
+                        typing.cancel()
+                        browser.select(browser.reopenRecent(url))
+                        prepare()
+                    }
+                }
+            }
+        }
+    }
+
     func body(content: Content) -> some View {
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
         content
             .onChange(of: browser.homeAction, initial: true) { _, action in
                 guard let action else { return }
                 browser.homeAction = nil
                 take(action)
             }
+            .focusedSceneValue(\.browserKeys, pad && available ? self : nil)
             .background {
-                if browser.peek == nil && browser.picking == nil {
+                if browser.peek == nil && browser.picking == nil && (!pad || available) {
                     VStack {
-                        Button("New Tab") { take(privateRoom ? .newPrivateTab : .newTab) }.keyboardShortcut("t")
-                        Button("New Private Tab") { take(.newPrivateTab) }.keyboardShortcut("n", modifiers: [.command, .shift])
-                        Button("Close Tab") {
-                            guard browser.active?.isPrivate == privateRoom else { return }
-                            prepare()
-                            typing.cancel()
-                            if let tab = browser.active { browser.closeWithUndo(tab) }
-                        }.keyboardShortcut("w")
-                        Button("Reopen Closed Tab") {
-                            typing.cancel()
-                            browser.reopenLast(privateRoom: privateRoom)
-                            prepare()
-                        }.keyboardShortcut("t", modifiers: [.command, .shift])
-                        Button("Open Location") { take(.search) }.keyboardShortcut("l")
-                        if let tab = front {
-                            Button("Reload") { front?.reload() }.keyboardShortcut("r")
-                            Button("Back") { front?.goBack() }.keyboardShortcut("[")
-                            Button("Forward") { front?.goForward() }.keyboardShortcut("]")
-                            Button("Find on Page") {
-                                guard let tab = front else { return }
-                                prepare()
-                                typing.cancel()
-                                tab.find()
-                            }.keyboardShortcut("f")
-                            Button(tab.pin == nil ? "Pin Tab" : "Unpin Tab") {
-                                guard let tab = front else { return }
-                                if tab.pin != nil { browser.unpin(tab) } else if browser.canPin(tab) { browser.pin(tab) }
-                            }
-                            .keyboardShortcut("d")
-                            .disabled(tab.pin == nil && !browser.canPin(tab))
-                        }
+                        if !pad { phoneKeys }
+                        // Alternate keys and numbered jumps need no extra menu rows.
                         Button("Next Tab") { step(1) }.keyboardShortcut(.tab, modifiers: .control)
                         Button("Previous Tab") { step(-1) }.keyboardShortcut(.tab, modifiers: [.control, .shift])
-                        Button("Next Tab") { step(1) }.keyboardShortcut("]", modifiers: [.command, .shift])
-                        Button("Previous Tab") { step(-1) }.keyboardShortcut("[", modifiers: [.command, .shift])
-                        if let toggleColumn {
-                            Button("Show or Hide Sidebar", action: toggleColumn).keyboardShortcut("s")
-                        }
-                        if browser.settings.usesSpaces {
-                            ForEach(Array(browser.spaces.prefix(9).enumerated()), id: \.element.id) { index, space in
-                                Button(space.name) {
-                                    typing.cancel()
-                                    browser.enter(space.id)
-                                    prepare()
-                                }.keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .control)
-                            }
-                        }
                         ForEach(1...9, id: \.self) { number in
                             Button(number == 9 ? "Last Tab" : "Tab \(number)") {
                                 typing.cancel()
@@ -207,5 +365,45 @@ struct BrowserKeys: ViewModifier {
                     .accessibilityHidden(true)
                 }
             }
+    }
+
+    @ViewBuilder private var phoneKeys: some View {
+        newTabs
+        Button("Close Tab") {
+            guard let tab = front else { return }
+            prepare()
+            typing.cancel()
+            browser.closeWithUndo(tab)
+        }.keyboardShortcut("w")
+        Button("Reopen Closed Tab", action: reopen).keyboardShortcut("t", modifiers: [.command, .shift])
+        Button("Open Location") { take(.search) }.keyboardShortcut("l")
+        if front != nil {
+            Button("Reload") { front?.reload() }.keyboardShortcut("r")
+            Button("Back") { front?.goBack() }.keyboardShortcut("[")
+            Button("Forward") { front?.goForward() }.keyboardShortcut("]")
+            Button("Find on Page") {
+                guard let tab = front else { return }
+                prepare()
+                typing.cancel()
+                tab.find()
+            }.keyboardShortcut("f")
+            pin
+        }
+        neighbours
+        if browser.settings.usesSpaces { spaces }
+    }
+}
+
+private struct ReopenButton: View {
+    let browser: Browser
+    @ObservedObject var toasts: Toasts
+    let privateRoom: Bool
+    let reopen: () -> Void
+
+    var body: some View {
+        let undo = toasts.current?.action?.identifier == "reopen-tab"
+        Button("Reopen Closed Tab", action: reopen)
+            .keyboardShortcut("t", modifiers: [.command, .shift])
+            .disabled(!undo && (privateRoom || !browser.canReopenClosedTab))
     }
 }

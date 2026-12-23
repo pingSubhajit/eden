@@ -1074,6 +1074,34 @@ struct BrowserTests {
         #expect(browser.active === square)
     }
 
+    @Test func recentlyClosedConsumesOnlyTheMatchingReopenNotice() {
+        let browser = browser()
+        browser.close(browser.newTab(url: a))
+        browser.closeWithUndo(browser.newTab(url: b))
+        browser.select(browser.reopenRecent(a))
+        #expect(browser.toasts.current?.action?.identifier == "reopen-tab")
+        browser.select(browser.reopenRecent(b))
+        #expect(browser.toasts.current == nil)
+        browser.reopenLast()
+        #expect(browser.tabs.filter { $0.url == b }.count == 1)
+    }
+
+    @Test func reopenCommandFollowsTheSpaceAndTheRemainingClosures() {
+        let browser = browser()
+        browser.settings.usesSpaces = true
+        let home = browser.spaceID
+        browser.close(browser.newTab(url: a))
+        #expect(browser.canReopenClosedTab)
+        browser.addSpace(named: "Work", sharesSignIns: true)
+        #expect(!browser.canReopenClosedTab)
+        browser.close(browser.newTab(url: b, private: true))
+        #expect(!browser.canReopenClosedTab)
+        browser.enter(home)
+        #expect(browser.canReopenClosedTab)
+        browser.select(browser.reopenRecent(a))
+        #expect(!browser.canReopenClosedTab)
+    }
+
     @Test func keyboardUndoRestoresCopiesOnceEachAfterTheNoticeExpires() {
         let browser = browser()
         let original = browser.newTab(url: a)

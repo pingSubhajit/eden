@@ -1137,6 +1137,19 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-ONE")
     }
 
+    func testPadMenuCommandsOpenSheetsInTheSameWindow() throws {
+        try skipUnlessPad()
+        for (key, modifiers, title) in [("y", XCUIElement.KeyModifierFlags.command, "History"),
+                                        ("j", [.command, .shift], "Downloads"),
+                                        (",", .command, "Settings")] {
+            app.typeKey(key, modifierFlags: modifiers)
+            let bar = app.navigationBars[title]
+            XCTAssertTrue(bar.waitForExistence(timeout: 5), title)
+            bar.buttons["Done"].tap()
+            XCTAssertTrue(bar.waitForNonExistence(timeout: 5))
+        }
+    }
+
     /// A shortcut pressed right after changing tabs is for the tab now in
     /// front, not the one just left.
     func testShortcutsTakeTheTabInFront() throws {

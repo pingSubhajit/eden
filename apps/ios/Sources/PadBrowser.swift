@@ -65,7 +65,8 @@ struct PadBrowser: View {
         .modifier(TabRename(tab: $column.renaming))
         .pinQuestions($column.asking, browser: browser)
         .groupQuestions($column.askingGroup, browser: browser)
-        .modifier(BrowserKeys(browser: browser, typing: typing, toggleColumn: { stand(hidden ? .beside : .away) }) {
+        .modifier(BrowserKeys(browser: browser, typing: typing, sheet: $sheet, column: column,
+                              toggleColumn: { stand(hidden ? .beside : .away) }) {
             browser.dropPeek()
             sheet = nil
             overAddress = false
