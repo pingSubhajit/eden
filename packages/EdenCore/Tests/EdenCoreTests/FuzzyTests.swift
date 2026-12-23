@@ -33,6 +33,19 @@ final class FuzzyTests: XCTestCase {
         XCTAssertTrue(nearly("한a글날", "a한글날"))
     }
 
+    func testMixedQueriesAgainstASCIIOnlyPages() {
+        let text = "cafe notes.example"
+        let initials = Fuzzy.Initials(text)
+        func match(_ query: String) -> Int? {
+            Fuzzy.match([Fuzzy.Word(Array(query.utf8))], in: text, initials: initials)
+        }
+        XCTAssertEqual(match("ca字e"), 0)
+        XCTAssertEqual(match("cafe\u{301}"), 0)
+        XCTAssertNil(match("càfé"))
+        XCTAssertNil(match("çafe"))
+        XCTAssertNil(match("café字"))
+    }
+
     func testAllWordsMustMatchAndExactHitsKeepTheirScore() {
         let words = ["대한국민", "notes", "서울"].map { Fuzzy.Word(Array($0.utf8)) }
         func match(_ text: String) -> Int? {

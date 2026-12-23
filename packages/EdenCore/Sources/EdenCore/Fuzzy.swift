@@ -9,18 +9,20 @@ import Foundation
 
 public enum Fuzzy {
     /// A page changes far less often than it is searched. Remember which
-    /// non-ASCII letters can start a match, including a first-pair swap.
+    /// letters can start a match, including a first-pair swap.
     /// A shared bit only makes us check an extra page. Character hashes
     /// agree for composed and decomposed spellings.
     struct Initials: Sendable {
+        fileprivate let isASCII: Bool
         private var bits: UInt64 = 0
 
         init(_ text: String) {
-            guard text.utf8.contains(where: { $0 >= 0x80 }) else { return }
+            isASCII = !text.utf8.contains(where: { $0 >= 0x80 })
+            guard !isASCII else { return }
             var position = 0
             for letter in text {
                 guard letter.isLetter || letter.isNumber else { position = 0; continue }
-                if position < 2, !letter.isASCII { bits |= Self.bit(letter) }
+                if position < 2 { bits |= Self.bit(letter) }
                 position += 1
             }
         }
@@ -28,7 +30,7 @@ public enum Fuzzy {
         fileprivate static func bit(_ letter: Character) -> UInt64 { 1 << (letter.hashValue & 63) }
 
         fileprivate func admits(_ word: Word) -> Bool {
-            word.initial == 0 || bits & word.initial != 0
+            bits & word.initial != 0
         }
     }
 
@@ -37,6 +39,7 @@ public enum Fuzzy {
     public struct Word {
         fileprivate let bytes: [UInt8]
         fileprivate let letters: [Character]?
+        fileprivate let ascii: [UInt8]
         fileprivate let initial: UInt64
 
         var allowsTypo: Bool { (letters?.count ?? bytes.count) >= 4 }
@@ -44,11 +47,10 @@ public enum Fuzzy {
         public init(_ bytes: [UInt8]) {
             self.bytes = bytes
             letters = bytes.contains { $0 >= 0x80 } ? Array(String(decoding: bytes, as: UTF8.self)) : nil
-            if let first = letters?.first, !first.isASCII {
-                initial = Initials.bit(first)
-            } else {
-                initial = 0
-            }
+            initial = letters?.first.map(Initials.bit) ?? 0
+            // Against an ASCII page, each other letter is a single
+            // mismatch. No byte there can equal this placeholder.
+            ascii = letters?.map { $0.asciiValue ?? 0xff } ?? bytes
         }
 
         public func nearly(in text: String) -> Bool {
@@ -68,7 +70,7 @@ public enum Fuzzy {
         return text.withUTF8 { text in
             var slipped = false
             for word in typed where !contains(text, word.bytes) {
-                guard initials?.admits(word) != false, nearly(word, in: text) else { return nil }
+                guard nearly(word, in: text, initials: initials) else { return nil }
                 slipped = true
             }
             return slipped ? 0 : 1
@@ -113,11 +115,15 @@ public enum Fuzzy {
         byte >= 0x80 || (byte >= 0x30 && byte <= 0x39) || (byte >= 0x61 && byte <= 0x7A)
     }
 
-    private static func nearly(_ word: Word, in text: UnsafeBufferPointer<UInt8>) -> Bool {
+    private static func nearly(_ word: Word, in text: UnsafeBufferPointer<UInt8>, initials: Initials? = nil) -> Bool {
         guard word.allowsTypo else { return false }
         guard let letters = word.letters else {
             return nearly(word.bytes, in: text, inWord: inWord)
         }
+        if initials?.isASCII ?? !text.contains(where: { $0 >= 0x80 }) {
+            return letters[0].isASCII && nearly(word.ascii, in: text, inWord: inWord)
+        }
+        if let initials, !initials.admits(word) { return false }
         // Either of the first two letters can start the word. If both
         // need non-ASCII text, skip whole ASCII fields (usually the URL).
         // Keep the bordering spaces so combining marks stay attached.
