@@ -27,51 +27,6 @@ extension SpaceGradient {
         let ends = ends(frame: frame, room: room)
         return (UnitPoint(x: ends.start.x, y: ends.start.y), UnitPoint(x: ends.end.x, y: ends.end.y))
     }
-
-    // MARK: - choices
-
-    /// The colours the editor offers: twelve hues at one lightness and
-    /// chroma, so each washes as strongly as the next, and two quiet ones.
-    static let swatches: [(name: String, hex: String)] = {
-        let hues: [(String, Double)] = [
-            ("Red", 25), ("Orange", 55), ("Amber", 85), ("Lime", 125), ("Green", 150), ("Teal", 185), ("Cyan", 215),
-            ("Blue", 250), ("Indigo", 275), ("Violet", 300), ("Magenta", 330), ("Pink", 355),
-        ]
-        return hues.map { ($0.0, OKLab(lightness: 0.70, chroma: 0.14, hue: $0.1).hex) }
-            + [("Graphite", OKLab(lightness: 0.62, chroma: 0.015, hue: 260).hex),
-               ("Sand", OKLab(lightness: 0.78, chroma: 0.045, hue: 75).hex)]
-    }()
-
-    private static func swatch(_ name: String) -> String { swatches.first { $0.name == name }?.hex ?? "#808080" }
-
-    static let presets: [(name: String, gradient: SpaceGradient)] = [
-        ("Sunrise", SpaceGradient(colours: [swatch("Amber"), swatch("Pink")])),
-        ("Lagoon", SpaceGradient(colours: [swatch("Teal"), swatch("Blue")])),
-        ("Orchard", SpaceGradient(colours: [swatch("Lime"), swatch("Teal")])),
-        ("Dusk", SpaceGradient(colours: [swatch("Indigo"), swatch("Magenta"), swatch("Orange")])),
-        ("Glacier", SpaceGradient(colours: [swatch("Cyan"), swatch("Indigo")])),
-        ("Ember", SpaceGradient(colours: [swatch("Red"), swatch("Amber")])),
-    ]
-
-    /// A first gradient for a space: its colour, if it has one, into the
-    /// hue beside it; Lagoon otherwise.
-    static func starting(from colour: Int) -> SpaceGradient {
-        let from = ["", "Blue", "Green", "Orange", "Red", "Violet"]
-        let to = ["", "Violet", "Teal", "Pink", "Amber", "Pink"]
-        guard from.indices.contains(colour), colour > 0 else { return presets[1].gradient }
-        return SpaceGradient(colours: [swatch(from[colour]), swatch(to[colour])])
-    }
-}
-
-extension SpaceStrength {
-    var name: String {
-        switch self {
-        case .subtle: return "Subtle"
-        case .rich: return "Rich"
-        case .vivid: return "Vivid"
-        case .bold: return "Bold"
-        }
-    }
 }
 
 // MARK: - drawing
@@ -86,7 +41,10 @@ extension Spaces {
 
 extension Browser {
     var wash: SpaceWash {
-        SpaceWash(prefs.usesSpaces && !isPopup && !makingSpace ? space : nil)
+        guard prefs.usesSpaces, !isPopup else { return SpaceWash() }
+        if let spaceEditor { return SpaceWash(spaceEditor.draft) }
+        if let themePreview, themePreview.id == spaceID { return SpaceWash(themePreview) }
+        return SpaceWash(space)
     }
 
     /// The rows move one page at a time. Beyond the last page lies
@@ -112,6 +70,7 @@ struct WindowWash: View {
     private let from: SpaceWash
     private let ground: Color
     private let enabled: Bool
+    private let previewing: Bool
     private let glass: Bool
 
     init(browser: Browser, onFrame: Bool, glass: Bool = false) {
@@ -119,6 +78,7 @@ struct WindowWash: View {
         offset = browser.spaceSwipeOffset
         width = browser.prefs.columnWidth
         from = browser.wash
+        previewing = browser.themePreview != nil || browser.spaceEditor != nil
         enabled = browser.prefs.usesSpaces && !browser.isPopup
         ground = onFrame ? Palette.frame : Palette.ground
     }
@@ -130,7 +90,7 @@ struct WindowWash: View {
     var body: some View {
         ZStack {
             WashLayer(wash: from, glass: glass)
-                .animation(Motion.quick, value: from)
+                .animation(previewing ? nil : Motion.quick, value: from)
             if enabled, offset.value != 0, offset.toward != from {
                 ground.overlay { WashLayer(wash: offset.toward, glass: glass) }
                     .compositingGroup()
@@ -153,7 +113,7 @@ struct WashLayer: View {
     var body: some View {
         let dark = scheme == .dark
         let strength = wash.strength
-        let opacity = glass ? 1 : strength.opacity(dark: dark)
+        let opacity = wash.opacity(dark: dark, glass: glass)
         ZStack {
             switch wash.look {
             case .colour(let index):
@@ -167,17 +127,16 @@ struct WashLayer: View {
                     let ends = gradient.points(frame: frame, room: room.size)
                     LinearGradient(stops: gradient.stops(strength: strength, dark: dark), startPoint: ends.start, endPoint: ends.end)
                         .opacity(opacity)
-                    if !glass, gradient.grain {
+                    if gradient.grain, (!glass || gradient.grainStep != nil), let tile = Grain.image(gradient.texture) {
                         // Start the tile at the same pixel on both sides
                         // of the seam, including with the column on the right.
-                        let tile = Grain.tile
-                        let x = frame.minX - floor(frame.minX / tile.size.width) * tile.size.width
-                        let y = frame.minY - floor(frame.minY / tile.size.height) * tile.size.height
-                        Image(nsImage: tile)
-                            .resizable(resizingMode: .tile)
+                        let side = CGFloat(Grain.side) / 2
+                        let x = frame.minX - floor(frame.minX / side) * side
+                        let y = frame.minY - floor(frame.minY / side) * side
+                        tile
                             .frame(width: geo.size.width + x, height: geo.size.height + y)
                             .offset(x: -x, y: -y)
-                            .opacity(strength.grain(dark: dark))
+                            .opacity(gradient.noiseOpacity(strength: strength, dark: dark))
                     }
                 }
                 .clipped()

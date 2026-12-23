@@ -29,6 +29,13 @@ public struct SpaceWash: Hashable, Sendable {
     public let look: SpaceLook?
     public let strength: SpaceStrength
 
+    public func opacity(dark: Bool, glass: Bool = false) -> Double {
+        guard case .gradient(let gradient) = look, let amount = gradient.opacity else {
+            return glass ? 1 : strength.opacity(dark: dark)
+        }
+        return amount * (glass ? 1 : SpaceStrength.bold.opacity(dark: dark))
+    }
+
     public init(_ space: Space? = nil) {
         look = space?.look
         strength = look == nil ? .subtle : space?.washStrength ?? .subtle
@@ -44,7 +51,12 @@ extension SpaceGradient {
     /// `count` stops, evenly spaced. The system blends between neighbours,
     /// which are close enough that how it blends doesn't show.
     public func mixed(count: Int = 24, strength: SpaceStrength = .subtle, dark: Bool = false) -> [(colour: OKLab, at: Double)] {
-        let lab = drawn.map { strength.tone($0, dark: dark) }
+        let lab = drawn.map { colour in
+            guard let opacity else { return strength.tone(colour, dark: dark) }
+            // Blend the existing contrast limits too. Snapping between them
+            // would make a slow drag suddenly change the colour.
+            return OKLab.along(SpaceStrength.allCases.map { $0.tone(colour, dark: dark) }, at: opacity)
+        }
         guard count >= 2, lab.count >= 2 else { return [] }
         return (0..<count).map { step in
             let t = Double(step) / Double(count - 1)
@@ -140,7 +152,7 @@ public enum Grain {
 
     /// The tile, four bytes to a pixel: red, green, blue and alpha, each
     /// premultiplied. The same noise every launch, on every device.
-    public static func pixels() -> [UInt8] {
+    public static func pixels(texture: SpaceGradient.Texture = .grain) -> [UInt8] {
         var seed: UInt32 = 0x9E3779B9
         func next() -> Double {
             seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5
@@ -149,7 +161,15 @@ public enum Grain {
         var out = [UInt8](repeating: 0, count: side * side * 4)
         for i in 0..<(side * side) {
             // White or black, by how far from the middle.
-            let v = next() * 2 - 1
+            let x = i % side, y = i / side
+            let noise = next() * 2 - 1
+            let v: Double
+            switch texture {
+            case .grain: v = noise
+            case .sand: v = noise > 0 ? sqrt(noise) : -sqrt(-noise)
+            case .denim: v = noise * 0.6 + ((x + y) % 4 < 2 ? 0.4 : -0.4)
+            case .tweed: v = noise * 0.55 + ((x / 3 + y / 3).isMultiple(of: 2) ? 0.45 : -0.45)
+            }
             let alpha = UInt8(min(abs(v), 1) * 255)
             let ink: UInt8 = v > 0 ? alpha : 0
             out[i * 4] = ink; out[i * 4 + 1] = ink; out[i * 4 + 2] = ink; out[i * 4 + 3] = alpha

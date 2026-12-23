@@ -347,7 +347,7 @@ extension Browser {
         let here = makingSpace ? spaces.count : (spaces.firstIndex { $0.id == spaceID } ?? 0)
         if to != here { spaceStep = to > here ? 1 : -1 }
         // Going to a space from the card puts it away, as Escape does.
-        if makingSpace {
+        if spaceEditor != nil {
             cancelSpaceCreation()
             makingSpace = false
         }
@@ -449,9 +449,12 @@ extension Browser {
     /// A new space — signed in where the others are, or starting afresh with
     /// its own cookies and sign-ins. By default it starts empty and on screen.
     func addSpace(named name: String, icon: String? = nil, sharesSignIns: Bool = true) {
-        makingSpace = false
-        let made = Space(id: UUID(), name: name, colour: 0, icon: icon ?? freeIcon, sharesSignIns: sharesSignIns,
-                         profile: profileID == Profile.personalID ? nil : profileID)
+        addSpace(Space(id: UUID(), name: name, colour: 0, icon: icon ?? freeIcon, sharesSignIns: sharesSignIns,
+                       profile: profileID == Profile.personalID ? nil : profileID))
+    }
+
+    private func addSpace(_ made: Space) {
+        spaceEditor = nil
         // The profile's first space is its home, not its permanent leftmost
         // position. A newly made space belongs at the right-hand end, even
         // after the home has been moved away from the start.
@@ -463,6 +466,34 @@ extension Browser {
         } else {
             switchSpace(to: made.id)
         }
+    }
+
+    func saveSpaceEditor() {
+        guard let editor = spaceEditor, !editor.name.isEmpty else { return }
+        var draft = editor.draft
+        draft.name = editor.name
+        if let original = editor.original {
+            guard original.id == spaceID, spaces.contains(where: { $0.id == original.id }) else {
+                spaceEditor = nil
+                return
+            }
+            spaceEditor = nil
+            // A sync or another window may have changed the same space since it opened.
+            changeLook(original.id) { space in
+                if draft.name != original.name { space.name = draft.name }
+                if draft.icon != original.icon { space.icon = draft.icon }
+                if draft.colour != original.colour || draft.gradient != original.gradient {
+                    space.colour = draft.colour
+                    space.gradient = draft.gradient
+                }
+                if draft.strength != original.strength || draft.look == nil && original.look != nil {
+                    space.strength = draft.strength
+                }
+            }
+        } else {
+            addSpace(draft)
+        }
+        if editor.look != editor.initialLook { prefs.look = editor.look }
     }
 
     /// Dragged to another place among the dots. ⌃1–⌃9 follow the order.
@@ -479,9 +510,9 @@ extension Browser {
         // In place, where the next space would come in, in the column or the
         // bar alike; a question only while the tabs are folded out of sight.
         if !folded || peeking {
-            let here = spaces.firstIndex { $0.id == spaceID } ?? 0
-            SpaceSwipe.shared.start(for: self)
-            SpaceSwipe.shared.slide(self, to: spaces.count, from: here)
+            // The menu goes straight to the editor even when another
+            // space lies between this one and the end of the column.
+            makingSpace = true
         } else {
             Ask.newSpace(
                 then: { name, shared in self.addSpace(named: name, sharesSignIns: shared) },
@@ -517,27 +548,12 @@ extension Browser {
         Spaces.write(spaces, profile: profileID)
     }
 
-    func setSpaceColour(_ id: UUID, to colour: Int) {
-        guard SpaceAppearance.colours.indices.contains(colour) else { return }
-        changeLook(id) {
-            $0.colour = colour
-            $0.gradient = nil
-            if colour == 0 { $0.strength = nil }
-        }
-    }
-
     func setSpaceGradient(_ id: UUID, to gradient: SpaceGradient?) {
-        changeLook(id) { space in
-            space.gradient = gradient.flatMap {
-                guard $0.usable else { return nil }
-                return SpaceGradient(colours: $0.stopsInUse, angle: $0.angle, grain: $0.grain)
-            }
-            if space.gradient == nil && space.tintIndex == nil { space.strength = nil }
-        }
+        changeLook(id) { $0.setGradient(gradient) }
     }
 
     func setSpaceStrength(_ id: UUID, to strength: SpaceStrength) {
-        changeLook(id) { $0.strength = strength == .subtle ? nil : strength }
+        changeLook(id) { $0.setStrength(strength) }
     }
 
     func setSpaceDownloads(_ id: UUID, to folder: URL?) {
@@ -770,41 +786,26 @@ enum SpaceMenu {
     static func menu(for browser: Browser) -> NSMenu {
         actions = []
         let menu = NSMenu()
-        // With profiles in one window, every profile's spaces under its name,
-        // ⌃1–⌃9 counting through them all (see OneWindow.swift).
-        let lists: [(name: String?, spaces: [Space])] = browser.merges
-            ? Profiles.shared.list.map { profile in
-                (profile.name, profile.id == browser.profileID ? browser.spaces : Spaces.read(profile: profile.id))
+        // The same flat list, in the same order, as the Spaces menu
+        // in the menu bar. Its first nine entries share the same keys.
+        for (index, space) in browser.everySpace.enumerated() {
+            let entry = item(space.name, checked: space.id == browser.spaceID) {
+                browser.switchSpace(to: space.id)
             }
-            : [(nil, browser.spaces)]
-        var index = 0
-        for list in lists where !list.spaces.isEmpty {
-            if let name = list.name { menu.addItem(.sectionHeader(title: name)) }
-            for space in list.spaces {
-                let entry = item(space.name, checked: space.id == browser.spaceID) {
-                    browser.switchSpace(to: space.id)
-                }
-                // The key it has as things stand (Settings › Shortcuts), as
-                // the menu bar's Spaces menu shows it: ⌃1–⌃9 unless changed.
-                if index < 9 { entry.shortcut("spaces.\(index + 1)") }
-                entry.image = image(space)
-                menu.addItem(entry)
-                index += 1
-            }
+            if index < 9 { entry.shortcut("spaces.\(index + 1)") }
+            entry.image = image(space)
+            menu.addItem(entry)
         }
         menu.addItem(.separator())
         menu.addItem(item("New Space…") { browser.askForSpace() })
-        // The profiles, once there is more than one (see Profiles.swift).
-        if Profiles.shared.several {
-            menu.addItem(.separator())
-            let profiles = NSMenu()
-            for entry in ProfileMenu.items(for: browser) { profiles.addItem(entry) }
-            let holder = NSMenuItem(title: "Profile: \(Profiles.shared.profile(browser.profileID).name)", action: nil, keyEquivalent: "")
-            holder.submenu = profiles
-            menu.addItem(holder)
-        }
         menu.addItem(.separator())
         let here = browser.space
+        if browser.spaceEditor == nil {
+            menu.addItem(item("Edit Space…") {
+                guard browser.spaceID == here.id else { return }
+                browser.spaceEditor = SpaceEditor(browser: browser, original: browser.space)
+            })
+        }
         menu.addItem(item("Rename “\(here.name)”…") {
             Ask.name("Rename Space", placeholder: here.name, initial: here.name, confirm: "Rename") { browser.renameSpace(here.id, to: $0) }
         })
@@ -817,10 +818,12 @@ enum SpaceMenu {
         let icon = NSMenuItem(title: "Icon", action: nil, keyEquivalent: "")
         icon.submenu = icons
         menu.addItem(icon)
-        let anchor = NSEvent.mouseLocation
-        menu.addItem(item("Colour…") {
-            DispatchQueue.main.async { SpaceLookPopover.show(for: browser, id: here.id, at: anchor) }
-        })
+        if browser.spaceEditor == nil {
+            let anchor = NSEvent.mouseLocation
+            menu.addItem(item("Colour…") {
+                DispatchQueue.main.async { SpaceLookPopover.show(for: browser, id: here.id, at: anchor) }
+            })
+        }
         let signIns = NSMenuItem(title: "Sign-ins", action: nil, keyEquivalent: "")
         let choices = NSMenu()
         choices.autoenablesItems = false

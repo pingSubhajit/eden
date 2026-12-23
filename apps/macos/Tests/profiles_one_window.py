@@ -9,7 +9,7 @@ ordered out, never in, so what is "on screen" here is the model's word for
 it (`tucked`), and every window is checked to be off screen after each step.
 
 Checked here, with Settings › Profiles in one window on:
-- the space's menu lists every profile's spaces under the profile's name,
+- the space's menu lists all spaces together,
   ⌃1–⌃9 counting through them all;
 - ⌃2 (a space of another profile) brings that profile's window into the
   first one's place — same frame, the column folded as it was — and tucks
@@ -113,8 +113,9 @@ def main():
         print("— the space's menu")
         s = space("list")
         menu = [(m["title"], m["key"], m["header"]) for m in s["menu"]]
-        t.ok("every profile's spaces, under each profile's name",
-             menu[:4] == [("Personal", "", True), ("Personal", "1", False), ("Raycast", "", True), ("Raycast", "2", False)], menu[:6])
+        t.ok("one list of spaces with no profile headings or submenu",
+             menu[:2] == [("Personal", "1", False), ("Raycast", "2", False)]
+             and not any(header or title.startswith("Profile:") for title, _, header in menu), menu[:6])
         t.ok("⌃ keys count through them all", s["every"] == ["Personal", "Raycast"], s["every"])
 
         print("— a space of another profile")

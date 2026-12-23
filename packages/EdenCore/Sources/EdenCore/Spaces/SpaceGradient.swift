@@ -6,6 +6,15 @@ public struct SpaceGradient: Codable, Hashable, Sendable {
     public var colours: [String]
     public var angle: Double
     public var grain: Bool
+    // Keep the old grain flag and strength as fallbacks for earlier devices.
+    public internal(set) var opacity: Double?
+    public internal(set) var texture: Texture?
+    public internal(set) var grainStep: Int?
+    var harmony: Harmony?
+
+    public enum Texture: String, Codable, CaseIterable, Sendable {
+        case grain, sand, denim, tweed
+    }
 
     public static let defaultAngle: Double = 135
     public static let most = 3
@@ -17,13 +26,19 @@ public struct SpaceGradient: Codable, Hashable, Sendable {
         self.grain = grain
     }
 
-    private enum CodingKeys: String, CodingKey { case colours, angle, grain }
+    private enum CodingKeys: String, CodingKey { case colours, angle, grain, opacity, texture, grainStep, harmony }
 
     public init(from decoder: Decoder) throws {
         let fields = try? decoder.container(keyedBy: CodingKeys.self)
         self.init(colours: (try? fields?.decode([String].self, forKey: .colours)) ?? [],
                   angle: (try? fields?.decode(Double.self, forKey: .angle)) ?? Self.defaultAngle,
                   grain: (try? fields?.decode(Bool.self, forKey: .grain)) ?? false)
+        if let value = try? fields?.decode(Double.self, forKey: .opacity), (0...1).contains(value) { opacity = value }
+        if grain {
+            texture = try? fields?.decode(Texture.self, forKey: .texture)
+            if let step = try? fields?.decode(Int.self, forKey: .grainStep), (1...15).contains(step) { grainStep = step }
+        }
+        harmony = try? fields?.decode(Harmony.self, forKey: .harmony)
     }
 
     /// The same two or three stops for the editor and the window. Keep the
