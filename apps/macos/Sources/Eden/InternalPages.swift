@@ -156,7 +156,7 @@ struct InternalPageView: View {
         case .settings:
             SettingsPanel(browser: browser, prefs: browser.prefs, asked: page.detail, tabID: tab.id)
         case .history:
-            HistoryPanel(browser: browser)
+            HistoryPanel(browser: browser, place: tab.historyPlace)
         case .downloads:
             DownloadsPanel(browser: browser, loot: browser.loot)
         case .passwords:

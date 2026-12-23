@@ -220,7 +220,7 @@ struct SettingDetail: View {
                     }
                 }
             } footer: {
-                Text("Removes pages last visited during this time, their history on synced devices and recent closures on this \(DeviceTabs.Kind.here.name). Open tabs and pins stay.")
+                Text("Removes visits in this period across synced devices and recent closures on this \(DeviceTabs.Kind.here.name). Open tabs and pins stay.")
             }
         }
         .confirmationDialog("Clear history?", isPresented: $confirm, titleVisibility: .visible, presenting: range) { value in

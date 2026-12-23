@@ -14,6 +14,7 @@ private struct Visit: Codable, Equatable, Sendable {
     // A single spelling keeps its dates here. With several spellings,
     // each sync item holds the dates for its own address.
     var times: [Date]?
+    var origins: [History.Origin?]?
     /// An untitled homepage can be a real visit. Older files didn't say
     /// which entries were made only to suggest a site's front page.
     var homeCredit: Bool? = false
@@ -26,11 +27,11 @@ private struct Visit: Codable, Equatable, Sendable {
     // The most recent address's sync key, rebuilt from its URL on load.
     // Keeping it here saves parsing every URL on the main thread each sync.
     var address: String?
-    private enum CodingKeys: CodingKey { case url, key, title, count, last, times, homeCredit, spellings }
+    private enum CodingKeys: CodingKey { case url, key, title, count, last, times, origins, homeCredit, spellings }
 
     var items: [String: SyncedVisit] {
         if let spellings { return spellings }
-        return [address ?? key: SyncedVisit(url: url, title: title, count: count, last: last.timeIntervalSince1970, times: times)]
+        return [address ?? key: SyncedVisit(url: url, title: title, count: count, last: last.timeIntervalSince1970, times: times, origins: origins)]
     }
 
     static func grouped(_ items: [String: SyncedVisit], key: String) -> Visit? {
@@ -41,7 +42,8 @@ private struct Visit: Codable, Equatable, Sendable {
         let total = newest.reduce(0) { min(History.mostVisits, $0 + $1.value.count) }
         let title = newest.first { !$0.value.title.isEmpty }?.value.title ?? ""
         return Visit(url: page.url, key: key, title: title, count: total, last: Date(timeIntervalSince1970: page.last),
-                     times: items.count == 1 ? page.times : nil, spellings: items.count > 1 ? items : nil, address: address == key ? nil : address)
+                     times: items.count == 1 ? page.times : nil, origins: items.count == 1 ? page.origins : nil,
+                     spellings: items.count > 1 ? items : nil, address: address == key ? nil : address)
     }
 }
 
@@ -329,12 +331,12 @@ public final class History: ObservableObject {
 
     // MARK: - writing
 
-    public func record(_ url: URL, title: String) {
-        record(url, title: title, at: Date())
+    public func record(_ url: URL, title: String, origin: Origin? = nil) {
+        record(url, title: title, at: Date(), origin: origin)
     }
 
-    func record(_ url: URL, title: String, at date: Date) {
-        if loading != nil { duringLoad.append { $0.record(url, title: title, at: date) } }
+    func record(_ url: URL, title: String, at date: Date, origin: Origin? = nil) {
+        if loading != nil { duringLoad.append { $0.record(url, title: title, at: date, origin: origin) } }
         guard History.isWeb(url), let url = History.kept(url) else { return }
 
         // Reading a deep page is also, in the way that matters here, another
@@ -364,7 +366,7 @@ public final class History: ObservableObject {
             remember(home)
         }
 
-        add(url, title: title, last: date, imported: nil)
+        add(url, title: title, last: date, imported: nil, origin: origin)
         save()
     }
 
@@ -406,7 +408,7 @@ public final class History: ObservableObject {
         add(url, title: title, last: last, imported: count)
     }
 
-    private func add(_ url: URL, title: String, last: Date, imported: Int?) {
+    private func add(_ url: URL, title: String, last: Date, imported: Int?, origin: Origin? = nil) {
         let (address, key) = History.keys(for: url)
         guard !key.isEmpty else { return }
         // A real visit to another spelling of the home must not turn
@@ -416,9 +418,9 @@ public final class History: ObservableObject {
         var page = items[address] ?? SyncedVisit(url: url.absoluteString, title: title, count: 0,
                                                  last: last.timeIntervalSince1970)
         if items[address] == nil || visits[key]?.homeCredit == true {
-            page.times = [last]
+            page.keep([Stamp(date: last, origin: origin)])
         } else if imported == nil || last.timeIntervalSince1970 > page.last {
-            page.add(last)
+            page.add(last, origin: origin)
         }
         if let imported {
             // Bringing in the same history twice must not double its visits.
@@ -487,7 +489,7 @@ public final class History: ObservableObject {
     public func forget(since cutoff: Date) {
         if loading != nil { duringLoad.append { $0.forget(since: cutoff) } }
         let keys = Set(visits.values.lazy.filter { $0.last >= cutoff }.map(\.key))
-        remove(keys, local: true) { _, date in date >= cutoff }
+        remove(keys, local: true) { _, stamp in stamp.date >= cutoff }
     }
 
     public func forget() {
@@ -550,12 +552,25 @@ public final class History: ObservableObject {
             }
     }
 
+    /// The device that opened the page. Its current name comes from
+    /// iCloud, so renaming it never changes the identity of a visit.
+    public struct Origin: Codable, Hashable, Sendable {
+        public let id: String
+        public let kind: DeviceTabs.Kind
+
+        public init(id: String, kind: DeviceTabs.Kind) {
+            self.id = id
+            self.kind = kind
+        }
+    }
+
     /// A row in the timeline. Suggestions, imports and the Mac menu still
     /// ask for one Trace per address, regardless of the number of visits.
     public struct Moment: Identifiable, Equatable, Sendable {
         public struct ID: Hashable, Sendable {
             public let key: String
             public let date: Date
+            public let origin: Origin?
         }
         public let id: ID
         public let url: URL
@@ -567,13 +582,16 @@ public final class History: ObservableObject {
         for visit in visits.values where visit.homeCredit != true {
             for (address, item) in visit.items {
                 guard let url = URL(string: item.url) else { continue }
-                for date in item.recorded {
-                    rows.append(Moment(id: .init(key: address, date: date), url: url, title: item.title))
+                for stamp in item.stamps {
+                    rows.append(Moment(id: .init(key: address, date: stamp.date, origin: stamp.origin), url: url, title: item.title))
                 }
             }
         }
         return rows.sorted {
-            if $0.id.date == $1.id.date { return $0.id.key < $1.id.key }
+            if $0.id.date == $1.id.date {
+                if $0.id.key == $1.id.key { return ($0.id.origin?.id ?? "") < ($1.id.origin?.id ?? "") }
+                return $0.id.key < $1.id.key
+            }
             return $0.id.date > $1.id.date
         }
     }
@@ -581,7 +599,9 @@ public final class History: ObservableObject {
     public func forget(visits ids: Set<Moment.ID>) {
         if loading != nil { duringLoad.append { $0.forget(visits: ids) } }
         let pages = Set(ids.compactMap { URL(string: $0.key).map { History.keys(for: $0).page } })
-        remove(pages, local: true) { address, date in ids.contains(.init(key: address, date: date)) }
+        remove(pages, local: true) { address, stamp in
+            ids.contains(.init(key: address, date: stamp.date, origin: stamp.origin))
+        }
     }
 
     public func forget(_ key: String) {
@@ -633,7 +653,7 @@ public final class History: ObservableObject {
         return homes
     }
 
-    private func remove(_ keys: Set<String>, local: Bool, matching matches: ((String, Date) -> Bool)? = nil) {
+    private func remove(_ keys: Set<String>, local: Bool, matching matches: ((String, Stamp) -> Bool)? = nil) {
         guard !keys.isEmpty else { return }
         let pages = keys.compactMap { visits[$0] }.filter { $0.homeCredit != true }
         let now = Date().timeIntervalSince1970
@@ -643,13 +663,13 @@ public final class History: ObservableObject {
             var older: [String: SyncedVisit] = [:]
             if let matches {
                 for (address, var item) in page.items {
-                    let dates = item.recorded
+                    let dates = item.stamps
                     let remaining = dates.filter { !matches(address, $0) }
                     guard let last = remaining.last else { continue }
                     if remaining.count != dates.count {
                         item.count = max(remaining.count, item.count - (dates.count - remaining.count))
-                        item.times = remaining
-                        item.last = last.timeIntervalSince1970
+                        item.keep(remaining)
+                        item.last = last.date.timeIntervalSince1970
                     }
                     older[address] = item
                 }
@@ -1030,7 +1050,7 @@ public final class History: ObservableObject {
     /// title if either had one.
     nonisolated private static func merged(_ a: SyncedVisit, _ b: SyncedVisit) -> SyncedVisit {
         var kept = a.last >= b.last ? a : b
-        kept.times = Array(Set(a.recorded + b.recorded).sorted().suffix(SyncedVisit.limit))
+        kept.keep(Array(Set(a.stamps + b.stamps).sorted().suffix(SyncedVisit.limit)))
         kept.count = min(mostVisits, a.count + b.count)
         if kept.title.isEmpty { kept.title = a.last >= b.last ? b.title : a.title }
         return kept
@@ -1146,23 +1166,68 @@ public final class History: ObservableObject {
 
 /// A place you have been, as it syncs: its address, title, how often and
 /// when last.
+private struct Stamp: Hashable, Comparable {
+    let date: Date
+    let origin: History.Origin?
+
+    static func < (lhs: Self, rhs: Self) -> Bool {
+        if lhs.date != rhs.date { return lhs.date < rhs.date }
+        return (lhs.origin?.id ?? "") < (rhs.origin?.id ?? "")
+    }
+}
+
 public struct SyncedVisit: Codable, Equatable, Sendable {
     public var url: String
     public var title: String
     public var count: Int
     public var last: Double
     var times: [Date]?
+    var origins: [History.Origin?]?
     static let limit = 128
 
     // Older devices know one time, even when the count was higher.
     var recorded: [Date] { times ?? [Date(timeIntervalSince1970: last)] }
 
-    // A busy site must not grow one sync record without bound.
-    mutating func add(_ date: Date) {
-        var dates = recorded
-        if dates.last != date { dates.append(date) }
-        if dates.count > 1 && dates[dates.count - 2] > date { dates = Set(dates).sorted() }
-        times = Array(dates.suffix(SyncedVisit.limit))
+    // Keep the dates readable by earlier releases. Only pair the two
+    // arrays here, before any sorting, removal or limit is applied.
+    fileprivate var stamps: [Stamp] {
+        let dates = recorded
+        let sources = origins?.count == dates.count ? origins : nil
+        return dates.enumerated().map { Stamp(date: $1, origin: sources?[$0] ?? nil) }
+    }
+
+    fileprivate mutating func keep(_ stamps: [Stamp]) {
+        times = stamps.map(\.date)
+        origins = stamps.contains { $0.origin != nil } ? stamps.map(\.origin) : nil
+    }
+
+    // An older client can send the dates back without their origins.
+    // Recover only exact matches. Never attribute a new date to the writer.
+    fileprivate func restoring(_ previous: [Stamp]) -> [Stamp] {
+        let current = stamps
+        guard !previous.isEmpty, current.contains(where: { $0.origin == nil }) else { return current }
+        // After an upgrade, only the older dates may be missing a device.
+        // A known anonymous visit can also share its date with an attributed
+        // visit. Keeping that row must not restore a deliberate deletion.
+        let byDate = Dictionary(grouping: previous, by: \.date)
+        return current.flatMap { stamp -> [Stamp] in
+            guard stamp.origin == nil, let prior = byDate[stamp.date],
+                  !prior.contains(stamp) else { return [stamp] }
+            return prior
+        }
+    }
+
+    mutating func add(_ date: Date, origin: History.Origin? = nil) {
+        var visits = stamps
+        let next = Stamp(date: date, origin: origin)
+        if let last = visits.last, next <= last {
+            if visits.contains(next) { return }
+            visits.append(next)
+            visits.sort()
+        } else {
+            visits.append(next)
+        }
+        keep(Array(visits.suffix(Self.limit)))
     }
 
     /// Both devices changed the same address since their last agreement.
@@ -1172,22 +1237,24 @@ public struct SyncedVisit: Codable, Equatable, Sendable {
         guard local.v != remote.v, remote != base, local != base,
               let a = local.v.flatMap({ SyncMerge.value(Self.self, $0) }),
               let b = remote.v.flatMap({ SyncMerge.value(Self.self, $0) }),
-              let left = a.times, let right = b.times else { return nil }
+              a.times != nil, b.times != nil else { return nil }
         let before = base?.v.flatMap { SyncMerge.value(Self.self, $0) }
-        let known = before?.times ?? before.map { [Date(timeIntervalSince1970: $0.last)] } ?? []
+        let known = before?.stamps ?? []
+        let left = a.restoring(known)
+        let right = b.restoring(known)
         let removed = Set(known).subtracting(left).union(Set(known).subtracting(right))
         let combined = Set(left).union(right).subtracting(removed)
         let dates = Array(combined.sorted().suffix(limit))
         var result = SyncEntry(v: nil, t: max(local.t, remote.t) + 0.001, d: local.d)
         guard let last = dates.last else { return result }
         var visit = SyncMerge.wins(local, over: remote) ? a : b
-        visit.times = dates
-        visit.last = last.timeIntervalSince1970
+        visit.keep(dates)
+        visit.last = last.date.timeIntervalSince1970
         // The count includes visits older than the timestamp limit. A
         // missing date still counts if it simply rolled off the front, but
         // not if the other device deliberately removed that same visit.
         let older = max(0, min(before?.count ?? 0, History.mostVisits) - known.count)
-        func deletions(_ copy: Self, dates: [Date]) -> Set<Date> {
+        func deletions(_ copy: Self, dates: [Stamp]) -> Set<Stamp> {
             let lost = Set(known).subtracting(dates)
             let rolled = max(0, min(copy.count, History.mostVisits) - dates.count - older)
             return Set(lost.sorted().dropFirst(rolled))
@@ -1195,7 +1262,7 @@ public struct SyncedVisit: Codable, Equatable, Sendable {
         let deleted = deletions(a, dates: left).union(deletions(b, dates: right))
         // Count the shared past once. Either device may have added more
         // visits since than its entire list can show.
-        func overflow(_ copy: Self, dates: [Date]) -> Int {
+        func overflow(_ copy: Self, dates: [Stamp]) -> Int {
             max(0, min(copy.count, History.mostVisits) - older - Set(dates).union(known).count)
         }
         let unseen = older + overflow(a, dates: left) + overflow(b, dates: right)
@@ -1255,14 +1322,15 @@ extension History {
             item.count = min(max(item.count, 0), History.mostVisits)
             // A reconciled timeline includes removals. Only legacy items
             // need the old count and any more recent local visits.
-            if let times = item.times {
-                let dates = Array(Set(times).sorted().suffix(SyncedVisit.limit))
+            if item.times != nil {
+                let prior = visits[page]?.items[address]?.stamps ?? []
+                let dates = Array(Set(item.restoring(prior)).sorted().suffix(SyncedVisit.limit))
                 guard !dates.isEmpty else { continue }
-                item.times = dates
+                item.keep(dates)
                 item.count = max(item.count, dates.count)
             } else if let held = visits[page]?.items[address], visits[page]?.homeCredit != true {
                 if held.times != nil {
-                    item.times = held.times
+                    item.keep(held.stamps)
                     if item.last > held.last { item.add(Date(timeIntervalSince1970: item.last)) }
                 }
                 item.count = max(held.count, item.count)

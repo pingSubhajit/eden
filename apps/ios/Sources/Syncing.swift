@@ -42,6 +42,7 @@ final class Syncing {
 
     /// Where sync is, for Settings.
     private(set) var status: CloudSync.Status = .idle
+    private(set) var historyDevices: [HistoryDevice] = []
     /// Your other devices' open tabs, newest first.
     private(set) var otherTabs: [DeviceTabs] = []
 
@@ -240,6 +241,7 @@ final class Syncing {
         heardAsks = [:]
         outgoing = [:]
         waiting = []
+        historyDevices = []
         otherTabs = []
     }
 
@@ -259,6 +261,8 @@ final class Syncing {
         outgoing = outgoing.filter { live[$0.key] == nil }
         heardAsks = live.filter { SyncItems.isAsk($0.key) }
         answerAsks(in: live)
+        let devices = HistoryDevice.registered(in: live, except: device)
+        if devices != historyDevices { historyDevices = devices }
         showOtherTabs(SyncItems.otherTabs(live, except: device, now: Date().timeIntervalSince1970))
     }
 

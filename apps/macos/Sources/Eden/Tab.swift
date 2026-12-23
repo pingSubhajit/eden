@@ -1334,6 +1334,8 @@ final class Tab: ObservableObject, Identifiable {
 
     // MARK: - Eden's own pages (see InternalPages.swift)
 
+    lazy var historyPlace = HistoryPlace()
+
     /// Settings, History and the rest, shown in this tab in place of a web
     /// page. Never with a web view behind it.
     @Published private(set) var page: InternalPage?

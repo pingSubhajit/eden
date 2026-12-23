@@ -86,6 +86,19 @@ struct BrowserTests {
                        icons: SiteIcons(folder: folder.appendingPathComponent("icons")), sessionFile: session)
     }
 
+    @Test func onlyNormalVisitsKeepThisDevicesOriginBeforeSyncStarts() throws {
+        let app = browser()
+        let sync = Syncing(browser: app)
+        app.sync = sync
+        app.newTab(url: a).finishedPage(a, title: "A")
+        app.newTab(private: true).finishedPage(b, title: "B")
+        let rows = app.history.timeline()
+        #expect(rows.map(\.url) == [a])
+        let visit = try #require(rows.first)
+        #expect(visit.id.origin == History.Origin(id: sync.device, kind: .here))
+        #expect(visit.remote(from: sync.device) == nil)
+    }
+
     @Test func historyTabIsReusedAndStaysOutOfTheSession() throws {
         let app = browser()
         let url = try #require(URL(string: "https://example.org/article"))
@@ -93,11 +106,14 @@ struct BrowserTests {
         app.showHistory(onPad: true)
         let tab = try #require(app.active)
         let state = try #require(tab.historyPage)
+        #expect(state.device == nil)
+        state.device = "tablet"
         state.query = "read"
         app.select(original)
         app.showHistory(onPad: true)
         #expect(app.active === tab)
         #expect(app.active?.historyPage?.query == "read")
+        #expect(app.active?.historyPage?.device == "tablet")
         #expect(app.session(of: app.spaceID).tabs.map(\.url) == [url.absoluteString])
         app.openFromHistory(url, state: state)
         #expect(app.active?.canGoBack == true)

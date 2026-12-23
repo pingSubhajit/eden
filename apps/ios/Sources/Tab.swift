@@ -176,7 +176,8 @@ final class Tab: NSObject, Identifiable {
             finishedPreview = url
             return
         }
-        browser?.history.record(url, title: title)
+        let origin = browser?.sync.map { History.Origin(id: $0.device, kind: .here) }
+        browser?.history.record(url, title: title, origin: origin)
         MainActor.assumeIsolated { learnIcon(at: url) }
     }
 

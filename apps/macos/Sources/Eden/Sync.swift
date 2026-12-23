@@ -113,6 +113,7 @@ final class Sync: ObservableObject {
     @Published private(set) var on: Bool { didSet { tellPresence() } }
     /// Where sync is, for Settings.
     @Published private(set) var status: CloudSync.Status = .idle
+    @Published private(set) var historyDevices: [HistoryDevice] = []
     /// Your other devices' open tabs, newest first, for the History menu.
     @Published private(set) var otherTabs: [DeviceTabs] = [] { didSet { tellPresence() } }
     /// Whether another device has a tab open, for the column (Elsewhere.swift).
@@ -241,6 +242,7 @@ final class Sync: ObservableObject {
         Store.settings.set(false, forKey: Sync.onKey)
         on = false
         status = forgotten ? .idle : .problem(.unwritable)
+        historyDevices = []
         otherTabs = []
         heardTabs = []
         pendingOpens = [:]
@@ -352,6 +354,7 @@ final class Sync: ObservableObject {
         cloud = nil
         Store.settings.set(false, forKey: Sync.onKey)
         on = false
+        historyDevices = []
         otherTabs = []
         status = .problem(problem)
     }
@@ -500,6 +503,8 @@ final class Sync: ObservableObject {
         answered.formIntersection(heardAsks)
         retries.keep(heardAsks)
         answerAsks(in: live)
+        let devices = HistoryDevice.registered(in: live, except: device)
+        if devices != historyDevices { historyDevices = devices }
         showOtherTabs(SyncItems.otherTabs(live, except: device, now: Date().timeIntervalSince1970))
     }
 
