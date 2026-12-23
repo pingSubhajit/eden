@@ -8,6 +8,8 @@ trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 swiftc \
   -parse-as-library \
   -swift-version 5 \
+  "$repo_root/Sources/EdenCore/Engine.swift" \
+  "$repo_root/Sources/EdenCore/Keyword.swift" \
   "$repo_root/Sources/EdenCore/Address.swift" \
   "$repo_root/Sources/EdenCore/History.swift" \
   "$repo_root/Sources/EdenCore/Suggestion.swift" \

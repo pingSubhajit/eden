@@ -35,6 +35,17 @@ private func sameRouteIgnoringFragment(_ leftURL: URL, _ rightURL: URL) -> Bool 
         && left.percentEncodedQuery == right.percentEncodedQuery
 }
 
+// Wait for the file to load without forcing a write. Some checks need to
+// see what gets written back even when no one visits another page.
+@MainActor
+private func loadedHistory() -> History {
+    let history = History()
+    let deadline = Date().addingTimeInterval(5)
+    while !history.isLoaded, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    Checks.expect(history.isLoaded, "history should finish reading its file")
+    return history
+}
+
 @MainActor
 private func traces(_ history: History, host: String) -> [History.Trace] {
     history.everything().filter { $0.url.host()?.lowercased() == host.lowercased() }
@@ -131,7 +142,7 @@ private func testLegacyLoadRebuildsIdentityFromStoredURL() {
         fatalError("Could not seed legacy fixture: \(error)")
     }
 
-    let history = History()
+    let history = loadedHistory()
     let pages = traces(history, host: "legacy.example.test").filter { ["/A", "/a"].contains($0.url.path()) }
     let upper = pages.first { $0.url.path() == "/A" }
     let lower = pages.first { $0.url.path() == "/a" }
@@ -261,7 +272,7 @@ private func testCredentialsNeverReachTheFile() {
     Store.use("legacy-credentials")
     let legacy = [LegacyVisit(url: "https://user:secret@oldcred.example.test/page", key: "oldcred.example.test/page", title: "Old", count: 4, last: Date())]
     do { try JSONEncoder().encode(legacy).write(to: Store.file("history.json")) } catch { fatalError("\(error)") }
-    let loaded = History()
+    let loaded = loadedHistory()
     Checks.expect(traces(loaded, host: "oldcred.example.test").first?.count == 4, "a legacy page kept with credentials should survive loading")
     // Written again at once, with nothing else visited.
     Checks.expect(!savedFile().contains("secret"), "a password kept by an older version should leave history.json as soon as it is loaded")
@@ -273,7 +284,7 @@ private func testCredentialsNeverReachTheFile() {
         LegacyVisit(url: "https://neg.example.test/", key: "neg.example.test", title: "Neg", count: -5, last: Date()),
     ]
     do { try JSONEncoder().encode(huge).write(to: Store.file("history.json")) } catch { fatalError("\(error)") }
-    let big = History()
+    let big = loadedHistory()
     big.record(url("https://big.example.test/"), title: "Big")
     Checks.expect(traces(big, host: "big.example.test").first?.count == History.mostVisits, "counts from a hand-edited file are held, added to without overflowing")
     Checks.expect(traces(big, host: "neg.example.test").first?.count == 0, "a negative count from a hand-edited file becomes none")
@@ -299,7 +310,7 @@ private func testLegacyCreditsMoveToTheOriginTheirPagesUsed() {
         LegacyVisit(url: "https://www.titled.example.test/x", key: "titled.example.test/x", title: "X", count: 2, last: now),
     ]
     do { try JSONEncoder().encode(legacy).write(to: Store.file("history.json")) } catch { fatalError("\(error)") }
-    let history = History()
+    let history = loadedHistory()
 
     let site = history.suggestions(for: "site.example", limit: 50).filter { $0.url.path() == "/" }
     Checks.expect(site.count == 1 && site.first?.url.host() == "www.site.example.test", "a legacy credit should move to the www its pages were on")

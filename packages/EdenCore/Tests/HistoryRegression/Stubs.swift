@@ -3,14 +3,23 @@ import Foundation
 // The regression runner compiles History.swift outside the EdenCore package. These
 // small stand-ins keep that compile honest while fixing storage to a fresh
 // directory made by run.sh.
-protocol ObservableObject {}
 
-final class ChangePublisher {
-    func send() {}
+// Suggestions can also point to another device's page. None do here.
+public enum Elsewhere {
+    public struct Offer: Equatable, Sendable {
+        public let page: Page
+    }
+
+    public struct Page: Equatable, Sendable {
+        public let url: String
+        public let title: String
+    }
 }
 
-extension ObservableObject {
-    var objectWillChange: ChangePublisher { ChangePublisher() }
+// This runner never exchanges history with another device.
+enum SyncMerge {
+    static func text<T: Encodable>(_ value: T) -> String? { nil }
+    static func value<T: Decodable>(_ type: T.Type, _ text: String) -> T? { nil }
 }
 
 enum Store {
