@@ -34,6 +34,29 @@ private struct SlideFrame: ViewModifier, Animatable {
     }
 }
 
+/// A tap stays in the current browsing mode. Hold to choose either kind of tab.
+struct BarNewTab: View {
+    let isPrivate: Bool
+    let open: (Bool) -> Void
+
+    var body: some View {
+        Menu {
+            Button("New Tab", systemImage: "plus.square") { open(false) }
+            Button("New Private Tab", systemImage: "eye.slash") { open(true) }
+        } label: {
+            Label(isPrivate ? "New Private Tab" : "New Tab", systemImage: "plus")
+                .labelStyle(.iconOnly)
+                .font(.title3.weight(.medium))
+                .frame(width: Metrics.bar, height: Metrics.bar)
+                .contentShape(Rectangle())
+        } primaryAction: {
+            Feel.tick.play()
+            open(isPrivate)
+        }
+        .accessibilityIdentifier("bar-new-tab")
+    }
+}
+
 /// The address at rest, inside the bar's pill: the site's icon (a turning
 /// ring while it loads), its name in the middle, and Reload at its end with
 /// as much room kept at its start, so the name stays centred. A tap types
@@ -71,6 +94,8 @@ struct AddressPill: View {
         .clipShape(Capsule())
         .frame(height: height)
         .accessibilityElement(children: .ignore)
+        // A short name still has the whole address as its target, up to Reload.
+        .contentShape(.accessibility, AddressTarget(reload: f < 0.5 && ReloadButton.shows(for: tab)))
         .accessibilityLabel(tab?.url == nil ? "Search or enter address" : "Address, \(label)")
         .accessibilityValue(Address.spokenState(of: tab))
         .accessibilityHint(f > 0.5 ? "Shows the toolbar" : hold == nil ? "" : "Hold for the page menu")
@@ -114,6 +139,15 @@ struct AddressPill: View {
         .onTapGesture(perform: tap)
     }
 
+    private nonisolated struct AddressTarget: Shape {
+        let reload: Bool
+
+        func path(in rect: CGRect) -> Path {
+            let end = reload ? Metrics.pillEnd + Metrics.pillGap : 0
+            return Path(CGRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - end), height: rect.height))
+        }
+    }
+
     /// Keep Reload anchored. Only the site and its mark travel together.
     private func face(_ tab: Tab?, fold f: CGFloat, motion: SlideMotion) -> some View {
         let reload: CGFloat = ReloadButton.shows(for: tab) ? max(0, 1 - f * 2) : 0
@@ -153,15 +187,33 @@ struct AddressPill: View {
             }
             if let tab, let url = tab.url {
                 AddressMark(tab: tab, url: url, size: Metrics.pillIcon).collapsing(f)
-                if url.scheme == "http" {
-                    Text("Not Secure")
-                        .font(.footnote.weight(.medium))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                        .collapsing(f)
-                }
             }
-            name(f, tab)
+            if tab?.url?.scheme == "http" {
+                // Keep the warning without squeezing the host down to a few
+                // letters when the tab controls take more of the bar.
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        Text("Not Secure")
+                            .font(.footnote.weight(.medium))
+                            .foregroundStyle(Palette.muted)
+                            .collapsing(f)
+                        name(f, tab)
+                    }
+                    VStack(spacing: 0) {
+                        if f < 0.5 {
+                            Text("Not Secure")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(Palette.muted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .opacity(1 - 2 * f)
+                        }
+                        name(f, tab)
+                    }
+                }
+            } else {
+                name(f, tab)
+            }
         }
     }
 

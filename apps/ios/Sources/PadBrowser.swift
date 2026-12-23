@@ -147,6 +147,7 @@ struct PadBrowser: View {
             }
             .opacity(standing == .away && (typing.editing || browser.picking != nil) ? 0 : 1)
             .allowsHitTesting(standing == .away && !typing.editing && browser.picking == nil)
+            .accessibilityHidden(standing != .away || typing.editing || browser.picking != nil)
             .animation(Motion.quick, value: typing.editing)
 
             Group {
@@ -483,7 +484,7 @@ private struct PadBar: View {
         let height = address.height, room = height * (1 - fold), gap = ColumnStage.gap(fold)
         let first = address.minX - (room + gap) * 2
         func from(_ end: CGFloat, to x: CGFloat, _ shown: CGFloat) -> CGFloat { end + (x - end) * shown }
-        // The last one waits for the address to have its place, or it would
+        // The trailing pair waits for the address to have its place, or it would
         // cross the words in it.
         let late = max(0, shown * 2 - 1)
         return ZStack(alignment: .topLeading) {
@@ -502,8 +503,15 @@ private struct PadBar: View {
                 .offset(x: from(glass.minX, to: first + room + gap, shown))
             // Its slot shrinks toward its far side, so it runs into the
             // address's round end from there.
-            piece(fold, height: height, shown: late) { BrowserMenu(browser: browser, tab: tab, sheet: $sheet, newTab: newTab) }
-                .offset(x: from(glass.maxX - height, to: address.maxX + gap + room - height, late))
+            let end = address.maxX + gap + room - height
+            piece(fold, height: height, shown: late) {
+                BarNewTab(isPrivate: tab?.isPrivate == true, open: newTab)
+            }
+            .offset(x: from(glass.maxX - height, to: end, late))
+            piece(fold, height: height, shown: late) {
+                BrowserMenu(browser: browser, tab: tab, sheet: $sheet, newTab: newTab)
+            }
+            .offset(x: from(glass.maxX - height, to: end + room + gap, late))
         }
         .offset(y: address.minY)
     }

@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Tap + beside the address on iPhone or with the iPad sidebar hidden to open a new tab. Hold + to choose a regular or private tab.
+
 - Share Sign-Ins stays in place when switched on or off in the space editor on Mac, iPhone and iPad.
 
 - Save a space with a larger checkmark on iPhone and iPad or a filled button on Mac. Feel each grain adjustment on iPhone and supported Mac trackpads.

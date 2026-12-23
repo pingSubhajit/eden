@@ -15,9 +15,13 @@ struct ColumnMorphTests {
     }
 
     @Test func theBarIsInTheMiddleOpenAndFolded() {
-        // Two round pieces and their gaps before the address, one after.
-        let open = stage.address(0), piece = Metrics.bar + Metrics.barGap
-        #expect(open.minX - piece * 2 == stage.window.width - (open.maxX + piece))
+        for width: CGFloat in [500, 600, 834, 1210] {
+            let stage = ColumnStage(window: CGSize(width: width, height: 800), bottom: 20, column: 268, name: 120)
+            let open = stage.address(0), side = 2 * (Metrics.bar + Metrics.barGap)
+            #expect(open.minX - side >= Metrics.gutter)
+            #expect(open.midX == width / 2)
+            #expect(stage.address(0.5).midX == width / 2)
+        }
         #expect(stage.address(1).midX == stage.window.width / 2)
         #expect(stage.address(1).size == CGSize(width: 120, height: Metrics.barFolded))
     }

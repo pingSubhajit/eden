@@ -636,6 +636,43 @@ final class EdenUITests: XCTestCase {
         expectPage("PAGE-TWO")
     }
 
+    func testNewTabFromAddressBar() throws {
+        try open("page-one.html", showing: "PAGE-ONE")
+        let plus = app.buttons["bar-new-tab"]
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad {
+            XCTAssertFalse(plus.exists)
+            app.buttons["hide-column"].tap()
+        }
+        XCTAssertTrue(plus.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        let address = try XCTUnwrap(all("address").allElementsBoundByIndex.first { $0.isHittable })
+        let end = try XCTUnwrap(all(pad ? "menu" : "tabs").allElementsBoundByIndex.first { $0.isHittable })
+        XCTAssertGreaterThanOrEqual(plus.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(address.frame.height, 44)
+        let reload = try XCTUnwrap(all("reload").allElementsBoundByIndex.first { $0.isHittable })
+        XCTAssertEqual(address.frame.maxX, reload.frame.minX, accuracy: 1)
+        XCTAssertGreaterThanOrEqual(plus.frame.minX, address.frame.maxX - 1)
+        XCTAssertLessThanOrEqual(plus.frame.maxX, end.frame.minX + 1)
+        shot("Address bar with New Tab")
+        plus.tap()
+        let field = app.textFields["address-field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(plus.isHittable)
+        XCTAssertFalse(app.buttons["Clear"].exists)
+        try open("page-two.html", showing: "PAGE-TWO")
+        plus.press(forDuration: 1)
+        tapShown("New Private Tab")
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        try open("page-one.html", showing: "PAGE-ONE")
+        XCTAssertTrue(plus.wait(for: \.label, toEqual: "New Private Tab", timeout: 5))
+        shot("Private address bar")
+        plus.tap()
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        try open("page-two.html", showing: "PAGE-TWO")
+        XCTAssertEqual(plus.label, "New Private Tab")
+    }
+
     /// iPhone's controls shrink to the site's name while a page is read on
     /// down, and come back in full for a tap on it, or a look back up.
     func testTheBarShrinksWhileReading() throws {
@@ -650,8 +687,8 @@ final class EdenUITests: XCTestCase {
                    withVelocity: XCUIGestureVelocity(90), thenHoldForDuration: 0.2)
         XCTAssertTrue(tucked.waitForExistence(timeout: 5), "shrunk while reading on")
         sleep(1)
-        let controls = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["back", "tabs"]))
-        XCTAssertEqual(controls.count, 0, "Neither folded button takes accessibility focus")
+        let controls = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["back", "tabs", "bar-new-tab"]))
+        XCTAssertEqual(controls.count, 0, "No folded button takes accessibility focus")
         shot("bar shrunk")
         tucked.tap()
         XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5), "back in full for a tap")
@@ -1040,6 +1077,7 @@ final class EdenUITests: XCTestCase {
         let tucked = app.buttons["address-tucked"]
         XCTAssertTrue(tucked.waitForExistence(timeout: 5), "the pill folds to the name")
         XCTAssertFalse(show.exists, "and its buttons go")
+        XCTAssertFalse(app.buttons["bar-new-tab"].exists)
         shot("pill folded")
         tucked.tap()
         XCTAssertTrue(show.waitForExistence(timeout: 5))
