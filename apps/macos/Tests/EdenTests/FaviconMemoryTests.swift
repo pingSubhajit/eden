@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import EdenCore
 import XCTest
 @testable import Eden
 
@@ -10,15 +11,42 @@ final class FaviconMemoryTests: XCTestCase {
         super.setUp()
     }
 
-    func testClearingHistoryReleasesItsCachedImagesButNotAnOpenTabs() async throws {
-        _ = NSApplication.shared
-        let icons = Favicons()
+    private func iconData() throws -> Data {
         let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16,
                                                  bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                                  isPlanar: false, colorSpaceName: .deviceRGB,
                                                  bytesPerRow: 0, bitsPerPixel: 0))
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
-        await icons.adopt(png, for: "favicon-memory.example")
+        return try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+    }
+
+    func testRemovingTheLastPageKeepsTheBookmarkAndItsSiteIcon() async throws {
+        _ = NSApplication.shared
+        let id = UUID()
+        let host = "icon-\(id.uuidString.lowercased()).example"
+        let home = try XCTUnwrap(URL(string: "https://\(host)/"))
+        let history = Profiles.history(id)
+        let bookmarks = Profiles.bookmarks(id)
+        defer {
+            history.retire()
+            bookmarks.retire()
+            Favicons.shared.forget(home)
+        }
+        history.flush()
+        bookmarks.adopt([.site("Saved", home)])
+        await Favicons.shared.adopt(try iconData(), for: host)
+        XCTAssertNotNil(Favicons.shared.cached(for: home))
+        let page = home.appendingPathComponent("trip")
+        history.record(page, title: "Trip")
+        history.forget(History.identity(for: page))
+        XCTAssertTrue(history.suggestions(for: host).isEmpty)
+        XCTAssertEqual(Bookmarks.urls(bookmarks.roots), [home])
+        XCTAssertNotNil(Favicons.shared.cached(for: bookmarks.roots.first?.address))
+    }
+
+    func testClearingHistoryReleasesItsCachedImagesButNotAnOpenTabs() async throws {
+        _ = NSApplication.shared
+        let icons = Favicons()
+        await icons.adopt(try iconData(), for: "favicon-memory.example")
         let cache = try XCTUnwrap(Mirror(reflecting: icons).children.first { $0.label == "memory" }?.value as? NSCache<NSString, NSImage>)
         cache.removeAllObjects()
         let tab = Tab(bench: true)
@@ -66,11 +94,7 @@ final class FaviconMemoryTests: XCTestCase {
     func testPrivateIconsStayPrivateAndCanBeRedrawnAfterEviction() async throws {
         _ = NSApplication.shared
         let icons = Favicons()
-        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 16, pixelsHigh: 16,
-                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-                                                 isPlanar: false, colorSpaceName: .deviceRGB,
-                                                 bytesPerRow: 0, bitsPerPixel: 0))
-        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let png = try iconData()
         let icon = try XCTUnwrap(URL(string: "data:image/png;base64," + png.base64EncodedString()))
         let site = "\(UUID().uuidString.lowercased()).example"
         let page = try XCTUnwrap(URL(string: "https://\(site)/private"))

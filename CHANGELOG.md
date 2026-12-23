@@ -175,6 +175,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - A space can share sign-ins with its profile or keep its own. Clear a separate space’s site data without signing out of other spaces.
 - History counts visits to a page with or without a final slash together and opens the address you last visited.
 - Clear Mac history for the last hour, a chosen day or another time range.
+- Delete a site’s last page from History and Eden stops suggesting its homepage. Homepages you visited and bookmarks keep their place.
 
 - Eden keeps local copies of tabs, spaces, pins and groups on Mac and iPhone. It restores the newest readable copy if a file breaks.
 
