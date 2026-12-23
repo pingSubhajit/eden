@@ -5,12 +5,38 @@ import Foundation
 // small file next to the app's own settings, written a moment after a visit
 // rather than on every keystroke.
 
-private struct Visit: Codable, Sendable {
+private struct Visit: Codable, Equatable, Sendable {
     public var url: String
     public var key: String
     public var title: String
     public var count: Int
     public var last: Date
+
+    // Older devices sync each spelling separately. Keep its share of the
+    // total so reading an old file never looks like an edit or a deletion.
+    // A page visited at just one address needs no extra data on disk.
+    var spellings: [String: SyncedVisit]?
+
+    // The most recent address's sync key, rebuilt from its URL on load.
+    // Keeping it here saves parsing every URL on the main thread each sync.
+    var address: String?
+    private enum CodingKeys: CodingKey { case url, key, title, count, last, spellings }
+
+    var items: [String: SyncedVisit] {
+        if let spellings { return spellings }
+        return [address ?? key: SyncedVisit(url: url, title: title, count: count, last: last.timeIntervalSince1970)]
+    }
+
+    static func grouped(_ items: [String: SyncedVisit], key: String) -> Visit? {
+        let newest = items.sorted { a, b in
+            a.value.last == b.value.last ? a.key > b.key : a.value.last > b.value.last
+        }
+        guard let (address, page) = newest.first else { return nil }
+        let total = newest.reduce(0) { min(History.mostVisits, $0 + $1.value.count) }
+        let title = newest.first { !$0.value.title.isEmpty }?.value.title ?? ""
+        return Visit(url: page.url, key: key, title: title, count: total, last: Date(timeIntervalSince1970: page.last),
+                     spellings: items.count > 1 ? items : nil, address: address == key ? nil : address)
+    }
 }
 
 private struct PageText: Sendable {
@@ -78,7 +104,7 @@ public final class History: ObservableObject {
     /// each had a title yet (an untitled one shows its address). Not the
     /// title itself: one that keeps ticking is the same list for the menu.
     private struct Shown: Equatable {
-        let key: String
+        let url: URL
         let titled: Bool
     }
     private var recentShown: [Shown]?
@@ -89,7 +115,7 @@ public final class History: ObservableObject {
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             recentQueued = false
-            let now = recent().map { Shown(key: $0.key, titled: !$0.title.isEmpty) }
+            let now = recent().map { Shown(url: $0.url, titled: !$0.title.isEmpty) }
             guard now != recentShown else { return }
             recentShown = now
             recentChanges.send()
@@ -112,7 +138,7 @@ public final class History: ObservableObject {
     /// beside the history — the Mac's icons — goes too.
     public static var forgotten: ((URL) -> Void)?
 
-    public static let mostVisits = 1_000_000_000
+    public nonisolated static let mostVisits = 1_000_000_000
     /// Places kept: in the file, and in memory once a session has run long
     /// enough to be cut (see `prune`).
     public nonisolated static let cap = 2_000
@@ -173,8 +199,14 @@ public final class History: ObservableObject {
     /// URL identity ignores fragments, normalizes only the scheme and host,
     /// and keeps the spelling and encoding of the path and query intact.
     public nonisolated static func identity(for url: URL) -> String {
+        keys(for: url).address
+    }
+
+    /// Only history groups paths with and without trailing slashes. Open
+    /// tabs and the addresses used for sync still need the exact path.
+    nonisolated private static func keys(for url: URL) -> (address: String, page: String) {
         guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
-            return url.absoluteString
+            return (url.absoluteString, url.absoluteString)
         }
         parts.scheme = parts.scheme?.lowercased()
         parts.host = parts.host?.lowercased()
@@ -183,7 +215,12 @@ public final class History: ObservableObject {
         parts.fragment = nil
         // An absent path and a lone slash have always meant the same home page.
         if parts.percentEncodedPath.isEmpty { parts.percentEncodedPath = "/" }
-        return parts.string ?? url.absoluteString
+        let address = parts.string ?? url.absoluteString
+        var path = parts.percentEncodedPath
+        guard path != "/", path.hasSuffix("/") else { return (address, address) }
+        while path.last == "/" { path.removeLast() }
+        parts.percentEncodedPath = path.isEmpty ? "/" : path
+        return (address, parts.string ?? address)
     }
 
     /// A page as it is kept: without a name and password written into its
@@ -201,6 +238,10 @@ public final class History: ObservableObject {
         ["http", "https"].contains(url.scheme?.lowercased() ?? "")
     }
 
+    nonisolated private static func isHomepage(_ url: URL) -> Bool {
+        url.path(percentEncoded: true).allSatisfy { $0 == "/" }
+    }
+
     nonisolated private static func pageText(for url: URL, title: String = "") -> PageText {
         var shownURL = url
         if var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) {
@@ -211,12 +252,11 @@ public final class History: ObservableObject {
         let searchable = stripped(address)
         let host = (shownURL.host()?.lowercased() ?? "")
         let bareHost = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
-        let path = shownURL.path()
         return PageText(
             address: address,
             searchable: searchable,
             host: bareHost,
-            homepage: path.isEmpty || path == "/",
+            homepage: isHomepage(shownURL),
             findable: title.lowercased() + " " + searchable,
             trail: trail(of: searchable)
         )
@@ -239,8 +279,8 @@ public final class History: ObservableObject {
         return text
     }
 
-    private func remember(_ visit: Visit, url: URL? = nil) {
-        guard let page = url ?? URL(string: visit.url) else { return }
+    private func remember(_ visit: Visit) {
+        guard let page = URL(string: visit.url) else { return }
         var text = History.pageText(for: page, title: visit.title)
         text.weight = weight(of: visit)
         if let old = pageText[visit.key] { credit(old, by: -old.weight) }
@@ -288,43 +328,29 @@ public final class History: ObservableObject {
     public func record(_ url: URL, title: String) {
         if loading != nil { duringLoad.append { $0.record(url, title: title) } }
         guard History.isWeb(url), let url = History.kept(url) else { return }
-        let key = History.identity(for: url)
-        guard !key.isEmpty else { return }
-        let text = History.pageText(for: url)
 
         // Reading a deep page is also, in the way that matters here, another
         // visit to the site. Without this, typing three letters offers the
         // article you happened to open last week rather than the front page —
         // and nobody types a domain meaning to land halfway down it.
-        if !text.homepage, let homeURL = History.homepage(of: url) {
+        if !History.isHomepage(url), let homeURL = History.homepage(of: url) {
             let root = History.identity(for: homeURL)
             var home = visits[root] ?? Visit(
                 url: homeURL.absoluteString, key: root, title: "", count: 0, last: Date()
             )
             home.count = min(History.mostVisits, home.count + 1)
             home.last = Date()
+            let address = home.address ?? root
+            if var item = home.spellings?[address] {
+                item.count = min(History.mostVisits, item.count + 1)
+                item.last = home.last.timeIntervalSince1970
+                home.spellings?[address] = item
+            }
             visits[root] = home
-            remember(home, url: homeURL)
+            remember(home)
         }
 
-        if var seen = visits[key] {
-            seen.count = min(History.mostVisits, seen.count + 1)
-            seen.last = Date()
-            seen.url = url.absoluteString
-            if !title.isEmpty { seen.title = title }
-            visits[key] = seen
-        } else {
-            visits[key] = Visit(
-                url: url.absoluteString,
-                key: key,
-                title: title,
-                count: 1,
-                last: Date()
-            )
-        }
-        if let seen = visits[key] { remember(seen, url: url) }
-        if erased.removeValue(forKey: History.syncKey(key)) != nil { keepErased() }
-        prune()
+        add(url, title: title, last: Date(), imported: nil)
         save()
     }
 
@@ -363,21 +389,34 @@ public final class History: ObservableObject {
     public func take(_ url: URL, title: String, count: Int, last: Date) {
         if loading != nil { duringLoad.append { $0.take(url, title: title, count: count, last: last) } }
         guard History.isWeb(url), let url = History.kept(url) else { return }
-        let key = History.identity(for: url)
+        add(url, title: title, last: last, imported: count)
+    }
+
+    private func add(_ url: URL, title: String, last: Date, imported: Int?) {
+        let (address, key) = History.keys(for: url)
         guard !key.isEmpty else { return }
-        if var seen = visits[key] {
-            // The larger of the two, not their sum: the same browser brought
-            // in again must not count every visit twice.
-            seen.count = min(History.mostVisits, max(seen.count, count))
-            if last > seen.last { seen.last = last }
-            if seen.title.isEmpty { seen.title = title }
-            visits[key] = seen
-            remember(seen, url: url)
+        var items = visits[key]?.items ?? [:]
+        var page = items[address] ?? SyncedVisit(url: url.absoluteString, title: title, count: 0,
+                                                 last: last.timeIntervalSince1970)
+        if let imported {
+            // Bringing in the same history twice must not double its visits.
+            page.count = min(History.mostVisits, max(page.count, imported))
+            if last.timeIntervalSince1970 > page.last {
+                page.last = last.timeIntervalSince1970
+                page.url = url.absoluteString
+            }
+            if page.title.isEmpty { page.title = title }
         } else {
-            let visit = Visit(url: url.absoluteString, key: key, title: title, count: min(max(count, 0), History.mostVisits), last: last)
-            visits[key] = visit
-            remember(visit, url: url)
+            page.count = min(History.mostVisits, page.count + 1)
+            page.url = url.absoluteString
+            page.last = last.timeIntervalSince1970
+            if !title.isEmpty { page.title = title }
         }
+        items[address] = page
+        guard let visit = Visit.grouped(items, key: key) else { return }
+        visits[key] = visit
+        remember(visit)
+        if erased.removeValue(forKey: History.syncKey(address)) != nil { keepErased() }
         prune()
     }
 
@@ -387,19 +426,30 @@ public final class History: ObservableObject {
     /// A page's title usually lands a beat after the page does.
     public func retitle(_ url: URL, _ title: String) {
         if loading != nil { duringLoad.append { $0.retitle(url, title) } }
-        let key = History.identity(for: url)
-        guard !title.isEmpty, var seen = visits[key], seen.title != title else { return }
-        // The last few places stay worked out: only this one's title changed.
-        // Unless it was a front door with no title, which the list leaves
-        // out until it has one: then it may belong in it now.
-        let first = seen.title.isEmpty
+        let (address, key) = History.keys(for: url)
+        guard !title.isEmpty, var seen = visits[key] else { return }
+        // A tab still open at the older address can keep changing its title.
+        // That title belongs to its own visit, even when the row shows another.
+        let first: Bool
+        if var items = seen.spellings {
+            guard var page = items[address], page.title != title else { return }
+            first = page.title.isEmpty
+            page.title = title
+            items[address] = page
+            guard let updated = Visit.grouped(items, key: key) else { return }
+            seen = updated
+        } else {
+            guard address == (seen.address ?? key), seen.title != title else { return }
+            first = seen.title.isEmpty
+            seen.title = title
+        }
+        // An untitled front door joins the list with its first title.
         let joins = first && pageText[key]?.homepage == true
-        seen.title = title
         let cached = joins ? nil : recentCache
         visits[key] = seen
         recentCache = cached?.map { trace in
             trace.key == key
-                ? Trace(key: key, address: trace.address, title: title, url: trace.url, last: trace.last, count: trace.count)
+                ? Trace(key: key, address: trace.address, title: seen.title, url: trace.url, last: trace.last, count: trace.count)
                 : trace
         }
         remember(seen)
@@ -418,8 +468,8 @@ public final class History: ObservableObject {
         guard !removed.isEmpty else { return }
         let now = Date().timeIntervalSince1970
         for visit in removed {
-            erased[History.syncKey(visit.key)] = now
-            if let url = URL(string: visit.url) { History.forgotten?(url) }
+            markErased(visit, at: now)
+            forgetIcons(visit)
             if let old = pageText.removeValue(forKey: visit.key) { credit(old, by: -old.weight) }
         }
         keepErased()
@@ -431,7 +481,7 @@ public final class History: ObservableObject {
     public func forget() {
         if loading != nil { duringLoad.append { $0.forget() } }
         let now = Date().timeIntervalSince1970
-        for key in syncedKeys() { erased[History.syncKey(key)] = now }
+        for visit in syncedVisits() { markErased(visit, at: now) }
         keepErased()
         visits = [:]
         pageText = [:]
@@ -494,17 +544,29 @@ public final class History: ObservableObject {
 
     public func forget(_ key: String) {
         if loading != nil { duringLoad.append { $0.forget(key) } }
-        if visits[key] != nil {
-            erased[History.syncKey(key)] = Date().timeIntervalSince1970
+        let key = URL(string: key).map { History.keys(for: $0).page } ?? key
+        if let visit = visits[key] {
+            markErased(visit, at: Date().timeIntervalSince1970)
             keepErased()
         }
         drop(key)
     }
 
+    private func markErased(_ visit: Visit, at time: Double) {
+        for address in visit.items.keys { erased[History.syncKey(address)] = time }
+    }
+
+    // The icon index uses exact paths, so each spelling can leave a trace.
+    private func forgetIcons(_ visit: Visit, keeping live: [String: SyncedVisit] = [:]) {
+        guard let forgotten = History.forgotten else { return }
+        for (address, item) in visit.items where live[address] == nil {
+            if let url = URL(string: item.url) { forgotten(url) }
+        }
+    }
+
     /// A place gone, not by your hand here: deleted on another device.
     private func drop(_ key: String) {
-        // Its page's icon is a trace of the visit too.
-        if let url = visits[key].flatMap({ URL(string: $0.url) }) { History.forgotten?(url) }
+        if let visit = visits[key] { forgetIcons(visit) }
         visits[key] = nil
         forgetText(for: key)
         save()
@@ -773,14 +835,14 @@ public final class History: ObservableObject {
     private func load(read: @escaping @Sendable (URL) -> Data?) {
         let job = HistoryLoad()
         loading = job
-        let file = file, epoch = epoch, mostVisits = History.mostVisits
+        let file = file, epoch = epoch
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            job.finish(History.read(file, epoch: epoch, mostVisits: mostVisits, read: read))
+            job.finish(History.read(file, epoch: epoch, read: read))
             DispatchQueue.main.async { [weak self] in self?.loaded(job) }
         }
     }
 
-    nonisolated private static func read(_ file: URL, epoch: Date, mostVisits: Int, read: (URL) -> Data?) -> LoadedHistory {
+    nonisolated private static func read(_ file: URL, epoch: Date, read: (URL) -> Data?) -> LoadedHistory {
         var result = LoadedHistory()
         guard let data = read(file) else { return result }
         guard let list = try? JSONDecoder().decode([Visit].self, from: data) else {
@@ -789,23 +851,24 @@ public final class History: ObservableObject {
         }
         // Keys written by an older Eden can meet under the new rule:
         // they are merged, never trusted to be unique.
-        var loaded = Dictionary(list.map { saved in
-            var visit = saved
-            // A count from a file edited by hand is held to a sane range,
-            // so adding to it can't overflow.
-            visit.count = min(max(visit.count, 0), mostVisits)
-            if let url = URL(string: visit.url) {
-                // An address kept with a name and password in it, by an Eden
-                // from before they were taken off, loses them here.
-                if let clean = History.kept(url), clean.absoluteString != visit.url {
-                    visit.url = clean.absoluteString
+        var pages: [String: [String: SyncedVisit]] = [:]
+        for saved in list {
+            for var item in saved.items.values {
+                guard let url = URL(string: item.url), let clean = History.kept(url) else { continue }
+                let (address, key) = History.keys(for: clean)
+                if item.url != clean.absoluteString || saved.key != key { result.cleaned = true }
+                item.url = clean.absoluteString
+                item.count = min(max(item.count, 0), mostVisits)
+                if let old = pages[key]?[address] {
+                    item = merged(old, item)
                     result.cleaned = true
                 }
-                visit.key = History.identity(for: url)
+                pages[key, default: [:]][address] = item
             }
-            return (visit.key, visit)
-        }, uniquingKeysWith: { History.merged($0, $1, mostVisits: mostVisits) })
-        History.rehomeCredits(&loaded, mostVisits: mostVisits)
+        }
+        var loaded: [String: Visit] = [:]
+        for (key, items) in pages { loaded[key] = Visit.grouped(items, key: key) }
+        History.rehomeCredits(&loaded)
         result.visits = loaded
         for visit in loaded.values {
             guard let url = URL(string: visit.url) else { continue }
@@ -843,9 +906,9 @@ public final class History: ObservableObject {
 
     /// The same page twice: its visits added up, the latest date, and a
     /// title if either had one.
-    nonisolated private static func merged(_ a: Visit, _ b: Visit, mostVisits: Int) -> Visit {
+    nonisolated private static func merged(_ a: SyncedVisit, _ b: SyncedVisit) -> SyncedVisit {
         var kept = a.last >= b.last ? a : b
-        kept.count = min(mostVisits, a.count.addingReportingOverflow(b.count).overflow ? mostVisits : a.count + b.count)
+        kept.count = min(mostVisits, a.count + b.count)
         if kept.title.isEmpty { kept.title = a.last >= b.last ? b.title : a.title }
         return kept
     }
@@ -855,12 +918,12 @@ public final class History: ObservableObject {
     /// credit, with no title and nothing else on its own origin, moves to the
     /// front door its pages actually used: left where it was, it would be
     /// offered next to the one new visits credit, the same site twice.
-    nonisolated private static func rehomeCredits(_ visits: inout [String: Visit], mostVisits: Int) {
+    nonisolated private static func rehomeCredits(_ visits: inout [String: Visit]) {
         // Visits per front door, by host without www, from the deeper pages.
         var doors: [String: [String: Int]] = [:]
         for visit in visits.values {
             guard let url = URL(string: visit.url), let host = url.host()?.lowercased(),
-                  !(url.path().isEmpty || url.path() == "/"),
+                  !isHomepage(url),
                   let home = homepage(of: url)
             else { continue }
             let bare = host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
@@ -870,15 +933,17 @@ public final class History: ObservableObject {
             guard credit.title.isEmpty,
                   let url = URL(string: credit.url),
                   url.scheme == "https", url.port == nil, url.query() == nil,
-                  url.path().isEmpty || url.path() == "/",
+                  isHomepage(url),
                   let host = url.host()?.lowercased(), !host.hasPrefix("www."),
                   let used = doors[host], used[key] == nil,
                   let door = used.max(by: { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value })?.key,
                   let doorURL = URL(string: door)
             else { continue }
             visits[key] = nil
-            let moved = Visit(url: doorURL.absoluteString, key: door, title: "", count: credit.count, last: credit.last)
-            visits[door] = visits[door].map { merged($0, moved, mostVisits: mostVisits) } ?? moved
+            let moved = SyncedVisit(url: doorURL.absoluteString, title: "", count: credit.count, last: credit.last.timeIntervalSince1970)
+            var items = visits[door]?.items ?? [:]
+            items[door] = items[door].map { merged($0, moved) } ?? moved
+            visits[door] = Visit.grouped(items, key: door)
         }
     }
 
@@ -977,17 +1042,16 @@ extension History {
     public func syncItems() -> [String: String] {
         guard isLoaded else { return [:] }
         var out: [String: String] = [:]
-        for key in syncedKeys() {
-            guard let visit = visits[key] else { continue }
-            let synced = SyncedVisit(url: visit.url, title: visit.title, count: visit.count,
-                                     last: visit.last.timeIntervalSince1970)
-            out[History.syncKey(visit.key)] = SyncMerge.text(synced)
+        for visit in syncedVisits() {
+            for (address, item) in visit.items {
+                out[History.syncKey(address)] = SyncMerge.text(item)
+            }
         }
         return out
     }
 
-    private func syncedKeys() -> [String] {
-        visits.values.filter { !($0.title.isEmpty && pageText[$0.key]?.homepage == true) }.map(\.key)
+    private func syncedVisits() -> [Visit] {
+        visits.values.filter { !($0.title.isEmpty && pageText[$0.key]?.homepage == true) }
     }
 
     /// The places as every device now agrees on them: one new or changed
@@ -997,32 +1061,43 @@ extension History {
     public func applySynced(_ live: [String: String]) {
         guard isLoaded else { return }
         var changed = false
-        var wanted: Set<String> = []
         let now = Date()
         let full = visits.count >= History.cap
         let floor = full ? visits.values.map { History.score($0, now: now) }.min() ?? 0 : 0
+        var pages: [String: [String: SyncedVisit]] = [:]
+        var restored = false
         for (key, text) in live where key.hasPrefix("visit:") {
-            guard let synced = SyncMerge.value(SyncedVisit.self, text), let url = URL(string: synced.url) else { continue }
-            let identity = String(key.dropFirst("visit:".count))
-            wanted.insert(identity)
-            // Alive by every device's account: deleted here before, it has
-            // been brought back since, kept here or not.
-            if erased.removeValue(forKey: key) != nil { keepErased() }
-            let last = Date(timeIntervalSince1970: synced.last)
-            if let held = visits[identity] {
-                if held.count >= synced.count, held.last >= last, held.title == synced.title || synced.title.isEmpty {
-                    continue
+            guard var item = SyncMerge.value(SyncedVisit.self, text),
+                  let url = URL(string: item.url), History.isWeb(url), let clean = History.kept(url) else { continue }
+            let (address, page) = History.keys(for: clean)
+            guard key == History.syncKey(address) else { continue }
+            if erased.removeValue(forKey: key) != nil { restored = true }
+            item.url = clean.absoluteString
+            item.count = min(max(item.count, 0), History.mostVisits)
+            if let held = visits[page]?.items[address] {
+                item.count = max(held.count, item.count)
+                if held.last > item.last {
+                    item.last = held.last
+                    item.url = held.url
                 }
-            } else if full {
-                let incoming = Visit(url: synced.url, key: identity, title: synced.title, count: synced.count, last: last)
-                if History.score(incoming, now: now) <= floor { continue }
+                // A title can change long after the visit that supplied it.
+                if item.title.isEmpty { item.title = held.title }
             }
-            take(url, title: synced.title, count: synced.count, last: last)
-            if !synced.title.isEmpty, visits[identity]?.title != synced.title { retitle(url, synced.title) }
-            changed = true
+            pages[page, default: [:]][address] = item
         }
-        let gone = syncedKeys().filter { !wanted.contains($0) }
-        for key in gone { drop(key) }
+        if restored { keepErased() }
+        let gone = syncedVisits().filter { pages[$0.key] == nil }
+        for visit in gone { drop(visit.key) }
+        for (key, items) in pages {
+            guard let visit = Visit.grouped(items, key: key), visits[key] != visit else { continue }
+            if let held = visits[key] {
+                forgetIcons(held, keeping: items)
+            } else if full, History.score(visit, now: now) <= floor { continue }
+            visits[key] = visit
+            remember(visit)
+            changed = true
+            prune()
+        }
         if changed || !gone.isEmpty { save() }
     }
 
@@ -1033,7 +1108,10 @@ extension History {
     /// devices that keep it.
     public func understands(_ key: String) -> Bool {
         guard key.hasPrefix("visit:"), isLoaded else { return false }
-        return visits[String(key.dropFirst("visit:".count))] != nil || erased[key] != nil
+        if erased[key] != nil { return true }
+        let address = String(key.dropFirst("visit:".count))
+        guard let url = URL(string: address) else { return false }
+        return visits[History.keys(for: url).page]?.items[address] != nil
     }
 
     nonisolated static func erasedName(_ file: String) -> String {

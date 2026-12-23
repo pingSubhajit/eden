@@ -444,6 +444,34 @@ private func testTitlesPathsAndSlipsFillWhatTheAddressLeaves() {
     Checks.expect(github.contains { $0.key == "github.com" }, "a known site with a slip should be offered, got \(github.map(\.key))")
 }
 
+@MainActor
+private func testTrailingSlashIsOnePage() {
+    Store.use("trailing-slash")
+    let history = History()
+    let bare = "https://slash.example.test/team/api"
+    for _ in 0..<7 { history.record(url(bare), title: "API") }
+    for _ in 0..<6 { history.record(url(bare + "/"), title: "API") }
+    let pages = history.everything()
+    Checks.expect(pages.count == 1 && pages.first?.count == 13, "the two spellings should count as one page")
+    Checks.expect(pages.first?.key == bare, "the history key should leave the trailing slash out")
+    Checks.expect(pages.first?.url == url(bare + "/"), "the page should open at the address last visited")
+    let rows = history.suggestions(for: "api", limit: 10).filter { $0.url.host() == "slash.example.test" }
+    Checks.expect(rows.map(\.url) == [url(bare + "/")], "the page should have one suggestion at its actual address")
+
+    Store.use("old-trailing-slash")
+    let now = Date(timeIntervalSince1970: 1_700_000_000)
+    let legacy = [
+        LegacyVisit(url: bare, key: bare, title: "Repo", count: 7, last: now),
+        LegacyVisit(url: bare + "/", key: bare + "/", title: "", count: 6, last: now.addingTimeInterval(1)),
+    ]
+    do { try JSONEncoder().encode(legacy).write(to: Store.file("history.json")) } catch { fatalError("\(error)") }
+    let loaded = loadedHistory()
+    let merged = loaded.everything()
+    Checks.expect(merged.count == 1 && merged.first?.count == 13 && merged.first?.title == "Repo",
+                  "an older file with both spellings should keep the visits and the title")
+    Checks.expect(merged.first?.url == url(bare + "/"), "an older file should keep the latest address")
+}
+
 /// A title that keeps changing — an inbox counting its mail — waits for the
 /// next write instead of making one; the first title a page lands with doesn't.
 @MainActor
@@ -484,6 +512,7 @@ private struct HistoryRegression {
         testCompletionFinishesWWWSitesWithoutTheirWWW()
         testTitlesPathsAndSlipsFillWhatTheAddressLeaves()
         testTitleChurnWaitsForTheNextWrite()
+        testTrailingSlashIsOnePage()
 
         guard Checks.failures.isEmpty else {
             fputs("\(Checks.failures.count) History regression assertion(s) failed.\n", stderr)
