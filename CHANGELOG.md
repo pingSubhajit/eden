@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On Mac, clearing the New Tab field brings the cards back in the same order, even if another device synced while you typed.
+
 - On iPad, the empty New Tab dialog shows a Continue card for each recent device. Start typing and the cards give way to suggestions.
 
 - On Mac, a single Continue card sits in the centre below New Tab. Up to three fit side by side, with each preview beside its title.

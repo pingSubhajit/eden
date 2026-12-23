@@ -58,6 +58,7 @@ final class FieldOffersTests: XCTestCase {
         sync.pretend([phone], on: true)
 
         browser.edit()
+        XCTAssertFalse(browser.supportsContinueCards)
         XCTAssertFalse(browser.showsContinueCards)
         XCTAssertEqual(browser.offers.compactMap(\.elsewhere).first?.page, remote)
         browser.dismiss()
@@ -65,6 +66,7 @@ final class FieldOffersTests: XCTestCase {
         XCTAssertTrue(browser.showsContinueCards)
         XCTAssertTrue(browser.offers.compactMap(\.elsewhere).isEmpty)
         browser.typed = "remote"
+        XCTAssertTrue(browser.supportsContinueCards)
         XCTAssertFalse(browser.showsContinueCards)
         browser.typed = ""
         XCTAssertTrue(browser.showsContinueCards)
@@ -73,6 +75,7 @@ final class FieldOffersTests: XCTestCase {
         XCTAssertEqual(browser.active?.arrival?.scroll, 0.4)
 
         browser.newShyTab()
+        XCTAssertFalse(browser.supportsContinueCards)
         XCTAssertFalse(browser.showsContinueCards)
         XCTAssertTrue(browser.elsewhereOffers().isEmpty)
     }
