@@ -530,7 +530,8 @@ struct BrowserTests {
         for fit in ["cover", "contain", "covering", "cover", "auto"] {
             view.loadHTMLString("""
                 <meta name="viewport" content="width=device-width, viewport-fit = \(fit)">
-                <title>\(fit)</title><style>body { margin: 0; background: #123 }</style>
+                <title>\(fit)</title>
+                <style>body { margin: 0; padding-top: env(safe-area-inset-top); background: #123 }</style>
                 """, baseURL: a)
             for _ in 0..<300 where view.isLoading || view.title != fit || tab.clockIsLight != false
                 || tab.drawsUnderClock != (fit == "cover") {
@@ -541,6 +542,73 @@ struct BrowserTests {
             #expect((tab.behindClock == nil) == (fit == "cover"))
             #expect(tab.clockIsLight == false)
         }
+    }
+
+    @Test func pagesLeavingNoRoomForTheClockStartBelowIt() async throws {
+        let browser = browser()
+        browser.pagesReachClock = true
+        let tab = browser.newTab(private: true)
+        tab.restore(url: a, title: "A")
+        let view = tab.webView
+        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
+        let room = "header { padding-top: env(safe-area-inset-top) }"
+
+        func show(_ title: String, _ styles: String, header: String = "") async throws {
+            view.loadHTMLString("""
+                <meta name="viewport" content="width=device-width, viewport-fit=cover">
+                <title>\(title)</title><style>body { margin: 0 } \(styles)</style>
+                <header style="background: #123; height: 64px; \(header)">Top</header>
+                """, baseURL: a)
+            for _ in 0..<300 where view.isLoading || view.title != title || tab.clockIsLight != false {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            try #require(view.title == title)
+        }
+
+        // No room at all, only at the foot, only where it doesn't apply, and
+        // in a property of the page's own that is never set.
+        for (title, styles, header) in [("None", "", ""),
+                                        ("Foot", "footer { padding-bottom: env(safe-area-inset-bottom) }", ""),
+                                        ("App", "@media (display-mode: standalone) { \(room) }", ""),
+                                        ("Unsupported", "@supports (display: unknown) { \(room) }", ""),
+                                        ("Own", "", "padding-top: var(--safe-area-inset-top, 0px)")] {
+            try await show(title, styles, header: header)
+            tab.applyPageStyle()
+            _ = await tab.ask("0")
+            #expect(!tab.drawsUnderClock, "\(title)")
+            #expect(tab.behindClock == Tab.colour(css: "rgb(17, 34, 51)"), "\(title)")
+        }
+        for (title, styles) in [("Media", "@media (min-width: 1px) { \(room) }"),
+                                ("Supports", "@supports (color: red) { @layer top { \(room) } }"),
+                                ("Nested", "body { \(room) }")] {
+            try await show(title, styles)
+            for _ in 0..<200 where !tab.drawsUnderClock { try await Task.sleep(for: .milliseconds(10)) }
+            #expect(tab.drawsUnderClock, "\(title)")
+        }
+        try await show("Inline", "", header: "padding-top: env(safe-area-inset-top)")
+        for _ in 0..<200 where !tab.drawsUnderClock { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(tab.drawsUnderClock)
+
+        // Room made later, in a sheet already read, counts from then on, even
+        // once it has gone.
+        let adopt = """
+            globalThis.sheet = new CSSStyleSheet();
+            sheet.replaceSync('p { color: red } @media all {}');
+            document.adoptedStyleSheets = [sheet];
+            """
+        for change in ["sheet.replaceSync('\(room) @media all {}')", "sheet.cssRules[1].insertRule('\(room)')"] {
+            try await show("Later", "")
+            for (step, covers) in [(adopt, false), (change, true), ("document.adoptedStyleSheets = []", true)] {
+                _ = await tab.ask(step + "; 0")
+                tab.applyPageStyle()
+                _ = await tab.ask("0")
+                #expect(tab.drawsUnderClock == covers, "\(step)")
+            }
+        }
+        try await show("Next", "")
+        tab.applyPageStyle()
+        _ = await tab.ask("0")
+        #expect(!tab.drawsUnderClock)
     }
 
     @Test func aFullScreenPictureCanOpenAndRecedeBehindTheClock() async throws {
@@ -559,7 +627,7 @@ struct BrowserTests {
             <!doctype html>
             <meta name="viewport" content="width=device-width, viewport-fit=cover">
             <style>
-              body { margin: 0; background: white; height: 300vh }
+              body { margin: 0; background: white; height: 300vh; padding-top: env(safe-area-inset-top) }
               main { position: fixed; inset: 0 }
               canvas { width: 100%; height: 100%; pointer-events: none; background: #30493d }
             </style>
@@ -620,7 +688,7 @@ struct BrowserTests {
             <meta name="viewport" content="width=device-width, viewport-fit=cover">
             <meta name="theme-color" content="white">
             <style>
-              body { margin: 0; background: white }
+              body { margin: 0; background: white; padding-top: env(safe-area-inset-top) }
               main { position: fixed; inset: 0 }
               canvas { width: 100%; height: 100%; pointer-events: none }
             </style>
@@ -707,7 +775,8 @@ struct BrowserTests {
         view.loadHTMLString("""
             <meta name="viewport" content="width=device-width, viewport-fit=cover">
             <title>The lake</title>
-            <style>body { margin: 0 } main { min-height: 100vh; background: #111; color: white }</style>
+            <style>body { margin: 0; padding-top: env(safe-area-inset-top) }
+            main { min-height: 100vh; background: #111; color: white }</style>
             <main><article><h1>The lake</h1><p>\(paragraph)</p><p>\(paragraph)</p></article></main>
             """, baseURL: a)
         for _ in 0..<300 where view.isLoading || view.title != "The lake" {

@@ -87,9 +87,12 @@ final class Tab: NSObject, Identifiable {
     /// header, its banner), read from the page itself and again as it
     /// scrolls: what goes behind the clock.
     private var edge: UIColor?
+    /// Whether the page asks for the whole screen and its own styles leave
+    /// room for the clock. Many pages ask without leaving any, and their
+    /// headers would be under it: those start below it, as any other page.
     private var viewportCoversScreen = false
-    /// A page that asks for the whole screen lays out its own controls
-    /// with WebKit's safe area. Reading mode has its own layout.
+    /// A page that covers the screen lays out its own controls with
+    /// WebKit's safe area. Reading mode has its own layout.
     var drawsUnderClock: Bool {
         viewportCoversScreen && !isReading && failure == nil && (browser?.pagesReachClock ?? true)
     }
@@ -707,7 +710,8 @@ final class Tab: NSObject, Identifiable {
     }
 
     /// A picture can fill the screen and recede again with the scroll
-    /// position unchanged. Ask the current document again at each crossing.
+    /// position unchanged, and a stylesheet can arrive that leaves room for
+    /// the clock. Ask the current document again each time.
     private final class PictureRelay: NSObject, WKScriptMessageHandler {
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, let view = message.webView,
@@ -750,7 +754,7 @@ final class Tab: NSObject, Identifiable {
         // Follow the picture until it passes the clock, even as its corners
         // start to move away from the very edge of the screen.
         let clockY = max(1, built.scrollView.verticalScrollIndicatorInsets.top / 2)
-        let script = (style ?? "") + Self.edgeScript + "(\(clockY), \(Tokens.Motion.edgeRead * 1000))"
+        let script = (style ?? "") + Self.roomScript + Self.edgeScript + "(\(clockY), \(Tokens.Motion.edgeRead * 1000))"
         built.evaluateJavaScript(script, in: nil, in: Self.world) { [weak self, weak built] result in
             guard let self, let built, self.built === built, self.generation == page,
                   let sample = (try? result.get()) as? [String: Any],
@@ -765,6 +769,83 @@ final class Tab: NSObject, Identifiable {
             if picture != self.pictureColour { self.pictureColour = picture }
         }
     }
+
+    /// Whether the page is to cover the screen: it asks to, and its styles
+    /// use the clock's inset. Kept in the document, since the page is asked
+    /// often as it scrolls: a sheet is read once, and again only when rules
+    /// have come or gone in it. A rule the page rewrites in place isn't seen,
+    /// which would take reading them all each time: that page stays below the
+    /// clock, where its header shows. A yes stays until the next document, so
+    /// the page can't jump back and forth.
+    private static let roomScript = """
+    globalThis.edenRoom ??= (() => {
+      const inset = /env\\(\\s*safe-area-inset-top/i;
+      const queries = new Map(), skipped = new Set();
+      let read = new WeakMap(), found = false;
+      function applies(media) {
+        const text = media?.mediaText;
+        if (!text) return true;
+        if (!queries.has(text)) queries.set(text, matchMedia(text));
+        return queries.get(text).matches;
+      }
+      // Notes each list of rules it goes through in `lists`, to tell later
+      // whether the sheet has changed.
+      function inRules(rules, lists) {
+        lists.push({ rules, count: rules.length, last: rules[rules.length - 1] });
+        for (const rule of rules) {
+          // Room left only in print, or in an app on the Home Screen, isn't
+          // left here.
+          if (!applies(rule.media)) { skipped.add(rule.media.mediaText); continue; }
+          if (rule instanceof CSSSupportsRule && !CSS.supports(rule.conditionText)) continue;
+          if (rule.style && inset.test(rule.style.cssText)) return true;
+          // A group can be empty until the page fills it.
+          const inner = rule.cssRules;
+          if (inner && (inner.length || !rule.style) && inRules(inner, lists)) return true;
+        }
+        return false;
+      }
+      const unchanged = list => list.rules.length === list.count && list.rules[list.count - 1] === list.last;
+      function inSheet(sheet, media) {
+        if (!sheet || sheet.disabled || sheet === globalThis.edenPageStyle?.sheet || !applies(media)) return false;
+        let rules;
+        // Another origin's sheet can't be read, and counts as leaving none.
+        try { rules = sheet.cssRules; } catch { return false; }
+        // Imports come first in a sheet, and arrive after it.
+        for (const rule of rules) {
+          if (rule instanceof CSSImportRule) {
+            if (inSheet(rule.styleSheet, rule.media)) return true;
+          } else if (!(rule instanceof CSSLayerStatementRule)) break;
+        }
+        if (read.get(sheet)?.every(unchanged)) return false;
+        const lists = [];
+        read.set(sheet, lists);
+        return inRules(rules, lists);
+      }
+      function leavesRoom() {
+        if (found) return true;
+        // Rules passed over may apply now that the screen has turned.
+        if ([...skipped].some(text => queries.get(text).matches)) {
+          read = new WeakMap();
+          skipped.clear();
+        }
+        // Only env() is the clock's own inset: pages give the same name to
+        // properties of their own.
+        found = [...document.querySelectorAll('[style*="safe-area-inset-top"]')].some(e => inset.test(e.style?.cssText)) ||
+          [...document.styleSheets, ...document.adoptedStyleSheets].some(sheet => inSheet(sheet, sheet.media));
+        return found;
+      }
+      function covers() {
+        const viewport = document.head?.querySelector('meta[name="viewport" i]')?.content || '';
+        return /(?:^|[,;\\s])viewport-fit\\s*=\\s*cover(?=$|[,;\\s])/i.test(viewport) && leavesRoom();
+      }
+      // Say so as soon as the sheet that leaves room is here, so the page is
+      // in its place by the time it is first drawn.
+      document.addEventListener('load', event => {
+        if (!found && event.target.sheet && covers()) window.webkit.messageHandlers.edenPicture.postMessage(null);
+      }, true);
+      return { covers };
+    })();
+    """
 
     /// The first element under the top of the page with a colour of its
     /// own, from the left where logos don't sit, the middle and the right:
@@ -785,8 +866,7 @@ final class Tab: NSObject, Identifiable {
       const style = globalThis.edenPageStyle;
       const darkened = !!style?.darkened && document.adoptedStyleSheets.includes(style.sheet) &&
         getComputedStyle(document.documentElement).filter.includes('invert(');
-      const viewport = document.head?.querySelector('meta[name="viewport" i]')?.content || '';
-      const cover = /(?:^|[,;\\s])viewport-fit\\s*=\\s*cover(?=$|[,;\\s])/i.test(viewport);
+      const cover = globalThis.edenRoom.covers();
       let picture = null;
       if (cover) {
         const art = document.querySelectorAll('canvas[aria-hidden="true"]');
