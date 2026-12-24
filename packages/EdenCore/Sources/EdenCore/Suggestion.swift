@@ -14,6 +14,17 @@ public struct Suggestion: Identifiable, Equatable, Sendable {
     public var tab: UUID?
     /// Set when this is a page open on another of your devices.
     public var elsewhere: Elsewhere.Offer?
+    /// The page may also be open here. Keep every remote device even when
+    /// selecting the result switches to a local tab.
+    public struct Source: Equatable, Sendable, Identifiable {
+        public let id: String
+        public let name: String
+        public let kind: DeviceTabs.Kind
+    }
+    public var devices: [Source] = []
+    public var space: UUID?
+    public var badge: String?
+    public var shortcut: String?
 
     public init(key: String, title: String, url: URL, kind: Kind, tab: UUID? = nil, elsewhere: Elsewhere.Offer? = nil) {
         self.key = key
@@ -22,6 +33,9 @@ public struct Suggestion: Identifiable, Equatable, Sendable {
         self.kind = kind
         self.tab = tab
         self.elsewhere = elsewhere
+        if let elsewhere {
+            devices = [Source(id: elsewhere.device, name: elsewhere.deviceName, kind: elsewhere.kind)]
+        }
     }
 
     /// A page open on another device, offered: its title, its address.
@@ -60,6 +74,26 @@ public struct Suggestion: Identifiable, Equatable, Sendable {
         case command(Command)
 
         public var isCommand: Bool { if case .command = self { return true }; return false }
+    }
+
+    /// Grouping ignores fragments. Navigation must still honour a typed
+    /// fragment, and must never silently drop credentials.
+    public func opens(_ target: URL) -> Bool {
+        guard tab != nil || elsewhere != nil else { return false }
+        return History.identity(for: url) == History.identity(for: target)
+            && url.fragment == target.fragment && url.user == target.user && url.password == target.password
+    }
+
+    /// A fill button edits the field without navigating.
+    public func filling(_ typed: String) -> String? {
+        let filled: String
+        switch kind {
+        // Past search words alone would lose the site that owns them.
+        case .open, .elsewhere, .command, .searched: return nil
+        case .search, .suggested: filled = key + " "
+        case .visited, .bookmark, .known: filled = key
+        }
+        return filled.trimmingCharacters(in: .whitespaces) == typed.trimmingCharacters(in: .whitespaces) ? nil : filled
     }
 
     /// A command's row can read the same as the search for the same word

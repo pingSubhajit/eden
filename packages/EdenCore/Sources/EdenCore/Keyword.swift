@@ -34,6 +34,7 @@ public struct Keyword: Codable, Identifiable, Equatable {
     /// search it with — or nothing, if none of them were asked for. One whose
     /// address wouldn't be saved today is passed over rather than followed.
     public static func match(_ typed: String, in keywords: [Keyword]) -> (Keyword, String)? {
+        let typed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         for keyword in keywords where accepts(keyword.template) {
             if let rest = keyword.matches(typed) { return (keyword, rest) }
         }

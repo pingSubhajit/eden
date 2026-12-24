@@ -149,6 +149,21 @@ final class ElsewhereTests: XCTestCase {
         XCTAssertEqual(row.elsewhere, found[0])
     }
 
+    func testTabSearchKeepsEveryDeviceAndPrefersALocalCopy() throws {
+        let url = try XCTUnwrap(URL(string: "https://example.org/report"))
+        let local = Suggestion(key: "Budget", title: "", url: url, kind: .open, tab: UUID())
+        let a = DeviceTabs.Page(url: url.absoluteString + "#notes", title: "Quarterly sales report")
+        let b = DeviceTabs.Page(url: url.absoluteString, title: "Report")
+        let devices = [device("mac", tabs: [a, a]), device("pad", tabs: [b])]
+        let found = TabSearch.results(for: "quarterly report", local: [.init(local), .init(local)], devices: devices)
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?.tab, local.tab)
+        XCTAssertEqual(found.first?.devices.map(\.id), ["mac", "pad"])
+        let remote = TabSearch.results(for: "report", local: [], devices: devices)
+        XCTAssertEqual(remote.first?.elsewhere?.page, a)
+        XCTAssertEqual(remote.first?.devices.map(\.id), ["mac", "pad"])
+    }
+
     // MARK: - tab groups
 
     /// The item as an Eden from before tab groups went up reads it: the
