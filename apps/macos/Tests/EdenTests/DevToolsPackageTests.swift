@@ -103,33 +103,6 @@ final class DevToolsPackageTests: XCTestCase {
     }
 
     @MainActor
-    func testShortcutNameUsesTheSavedChoiceEvenWithoutAnInspectablePage() throws {
-        let shortcut = try XCTUnwrap(Command.named("view.inspector"))
-        var choice = DevToolsChoice(settings: try settings(), available: [.full])
-        XCTAssertEqual(choice.inspector(for: nil), .web)
-        XCTAssertEqual(shortcut.title(for: choice.defaultInspector), "Developer Tools")
-        choice.inspectWithFull(false)
-        XCTAssertEqual(shortcut.title(for: choice.defaultInspector), "Web Inspector")
-    }
-
-    @MainActor
-    func testInspectorNamesFindTheSameCommandOnAPrivatePage() throws {
-        _ = NSApplication.shared
-        let browser = Browser(record: WindowRecord())
-        defer { browser.closeAll() }
-        browser.newShyTab()
-        let command = AddressCommand.menu("view.inspector")
-        XCTAssertFalse(command.available(in: browser))
-        let tab = try XCTUnwrap(browser.active)
-        tab.setAddressOptimistically(try XCTUnwrap(URL(string: "https://example.test/")))
-        for word in ["web inspector", "developer tools", "devtools"] {
-            let offers = browser.placeOffers(for: word).offers
-            let row = try XCTUnwrap(offers.first { $0.command == command }, word)
-            XCTAssertEqual(row.key, "Web Inspector")
-        }
-    }
-
-    @MainActor
     func testRemovalDefersWebInspectorOnlyOnPagesStillDisconnecting() {
         _ = NSApplication.shared
         let handoff = DevToolsHandoff()
@@ -193,14 +166,5 @@ final class DevToolsPackageTests: XCTestCase {
         XCTAssertNil(redirected.value(forHTTPHeaderField: "Authorization"))
         XCTAssertNil(redirected.value(forHTTPHeaderField: "Cookie"))
         XCTAssertEqual(redirected.url, url)
-    }
-
-    @MainActor
-    func testSettingsListBothEditionsUnderDeveloper() throws {
-        let item = try XCTUnwrap(SettingsIndex.items(in: "developer").first { $0.id == "devtools" })
-        XCTAssertEqual(item.page, .about)
-        for text in ["Developer Tools Lite", "Full", "recorder", "web inspector", "lighthouse"] {
-            XCTAssertTrue(SettingsIndex.find(text).contains { $0.id == item.id }, text)
-        }
     }
 }

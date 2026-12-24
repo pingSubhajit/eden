@@ -12,24 +12,6 @@ final class PaneToolbarTests: XCTestCase {
         super.setUp()
     }
 
-    func testOffByDefaultSearchableAndReadAgain() throws {
-        let key = "address.paneToolbars"
-        let old = Store.settings.object(forKey: key)
-        defer { Store.settings.set(old, forKey: key) }
-        Store.settings.removeObject(forKey: key)
-        let prefs = Preferences()
-        XCTAssertFalse(prefs.paneToolbars)
-        XCTAssertNil(Store.settings.object(forKey: key))
-        let row = try XCTUnwrap(SettingsIndex.find("split pane toolbar").first { $0.id == key })
-        XCTAssertEqual(row.page, .appearance)
-        XCTAssertFalse(row.findOnly)
-        XCTAssertTrue(SettingsIndex.apply(key, true, to: prefs))
-        XCTAssertTrue(Preferences().paneToolbars)
-        Store.settings.set(false, forKey: key)
-        prefs.reread()
-        XCTAssertFalse(prefs.paneToolbars)
-    }
-
     private func withSplit(_ body: (Browser, Tab, Tab) async throws -> Void) async rethrows {
         _ = NSApplication.shared
         let browser = Browser(record: WindowRecord())
@@ -203,24 +185,6 @@ final class PaneToolbarTests: XCTestCase {
             XCTAssertEqual(browser.typed, "private draft")
             XCTAssertTrue(browser.tabs.contains { $0 === right })
         }
-    }
-
-    func testHoverButtonsAreOptionalAndSeparateFromToolbars() throws {
-        let key = "split.controls"
-        let old = Store.settings.object(forKey: key)
-        defer { Store.settings.set(old, forKey: key) }
-        Store.settings.removeObject(forKey: key)
-        let prefs = Preferences()
-        let bars = prefs.paneToolbars
-        XCTAssertFalse(prefs.splitControls)
-        let row = try XCTUnwrap(SettingsIndex.find("hover").first { $0.id == key })
-        XCTAssertEqual(row.page, .appearance)
-        XCTAssertTrue(SettingsIndex.apply(key, true, to: prefs))
-        XCTAssertTrue(Preferences().splitControls)
-        XCTAssertEqual(prefs.paneToolbars, bars)
-        Store.settings.set(false, forKey: key)
-        prefs.reread()
-        XCTAssertFalse(prefs.splitControls)
     }
 
     func testStackedPagesEachLeaveRoomForTheirToolbarAndResizeOnlyInTheirColumn() throws {

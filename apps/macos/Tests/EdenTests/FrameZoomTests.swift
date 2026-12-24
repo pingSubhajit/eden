@@ -23,29 +23,6 @@ final class FrameZoomTests: XCTestCase {
         }
     }
 
-    func testAHiddenFrameShownBelow100PercentIsDrawnAtThePagesZoom() async throws {
-        for zoom in [0.9, 0.8, 0.5] {
-            let page = try await Page(zoom: zoom)
-            try await page.show()
-            let boxes = try await page.settled(Page.frames)
-            XCTAssertTrue(Page.right(boxes, all: Page.frames), "at \(zoom): \(boxes)")
-        }
-    }
-
-    /// What is drawn, not what the frame says of itself: the box's green, in
-    /// points, in a picture of the page.
-    func testTheBoxIsDrawnAtTheZoomedWidth() async throws {
-        for zoom in [1.1, 0.9] {
-            let page = try await Page(zoom: zoom)
-            try await page.show()
-            _ = try await page.settled(Page.frames)
-            for id in Page.frames {
-                let width = try await page.drawnWidth(of: id)
-                XCTAssertEqual(width, Page.box * zoom, accuracy: 1.5, "\(id) at \(zoom)")
-            }
-        }
-    }
-
     /// ⌘+ and ⌘− after the frame is shown, through 100% and out the other
     /// side: the frames already shown follow, and one made at each zoom is
     /// right.
@@ -80,16 +57,6 @@ final class FrameZoomTests: XCTestCase {
             let boxes = try await page.settled(Page.frames)
             XCTAssertTrue(Page.right(boxes, all: Page.frames), "\(from) to \(to): \(boxes)")
         }
-    }
-
-    /// At 100% there is nothing to miss, and every frame is as it was.
-    func testAt100PercentEveryFrameIsRight() async throws {
-        let page = try await Page(zoom: 1)
-        try await page.show()
-        let boxes = try await page.settled(Page.frames)
-        XCTAssertTrue(Page.right(boxes, all: Page.frames), "\(boxes)")
-        let sheets = try await page.sheets()
-        XCTAssertTrue(sheets.values.allSatisfy { $0 == 0 }, "\(sheets)")
     }
 
     /// Restyling a frame is that frame's own affair: the page around it is

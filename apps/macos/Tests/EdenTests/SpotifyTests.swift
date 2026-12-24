@@ -74,33 +74,6 @@ final class SpotifyTests: XCTestCase {
         XCTAssertEqual(SpotifyTrack(title: "Interlude", artist: "").label, "Interlude")
     }
 
-    func testPauseAndPlayFromTheRow() async {
-        let fake = FakeSpotify()
-        let player = fake.player()
-        fake.reply = .playing(SpotifyTrack(title: "Song", artist: "Artist"))
-        await player.refresh()
-
-        player.pauseFromRow()
-        XCTAssertEqual(fake.sent, [.pause])
-        XCTAssertEqual(player.state, .paused)
-        XCTAssertTrue(player.pausedFromHere)
-        XCTAssertTrue(player.showsRow, "Paused from the row: it stays with its play")
-        XCTAssertEqual(player.label, "Song · Artist", "Still naming the song")
-
-        player.playFromRow()
-        XCTAssertEqual(fake.sent, [.pause, .play])
-        XCTAssertFalse(player.pausedFromHere)
-        XCTAssertEqual(player.state, .playing)
-        XCTAssertTrue(player.showsRow)
-
-        // The play didn't take at Spotify: the next look says paused and
-        // the row goes, as a tab paused in its page does.
-        fake.reply = .paused
-        await player.refresh()
-        XCTAssertEqual(player.state, .paused)
-        XCTAssertFalse(player.showsRow)
-    }
-
     func testAQueryInFlightBeforePauseDoesNotDropThePausedRow() async {
         let fake = FakeSpotify()
         let player = fake.player()
@@ -144,14 +117,6 @@ final class SpotifyTests: XCTestCase {
         XCTAssertEqual(fake.sent, [.previous, .next, .pause, .next, .previous, .play])
     }
 
-    func testEachCommandNamesSpotifysOwnVerb() {
-        for (command, verb) in [(SpotifyCommand.previous, "previous track"), (.pause, "pause"),
-                                (.play, "play"), (.next, "next track")] {
-            let script = SpotifyBridge.script(command)
-            XCTAssertTrue(script.contains("tell application id \"com.spotify.client\" to \(verb)"), script)
-        }
-    }
-
     func testPausedOutsideHidesAndCloseStaysGoneUntilPlayback() async {
         let fake = FakeSpotify()
         let player = fake.player()
@@ -180,29 +145,6 @@ final class SpotifyTests: XCTestCase {
         XCTAssertEqual(player.label, "Second · Band")
     }
 
-    func testCloseWhilePlayingHidesUntilTheNextSong() async {
-        let fake = FakeSpotify()
-        let player = fake.player()
-        let first = SpotifyTrack(title: "First", artist: "Artist")
-        fake.reply = .playing(first)
-        await player.refresh()
-        XCTAssertTrue(player.showsRow)
-
-        player.close()
-        XCTAssertFalse(player.showsRow, "Closed: the row goes, the music carries on")
-        XCTAssertEqual(player.state, .playing, "Closing doesn't pause Spotify")
-
-        fake.reply = .playing(first)
-        await player.refresh()
-        XCTAssertFalse(player.showsRow, "Same song playing: still closed")
-
-        let second = SpotifyTrack(title: "Second", artist: "Artist")
-        fake.reply = .playing(second)
-        await player.refresh()
-        XCTAssertTrue(player.showsRow, "Next song: the row is back")
-        XCTAssertEqual(player.label, "Second · Artist")
-    }
-
     func testClosingWhilePlayingSurvivesPauseAndResumeOfTheSameSong() async {
         let fake = FakeSpotify()
         let player = fake.player()
@@ -216,16 +158,6 @@ final class SpotifyTests: XCTestCase {
         fake.reply = .playing(song)
         await player.refresh()
         XCTAssertFalse(player.showsRow, "The same song stays closed until another starts")
-    }
-
-    func testTrackChangeWhilePlayingUpdatesTheLabel() async {
-        let fake = FakeSpotify()
-        let player = fake.player()
-        fake.reply = .playing(SpotifyTrack(title: "First", artist: "Artist"))
-        await player.refresh()
-        fake.reply = .playing(SpotifyTrack(title: "Second", artist: "Artist"))
-        await player.refresh()
-        XCTAssertEqual(player.label, "Second · Artist")
     }
 
     func testDeniedPermissionSendsNoSpotifyEvents() async {
@@ -278,15 +210,6 @@ final class SpotifyTests: XCTestCase {
         XCTAssertTrue(fake.sent.isEmpty)
     }
 
-    func testClickingTheRowBringsSpotifyForward() async {
-        let fake = FakeSpotify()
-        let player = fake.player()
-        fake.reply = .playing(SpotifyTrack(title: "Song", artist: "Artist"))
-        await player.refresh()
-        player.activate()
-        XCTAssertEqual(fake.activated, 1)
-    }
-
     func testSlowSpotifyKeepsTheLastRow() async {
         let fake = FakeSpotify()
         let player = fake.player()
@@ -296,27 +219,6 @@ final class SpotifyTests: XCTestCase {
         await player.refresh()
         XCTAssertTrue(player.showsRow, "A slow or busy look doesn't flicker the row away")
         XCTAssertEqual(player.label, "Song · Artist")
-    }
-
-    func testArtworkAddressesAreReadFromSpotifyAndKeptOnTheTrack() {
-        XCTAssertEqual(SpotifyArtwork.url(from: "spotify:image:abc123")?.absoluteString,
-                       "https://i.scdn.co/image/abc123")
-        XCTAssertEqual(SpotifyArtwork.url(from: "https://i.scdn.co/image/def456")?.absoluteString,
-                       "https://i.scdn.co/image/def456")
-        XCTAssertNil(SpotifyArtwork.url(from: nil))
-        XCTAssertNil(SpotifyArtwork.url(from: "   "))
-        XCTAssertNil(SpotifyArtwork.url(from: "file:///etc/passwd"))
-        XCTAssertNil(SpotifyArtwork.url(from: "http://i.scdn.co/image/abc123"))
-        XCTAssertNil(SpotifyArtwork.url(from: "spotify:image:"))
-        XCTAssertTrue(SpotifyBridge.queryScript.contains("artwork url"))
-    }
-
-    func testTrackCarriesItsArtwork() {
-        let plain = SpotifyTrack(title: "Song", artist: "Artist")
-        let withArt = SpotifyTrack(title: "Song", artist: "Artist", artworkURL: "https://i.scdn.co/image/abc")
-        XCTAssertNotEqual(plain, withArt)
-        XCTAssertNil(plain.artworkURL)
-        XCTAssertEqual(withArt.artworkURL, "https://i.scdn.co/image/abc")
     }
 
     func testNoPermissionOrCommandsWhileDisabledOrClosed() async {

@@ -8,8 +8,7 @@ second window, and renames the folder with both open, then again with 750
 more rows unfolded beside them, which are tabs. Prints how long each took,
 as PIN-COST lines, and checks that the folded folder's rows are kept as
 pins, not tabs, in either window. Nothing is shown: a hidden app draws
-nothing, so what is timed is the windows' own work, not drawing it
-(PinCostTests times that).
+nothing, so what is timed is the windows' own work, not drawing it.
 """
 import shutil
 import sys

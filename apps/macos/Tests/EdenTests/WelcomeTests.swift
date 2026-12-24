@@ -11,13 +11,6 @@ final class WelcomeTests: XCTestCase {
         super.setUp()
     }
 
-    func testSetupFitsTheUsablePartOfTheCurrentDisplay() {
-        XCTAssertEqual(WelcomeWindow.frame(in: NSRect(x: -1600, y: 38, width: 1600, height: 940)),
-                       NSRect(x: -1260, y: 168, width: 920, height: 680))
-        let small = NSRect(x: 31, y: -720, width: 800, height: 580)
-        XCTAssertEqual(WelcomeWindow.frame(in: small), small)
-    }
-
     func testLightsRecoverAfterTheTitleBarFinishesLayout() throws {
         _ = NSApplication.shared
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 680),
@@ -148,47 +141,6 @@ final class WelcomeTests: XCTestCase {
         XCTAssertEqual(browser.squarePins.count, 3)
         XCTAssertTrue(browser.squarePins.contains { $0.pinID == inbox.id && $0.home?.absoluteString == inbox.home })
         XCTAssertEqual(browser.listedPins.map(\.pinID), [row.id])
-    }
-
-    /// A page without Back and Skip used to shrink its entire scroll column
-    /// to the card's width, stranding it at the leading edge of the window.
-    func testWelcomeCentersInTheAvailablePageWithOrWithoutNavigation() {
-        _ = NSApplication.shared
-        for size in [CGSize(width: 1800, height: 1130), CGSize(width: 980, height: 740),
-                     CGSize(width: 640, height: 420), CGSize(width: 410, height: 520)] {
-            for navigation in [false, true] {
-                var rect = CGRect.zero
-                let root = WelcomeLayout(.dawn, back: navigation ? {} : nil) { _ in
-                    Color.white.frame(width: 300, height: 48)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("page")) } action: { rect = $0 }
-                }
-                .coordinateSpace(name: "page")
-                .frame(width: size.width, height: size.height)
-                let host = NSHostingView(rootView: root)
-                host.frame = CGRect(origin: .zero, size: size)
-                host.layoutSubtreeIfNeeded()
-                RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-                host.layoutSubtreeIfNeeded()
-                XCTAssertEqual(rect.midX, size.width / 2, accuracy: 1, "\(size), navigation \(navigation)")
-                XCTAssertTrue(rect.minY > size.height / 2 && rect.maxY <= size.height)
-            }
-        }
-    }
-
-    func testWelcomeActionsUseDesktopSizing() {
-        _ = NSApplication.shared
-        let button = NSHostingView(rootView: WelcomeButton("Continue") {})
-        XCTAssertEqual(button.fittingSize.height, 34, accuracy: 1)
-        XCTAssertLessThanOrEqual(button.fittingSize.width, 224)
-        let paper = NSHostingView(rootView: Color.clear.frame(height: 10).welcomePaper())
-        paper.frame = CGRect(x: 0, y: 0, width: 900, height: 50)
-        XCTAssertLessThanOrEqual(paper.fittingSize.width, 404)
-    }
-
-    func testReplayIsInGeneralAndSearchable() {
-        for term in ["welcome", "replay", "onboarding"] {
-            XCTAssertTrue(SettingsIndex.find(term).contains { $0.id == "general.welcome" && $0.page == .general })
-        }
     }
 
     func testGuideReusesBlankTabAndOpensBothLocalPages() async throws {

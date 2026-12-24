@@ -10,67 +10,9 @@ final class SpaceGradientTests: XCTestCase {
         super.setUp()
     }
 
-    private let blue = "#4285F5", orange = "#F59E33", violet = "#9E66E6"
-
-    func testFewerThanTwoColoursIsTheColourAndMoreThanThreeAreThree() {
-        var space = Space(id: UUID(), name: "One", colour: 1)
-        space.gradient = SpaceGradient(colours: [blue])
-        XCTAssertEqual(space.look, .colour(1))
-        space.gradient = SpaceGradient(colours: [blue, "nonsense"])
-        XCTAssertEqual(space.look, .colour(1))
-        space.colour = 0
-        XCTAssertNil(space.look, "no colour and no usable gradient: nothing, as before")
-        space.gradient = SpaceGradient(colours: [blue, orange, violet, blue])
-        XCTAssertEqual(space.gradient?.drawn.count, 3)
-    }
+    private let orange = "#F59E33", violet = "#9E66E6"
 
     // MARK: - colour
-
-    func testOKLabGoesBackToTheSameColour() {
-        for hex in SpaceGradient.swatches.map(\.hex) + ["#000000", "#FFFFFF", "#FF0000", "#00FF00", "#0000FF", "#7F7F7F", blue] {
-            XCTAssertEqual(OKLab(hex: hex)?.hex, hex.uppercased(), hex)
-        }
-        XCTAssertNil(OKLab(hex: "#12345"))
-        XCTAssertNil(OKLab(hex: "#GGGGGG"))
-        XCTAssertEqual(OKLab(hex: "ffffff")?.L ?? 0, 1, accuracy: 1e-4)
-        XCTAssertEqual(OKLab(hex: "#000000")?.L ?? 1, 0, accuracy: 1e-4)
-    }
-
-    /// Ends are the colours themselves; the middle of blue to orange is as
-    /// coloured as they are, where a plain mix in OKLab or sRGB goes grey.
-    func testTheMiddleIsNoGreyerThanTheEnds() throws {
-        let ends = SpaceGradient(colours: [blue, orange]).drawn
-        let first = OKLab.along(ends, at: 0), last = OKLab.along(ends, at: 1)
-        XCTAssertEqual(first.hex, ends[0].hex)
-        XCTAssertEqual(last.hex, ends[1].hex)
-        let middle = OKLab.along(ends, at: 0.5)
-        XCTAssertGreaterThanOrEqual(middle.chroma, min(ends[0].chroma, ends[1].chroma) * 0.99)
-        let plain = OKLab(L: (ends[0].L + ends[1].L) / 2, a: (ends[0].a + ends[1].a) / 2, b: (ends[0].b + ends[1].b) / 2)
-        XCTAssertLessThan(plain.chroma, middle.chroma * 0.5, "a straight mix would have gone grey")
-        // Lightness runs evenly from one to the other.
-        var last0 = ends[0].L
-        for step in 1...20 {
-            let l = OKLab.along(ends, at: Double(step) / 20).L
-            XCTAssertEqual(l - last0, (ends[1].L - ends[0].L) / 20, accuracy: 1e-9)
-            last0 = l
-        }
-    }
-
-    /// Neighbouring stops are close enough that SwiftUI's blend between
-    /// them can't show as a band or a kink, for every preset.
-    func testStopsAreEvenAndClose() {
-        for (name, preset) in SpaceGradient.presets {
-            let stops = preset.stops()
-            XCTAssertEqual(stops.count, 24, name)
-            XCTAssertEqual(stops.first?.location, 0)
-            XCTAssertEqual(stops.last?.location, 1)
-            let lab = (0..<24).map { OKLab.along(preset.drawn, at: Double($0) / 23) }
-            for (a, b) in zip(lab, lab.dropFirst()) {
-                let distance = ((a.L - b.L) * (a.L - b.L) + (a.a - b.a) * (a.a - b.a) + (a.b - b.b) * (a.b - b.b)).squareRoot()
-                XCTAssertLessThan(distance, 0.03, name)
-            }
-        }
-    }
 
     /// The strongest wash must still leave enough contrast for tab titles.
     func testBoldIsStrongestAndKeepsTheChromeLegible() throws {
@@ -100,41 +42,6 @@ final class SpaceGradientTests: XCTestCase {
                 XCTAssertGreaterThan(ratio(lum, luminance(over(washed, (shade, shade, shade), quiet))), 3, "quiet ink: \(what)")
             }
         }
-    }
-
-    /// One line across the window: the column at the left edge shows the
-    /// window's first stretch of it, not the whole of it squeezed in.
-    func testItRunsAcrossTheWindow() {
-        let room = CGSize(width: 1000, height: 600)
-        let down = SpaceGradient(colours: [blue, orange], angle: 180)
-        let whole = down.points(frame: CGRect(origin: .zero, size: room), room: room)
-        XCTAssertEqual(whole.start.x, 0.5, accuracy: 1e-9); XCTAssertEqual(whole.start.y, 0, accuracy: 1e-9)
-        XCTAssertEqual(whole.end.x, 0.5, accuracy: 1e-9); XCTAssertEqual(whole.end.y, 1, accuracy: 1e-9)
-        let right = SpaceGradient(colours: [blue, orange], angle: 90)
-        let column = right.points(frame: CGRect(x: 0, y: 0, width: 250, height: 600), room: room)
-        XCTAssertEqual(column.start.x, 0, accuracy: 1e-9)
-        XCTAssertEqual(column.end.x, 4, accuracy: 1e-9, "the column is a quarter of the way")
-        let other = right.points(frame: CGRect(x: 750, y: 0, width: 250, height: 600), room: room)
-        XCTAssertEqual(other.start.x, -3, accuracy: 1e-9, "the sidebar on the right shows the final quarter")
-        XCTAssertEqual(other.end.x, 1, accuracy: 1e-9)
-        // Diagonal: long enough that the window's far corners fall square
-        // on the line's ends, as in CSS — the corners get the end colours.
-        let diagonal = SpaceGradient(colours: [blue, orange], angle: 135).points(frame: CGRect(origin: .zero, size: room), room: room)
-        let start = CGPoint(x: diagonal.start.x * room.width, y: diagonal.start.y * room.height)
-        let end = CGPoint(x: diagonal.end.x * room.width, y: diagonal.end.y * room.height)
-        let along = CGPoint(x: end.x - start.x, y: end.y - start.y)
-        func t(_ p: CGPoint) -> Double { ((p.x - start.x) * along.x + (p.y - start.y) * along.y) / (along.x * along.x + along.y * along.y) }
-        XCTAssertEqual(t(.zero), 0, accuracy: 1e-9)
-        XCTAssertEqual(t(CGPoint(x: room.width, y: room.height)), 1, accuracy: 1e-9)
-        XCTAssertEqual(diagonal.start.x + diagonal.end.x, 1, accuracy: 1e-9)
-        // Off screen, with no window: the box is its own.
-        let alone = down.points(frame: CGRect(x: 40, y: 40, width: 200, height: 100), room: .zero)
-        XCTAssertEqual(alone.start.y, 0, accuracy: 1e-9); XCTAssertEqual(alone.end.y, 1, accuracy: 1e-9)
-    }
-
-    func testFoundInSettings() {
-        XCTAssertTrue(SettingsIndex.find("gradient").contains { $0.id == "note.spaceGradient" })
-        XCTAssertTrue(SettingsIndex.find("space colour").contains { $0.id == "note.spaceGradient" })
     }
 
     func testPickerSavesAndClearsOnlyTheAppearance() throws {

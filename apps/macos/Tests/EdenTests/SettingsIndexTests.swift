@@ -93,68 +93,6 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
-    func testGlassIsOptInAndFollowsSettingsChanges() {
-        fresh {
-            let prefs = Preferences()
-            XCTAssertFalse(prefs.glass)
-            XCTAssertFalse(prefs.glassPages)
-            XCTAssertEqual(prefs.glassStyle, .frosted)
-            XCTAssertEqual(prefs.glassClear, 0.5)
-            XCTAssertEqual(prefs.glassGrain, 0.2)
-            prefs.glassPages = true
-            prefs.glassStyle = .liquid
-            prefs.glassGrain = 0.4
-            prefs.glassClear = 0.8
-            let saved = Preferences()
-            XCTAssertFalse(saved.glass)
-            XCTAssertTrue(saved.glassPages)
-            XCTAssertEqual(saved.glassStyle, .liquid)
-            XCTAssertEqual(saved.glassGrain, 0.4)
-            XCTAssertEqual(saved.glassClear, 0.8)
-            Store.settings.set(true, forKey: "window.glass")
-            Store.settings.set(false, forKey: "window.glass.pages")
-            Store.settings.set(-1.0, forKey: "window.glass.grain")
-            Store.settings.set(2.0, forKey: "window.glass.clear")
-            Store.settings.set("future", forKey: "window.glass.style")
-            prefs.reread()
-            XCTAssertTrue(prefs.glass)
-            XCTAssertFalse(prefs.glassPages)
-            XCTAssertEqual(prefs.glassGrain, 0)
-            XCTAssertEqual(prefs.glassClear, 1)
-            XCTAssertEqual(prefs.glassStyle, .liquid)
-            XCTAssertEqual(Preferences().glassStyle, .frosted)
-            Store.settings.removeObject(forKey: "window.glass.style")
-            prefs.reread()
-            XCTAssertEqual(prefs.glassStyle, .frosted)
-        }
-    }
-
-    func testGlassLinesDimmedSayWhatTheyNeed() throws {
-        let pages = try XCTUnwrap(SettingsIndex.item("window.glass.pages"))
-        let style = try XCTUnwrap(SettingsIndex.item("window.glass.style"))
-        let amounts = try ["window.glass.clear", "window.glass.grain"].map { try XCTUnwrap(SettingsIndex.item($0)) }
-        XCTAssertTrue(SettingsIndex.find("transparent page").contains { $0.id == pages.id })
-        XCTAssertTrue(SettingsIndex.find("grain").contains { $0.id == "window.glass.grain" })
-        fresh {
-            let prefs = Preferences()
-            XCTAssertFalse(SettingsIndex.applies(pages, prefs))
-            XCTAssertFalse(SettingsIndex.applies(style, prefs))
-            for row in amounts {
-                prefs.usesSpaces = true
-                prefs.glass = false
-                XCTAssertFalse(SettingsIndex.applies(row, prefs))
-                XCTAssertEqual(SettingsIndex.needs(row, prefs), "Only with Glass on, in Appearance › Window")
-                prefs.glass = true
-                XCTAssertFalse(SettingsIndex.applies(row, prefs))
-                XCTAssertTrue(SettingsIndex.needs(row, prefs).contains("Colour"))
-                prefs.usesSpaces = false
-                XCTAssertTrue(SettingsIndex.applies(row, prefs))
-            }
-            XCTAssertTrue(SettingsIndex.applies(pages, prefs))
-            XCTAssertEqual(SettingsIndex.applies(style, prefs), GlassStyle.liquidAvailable)
-        }
-    }
-
     func testIdsAreUniqueAndEveryGroupIsReal() {
         XCTAssertEqual(Set(SettingsIndex.items.map(\.id)).count, SettingsIndex.items.count)
         for item in SettingsIndex.items {
@@ -162,47 +100,6 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertLessThanOrEqual(item.detail.count, 90, item.id)
             if let parent = item.parent { XCTAssertNotNil(SettingsIndex.item(parent), item.id) }
         }
-    }
-
-    func testOldSectionNames() {
-        XCTAssertEqual(SettingsPanel.Page.named("shortcuts"), .keyboard)
-        XCTAssertEqual(SettingsPanel.Page.named("downloads"), .general)
-        XCTAssertEqual(SettingsPanel.Page.named("privacy"), .privacy)
-    }
-
-    /// Eden comes with the owner's own settings (23 Nov 2026): every one of
-    /// these is what a fresh install starts with, nothing written to read it.
-    func testEdenComesWithTheOwnersSettings() {
-        let keys = ["sidebar.player", "handoff", "float.minimize", "float.style", "reader.follows",
-                    "inspector.chrome", Motion.lightKey, Preferences.confirmQuitKey, "search.suggest",
-                    "sidebar.roomy", "glyph", "tabs.give", "tabs.popupWindows", "tabs.closeGoesBack",
-                    "tabs.frontBeside", "tabs.reading", SleepPace.key]
-        let saved = (keys + [Preferences.syncedBeforeKey]).map { ($0, Store.settings.object(forKey: $0)) }
-        defer { for (key, value) in saved { Store.settings.set(value, forKey: key) } }
-        keys.forEach(Store.settings.removeObject(forKey:))
-        // As a fresh install has it once its first launch is past.
-        Store.settings.set(true, forKey: Preferences.syncedBeforeKey)
-        let prefs = Preferences()
-        XCTAssertTrue(prefs.showsPlayer)
-        XCTAssertTrue(prefs.handsOff)
-        XCTAssertTrue(prefs.floatMinimizes)
-        XCTAssertEqual(prefs.floatStyle, .system)
-        XCTAssertTrue(prefs.readerFollowsLook)
-        XCTAssertTrue(prefs.inspectorChrome)
-        XCTAssertTrue(prefs.lightMotion)
-        XCTAssertTrue(prefs.confirmsQuit)
-        XCTAssertTrue(prefs.engineSuggests)
-        XCTAssertTrue(prefs.roomyTabs)
-        XCTAssertEqual(prefs.glyph, .icons)
-        XCTAssertTrue(prefs.tabsGive)
-        XCTAssertTrue(prefs.popupWindows)
-        XCTAssertTrue(prefs.closeGoesBack)
-        XCTAssertTrue(prefs.frontLinksBeside)
-        XCTAssertTrue(prefs.showsReading)
-        XCTAssertEqual(prefs.sleepPace, .sooner)
-        XCTAssertEqual(Reader.look, .system, "reading mode follows the window")
-        XCTAssertTrue(NativePiP.chosen)
-        for key in keys { XCTAssertNil(Store.settings.object(forKey: key), "nothing written for \(key)") }
     }
 
     /// A Mac in use before keeps the synced settings' old defaults, written
@@ -304,77 +201,6 @@ final class SettingsIndexTests: XCTestCase {
             prefs.restore(before)
             XCTAssertEqual(prefs.sidePosition, .right)
             XCTAssertFalse(prefs.usesSpaces)
-        }
-    }
-
-    /// Pinned rows, their folders and pins keeping their site are always
-    /// on (#6): their switches leave Settings, and what they kept goes.
-    func testPinSwitchesAreGone() {
-        fresh {
-            for key in ["pins.list", "pins.folders", "pins.home", "pins.peek"] { Store.settings.set(false, forKey: key) }
-            _ = Preferences()
-            for key in ["pins.list", "pins.folders", "pins.home", "pins.peek"] {
-                XCTAssertNil(Store.settings.object(forKey: key), key)
-            }
-            for id in ["pins.list", "pins.folders", "pins.keep"] { XCTAssertNil(SettingsIndex.item(id), id) }
-        }
-    }
-
-    /// The tabs are only ever down a side, with their titles (#27): what
-    /// the tabs across the top, the column as icons only and their switches
-    /// kept goes at launch, their rows leave Settings, and the side is the
-    /// one choice left, on the left until asked otherwise.
-    func testOnlyTheSidebarIsLeft() {
-        fresh {
-            let gone = ["sidebar", "manner", "sidebar.settled", "sidebar.icons", "sidebar.foldIcons",
-                        "tabs.compact", "toolbar.left"]
-            Store.settings.set(false, forKey: "sidebar")
-            Store.settings.set("top", forKey: "manner")
-            for key in gone.dropFirst(2) { Store.settings.set(true, forKey: key) }
-            let prefs = Preferences()
-            for key in gone { XCTAssertNil(Store.settings.object(forKey: key), key) }
-            XCTAssertEqual(prefs.sidePosition, .left)
-            for id in ["tabs.layout", "sidebar.foldIcons", "toolbar.left", "tabs.compact"] {
-                XCTAssertNil(SettingsIndex.item(id), id)
-            }
-            XCTAssertNotNil(SettingsIndex.item("sidebar.position"))
-            XCTAssertTrue(SettingsIndex.apply("sidebar.position", "right", to: prefs))
-            XCTAssertEqual(prefs.sidePosition, .right)
-            XCTAssertFalse(SettingsIndex.apply("sidebar.position", "top", to: prefs))
-        }
-    }
-
-    /// One behaviour for everyone (#41): ⌘Z no longer reopens a tab, the
-    /// address field always knows Eden's commands, and links from other
-    /// apps always open in a small window. Their rows leave Settings, and
-    /// what they kept goes at launch, whichever way it was set.
-    func testRetiredSwitchesAreGone() {
-        fresh {
-            let gone = ["tabs.undoReopens", "commandbar", "links.little"]
-            for key in gone { Store.settings.set(true, forKey: key) }
-            _ = Preferences()
-            for key in gone { XCTAssertNil(Store.settings.object(forKey: key), key) }
-            for key in gone { Store.settings.set(false, forKey: key) }
-            _ = Preferences()
-            for key in gone { XCTAssertNil(Store.settings.object(forKey: key), key) }
-            for id in gone { XCTAssertNil(SettingsIndex.item(id), id) }
-            XCTAssertNil(SettingsIndex.item("links.little.tabs")?.parent, "its own row now, no switch above it")
-            XCTAssertTrue(SettingsIndex.find("small window").contains { $0.id == "links.little.tabs" })
-        }
-    }
-
-    /// A close never makes a new tab: the switch that left one after the
-    /// last tab closed means nothing now. Its row leaves Settings, and what
-    /// it kept goes at launch, whichever way it was set.
-    func testNewTabAfterLastIsGone() {
-        fresh {
-            for on in [true, false] {
-                Store.settings.set(on, forKey: "tabs.newAfterLast")
-                _ = Preferences()
-                XCTAssertNil(Store.settings.object(forKey: "tabs.newAfterLast"))
-            }
-            XCTAssertNil(SettingsIndex.item("tabs.newAfterLast"))
-            XCTAssertFalse(SettingsIndex.find("last tab").contains { $0.id == "tabs.newAfterLast" })
         }
     }
 

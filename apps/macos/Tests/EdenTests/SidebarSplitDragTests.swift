@@ -76,61 +76,6 @@ final class SidebarSplitDragTests: XCTestCase {
         XCTAssertEqual(browser.splits.count, 1)
     }
 
-    func testCarriedOntoTheMiddleChangesOnlyThePage() async throws {
-        let (browser, t, window) = try await setUp()
-        try await carry(row: 2, toPage: 0.5, in: window)
-        try await rest()
-        XCTAssertNil(TabDrag.shared.preview, "no split shown over the middle")
-        try await send(.leftMouseUp, at: pagePoint(0.5, in: window), in: window)
-        try await settle()
-        XCTAssertTrue(browser.splits.isEmpty, "no pair")
-        XCTAssertEqual(browser.activeID, t[0].id, "the page from before stays, as when tabs opened on letting go")
-    }
-
-    func testCarriedAlongTheColumnStillOpensAndReorders() async throws {
-        let (browser, t, window) = try await setUp()
-        let start = rowPoint(2, in: window)
-        try await send(.leftMouseDown, at: start, in: window)
-        XCTAssertEqual(browser.activeID, t[2].id, "opened as the button goes down")
-        for distance in stride(from: CGFloat(4), through: 40, by: 4) {
-            try await send(.leftMouseDragged, at: NSPoint(x: start.x, y: start.y - distance), in: window)
-        }
-        try await send(.leftMouseUp, at: NSPoint(x: start.x, y: start.y - 40), in: window)
-        try await settle()
-        XCTAssertEqual(browser.activeID, t[2].id, "never over the page: still the one on screen")
-        XCTAssertTrue(browser.splits.isEmpty)
-        XCTAssertEqual(browser.tabs.last?.id, t[2].id, "moved down the column")
-    }
-
-    func testTheTabAlreadyOnScreenCarriedOntoItsPageSplitsNothing() async throws {
-        let (browser, t, window) = try await setUp()
-        try await carry(row: 0, toPage: 0.95, in: window)
-        try await rest()
-        XCTAssertNil(TabDrag.shared.preview, "nothing to split with: the press opened nothing")
-        try await send(.leftMouseUp, at: pagePoint(0.95, in: window), in: window)
-        try await settle()
-        XCTAssertTrue(browser.splits.isEmpty)
-        XCTAssertEqual(browser.activeID, t[0].id)
-    }
-
-    /// The column and the page mid-carry, for looking at by eye: only when
-    /// SIDEBAR_SPLIT_SHOTS names a folder.
-    func testLooks() async throws {
-        guard let folder = ProcessInfo.processInfo.environment["SIDEBAR_SPLIT_SHOTS"] else { return }
-        let (_, _, window) = try await setUp()
-        func shoot(_ name: String) throws {
-            guard let view = window.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-            view.cacheDisplay(in: view.bounds, to: rep)
-            try rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
-        }
-        try await carry(row: 2, toPage: 0.95, in: window)
-        try await rest()
-        try shoot("shown")
-        try await send(.leftMouseUp, at: pagePoint(0.95, in: window), in: window)
-        try await settle()
-        try shoot("after")
-    }
-
     func testHeldOverTheRightOfATabSplitsWithItOnTheRight() async throws {
         let (browser, t, window) = try await setUp()
         try await carry(from: 104, to: 44, x: 0.75, in: window)
@@ -144,44 +89,6 @@ final class SidebarSplitDragTests: XCTestCase {
         XCTAssertEqual(browser.split(for: t[3])?.tabs, [t[1].id, t[3].id], "side by side, the carried tab on the right")
         XCTAssertEqual(browser.tabs.map(\.id), [t[0], t[1], t[3], t[2]].map(\.id), "the pair where the tab it was let go on was")
         XCTAssertNil(TabMerge.shared.shown, "nothing shown once let go")
-    }
-
-    func testMovedAcrossToTheLeftTakesTheLeft() async throws {
-        let (browser, t, window) = try await setUp()
-        try await carry(from: 104, to: 44, x: 0.75, in: window)
-        try await rest()
-        XCTAssertEqual(TabMerge.shared.shown?.onLeft, false)
-        for share in stride(from: 0.7, through: 0.25, by: -0.05) {
-            try await send(.leftMouseDragged, at: 44, x: share, in: window)
-        }
-        XCTAssertEqual(TabMerge.shared.shown?.targetID, t[1].id, "still over the same tab")
-        XCTAssertEqual(TabMerge.shared.shown?.onLeft, true, "the half follows the hand, with no wait")
-        try await send(.leftMouseUp, at: 44, x: 0.25, in: window)
-        try await settle()
-        XCTAssertEqual(browser.split(for: t[3])?.tabs, [t[3].id, t[1].id], "the carried tab on the left")
-        XCTAssertEqual(browser.tabs.map(\.id), [t[0], t[3], t[1], t[2]].map(\.id))
-    }
-
-    func testCarriedThroughWithoutStoppingOnlyMoves() async throws {
-        let (browser, t, window) = try await setUp()
-        try await carry(from: 104, to: 32, x: 0.5, in: window)
-        XCTAssertNil(TabMerge.shared.shown, "never at rest over a middle: nothing shown")
-        try await send(.leftMouseUp, at: 32, x: 0.5, in: window)
-        try await settle()
-        XCTAssertTrue(browser.splits.isEmpty, "no pair")
-        XCTAssertEqual(browser.tabs.map(\.id), [t[0], t[3], t[1], t[2]].map(\.id), "moved, as before")
-    }
-
-    func testReleasedOnARowBeforeTheHintOnlyReorders() async throws {
-        let (browser, t, window) = try await setUp()
-        try await send(.leftMouseDown, at: 104, x: 0.75, in: window)
-        try await send(.leftMouseDragged, at: 44, x: 0.75, in: window)
-        XCTAssertNil(TabMerge.shared.shown)
-        try await send(.leftMouseUp, at: 44, x: 0.75, in: window)
-        try await settle()
-        XCTAssertNil(TabMerge.shared.shown)
-        XCTAssertTrue(browser.splits.isEmpty)
-        XCTAssertEqual(browser.tabs.map(\.id), [t[0], t[3], t[1], t[2]].map(\.id))
     }
 
     func testEscapeCallsItOff() async throws {

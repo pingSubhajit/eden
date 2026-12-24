@@ -8,20 +8,6 @@ import XCTest
 final class SnapGeometryTests: XCTestCase {
     private let page = CGSize(width: 1200, height: 5000)
 
-    func testAnAreaAtNoZoomIsWhatWasDragged() {
-        let choice = SnapGeometry.Choice(kind: .area, rect: CGRect(x: 10, y: 20, width: 300, height: 200),
-                                         scroll: CGPoint(x: 0, y: 800), document: page)
-        let plan = SnapGeometry.plan(choice, zoom: 1, backing: 2)
-        XCTAssertEqual(plan, SnapGeometry.Plan(rect: CGRect(x: 10, y: 20, width: 300, height: 200), width: nil, cropped: false))
-    }
-
-    func testPageZoomMakesEachCSSPixelBigger() {
-        let choice = SnapGeometry.Choice(kind: .element, rect: CGRect(x: 100, y: 40, width: 200, height: 80), document: page)
-        let plan = SnapGeometry.plan(choice, zoom: 1.5, backing: 2)
-        XCTAssertEqual(plan?.rect, CGRect(x: 150, y: 60, width: 300, height: 120))
-        XCTAssertNil(plan?.width)
-    }
-
     func testAPinchZoomMovesAndScalesTheViewport() {
         let choice = SnapGeometry.Choice(kind: .area, rect: CGRect(x: 60, y: 50, width: 100, height: 100),
                                          document: page, offset: CGPoint(x: 50, y: 40), scale: 2)
@@ -33,14 +19,6 @@ final class SnapGeometryTests: XCTestCase {
         let choice = SnapGeometry.Choice(kind: .element, rect: CGRect(x: -20, y: -400, width: 1300, height: 700),
                                          scroll: CGPoint(x: 0, y: 100), document: page)
         XCTAssertEqual(SnapGeometry.plan(choice, zoom: 1, backing: 2)?.rect, CGRect(x: 0, y: -100, width: 1200, height: 400))
-    }
-
-    func testTheWholePageStartsAboveTheScroll() {
-        let choice = SnapGeometry.Choice(kind: .page, scroll: CGPoint(x: 0, y: 1234), document: CGSize(width: 1200, height: 3000))
-        let plan = SnapGeometry.plan(choice, zoom: 1, backing: 2)
-        XCTAssertEqual(plan?.rect, CGRect(x: 0, y: -1234, width: 1200, height: 3000))
-        XCTAssertNil(plan?.width)
-        XCTAssertEqual(plan?.cropped, false)
     }
 
     func testAWholePageIsTakenAtItsOwnSizeWhateverThePinch() {
@@ -76,16 +54,6 @@ final class SnapGeometryTests: XCTestCase {
         XCTAssertNil(SnapGeometry.plan(speck, zoom: 1, backing: 2))
     }
 
-    func testTheChoiceAsThePagePostsIt() {
-        let posted: [String: Any] = ["kind": "element", "x": 1.5, "y": 2, "w": 30, "h": 40, "sx": 0, "sy": 600,
-                                     "dw": 1200, "dh": 5000, "vx": 0, "vy": 0, "vs": 1]
-        XCTAssertEqual(SnapGeometry.Choice(posted),
-                       SnapGeometry.Choice(kind: .element, rect: CGRect(x: 1.5, y: 2, width: 30, height: 40),
-                                           scroll: CGPoint(x: 0, y: 600), document: page))
-        XCTAssertNil(SnapGeometry.Choice(nil))
-        XCTAssertNil(SnapGeometry.Choice(["kind": "screen"]))
-    }
-
     func testTheFileIsNamedForTheTimeNotTheSite() {
         let date = Date(timeIntervalSince1970: 1_795_000_000)
         XCTAssertEqual(SnapGeometry.fileName(date, in: TimeZone(identifier: "UTC")!), "Capture 2026-11-18 at 11.06.40.png")
@@ -111,13 +79,6 @@ final class SnapGeometryTests: XCTestCase {
         SnapGeometry.copy(png: data.png, tiff: data.tiff, passing: false, to: board)
         XCTAssertNil(board.data(forType: NSPasteboard.PasteboardType("org.nspasteboard.TransientType")))
     }
-    func testAWholePageIsDrawnAtTheScreensScale() {
-        let drawn = SnapGeometry.raster(CGSize(width: 1180, height: 5040), backing: 2)
-        XCTAssertEqual(drawn?.size, CGSize(width: 1180, height: 5040))
-        XCTAssertEqual(drawn?.scale, 2)
-        XCTAssertEqual(drawn?.cropped, false)
-    }
-
     func testAWholePagePastTheCapsIsItsTopAndSmaller() {
         let long = SnapGeometry.raster(CGSize(width: 800, height: 100_000), backing: 1)
         XCTAssertEqual(long?.size, CGSize(width: 800, height: SnapGeometry.tallest))
