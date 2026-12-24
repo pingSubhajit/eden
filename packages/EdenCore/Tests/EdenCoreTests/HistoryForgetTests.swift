@@ -245,6 +245,84 @@ final class HistoryForgetTests: XCTestCase {
         XCTAssertEqual(history.timeline().map(\.id.date), [morning])
     }
 
+    /// A visit to any page of a site counts for its home in suggestions, but
+    /// never shows or syncs as a visit to the home, before a clear or after.
+    func testAHomeShowsAndSyncsOnlyItsOwnVisits() throws {
+        func history(_ rows: [[String: Any]] = []) throws -> History {
+            let data = try JSONSerialization.data(withJSONObject: rows)
+            let made = History(file: "history-credited-\(UUID()).json", read: { _ in data })
+            made.flush()
+            return made
+        }
+        let day = { Date(timeIntervalSince1970: 1_750_000_000 + $0 * 86_400) }
+        let home = try XCTUnwrap(URL(string: "https://example.org/"))
+        let page = home.appendingPathComponent("page")
+        let key = History.syncKey(home.absoluteString)
+        func check(_ history: History, _ dates: [Date], line: UInt = #line) throws {
+            let shown = try XCTUnwrap(history.everything().first { $0.url == home }, line: line)
+            XCTAssertEqual([shown.last], Array(dates.suffix(1)), line: line)
+            XCTAssertEqual(shown.count, dates.count, line: line)
+            let sent = try XCTUnwrap(SyncMerge.value(SyncedVisit.self, try XCTUnwrap(history.syncItems()[key])))
+            XCTAssertEqual(sent.last, dates.last?.timeIntervalSince1970, line: line)
+            XCTAssertEqual(sent.count, dates.count, line: line)
+        }
+        let here = try history()
+        defer { here.retire() }
+        here.record(page, title: "Page", at: day(0))
+        here.record(home, title: "Home", at: day(1))
+        here.record(page, title: "Page", at: day(3))
+        XCTAssertEqual(here.topSites().map(\.url), [home], "its page's visits put it first")
+        try check(here, [day(1)])
+        here.forget(since: day(2))
+        try check(here, [day(1)])
+        XCTAssertEqual(here.topSites().map(\.url), [home], "the page that stays still counts")
+
+        // Saved before the two were kept apart, with the page cleared since.
+        let old: [String: Any] = ["url": home.absoluteString, "key": home.absoluteString, "title": "Home", "count": 4,
+                                  "last": day(4).timeIntervalSinceReferenceDate, "homeCredit": false,
+                                  "times": [day(1).timeIntervalSinceReferenceDate]]
+        let reopened = try history([old])
+        defer { reopened.retire() }
+        try check(reopened, [day(1)])
+
+        // Sent by a device that still adds them together.
+        let mixed = SyncedVisit(url: home.absoluteString, title: "Home", count: 4, last: day(4).timeIntervalSince1970,
+                                times: [day(1)])
+        let sent = try XCTUnwrap(SyncMerge.text(mixed))
+        here.applySynced([key: sent])
+        try check(here, [day(1)])
+        func merged(_ theirs: SyncedVisit) throws -> SyncedVisit {
+            let entry = SyncedVisit.reconcile(local: SyncEntry(v: here.syncItems()[key], t: 2, d: "here"),
+                                              remote: SyncEntry(v: SyncMerge.text(theirs), t: 3, d: "there"),
+                                              base: SyncEntry(v: sent, t: 1, d: "there"))
+            return try XCTUnwrap(SyncMerge.value(SyncedVisit.self, try XCTUnwrap(entry?.v)))
+        }
+        var theirs = mixed
+        theirs.count = 5
+        theirs.last = day(5).timeIntervalSince1970
+        XCTAssertEqual(try merged(theirs).count, 1, "one more page visited there")
+        theirs.add(day(5))
+        XCTAssertEqual(try merged(theirs).count, 2, "the home visited there")
+
+        // An imported count is the home's own, whatever is cleared around it.
+        let imported = try history()
+        defer { imported.retire() }
+        imported.take(home, title: "Home", count: 100, last: day(1))
+        imported.take(page, title: "Page", count: 20, last: day(3))
+        imported.forget(since: day(2))
+        XCTAssertEqual(imported.everything().map(\.count), [100])
+        // Nor does clearing visits that gave no credit, on a page that did or
+        // on another, take away the credit of one that stays.
+        let both = try history()
+        defer { both.retire() }
+        both.record(home, title: "Home", at: day(0))
+        both.record(page, title: "Page", at: day(1))
+        both.take(page, title: "Page", count: 2, last: day(3))
+        both.take(home.appendingPathComponent("imported"), title: "Imported", count: 20, last: day(3))
+        both.forget(since: day(2))
+        XCTAssertEqual(both.topSites().map(\.url), [home])
+    }
+
     func testForgettingAPlaceTellsTheApp() async throws {
         let name = "history-forget-\(UUID().uuidString).json"
         defer { try? FileManager.default.removeItem(at: Store.file(name)) }

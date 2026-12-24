@@ -5,6 +5,26 @@ import Foundation
 // small file next to the app's own settings, written a moment after a visit
 // rather than on every keystroke.
 
+/// What a site's other pages add to its home in suggestions, on this device
+/// alone. Kept apart from the visits made to the home itself, which are what
+/// is shown and synced: added in with them, nothing could tell which were
+/// left once a page was cleared.
+private struct Credits: Codable, Equatable, Sendable {
+    var count = 0
+    var last = Date.distantPast
+
+    static func + (a: Self, b: Self) -> Self {
+        Credits(count: min(History.mostVisits, a.count + b.count), last: max(a.last, b.last))
+    }
+
+    /// No more than `left`, the visits still on the pages that earned them,
+    /// could have earned, and as of no later. What was cleared needs no
+    /// record of what it gave: nothing stays that the rest can't explain.
+    func within(_ left: Self) -> Self {
+        Credits(count: min(count, left.count), last: min(last, left.last))
+    }
+}
+
 private struct Visit: Codable, Equatable, Sendable {
     public var url: String
     public var key: String
@@ -18,6 +38,10 @@ private struct Visit: Codable, Equatable, Sendable {
     /// An untitled homepage can be a real visit. Older files didn't say
     /// which entries were made only to suggest a site's front page.
     var homeCredit: Bool? = false
+    /// Only a home you went to yourself has these. A home there only for its
+    /// pages (homeCredit) is all credit, and its count and date are theirs.
+    /// Older files have none: their homes' counts hold both (History.read).
+    var credits: Credits?
 
     // Older devices sync each spelling separately. Keep its share of the
     // total so reading an old file never looks like an edit or a deletion.
@@ -27,14 +51,22 @@ private struct Visit: Codable, Equatable, Sendable {
     // The most recent address's sync key, rebuilt from its URL on load.
     // Keeping it here saves parsing every URL on the main thread each sync.
     var address: String?
-    private enum CodingKeys: CodingKey { case url, key, title, count, last, times, origins, homeCredit, spellings }
+    private enum CodingKeys: CodingKey { case url, key, title, count, last, times, origins, homeCredit, credits, spellings }
+
+    var earned: Credits? { homeCredit == true ? Credits(count: count, last: last) : credits }
+
+    /// How much it counts for in suggestions, and as of when.
+    var rank: Credits {
+        homeCredit == true ? Credits(count: count, last: last) : Credits(count: count, last: last) + (credits ?? Credits())
+    }
 
     var items: [String: SyncedVisit] {
         if let spellings { return spellings }
         return [address ?? key: SyncedVisit(url: url, title: title, count: count, last: last.timeIntervalSince1970, times: times, origins: origins)]
     }
 
-    static func grouped(_ items: [String: SyncedVisit], key: String) -> Visit? {
+    /// `was` is the page so far, for the credits its items don't hold.
+    static func grouped(_ items: [String: SyncedVisit], key: String, was: Visit? = nil) -> Visit? {
         let newest = items.sorted { a, b in
             a.value.last == b.value.last ? a.key > b.key : a.value.last > b.value.last
         }
@@ -43,6 +75,7 @@ private struct Visit: Codable, Equatable, Sendable {
         let title = newest.first { !$0.value.title.isEmpty }?.value.title ?? ""
         return Visit(url: page.url, key: key, title: title, count: total, last: Date(timeIntervalSince1970: page.last),
                      times: items.count == 1 ? page.times : nil, origins: items.count == 1 ? page.origins : nil,
+                     credits: History.isHome(key) ? was?.earned ?? Credits() : nil,
                      spellings: items.count > 1 ? items : nil, address: address == key ? nil : address)
     }
 }
@@ -305,7 +338,12 @@ public final class History: ObservableObject {
     }
 
     private func weight(of visit: Visit) -> Double {
-        Double(visit.count) * exp(visit.last.timeIntervalSince(epoch) / History.fading)
+        History.weight(of: visit, epoch: epoch)
+    }
+
+    nonisolated private static func weight(of visit: Visit, epoch: Date) -> Double {
+        let rank = visit.rank
+        return Double(rank.count) * exp(rank.last.timeIntervalSince(epoch) / fading)
     }
 
     private func credit(_ text: PageText, by weight: Double) {
@@ -317,6 +355,23 @@ public final class History: ObservableObject {
             // anyone's: left in, every address ever visited keeps a key here.
             weights[prefix] = now > had * 1e-9 ? now : nil
         }
+    }
+
+    /// The key of the home a page's visits are credited to. The host shown in
+    /// the field folds www, schemes and ports together, so homes are told
+    /// apart by their full keys. A search at the front door ("/?q=") is a
+    /// page of its own, and credits none.
+    nonisolated private static func home(of key: String) -> String? {
+        if isHome(key) { return key }
+        guard let url = URL(string: key), !isHomepage(url) else { return nil }
+        return homepage(of: url).map(identity(for:))
+    }
+
+    /// Asked of every page at each sync, so read off the key: its first
+    /// slash after the host is its last character.
+    nonisolated fileprivate static func isHome(_ key: String) -> Bool {
+        guard let scheme = key.range(of: "://") else { return false }
+        return key[scheme.upperBound...].firstIndex(of: "/") == key.index(before: key.endIndex)
     }
 
     nonisolated private static func homepage(of url: URL) -> URL? {
@@ -348,19 +403,13 @@ public final class History: ObservableObject {
             var home = visits[root] ?? Visit(
                 url: homeURL.absoluteString, key: root, title: "", count: 0, last: date, homeCredit: true
             )
-            home.count = min(History.mostVisits, home.count + 1)
             // A credit can move the home up in suggestions, but it is
             // not a new visit to the home itself.
-            if home.spellings == nil && home.times == nil && home.homeCredit != true {
-                home.times = [home.last]
-            }
-            home.last = date
-            let address = home.address ?? root
-            if var item = home.spellings?[address] {
-                item.count = min(History.mostVisits, item.count + 1)
-                item.times = item.recorded
-                item.last = home.last.timeIntervalSince1970
-                home.spellings?[address] = item
+            if home.homeCredit == true {
+                home.count = min(History.mostVisits, home.count + 1)
+                home.last = date
+            } else {
+                home.credits = (home.credits ?? Credits()) + Credits(count: 1, last: date)
             }
             visits[root] = home
             remember(home)
@@ -382,7 +431,7 @@ public final class History: ObservableObject {
     private func prune() {
         guard visits.count > History.cap + History.slack else { return }
         let now = Date()
-        let newest = visits.values.sorted { $0.last > $1.last }.prefix(History.slack)
+        let newest = visits.values.sorted { $0.rank.last > $1.rank.last }.prefix(History.slack)
         var kept = Set(newest.map(\.key))
         let best = visits.values
             .filter { !kept.contains($0.key) }
@@ -411,13 +460,13 @@ public final class History: ObservableObject {
     private func add(_ url: URL, title: String, last: Date, imported: Int?, origin: Origin? = nil) {
         let (address, key) = History.keys(for: url)
         guard !key.isEmpty else { return }
-        // A real visit to another spelling of the home must not turn
-        // the inferred "/" entry into a second synced address.
-        var items = visits[key]?.items ?? [:]
-        if visits[key]?.homeCredit == true && address != key { items = [:] }
+        // The first real visit to a home there only for its pages starts from
+        // nothing: what they earned stays apart, as its credits.
+        let was = visits[key]
+        var items = was?.homeCredit == true ? [:] : was?.items ?? [:]
         var page = items[address] ?? SyncedVisit(url: url.absoluteString, title: title, count: 0,
                                                  last: last.timeIntervalSince1970)
-        if items[address] == nil || visits[key]?.homeCredit == true {
+        if items[address] == nil {
             page.keep([Stamp(date: last, origin: origin)])
         } else if imported == nil || last.timeIntervalSince1970 > page.last {
             page.add(last, origin: origin)
@@ -437,7 +486,7 @@ public final class History: ObservableObject {
             if !title.isEmpty { page.title = title }
         }
         items[address] = page
-        guard let visit = Visit.grouped(items, key: key) else { return }
+        guard let visit = Visit.grouped(items, key: key, was: was) else { return }
         visits[key] = visit
         remember(visit)
         if erased.removeValue(forKey: History.syncKey(address)) != nil { keepErased() }
@@ -460,7 +509,7 @@ public final class History: ObservableObject {
             first = page.title.isEmpty
             page.title = title
             items[address] = page
-            guard let updated = Visit.grouped(items, key: key) else { return }
+            guard let updated = Visit.grouped(items, key: key, was: seen) else { return }
             seen = updated
         } else {
             guard address == (seen.address ?? key), seen.title != title else { return }
@@ -468,6 +517,10 @@ public final class History: ObservableObject {
             seen.title = title
         }
         let joins = seen.homeCredit == true
+        if joins {
+            seen.credits = seen.earned
+            seen.count = 1
+        }
         seen.homeCredit = false
         let cached = joins ? nil : recentCache
         visits[key] = seen
@@ -490,12 +543,12 @@ public final class History: ObservableObject {
         if loading != nil { duringLoad.append { $0.forget(since: cutoff) } }
         // Asked of the visits themselves. A page's `last` is only a summary:
         // rounded on its way through seconds since 1970, and earlier than
-        // some of its visits if the clock was put back. A credit has no
-        // visits of its own, so its `last` is all there is to ask.
+        // some of its visits if the clock was put back. Credits have no
+        // visits of their own, so their `last` is all there is to ask.
         let start = cutoff.timeIntervalSince1970
         let keys = Set(visits.values.lazy.filter { page in
-            page.homeCredit == true ? page.last.timeIntervalSince1970 >= start
-                : page.items.values.contains { $0.reaches(cutoff) }
+            if let earned = page.earned, earned.last.timeIntervalSince1970 >= start { return true }
+            return page.homeCredit != true && page.items.values.contains { $0.reaches(cutoff) }
         }.map(\.key))
         remove(keys, local: true) { _, item in item.stamps(before: cutoff) }
     }
@@ -632,40 +685,41 @@ public final class History: ObservableObject {
         }
     }
 
-    /// Only the pages that earned a credit can keep it. The host shown in
-    /// the field folds www, schemes and ports together, so compare the full
-    /// homepage keys, just as record does.
-    private func unreferencedHomes(removing keys: Set<String>) -> Set<String> {
-        func homeKey(_ key: String) -> String? {
-            guard let url = URL(string: key), let home = History.homepage(of: url) else { return nil }
-            return History.identity(for: home)
+    /// The homes of the pages in `keys`, and those in `credited`, as they are
+    /// to be once only `kept` is left of those pages: nil for one there only
+    /// for its pages, with none left.
+    private func homes(of keys: Set<String>, keeping kept: [String: Visit], credited: Set<String>) -> [String: Visit?] {
+        let credited = credited.union(keys.compactMap(History.home)).filter { visits[$0] != nil }
+        let hosts = Set(credited.compactMap { pageText[$0]?.host })
+        guard !hosts.isEmpty else { return [:] }
+        var left: [String: Credits] = [:]
+        for (key, text) in pageText where !text.homepage && hosts.contains(text.host) {
+            guard let page = keys.contains(key) ? kept[key] : visits[key],
+                  let home = History.home(of: key), credited.contains(home) else { continue }
+            left[home] = (left[home] ?? Credits()) + Credits(count: page.count, last: page.last)
         }
-
-        var homes = Set<String>()
-        var hosts = Set<String>()
-        for key in keys {
-            guard let text = pageText[key] else { continue }
-            if visits[key]?.homeCredit == true {
-                homes.insert(key)
-            } else {
-                guard !text.homepage, let home = homeKey(key), visits[home]?.homeCredit == true else { continue }
-                homes.insert(home)
+        var homes: [String: Visit?] = [:]
+        for key in credited {
+            guard let was = visits[key], let credits = was.earned?.within(left[key] ?? Credits()) else { continue }
+            if was.homeCredit == true {
+                var home = was
+                home.count = max(1, credits.count)
+                home.last = credits.last
+                homes[key] = .some(left[key] == nil ? nil : home)
+            } else if var home = keys.contains(key) ? kept[key] : was {
+                home.credits = credits
+                homes[key] = home
             }
-            hosts.insert(text.host)
-        }
-        guard !homes.isEmpty else { return [] }
-        for (key, text) in pageText where !text.homepage && hosts.contains(text.host) && !keys.contains(key) {
-            if let home = homeKey(key) { homes.remove(home) }
-            if homes.isEmpty { break }
         }
         return homes
     }
 
-    private func remove(_ keys: Set<String>, local: Bool, keeping remains: ((String, SyncedVisit) -> [Stamp])? = nil) {
-        guard !keys.isEmpty else { return }
+    private func remove(_ keys: Set<String>, local: Bool, credited: Set<String> = [],
+                        keeping remains: ((String, SyncedVisit) -> [Stamp])? = nil) {
+        guard !keys.isEmpty || !credited.isEmpty else { return }
         let pages = keys.compactMap { visits[$0] }.filter { $0.homeCredit != true }
         let now = Date().timeIntervalSince1970
-        var kept: [Visit] = []
+        var kept: [String: Visit] = [:]
         for page in pages {
             // Only erase an address when its last known visit goes.
             var older: [String: SyncedVisit] = [:]
@@ -681,7 +735,7 @@ public final class History: ObservableObject {
                     }
                     older[address] = item
                 }
-                if let rest = Visit.grouped(older, key: page.key) { kept.append(rest) }
+                if let rest = Visit.grouped(older, key: page.key, was: page) { kept[page.key] = rest }
             }
             if local { markErased(page, at: now, keeping: older) }
             // A site's "/" icon can belong to bookmarks, so only forget
@@ -689,10 +743,13 @@ public final class History: ObservableObject {
             forgetIcons(page, keeping: older)
         }
         if local && !pages.isEmpty { keepErased() }
-        let whole = keys.subtracting(kept.map(\.key))
-        let removed = unreferencedHomes(removing: whole).union(whole.filter { visits[$0]?.homeCredit == false })
+        var removed = keys.filter { kept[$0] == nil && visits[$0]?.homeCredit == false }
+        for (key, home) in homes(of: keys, keeping: kept, credited: credited) {
+            if let home { kept[key] = home } else { removed.insert(key) }
+        }
+        kept = kept.filter { visits[$0.key] != $0.value }
         guard !removed.isEmpty || !kept.isEmpty else { return }
-        for page in kept { remember(page) }
+        for page in kept.values { remember(page) }
         for key in removed {
             if let old = pageText.removeValue(forKey: key) { credit(old, by: -old.weight) }
         }
@@ -701,7 +758,7 @@ public final class History: ObservableObject {
         // the whole history to drop one page and its home.
         func update(_ visits: inout [String: Visit]) {
             for key in removed { visits[key] = nil }
-            for page in kept { visits[page.key] = page }
+            for (key, page) in kept { visits[key] = page }
         }
         update(&visits)
         save()
@@ -960,8 +1017,9 @@ public final class History: ObservableObject {
     }
 
     nonisolated private static func score(_ visit: Visit, now: Date) -> Double {
-        let days = max(0, now.timeIntervalSince(visit.last) / 86_400)
-        return Double(visit.count) * exp(-days / 30)
+        let rank = visit.rank
+        let days = max(0, now.timeIntervalSince(rank.last) / 86_400)
+        return Double(rank.count) * exp(-days / 30)
     }
 
     private func strip(_ typed: String) -> String { History.stripped(typed) }
@@ -991,6 +1049,8 @@ public final class History: ObservableObject {
         // they are merged, never trusted to be unique.
         var pages: [String: [String: SyncedVisit]] = [:]
         var credits = Set<String>()
+        var earned: [String: Credits] = [:]
+        var split = Set<String>()
         for saved in list {
             for var item in saved.items.values {
                 guard let url = URL(string: item.url), let clean = History.kept(url) else { continue }
@@ -1008,22 +1068,42 @@ public final class History: ObservableObject {
                 } else if credits.remove(key) != nil {
                     pages[key] = nil
                 }
+                if !credit, saved.credits == nil, isHome(key), let extra = item.splitCredits() {
+                    earned[key, default: Credits()] = earned[key, default: Credits()] + extra
+                    split.insert(key)
+                    result.cleaned = true
+                }
                 if let old = pages[key]?[address] {
                     item = merged(old, item)
                     result.cleaned = true
                 }
                 pages[key, default: [:]][address] = item
             }
+            if let had = saved.credits, let url = URL(string: saved.url).flatMap(kept) {
+                let key = keys(for: url).page
+                earned[key] = earned[key, default: Credits()] + had
+            }
         }
         var loaded: [String: Visit] = [:]
         for (key, items) in pages { loaded[key] = Visit.grouped(items, key: key) }
         for key in credits { loaded[key]?.homeCredit = true }
+        // What was just split from a home may be from pages cleared since.
+        var left: [String: Credits] = [:]
+        if !split.isEmpty {
+            for page in loaded.values where !isHome(page.key) {
+                guard let home = home(of: page.key), split.contains(home) else { continue }
+                left[home] = (left[home] ?? Credits()) + Credits(count: page.count, last: page.last)
+            }
+        }
+        for (key, had) in earned where loaded[key]?.homeCredit == false && isHome(key) {
+            loaded[key]?.credits = split.contains(key) ? had.within(left[key] ?? Credits()) : had
+        }
         History.rehomeCredits(&loaded)
         result.visits = loaded
         for visit in loaded.values {
             guard let url = URL(string: visit.url) else { continue }
             var text = History.pageText(for: url, title: visit.title)
-            text.weight = Double(visit.count) * exp(visit.last.timeIntervalSince(epoch) / History.fading)
+            text.weight = weight(of: visit, epoch: epoch)
             for prefix in text.trail { result.weights[prefix, default: 0] += text.weight }
             result.pageText[visit.key] = text
             if !text.host.isEmpty { result.visitedHosts.insert(text.host) }
@@ -1091,13 +1171,17 @@ public final class History: ObservableObject {
                   let doorURL = URL(string: door)
             else { continue }
             visits[key] = nil
-            let moved = SyncedVisit(url: doorURL.absoluteString, title: "", count: credit.count, last: credit.last.timeIntervalSince1970, times: [])
-            let inferred = visits[door]?.homeCredit ?? true
-            var items = visits[door]?.items ?? [:]
-            if !inferred && items[door] == nil { continue }
-            items[door] = items[door].map { merged($0, moved) } ?? moved
-            visits[door] = Visit.grouped(items, key: door)
-            visits[door]?.homeCredit = inferred
+            let moved = Credits(count: credit.count, last: credit.last)
+            var home = visits[door] ?? Visit(url: doorURL.absoluteString, key: door, title: "", count: 0,
+                                             last: .distantPast, homeCredit: true)
+            let earned = (home.earned ?? Credits()) + moved
+            if home.homeCredit == true {
+                home.count = earned.count
+                home.last = earned.last
+            } else {
+                home.credits = earned
+            }
+            visits[door] = home
         }
     }
 
@@ -1216,6 +1300,27 @@ public struct SyncedVisit: Codable, Equatable, Sendable {
         return stamps.filter { $0.date < cutoff }
     }
 
+    /// Takes off what the visits' own dates don't explain, for a home from
+    /// before its pages' credits were kept apart. Visits whose dates were
+    /// never kept can't be told from credits, and go with them.
+    fileprivate mutating func splitCredits() -> Credits? {
+        let own = recorded
+        guard let newest = own.last?.timeIntervalSince1970, count > own.count || last > newest else { return nil }
+        let extra = Credits(count: max(0, count - own.count), last: Date(timeIntervalSince1970: last))
+        count = min(count, own.count)
+        last = min(last, newest)
+        return extra
+    }
+
+    /// A device yet to be updated still adds its pages' visits to the home it
+    /// sends. A date none of the home's own visits has gives that away.
+    @discardableResult
+    fileprivate mutating func dropSentCredits() -> Credits? {
+        guard let newest = times?.last, last > newest.timeIntervalSince1970, let url = URL(string: url),
+              History.isHome(History.identity(for: url)) else { return nil }
+        return splitCredits()
+    }
+
     fileprivate mutating func keep(_ stamps: [Stamp]) {
         times = stamps.map(\.date)
         origins = stamps.contains { $0.origin != nil } ? stamps.map(\.origin) : nil
@@ -1254,11 +1359,22 @@ public struct SyncedVisit: Codable, Equatable, Sendable {
     /// A date missing from either copy is a removal only if it was in that
     /// agreement. New visits on either device survive, even when offline.
     static func reconcile(local: SyncEntry, remote: SyncEntry, base: SyncEntry?) -> SyncEntry? {
+        // Credits come off before the merge, which would hide what gives them
+        // away. A later visit to the home hides it too, but the device that
+        // sent them never takes any off: if the copy last agreed on had some,
+        // one with as many visits without a date still has them.
+        var before = base?.v.flatMap { SyncMerge.value(Self.self, $0) }
+        let credits = before?.dropSentCredits()?.count
+        func visit(_ entry: SyncEntry) -> Self? {
+            var visit = entry.v.flatMap { SyncMerge.value(Self.self, $0) }
+            if visit?.dropSentCredits() == nil, let credits, let copy = visit, copy.count - copy.recorded.count >= credits {
+                _ = visit?.splitCredits()
+            }
+            return visit
+        }
         guard local.v != remote.v, remote != base, local != base,
-              let a = local.v.flatMap({ SyncMerge.value(Self.self, $0) }),
-              let b = remote.v.flatMap({ SyncMerge.value(Self.self, $0) }),
+              let a = visit(local), let b = visit(remote),
               a.times != nil, b.times != nil else { return nil }
-        let before = base?.v.flatMap { SyncMerge.value(Self.self, $0) }
         let known = before?.stamps ?? []
         let left = a.restoring(known)
         let right = b.restoring(known)
@@ -1285,7 +1401,11 @@ public struct SyncedVisit: Codable, Equatable, Sendable {
         func overflow(_ copy: Self, dates: [Stamp]) -> Int {
             max(0, min(copy.count, History.mostVisits) - older - Set(dates).union(known).count)
         }
-        let unseen = older + overflow(a, dates: left) + overflow(b, dates: right)
+        // Once a device takes its pages' credits off a home, the copy they
+        // agreed on before must not count them back in.
+        func undated(_ copy: Self, dates: [Stamp]) -> Int { max(0, min(copy.count, History.mostVisits) - dates.count) }
+        let shared = min(older, undated(a, dates: left), undated(b, dates: right))
+        let unseen = shared + overflow(a, dates: left) + overflow(b, dates: right)
         visit.count = min(History.mostVisits, unseen + combined.count + removed.subtracting(deleted).count)
         guard let text = SyncMerge.text(visit) else { return nil }
         result.v = text
@@ -1348,6 +1468,7 @@ extension History {
                 guard !dates.isEmpty else { continue }
                 item.keep(dates)
                 item.count = max(item.count, dates.count)
+                item.dropSentCredits()
             } else if let held = visits[page]?.items[address], visits[page]?.homeCredit != true {
                 if held.times != nil {
                     item.keep(held.stamps)
@@ -1365,10 +1486,15 @@ extension History {
         }
         if restored { keepErased() }
         let gone = Set(syncedVisits().lazy.filter { pages[$0.key] == nil }.map(\.key))
+        // The homes of pages that stay, but lost visits cleared elsewhere.
+        var credited = Set<String>()
         for (key, items) in pages {
-            guard let visit = Visit.grouped(items, key: key), visits[key] != visit else { continue }
+            guard let visit = Visit.grouped(items, key: key, was: visits[key]), visits[key] != visit else { continue }
             if let held = visits[key] {
                 forgetIcons(held, keeping: items)
+                if visit.count < held.count || visit.last < held.last, let home = History.home(of: key) {
+                    credited.insert(home)
+                }
             } else if full, History.score(visit, now: now) <= floor { continue }
             visits[key] = visit
             remember(visit)
@@ -1376,7 +1502,7 @@ extension History {
         }
         // An incoming page can keep the same home as one that just went.
         // Remove those pages before the cap can evict them without notice.
-        remove(gone, local: false)
+        remove(gone, local: false, credited: credited)
         if changed {
             prune()
             save()

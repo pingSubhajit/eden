@@ -16,6 +16,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On iPhone and iPad, pressing ⌘L while you type an address selects all of it again, so the next word replaces it.
 - The Mac’s old test helper is gone. It stopped before running any download test, and those pass together in one run without it.
 - The Mac's checks of dragging a tab within, into and out of a group, and half of a split onto another device, pass again. They move the pointer as a hand does, and past the middle of a row, where holding a tab offers a split. Dragging itself is unchanged.
+- A site’s home page shows only the visits you made to it. Visits to the site’s other pages used to move its date and add to its count, and stayed there, and on your other devices, after you cleared them. Until you clear them, they still help it in suggestions.
 - Hidden test runs of the Mac app quit by themselves again, saving what changed last. They hung and were killed, losing it. Quitting Eden yourself was never affected.
 - Clear History removes a visit made at the exact moment the chosen range starts, and one made before the clock was put back.
 - On iPad and Mac, setup stays on the page you’re on when you rotate the device or the window changes size.
