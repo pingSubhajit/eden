@@ -15,6 +15,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On the Mac, choosing the tab you’re already on scrolls the sidebar back to it, whether by ⌘1–9, in New Tab or in the tab switcher. If the tab is in view, nothing moves.
 - The Mac’s test for closing a pin while it loads passes after other tests as it does alone. Its page no longer waits behind pages those tests left loading.
 - On iPhone and iPad, pressing ⌘L while you type an address selects all of it again, so the next word replaces it.
+- The separate history test program is gone. It had stopped compiling unnoticed, twice. Its check that passwords in web addresses are never kept in your history now runs with the other shared tests.
 - The Mac’s old test helper is gone. It stopped before running any download test, and those pass together in one run without it.
 - The Mac's checks of dragging a tab within, into and out of a group, and half of a split onto another device, pass again. They move the pointer as a hand does, and past the middle of a row, where holding a tab offers a split. Dragging itself is unchanged.
 - A site’s home page shows only the visits you made to it. Visits to the site’s other pages used to move its date and add to its count, and stayed there, and on your other devices, after you cleared them. Until you clear them, they still help it in suggestions.
