@@ -240,19 +240,8 @@ public enum Elsewhere {
     /// The other devices' open pages answering to what is typed, by title or
     /// address, none already open here: freshest device first.
     public static func matching(_ typed: String, in devices: [DeviceTabs], openHere: Set<String>, limit: Int = 3) -> [Offer] {
-        let needle = typed.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !needle.isEmpty else { return [] }
-        var seen = openHere
-        var out: [Offer] = []
-        for device in devices {
-            for page in device.tabs where out.count < limit {
-                guard let url = URL(string: page.url),
-                      (page.title + " " + page.url).lowercased().contains(needle),
-                      seen.insert(History.identity(for: url)).inserted else { continue }
-                out.append(Offer(device: device, page: page))
-            }
-        }
-        return out
+        TabSearch.results(for: typed, local: [], devices: devices, excluding: openHere)
+            .prefix(limit).compactMap(\.elsewhere)
     }
 
     /// A run of a device's pages as it shows them: those of one of its tab

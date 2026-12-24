@@ -7,9 +7,43 @@ import SwiftUI
 @Observable
 final class Typing {
     var text = "" {
-        didSet { if text != oldValue { chosen = nil } }
+        didSet {
+            if text != oldValue {
+                chosen = nil
+                suppressCompletion = text.count < oldValue.count && oldValue.hasPrefix(text)
+            }
+        }
     }
     var editing = false
+    var requestedSheet: BrowserSheet?
+    enum SidebarAction: Equatable { case toggle, rename(UUID), group(UUID) }
+    var sidebarAction: SidebarAction?
+    let hasSidebar: Bool
+
+    init(hasSidebar: Bool = false) {
+        self.hasSidebar = hasSidebar
+    }
+
+    private var draft: (words: String, until: Date, profile: UUID)?
+    private var origin: UUID?
+    private var composing: UUID?
+
+    // A link, the keyboard or another window can replace a draft while
+    // this field still has focus. Never carry a query into another tab.
+    private func current(in browser: Browser) -> Bool {
+        editing && !browser.privateLocked && (origin == nil || origin == browser.activeID)
+    }
+
+    func checkTab(in browser: Browser) {
+        guard editing, !current(in: browser) else { return }
+        text = ""
+        cancel()
+    }
+
+    private var clipboard: Int?
+    private var usedClipboard: Int?
+    private var original = ""
+    private var suppressCompletion = false
     /// The last of it went somewhere, and wasn't given up.
     private(set) var went = false
     /// The suggestion the arrow keys have come to, none until they move and
@@ -18,9 +52,15 @@ final class Typing {
     private var chosen: Suggestion.ID?
     private(set) var site: SearchSite?
 
-    var suggestedSite: SearchSite? {
-        guard site == nil, !text.contains("."), !text.contains(":") else { return nil }
-        return SearchSite.match(text)
+    func suggestedSite(in browser: Browser) -> SearchSite? {
+        guard current(in: browser), site == nil, !text.contains("."), !text.contains(":") else { return nil }
+        let shy = browser.active?.isPrivate == true
+        let match = SearchSite.match(text, learned: shy ? [] : browser.learnedSearches.sites,
+                                     keywords: browser.settings.keywords) { sites in
+            shy ? [:] : browser.history.visits(to: sites.map(\.host))
+        }
+        guard let match, !browser.settings.phone.hiddenSites.contains(match.host) else { return nil }
+        return match
     }
 
     var searching: Bool { editing && (site != nil || !text.isEmpty) }
@@ -42,7 +82,17 @@ final class Typing {
     /// Starts typing over the tab's address, or an empty field.
     func start(over tab: Tab?) {
         site = nil
-        text = tab?.url.flatMap { Continuity.page($0) }.map(Address.editable) ?? ""
+        origin = tab?.id
+        original = tab?.url.flatMap { Continuity.page($0) }.map(Address.editable) ?? ""
+        composing = tab?.url == nil && tab?.isPrivate == false ? tab?.browser?.profile.id : nil
+        text = original
+        if let draft, draft.profile == composing, draft.until > Date() { text = draft.words }
+        suppressCompletion = false
+        draft = nil
+        clipboard = nil
+        if !Store.testing, composing != nil, UIPasteboard.general.hasURLs {
+            clipboard = UIPasteboard.general.changeCount
+        }
         chosen = nil
         selection = nil
         went = false
@@ -62,6 +112,9 @@ final class Typing {
     }
 
     func cancel() {
+        if editing, !went, site == nil, let composing, !text.isEmpty {
+            draft = (text, Date().addingTimeInterval(45), composing)
+        }
         editing = false
         site = nil
     }
@@ -71,14 +124,7 @@ final class Typing {
     /// would change nothing, and for a tab or another device's page, which
     /// are gone to rather than typed from.
     func filling(_ offer: Suggestion) -> String? {
-        let filled: String
-        switch offer.kind {
-        case .open, .elsewhere, .command: return nil
-        case .search, .suggested, .searched: filled = offer.key + " "
-        case .visited, .bookmark, .known: filled = offer.key
-        }
-        let typed = text.trimmingCharacters(in: .whitespaces)
-        return filled.trimmingCharacters(in: .whitespaces) == typed ? nil : filled
+        offer.filling(text)
     }
 
     /// A suggestion put in the field, the caret after it.
@@ -88,52 +134,108 @@ final class Typing {
         selection = TextSelection(insertionPoint: text.endIndex)
     }
 
-    /// Where Return goes, in `offers`: what the arrow keys chose while it is
-    /// there, else the first.
+    /// An empty field has no default action, even when a clipboard link is first.
     func marked(in offers: [Suggestion]) -> Int {
-        chosen.flatMap { id in offers.firstIndex { $0.id == id } } ?? 0
+        chosen.flatMap { id in offers.firstIndex { $0.id == id } } ?? (text.isEmpty ? -1 : 0)
     }
 
-    /// The arrow keys: one suggestion on or back, stopping at either end.
     func mark(by step: Int, in offers: [Suggestion]) {
-        let next = min(max(0, marked(in: offers) + step), offers.count - 1)
-        chosen = next > 0 ? offers[next].id : nil
+        guard !offers.isEmpty else { return }
+        let first = text.isEmpty ? -1 : 0
+        let next = min(max(first, marked(in: offers) + step), offers.count - 1)
+        chosen = next >= 0 ? offers[next].id : nil
     }
 
-    /// Return: the suggestion the arrow keys chose, else what was typed
-    /// opened in the tab in front, or a new tab.
+    // Move the place being completed to the default row. Display,
+    // keyboard and touch now use the very same destination.
+    private func completion(in browser: Browser, offers: [Suggestion]) -> (String, Int)? {
+        guard !suppressCompletion, site == nil, !text.isEmpty, text != original,
+              offers.first?.kind.isCommand != true, browser.active?.isPrivate != true,
+              Keyword.match(text, in: browser.settings.keywords) == nil,
+              Address.url(from: text) == nil else { return nil }
+        let places = offers.filter { $0.kind == .visited || $0.kind == .known || $0.kind == .bookmark }
+        guard let suffix = browser.history.completion(for: text, among: places),
+              let url = History.finishedPlace(text + suffix, among: places) ?? Address.url(from: text + suffix),
+              let index = offers.firstIndex(where: { $0.url == url }) else { return nil }
+        return (suffix, index)
+    }
+
+    func ending(in browser: Browser, offers: [Suggestion]) -> String? {
+        guard current(in: browser), chosen == nil else { return nil }
+        return completion(in: browser, offers: offers)?.0
+    }
+
+    /// Accept the same address as Return. The grey text can leave out
+    /// the www prefix, so appending just that text could change sites.
+    func acceptCompletion(in browser: Browser, offers: [Suggestion]) -> Bool {
+        guard current(in: browser), chosen == nil, let (_, index) = completion(in: browser, offers: offers) else { return false }
+        text = Address.editable(offers[index].url)
+        selection = TextSelection(insertionPoint: text.endIndex)
+        return true
+    }
+
     func submit(in browser: Browser) {
-        let offers = chosen == nil ? [] : offers(in: browser)
-        let marked = marked(in: offers)
-        if marked > 0 {
-            pick(offers[marked], in: browser)
-        } else if let site {
-            guard let offer = siteOffer(site) else { return }
-            pick(offer, in: browser)
-        } else if browser.go(text, in: browser.active) {
-            went = true
-            cancel()
+        let rows = offers(in: browser)
+        if let chosen {
+            if let row = rows.first(where: { $0.id == chosen }) { pick(row, in: browser) }
+        } else if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                  let first = rows.first, !first.kind.isCommand || FieldCommands.exact(text, row: first) {
+            pick(first, in: browser)
         }
     }
 
-    /// A suggestion picked: its tab if it is open, else its page here.
-    func pick(_ offer: Suggestion, in browser: Browser) {
+    func alternate(in browser: Browser) -> KeyPress.Result {
+        guard current(in: browser), let key = browser.settings.phone.shiftEngine, let engine = Engine(rawValue: key),
+              engine != .custom || Engine.accepts(browser.settings.customEngine),
+              let url = Engine.url(for: text, template: engine.template(custom: browser.settings.customEngine)) else { return .ignored }
+        navigate(url, in: browser)
+        return .handled
+    }
+
+    private func navigate(_ url: URL, in browser: Browser) {
+        guard current(in: browser) else { return }
         went = true
-        defer { cancel() }
-        if offer.kind == .open, let id = offer.tab, let tab = browser.tabs.first(where: { $0.id == id }) {
+        cancel()
+        if let tab = browser.active {
+            tab.load(url)
             browser.select(tab)
+        } else {
+            browser.newTab(url: url)
+        }
+    }
+
+    func pick(_ offer: Suggestion, in browser: Browser) {
+        guard current(in: browser) else { return }
+        if case .command(let command) = offer.kind {
+            if let clipboard, browser.active?.isPrivate != true, command.id == "clipboard:\(clipboard)", !Store.testing,
+               UIPasteboard.general.changeCount == clipboard, let url = Continuity.page(UIPasteboard.general.url) {
+                usedClipboard = clipboard
+                navigate(url, in: browser)
+                return
+            }
+            guard let action = FieldCommands.actions(text, in: browser, sidebar: hasSidebar).first(where: { $0.row.kind == offer.kind }) else { return }
+            went = true
+            cancel()
+            action.run(self)
+            return
+        }
+        if offer.kind == .open {
+            guard let tab = browser.tabs.first(where: { $0.id == offer.tab }), !tab.putAway,
+                  tab.isPrivate == (browser.active?.isPrivate == true) else { return }
+            went = true
+            cancel()
+            browser.select(tab)
+            if let group = tab.group { browser.fold(group: group.id, false) }
             return
         }
         if let elsewhere = offer.elsewhere {
+            guard browser.profile.isPersonal, browser.active?.isPrivate != true else { return }
+            went = true
+            cancel()
             browser.open(elsewhere, in: browser.active?.url == nil ? browser.active : nil)
             return
         }
-        if let tab = browser.active {
-            tab.load(offer.url)
-            browser.select(tab)
-        } else {
-            browser.newTab(url: offer.url)
-        }
+        navigate(offer.url, in: browser)
     }
 
     struct Query: Equatable {
@@ -146,9 +248,13 @@ final class Typing {
     private var result: (Query, [String])?
 
     func query(in browser: Browser) -> Query? {
-        guard editing, site == nil, browser.settings.suggestions, !browser.privateLocked,
+        guard current(in: browser), browser.settings.suggestions,
+              text != original,
               browser.active?.isPrivate != true, browser.settings.engine != .custom,
               EngineSuggest.sendable(text) else { return nil }
+        if let site {
+            guard Engine.bareHost(of: browser.settings.searchTemplate) == site.host else { return nil }
+        } else if Keyword.match(text, in: browser.settings.keywords) != nil { return nil }
         return Query(words: text.trimmingCharacters(in: .whitespacesAndNewlines), engine: browser.settings.engine, tab: browser.activeID)
     }
 
@@ -171,17 +277,38 @@ final class Typing {
     }
 
     func offers(in browser: Browser) -> [Suggestion] {
-        if let site { return siteOffer(site).map { [$0] } ?? [] }
-        var rows = Suggestions.offers(for: text, in: browser)
+        guard current(in: browser) else { return [] }
+        if let site {
+            let rows = (siteOffer(site).map { [$0] } ?? []) + Suggestions.past(text, on: site, in: browser)
+            return addingSuggestions(to: rows, in: browser)
+        }
+        if text.isEmpty {
+            var rows = Suggestions.starting(in: browser)
+            if let clipboard, clipboard != usedClipboard, browser.active?.isPrivate != true,
+               UIPasteboard.general.changeCount == clipboard {
+                rows.insert(Suggestion(key: "Visit from clipboard", title: "", url: URL(fileURLWithPath: "/"),
+                                       kind: .command(.init("clipboard:\(clipboard)"))), at: 0)
+            }
+            return rows
+        }
+        var rows = Suggestions.offers(for: text, in: browser, sidebar: hasSidebar)
+        if let (_, index) = completion(in: browser, offers: rows), index != 0 {
+            rows.insert(rows.remove(at: index), at: 0)
+        }
+        return addingSuggestions(to: rows, in: browser)
+    }
+
+    private func addingSuggestions(to offers: [Suggestion], in browser: Browser) -> [Suggestion] {
+        var rows = offers
         guard let result, result.0 == query(in: browser) else { return rows }
         var seen = Set(rows.map { $0.key.lowercased() })
         let more = result.1.compactMap { words -> Suggestion? in
             guard seen.insert(words.lowercased()).inserted,
-                  let url = Engine.url(for: words, template: browser.settings.searchTemplate) else { return nil }
+                  let url = Engine.url(for: words, template: site?.template ?? browser.settings.searchTemplate) else { return nil }
             return Suggestion(key: words, title: words, url: url, kind: .suggested)
         }
-        rows.insert(contentsOf: more.prefix(3), at: min(2, rows.count))
-        return Array(rows.prefix(8))
+        rows.append(contentsOf: more.prefix(EngineSuggest.most))
+        return rows
     }
 
     /// Scoped text is always a query, even when it looks like an address.

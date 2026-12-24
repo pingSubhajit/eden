@@ -532,6 +532,8 @@ struct LoadingRing: UIViewRepresentable {
 /// The address field while typing: the words, a way to clear them, and the
 /// keyboard's Go. Like the field at rest, it draws no surface of its own.
 struct AddressEditor: View {
+    let browser: Browser
+    let offers: [Suggestion]
     @Bindable var typing: Typing
     var focus: FocusState<Bool>.Binding
     var height: CGFloat = 44
@@ -576,6 +578,23 @@ struct AddressEditor: View {
                 .autocorrectionDisabled()
                 .submitLabel(.go)
                 .onSubmit(submit)
+                .overlay(alignment: .leading) {
+                    if let suffix = typing.ending(in: browser, offers: offers) {
+                        Text("\(Text(typing.text).foregroundStyle(.clear))\(Text(suffix).foregroundStyle(.secondary))")
+                            .lineLimit(1).allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .onKeyPress(.tab) {
+                    if let site = typing.suggestedSite(in: browser) {
+                        typing.scope(to: site)
+                    } else if !typing.acceptCompletion(in: browser, offers: offers) {
+                        return .ignored
+                    }
+                    return .handled
+                }
+                .onKeyPress(keys: [.return], phases: .down) { press in
+                    press.modifiers == .shift ? typing.alternate(in: browser) : .ignored
+                }
                 .accessibilityIdentifier("address-field")
             if !typing.text.isEmpty {
                 ClearButton { typing.text = "" }
@@ -643,7 +662,13 @@ struct SuggestionRows: View {
             rows.padding(Metrics.floatingPadding)
             // The padding inside the scrolling, so rows pass under the
             // card's round edge rather than cut off square inside it.
-            ScrollView { rows }
+            ScrollViewReader { reader in
+                ScrollView { rows }
+                    .onChange(of: typing.marked(in: offers)) { _, index in
+                        guard offers.indices.contains(index) else { return }
+                        reader.scrollTo(index == 0 ? Row.ID.first : .offer(offers[index].id))
+                    }
+            }
                 .contentMargins(Metrics.floatingPadding, for: .scrollContent)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
@@ -673,8 +698,8 @@ struct SuggestionRows: View {
     }
 
     private var rows: some View {
-        VStack(spacing: 0) {
-            if let site = typing.suggestedSite, !browser.settings.phone.hiddenSites.contains(site.host) {
+        LazyVStack(spacing: 0) {
+            if let site = typing.suggestedSite(in: browser) {
                 Button {
                     typing.scope(to: site)
                 } label: {
@@ -694,7 +719,11 @@ struct SuggestionRows: View {
             let marked = typing.marked(in: offers)
             ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0, marked: $0 == marked) }) { item in
                 row(item.offer, first: item.first, marked: item.marked)
-                    .contextMenu { OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active) }
+                    .contextMenu {
+                        if !item.offer.kind.isCommand {
+                            OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active)
+                        }
+                    }
             }
         }
     }
@@ -709,10 +738,16 @@ struct SuggestionRows: View {
                 pick(offer)
             } label: {
                 HStack(spacing: Metrics.suggestionInset) {
-                    Image(systemName: offer.elsewhere?.kind.symbol ?? symbol(offer.kind))
-                        .font(.footnote)
-                        .frame(width: Metrics.menuSymbol)
-                        .foregroundStyle(Palette.muted)
+                    Group {
+                        if !offer.kind.isCommand, browser.active?.isPrivate != true,
+                           let image = browser.icons.knownIcon(for: offer.url) {
+                            Image(uiImage: image).resizable().scaledToFit().frame(width: 18, height: 18)
+                        } else {
+                            Image(systemName: symbol(offer.kind)).font(.footnote)
+                        }
+                    }
+                    .frame(width: Metrics.menuSymbol)
+                    .foregroundStyle(Palette.muted)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(primary(offer))
                             .font(.body.weight(first ? .medium : .regular))
@@ -723,12 +758,24 @@ struct SuggestionRows: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    if let elsewhere = offer.elsewhere {
-                        Text("On \(elsewhere.deviceName)").font(.footnote).foregroundStyle(Palette.muted)
-                            .lineLimit(1)
+                    if let shortcut = offer.shortcut, UIDevice.current.userInterfaceIdiom == .pad {
+                        Text(shortcut).font(.footnote).foregroundStyle(Palette.muted)
+                    }
+                    if !offer.devices.isEmpty {
+                        HStack(spacing: 4) {
+                            ForEach(offer.devices) { device in
+                                Image(systemName: device.kind.symbol).accessibilityLabel(device.name)
+                            }
+                            if offer.devices.count == 1, let source = offer.devices.first {
+                                ViewThatFits {
+                                    Text("On \(source.name)").fixedSize()
+                                    EmptyView()
+                                }
+                            }
+                        }
+                        .font(.footnote).foregroundStyle(Palette.muted)
                     } else if offer.kind == .open {
-                        Text("Switch to Tab").font(.footnote).foregroundStyle(Palette.muted)
-                            .lineLimit(1)
+                        Text("Switch to Tab").font(.footnote).foregroundStyle(Palette.muted).lineLimit(1)
                     }
                 }
                 .padding(.leading, Metrics.suggestionInset)
@@ -772,19 +819,24 @@ struct SuggestionRows: View {
         case .elsewhere: return "laptopcomputer.and.iphone"
         case .bookmark: return "book"
         case .visited: return "clock"
-        case .known, .command: return "globe"
+        case .known: return "globe"
+        case .command: return "command"
         }
     }
 
     private func primary(_ offer: Suggestion) -> String {
         switch offer.kind {
-        case .search: return offer.key
+        case .search, .searched: return offer.key
         default: return offer.title.isEmpty ? offer.key : offer.title
         }
     }
 
     private func secondary(_ offer: Suggestion) -> String? {
+        if let badge = offer.badge, !badge.isEmpty {
+            return offer.kind == .open ? badge + " · " + offer.key : badge
+        }
         switch offer.kind {
+        case .searched: return offer.title
         case .search: return "Search \(offer.title)"
         case .suggested: return nil
         default: return offer.title.isEmpty ? nil : offer.key
@@ -793,7 +845,8 @@ struct SuggestionRows: View {
 }
 
 /// The sheets the menu opens.
-enum BrowserSheet: String, Identifiable {
+enum BrowserSheet: Hashable, Identifiable {
     case downloads, settings, hidden, spaces, newSpace
-    var id: String { rawValue }
+    case section(SettingsPage), detail(PhoneSetting)
+    var id: Self { self }
 }

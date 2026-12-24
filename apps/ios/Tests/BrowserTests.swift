@@ -262,6 +262,11 @@ struct BrowserTests {
         #expect(typing.query(in: browser) == nil)
         browser.settings.engine = .google
         #expect(typing.query(in: browser)?.words == "fern care")
+        browser.settings.keywords = [Keyword(keyword: "doc", template: "https://docs.example/?q=%s")]
+        typing.text = "  doc salary bands  "
+        #expect(typing.query(in: browser) == nil)
+        #expect(typing.offers(in: browser).first?.url.host == "docs.example")
+        #expect(browser.destination(for: typing.text)?.host == "docs.example")
         typing.text = "https://secret.example/document"
         #expect(typing.query(in: browser) == nil)
         typing.text = "fern care"
@@ -343,9 +348,12 @@ struct BrowserTests {
         let typing = Typing()
         typing.start(over: nil)
         typing.text = "wiki"
-        let wiki = try #require(typing.suggestedSite)
+        let wiki = try #require(typing.suggestedSite(in: b))
         #expect(wiki.name == "Wikipedia")
-        #expect(typing.offers(in: b).first?.url == b.destination(for: "wiki"))
+        let choices = typing.offers(in: b)
+        #expect(typing.site == nil)
+        #expect(choices.first?.url.host == "wikipedia.org")
+        #expect(choices.first { $0.kind == .search }?.url == b.destination(for: "wiki"))
         typing.scope(to: wiki)
         #expect(typing.offers(in: b).isEmpty)
         typing.text = "a.com/?x=1&y=2"
@@ -354,9 +362,9 @@ struct BrowserTests {
         #expect(URLComponents(url: offer.url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value == typing.text)
         typing.removeScope()
         #expect(typing.text == "a.com/?x=1&y=2")
-        #expect(typing.suggestedSite == nil)
+        #expect(typing.suggestedSite(in: b) == nil)
         typing.text = "gh"
-        #expect(typing.suggestedSite?.host == "github.com")
+        #expect(typing.suggestedSite(in: b)?.host == "github.com")
         typing.scope(to: wiki)
         typing.cancel()
         #expect(typing.site == nil)

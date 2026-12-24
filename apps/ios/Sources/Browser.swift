@@ -221,6 +221,7 @@ final class Browser {
         pins.library = library
         self.stores = stores
         self.sessionFile = sessionFile
+        learnedSearches = LearnedSearches(folder: sessionFile?.deletingLastPathComponent(), profile: library.profile.id)
         let home = library.profile.home
         spaceID = home
         mediaRelay.browser = self
@@ -427,7 +428,7 @@ final class Browser {
 
     /// Where typed text goes: an address, a site's shortcut, or a search.
     func destination(for typed: String) -> URL? {
-        Address.destination(for: typed, engine: settings.searchTemplate)
+        Address.destination(for: typed, engine: settings.searchTemplate, keywords: settings.keywords)
     }
 
     /// A tab in front: its space with it, if it is another's.
@@ -723,7 +724,10 @@ final class Browser {
         }
     }
 
+    let learnedSearches: LearnedSearches
+
     func clearHistory(since cutoff: Date?) {
+        learnedSearches.forget(since: cutoff)
         if let cutoff {
             history.forget(since: cutoff)
         } else {
@@ -833,6 +837,7 @@ final class Browser {
         pins.forgetProfile()
         library.adopt([])
         pins.save()
+        learnedSearches.forget(since: nil)
         history.retire()
     }
 

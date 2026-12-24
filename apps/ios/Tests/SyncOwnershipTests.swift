@@ -212,7 +212,9 @@ struct SyncOwnershipTests {
 
     @Test func suggestionsFollowTheEngineBothWays() async {
         let key = "set:search.suggest"
-        let mac = Held("app", [key: "false", "set:search.engine": #""kagi""#])
+        let shortcut = Keyword(keyword: "ex", template: "https://example.org/?q=%s")
+        let mac = Held("app", [key: "false", "set:search.engine": #""kagi""#,
+                               "set:search.keywords": SyncMerge.text([shortcut]) ?? "[]"])
         let desktop = await sync([mac], as: "mac", replica: "mac.sqlite")
         let original = held["app/" + key]
         let phone = browser()
@@ -221,14 +223,22 @@ struct SyncOwnershipTests {
         defer { withExtendedLifetime(syncing) {} }
         #expect(!phone.settings.suggestions && phone.settings.engine == .kagi)
         #expect(held["app/" + key] == original)
+        #expect(phone.settings.keywords == [shortcut])
+        phone.settings.keywords = []
         phone.settings.suggestions = true
         await cloud.refresh()
         await desktop.refresh()
         #expect(mac.items[key] == "true")
+        #expect(mac.items["set:search.keywords"] == "[]")
+        let future = #"[{"format":"newer"}]"#
+        mac.items[Settings.keywordItem] = future
         mac.items[key] = "false"
         await desktop.refresh()
         await cloud.refresh()
         #expect(!phone.settings.suggestions && !Settings(store: defaults).suggestions)
+        await cloud.refresh()
+        await desktop.refresh()
+        #expect(mac.items[Settings.keywordItem] == future)
     }
 
     @Test func aPhoneThatAlreadySyncedKeepsTheMacsSuggestionChoice() async {

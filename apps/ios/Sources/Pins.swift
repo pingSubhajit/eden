@@ -122,6 +122,16 @@ final class PinStore {
         PinLists.row(own: catalog.pins(of: space), shared: shared, showing: showingShared)
     }
 
+    /// One lookup table per field update, even when several spaces are open.
+    func indexByID() -> [UUID: PinDef] {
+        var index: [UUID: PinDef] = [:]
+        for pin in shared { index[pin.id] = pin }
+        for (space, pins) in catalog.bySpace where owns(space) {
+            for pin in pins where index[pin.id] == nil { index[pin.id] = pin }
+        }
+        return index
+    }
+
     /// A pin, wherever it is kept.
     func def(_ id: UUID) -> PinDef? {
         if let pin = shared.first(where: { $0.id == id }) { return pin }

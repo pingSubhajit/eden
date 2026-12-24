@@ -101,13 +101,8 @@ enum AddressCommand: Equatable {
     /// What you'd type to reach it. The first is what the list shows.
     var aliases: [String] {
         switch self {
-        case .settings: return ["settings", "preferences"]
-        case .newTab: return ["new tab"]
-        case .newPrivateTab: return ["new private tab", "private tab"]
-        case .newSpace: return ["new space"]
-        case .history: return ["history"]
-        case .downloads: return ["downloads"]
-        case .passwords: return ["passwords"]
+        case .settings, .newTab, .newPrivateTab, .newSpace, .history, .downloads, .passwords:
+            return FieldCommand(rawValue: suggested.id)?.aliases ?? []
         case .menu(let id): return [Command.named(id)?.title ?? id]
         case .page(let page): return ["\(page.title) Settings"]
         case .extensionButton(_, let name): return ["Open \(name)"]
@@ -179,8 +174,8 @@ enum AddressCommand: Equatable {
             if #available(macOS 15.4, *), available(in: browser) {
                 Extensions.shared.press(id, in: browser)
             }
-        case .group(let id): browser.openGroup(id)
-        case .space(let id): browser.switchSpace(to: id)
+        case .group(let id): if browser.active?.shy != true { browser.openGroup(id) }
+        case .space(let id): if browser.active?.shy != true { browser.switchSpace(to: id) }
         case .copiedLink(let change): browser.followCopiedLink(change)
         case .page(let page):
             browser.settingsPage = page
@@ -215,27 +210,17 @@ enum AddressCommand: Equatable {
     /// whole thing: a command must not take a search from anyone, so
     /// "settings for gmail" or "sett" still searches.
     static func matching(_ typed: String, in browser: Browser) -> AddressCommand? {
-        let needle = typed.trimmingCharacters(in: .whitespaces).lowercased()
-        return allCases.first { $0.available(in: browser) && $0.aliases.contains(needle) }
+        word(typed, in: browser, partial: false)
     }
 
-    /// A command that partly matches: "down", "dwn" or "downlaods" for
-    /// Downloads. From three letters, and only offered, never run on Return.
     static func near(_ typed: String, in browser: Browser) -> AddressCommand? {
-        let needle = typed.trimmingCharacters(in: .whitespaces).lowercased()
-        guard needle.count >= 3, matching(needle, in: browser) == nil else { return nil }
-        let word = Fuzzy.Word(Array(needle.utf8))
-        let available = allCases.filter { $0.available(in: browser) }
-        // Closest match first, then the order above.
-        let tests: [(String) -> Bool] = [
-            { $0.hasPrefix(needle) || $0.split(separator: " ").contains { $0.hasPrefix(needle) } },
-            { $0.split(separator: " ").contains { Fuzzy.abbreviates(needle, $0) } },
-            word.nearly(in:),
-        ]
-        for test in tests {
-            if let found = available.first(where: { $0.aliases.contains(where: test) }) { return found }
-        }
-        return nil
+        word(typed, in: browser, partial: true)
+    }
+
+    private static func word(_ typed: String, in browser: Browser, partial: Bool) -> AddressCommand? {
+        let available = allCases.filter { $0.available(in: browser) }.compactMap { FieldCommand(rawValue: $0.suggested.id) }
+        guard let word = FieldCommand.match(typed, available: available, partial: partial) else { return nil }
+        return AddressCommand(.init(word.rawValue))
     }
 
     /// Menu commands that make no sense from the field: it is already open,

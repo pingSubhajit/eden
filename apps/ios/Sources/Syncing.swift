@@ -457,8 +457,13 @@ final class AppScope: SyncScope {
 
     func snapshot(agreed: [String: String]) -> [String: String] {
         if !owned { takeOwnership(of: agreed) }
-        browser.settings.adoptSuggestions(from: agreed)
+        browser.settings.adoptSearchSettings(from: agreed)
         var items = browser.settings.syncItems
+        // A newer build may use a format this one cannot apply. An old
+        // local list would otherwise look like a new edit on every capture.
+        if let text = agreed[Settings.keywordItem], Settings.shortcuts(text) == nil {
+            items[Settings.keywordItem] = nil
+        }
         FirstRun.record(finished: Store.settings.bool(forKey: FirstRun.seen), agreed: agreed, in: &items)
         if !owned { for key in Settings.spaceSettings { items[key] = nil } }
         let tabs = openTabs(agreed: agreed[own])
@@ -489,6 +494,7 @@ final class AppScope: SyncScope {
         // Asks of this device, to close a page or open one: never written
         // here, deleted everywhere once acted on.
         if SyncItems.asks(key, of: syncing.device) { return true }
+        if key == Settings.keywordItem { return Settings.shortcuts(text) != nil }
         if key == Settings.suggestionItem { return SyncMerge.value(Bool.self, text) != nil }
         guard Settings.synced.contains(key) else { return false }
         return owned || !Settings.spaceSettings.contains(key)
@@ -526,7 +532,8 @@ final class AppScope: SyncScope {
             // A pin at its home is the pin, which every device has already;
             // gone on to another page, it is that page.
             if PinDef.atHome(browser.pinDef(of: tab)?.homeURL, showing: url) { continue }
-            let page = DeviceTabs.Page(url: url.absoluteString, title: tab.title, space: space,
+            let title = tab.pin == nil ? tab.displayTitle : tab.title
+            let page = DeviceTabs.Page(url: url.absoluteString, title: title, space: space,
                                        scroll: DeviceTabs.Page.scroll(tab.readFraction), reading: tab.isReading ? true : nil,
                                        group: tab.group?.id, tabID: tab.id)
             let inFront = tab.id == browser.frontForSync && (browser.profiles?.current ?? browser) === browser

@@ -318,7 +318,7 @@ struct PhoneBrowser: View {
                         }
                         .transition(.scale(scale: 0.98, anchor: .bottom).combined(with: .opacity))
                     }
-                    editorRow
+                    editorRow(offers)
                 }
                 .padding(.bottom, Metrics.barLift)
                 // A tap between the card and the field is the typing's, not
@@ -629,9 +629,10 @@ struct PhoneBrowser: View {
     }
 
     /// Typing: the field over the keyboard, grown from the one at rest.
-    private var editorRow: some View {
+    private func editorRow(_ offers: [Suggestion]) -> some View {
         HStack(spacing: Metrics.barGap) {
-            AddressEditor(typing: typing, focus: $focused, height: Metrics.bar) {
+            AddressEditor(browser: browser, offers: offers, typing: typing, focus: $focused,
+                          height: Metrics.bar, isPrivate: browser.active?.isPrivate == true) {
                 typing.submit(in: browser)
             }
             .glassEffect(.regular, in: .capsule)
@@ -1180,6 +1181,8 @@ struct BrowserSheets: View {
         case .spaces: SpacesSheet(browser: browser)
         case .newSpace: SpaceForm(browser: browser, editing: nil) {}
         case .downloads: DownloadsSheet(downloads: browser.downloads)
+        case .section(let page): SettingsSheet(settings: browser.settings, browser: browser, page: page)
+        case .detail(let setting): SettingsSheet(settings: browser.settings, browser: browser, detail: setting)
         case .settings: SettingsSheet(settings: browser.settings, browser: browser)
         case .hidden:
             if let tab = browser.active { HiddenSheet(browser: browser, tab: tab, curtain: browser.curtain) }

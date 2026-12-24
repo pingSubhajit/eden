@@ -140,8 +140,13 @@ final class EngineSuggestTests: XCTestCase {
         XCTAssertNil(browser.engineQuestion(for: "coffee"), "a custom engine has nowhere to ask")
         browser.prefs.engine = .duckduckgo
 
+        let regularPage = try XCTUnwrap(URL(string: "https://payroll.example/"))
+        browser.history.record(regularPage, title: "Payroll")
         browser.newShyTab()
         XCTAssertEqual(browser.active?.shy, true)
+        let places = browser.placeOffers(for: "payr")
+        XCTAssertFalse(places.offers.contains { $0.url == regularPage })
+        XCTAssertNil(places.ending)
         XCTAssertNil(browser.engineQuestion(for: "coffee"), "a private tab never asks")
     }
 
@@ -202,16 +207,16 @@ final class EngineSuggestTests: XCTestCase {
             trace("https://evil.example/search/?q=naruto%20elsewhere"),
             trace("https://www.reddit.com/search/?q=naruto"),
         ]
-        XCTAssertEqual(SiteSearch.pastSearches(on: reddit, in: traces),
+        XCTAssertEqual(SearchHistory.pastSearches(on: reddit, in: traces),
                        ["naruto ending", "naruto vs one piece", "boruto", "naruto"],
                        "Reddit's own search only, each once, newest first; a subreddit's or another site's isn't")
-        XCTAssertEqual(SiteSearch.words(in: URL(string: "https://www.google.com/search?q=naruto+shippuden&sca_esv=1")!,
+        XCTAssertEqual(SearchHistory.words(in: URL(string: "https://www.google.com/search?q=naruto+shippuden&sca_esv=1")!,
                                         searchedOn: SearchSite(name: "Google", host: "google.com",
                                                                template: "https://www.google.com/search?q=%s")),
                        "naruto shippuden", "a page's other parameters don't matter")
-        XCTAssertNil(SiteSearch.words(in: URL(string: "https://www.reddit.com/r/Naruto/")!, searchedOn: reddit))
+        XCTAssertNil(SearchHistory.words(in: URL(string: "https://www.reddit.com/r/Naruto/")!, searchedOn: reddit))
         let spotify = SearchSite(name: "Spotify", host: "open.spotify.com", template: "https://open.spotify.com/search/%s")
-        XCTAssertEqual(SiteSearch.pastSearches(on: spotify, in: [trace("https://open.spotify.com/search/daft%20punk"),
+        XCTAssertEqual(SearchHistory.pastSearches(on: spotify, in: [trace("https://open.spotify.com/search/daft%20punk"),
                                                                    trace("https://open.spotify.com/search/daft%20punk/albums")]),
                        ["daft punk"], "words at the end of the path, and only there")
     }

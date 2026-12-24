@@ -6,6 +6,7 @@ import AppKit
 /// the field and its list watch it, and nothing else has to.
 @MainActor
 final class FieldState: ObservableObject {
+    var fillRequest: Int?
     @Published var typed = ""
     @Published var offers: [Suggestion] = []
     @Published var ending: String?
@@ -348,16 +349,33 @@ struct Omnibox: View {
     /// it starts life knowing come without the weight of one. Rows come and
     /// go at once, as Zen's do: the panel grows down to hold them.
     private var list: some View {
-        VStack(spacing: Row.pitch) {
+        LazyVStack(spacing: Row.pitch) {
             if let site = browser.siteOffer {
                 SiteOfferRow(site: site)
                     .contentShape(Rectangle())
                     .onTapGesture { if showing { _ = browser.lockSiteOffer() } }
             }
             ForEach(Array(browser.offers.enumerated()), id: \.element.id) { index, offer in
-                Row(offer: offer, picked: browser.picked == index, wide: !listOnly, context: browser.context(for: offer))
-                    .contentShape(Rectangle())
-                    .onTapGesture { if showing { browser.take(offer) } }
+                HStack(spacing: 0) {
+                    Row(offer: offer, picked: browser.picked == index, wide: !listOnly, context: browser.context(for: offer))
+                        .contentShape(Rectangle())
+                        .onTapGesture { if showing { browser.take(offer) } }
+                    if let words = offer.filling(browser.typed) {
+                        Button { browser.fillField(words) } label: {
+                            Image(systemName: "arrow.up.left").frame(width: 30, height: Row.height)
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Palette.muted)
+                        .accessibilityLabel("Fill In \(offer.key)")
+                    }
+                }
+                .contextMenu {
+                    if Continuity.page(offer.url) != nil, !offer.kind.isCommand {
+                        Button("Open in New Tab") {
+                            browser.openInBackground(offer)
+                        }
+                    }
+                }
             }
         }
         .padding(.horizontal, Row.listInset)
@@ -459,9 +477,6 @@ struct Omnibox: View {
                 // Words you searched this site for before: yours, not the
                 // site's, so a mark of their own.
                 symbol("clock.arrow.circlepath")
-            case .elsewhere:
-                // Open on another of your devices: that device.
-                symbol(offer.elsewhere?.kind.symbol ?? "laptopcomputer")
             default:
                 // A place — open or visited — wears its site's icon, as it
                 // does in History and the column: from what
@@ -543,11 +558,19 @@ struct Omnibox: View {
                     .font(.system(size: 12))
                     .foregroundStyle(Palette.muted)
             }
-            if let elsewhere = offer.elsewhere {
-                Text("On \(elsewhere.deviceName)")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.muted)
-                    .lineLimit(1)
+            if !offer.devices.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(offer.devices) { source in
+                        Image(systemName: source.kind.symbol)
+                            .accessibilityLabel(source.name)
+                            .help(source.name)
+                    }
+                    if offer.devices.count == 1, let source = offer.devices.first, wide {
+                        Text("On \(source.name)").lineLimit(1).frame(maxWidth: 145, alignment: .leading)
+                    }
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(Palette.muted)
             }
             if offer.kind == .open, offer.tab != nil {
                 // Zen's: the words, quiet until the row is picked, and an
@@ -933,7 +956,7 @@ struct AddressField: NSViewRepresentable {
             ]
             // A draft come back to its blank tab is carried on, not typed
             // over: the caret after it. An address ⌘L raises is selected whole.
-            if browser.active?.isBlank == true, !browser.typed.isEmpty {
+            if browser.typing.fillRequest == browser.focusRequest || (browser.active?.isBlank == true && !browser.typed.isEmpty) {
                 select(from: browser.typed.count, in: field)
             } else {
                 editor.selectAll(nil)

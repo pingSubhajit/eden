@@ -113,11 +113,19 @@ extension Browser {
         }
         guard !open.isEmpty else { return offers }
         let shown = Set(open.map { History.identity(for: $0.url) })
-        let places = offers.filter { $0.tab != nil || !shown.contains(History.identity(for: $0.url)) }
+        let places = offers.filter { $0.kind.isCommand || $0.kind == .search || !shown.contains(History.identity(for: $0.url)) }
         if pair != nil { return open + places }
-        // The row Return takes stays first, whatever it is.
-        guard let first = offers.first else { return open }
-        return [first] + open + places.filter { $0.id != first.id }
+        // Keep the default action first. A typed address already open
+        // can be older than several partial matches on the same host.
+        if let url = Address.url(from: typed), let exact = open.firstIndex(where: { $0.opens(url) }) {
+            open.insert(open.remove(at: exact), at: 0)
+            return Array(open.prefix(6)) + places + open.dropFirst(6)
+        }
+        var list = places
+        let first = list.isEmpty ? 0 : 1
+        list.insert(contentsOf: open.prefix(6), at: first)
+        list += open.dropFirst(6)
+        return list
     }
 
     /// The tab groups and spaces whose names hold what is typed, offered as
@@ -126,7 +134,7 @@ extension Browser {
     /// say. Two of each at most, and only once two letters are typed.
     func groupAndSpaceOffers(for typed: String, after offers: [Suggestion]) -> [Suggestion] {
         let needle = typed.trimmingCharacters(in: .whitespaces).lowercased()
-        guard needle.count >= 2, !offers.isEmpty else { return offers }
+        guard active?.shy != true, needle.count >= 2, !offers.isEmpty else { return offers }
         let groups = prefs.usesTabGroups
             ? tabGroups.filter { $0.name.lowercased().contains(needle) }.prefix(2).map { AddressCommand.group($0.id) }
             : []
@@ -154,6 +162,7 @@ extension Browser {
     /// open tab is in; Open for a group or a space, with where it is; the
     /// link a clipboard row would visit.
     func context(for offer: Suggestion) -> Omnibox.Row.Context {
+        if let badge = offer.badge, !badge.isEmpty { return .init(badge: badge) }
         if offer.kind == .open, let id = offer.tab, let tab = tabs.first(where: { $0.id == id }),
            let group = group(of: tab), let name = tabGroups.first(where: { $0.id == group })?.name {
             return .init(badge: name)
