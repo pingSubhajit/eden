@@ -68,5 +68,9 @@ final class SpaceThemeTests: XCTestCase {
         XCTAssertEqual(space.themeColours.first, stops.first)
         XCTAssertNotEqual(space.themeColours[1], stops[1])
         XCTAssertEqual(space.themeColours.last, stops.last)
+        // At no opacity the new colour would never show.
+        space.setThemeOpacity(0)
+        space.moveColour(1, to: ThemePoint(hue: 90, radius: 0.5))
+        XCTAssertGreaterThan(space.themeOpacity, 0)
     }
 }

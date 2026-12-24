@@ -13,6 +13,12 @@ public struct SpaceThemePicker<Ground: View>: View {
     @State private var page = 0
     @State private var dragging: Int?
     @State private var selection = 0
+    /// From the pointer to the middle of the handle it picked up.
+    @State private var grab = CGSize.zero
+    /// Where the handles were put, for as long as the colours stay the same.
+    /// A colour can't give its place back: white and black have no hue, and
+    /// near them a rounded one is several points out.
+    @State private var placed: (colours: [String], points: [ThemePoint])?
 
     public init(space: Binding<Space>, scheme: Binding<ColorScheme?>, wide: Bool = false, sidebar: Bool = false,
                 tick: @escaping () -> Void,
@@ -27,6 +33,10 @@ public struct SpaceThemePicker<Ground: View>: View {
     }
 
     private var colours: [String] { space.themeColours }
+    private var points: [ThemePoint] {
+        if let placed, placed.colours == colours { return placed.points }
+        return colours.map(ThemePoint.init(hex:))
+    }
     private var empty: Bool { colours.isEmpty }
     private var spring: Animation? { reduced ? nil : .spring(duration: 0.4, bounce: 0.3) }
     #if os(macOS)
@@ -86,8 +96,7 @@ public struct SpaceThemePicker<Ground: View>: View {
                 let radius = max(1, size / 2 - target - (sidebar ? 19 : 24))
                 let centre = CGPoint(x: size / 2, y: size / 2)
                 let stops = colours
-                let positions = stops.map { hex in
-                    let point = ThemePoint(hex: hex)
+                let positions = points.map { point in
                     let radians = point.hue * .pi / 180
                     return CGPoint(x: centre.x + cos(radians) * point.radius * radius,
                                    y: centre.y + sin(radians) * point.radius * radius)
@@ -97,7 +106,7 @@ public struct SpaceThemePicker<Ground: View>: View {
                         .accessibilityElement()
                         .accessibilityLabel("Add a colour")
                         .accessibilityHidden(!empty)
-                        .accessibilityAction { space.moveColour(0, to: ThemePoint(hue: 165, radius: 0.5)) }
+                        .accessibilityAction { move(0, to: ThemePoint(hue: 165, radius: 0.5)) }
                     if positions.count > 1 {
                         Path { path in
                             path.addLines(positions)
@@ -121,11 +130,16 @@ public struct SpaceThemePicker<Ground: View>: View {
                         index = hit ?? 0
                         dragging = index
                         selection = index
-                        if hit != nil { return }
+                        if let hit {
+                            grab = CGSize(width: positions[hit].x - drag.startLocation.x,
+                                          height: positions[hit].y - drag.startLocation.y)
+                            return
+                        }
+                        grab = .zero
                     }
-                    let x = drag.location.x - centre.x, y = drag.location.y - centre.y
+                    let x = drag.location.x + grab.width - centre.x, y = drag.location.y + grab.height - centre.y
                     let point = ThemePoint(hue: atan2(y, x) * 180 / .pi, radius: hypot(x, y) / radius)
-                    withAnimation(drag.translation == .zero ? spring : nil) { space.moveColour(index, to: point) }
+                    withAnimation(drag.translation == .zero ? spring : nil) { move(index, to: point) }
                 }.onEnded { _ in withAnimation(spring) { dragging = nil } })
             }
             VStack {
@@ -143,6 +157,14 @@ public struct SpaceThemePicker<Ground: View>: View {
         .aspectRatio(1, contentMode: .fit)
     }
 
+    private func move(_ index: Int, to point: ThemePoint) {
+        var next = space
+        let points = next.themePoints(points, moving: index, to: point)
+        next.moveColour(index, to: point)
+        placed = (next.themeColours, points)
+        space = next
+    }
+
     private func point(_ index: Int, hex: String) -> some View {
         let active = index == selection
         let size: CGFloat = sidebar ? (active ? 32 : 26) : (active ? 46 : 36)
@@ -155,8 +177,9 @@ public struct SpaceThemePicker<Ground: View>: View {
             .accessibilityLabel("Colour \(index + 1)")
             .accessibilityValue(hex)
             .accessibilityAdjustableAction { direction in
-                let p = ThemePoint(hex: hex)
-                space.moveColour(index, to: ThemePoint(hue: p.hue + (direction == .increment ? 10 : -10), radius: p.radius))
+                guard points.indices.contains(index) else { return }
+                let p = points[index]
+                move(index, to: ThemePoint(hue: p.hue + (direction == .increment ? 10 : -10), radius: p.radius))
             }
             .accessibilityAction(named: "Remove Colour") { remove(index) }
             .contextMenu {
@@ -293,6 +316,7 @@ public struct SpaceThemePicker<Ground: View>: View {
                             $0.harmony = nil
                             $0.colours[min(selection, $0.colours.count - 1)] = pick.hex
                         }
+                        space.showColour()
                     } label: {
                         dot(size: size, selected: colours.indices.contains(selection) && colours[selection] == pick.hex) {
                             Circle().fill(Self.colour(pick.hex))

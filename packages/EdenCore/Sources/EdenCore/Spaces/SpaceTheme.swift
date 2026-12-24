@@ -124,6 +124,13 @@ extension Space {
                 $0.angle = previous.angle
             }
         }
+        showColour()
+    }
+
+    /// A colour picked while the opacity is at nothing would change nothing
+    /// on screen, so it comes back at the strength a first colour has.
+    mutating func showColour() {
+        if look != nil, themeOpacity == 0 { setThemeOpacity(0.4) }
     }
 
     mutating func setThemeOpacity(_ amount: Double) {
@@ -154,22 +161,31 @@ extension Space {
         }
     }
 
+    /// Where every handle sits once one has moved. In a harmony the others
+    /// turn with it.
+    func themePoints(_ points: [ThemePoint], moving index: Int, to point: ThemePoint) -> [ThemePoint] {
+        guard points.indices.contains(index) else { return points.isEmpty ? [point] : points }
+        if let offsets = themeHarmony?.offsets {
+            let radius = min(0.98, max(0.16, point.radius))
+            return offsets.map { ThemePoint(hue: point.hue + $0 - offsets[index], radius: radius) }
+        }
+        var next = points
+        next[index] = point
+        return next
+    }
+
     mutating func moveColour(_ index: Int, to point: ThemePoint) {
         let colours = themeColours
         if colours.isEmpty {
             gradient = SpaceGradient(colours: [point.hex, point.hex])
             setThemeOpacity(0.4)
         } else if colours.indices.contains(index) {
-            let offsets = themeHarmony?.offsets
+            let turned = themeHarmony == nil ? nil
+                : themePoints(colours.map(ThemePoint.init(hex:)), moving: index, to: point).map(\.hex)
             changeTheme { next in
-                if let offsets {
-                    next.colours = offsets.map {
-                        ThemePoint(hue: point.hue + $0 - offsets[index], radius: min(0.98, max(0.16, point.radius))).hex
-                    }
-                } else {
-                    next.colours[index] = point.hex
-                }
+                if let turned { next.colours = turned } else { next.colours[index] = point.hex }
             }
+            showColour()
         }
     }
 
