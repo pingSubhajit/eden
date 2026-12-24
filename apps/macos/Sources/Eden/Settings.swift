@@ -556,7 +556,7 @@ struct SettingsPanel: View {
         case "window.glass": Switch(on: $prefs.glass)
         case "window.glass.pages": Switch(on: $prefs.glassPages)
         case "window.glass.style":
-            Segmented(options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
+            Segmented(label: "Glass style", options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
         case "window.glass.clear":
             Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Transparency")
         case "window.glass.grain":
@@ -571,8 +571,8 @@ struct SettingsPanel: View {
         case "sidebar.player": Switch(on: $prefs.showsPlayer)
         case SpotifyPlayer.settingKey: Switch(on: $prefs.showsSpotifyPlayer)
         case SpotifyRowStyle.key:
-            Segmented(options: SpotifyRowStyle.allCases.map { ($0, $0.title) }, selection: $prefs.spotifyRowStyle)
-        case "glyph": Segmented(options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
+            Segmented(label: "Spotify row", options: SpotifyRowStyle.allCases.map { ($0, $0.title) }, selection: $prefs.spotifyRowStyle)
+        case "glyph": Segmented(label: "Tabs show", options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
         case "tabs.reading": Switch(on: $prefs.showsReading)
         case "tabs.give": Switch(on: $prefs.tabsGive)
         case "motion.light": Switch(on: $prefs.lightMotion)
@@ -602,7 +602,7 @@ struct SettingsPanel: View {
         case "tabs.memory": Switch(on: $prefs.showsTabMemory)
         case "tabs.sleep":
             VStack(alignment: .leading, spacing: 7) {
-                Segmented(options: SleepChoice.allCases.map { ($0, $0.title) }, selection: $prefs.sleepChoice, wide: true)
+                Segmented(label: "Sleep tabs", options: SleepChoice.allCases.map { ($0, $0.title) }, selection: $prefs.sleepChoice, wide: true)
                     .frame(maxWidth: 340)
                 Text(prefs.sleepChoice.detail)
                     .font(.system(size: 11))
@@ -656,9 +656,9 @@ struct SettingsPanel: View {
         case "links.little.tabs": Switch(on: $prefs.littleFindsTabs)
         case "reader.twins": Switch(on: $prefs.readsTwins)
         case "reader.follows": Switch(on: $prefs.readerFollowsLook)
-        case "float.style": Segmented(options: FloatStyle.allCases.map { ($0, $0.title) }, selection: $prefs.floatStyle)
+        case "float.style": Segmented(label: "Floating video", options: FloatStyle.allCases.map { ($0, $0.title) }, selection: $prefs.floatStyle)
         case "float.own":
-            Segmented(options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
+            Segmented(label: "Float the video on its own", options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
                 .frame(maxWidth: 340)
         case "float.minimize": Switch(on: $prefs.floatMinimizes)
         case "media.click": Switch(on: $prefs.waitsForPlay)
@@ -671,7 +671,7 @@ struct SettingsPanel: View {
             // The number itself takes it back to 100%.
             Steps(stops: Preferences.zooms, value: $prefs.pageZoom, home: 1) { "\(Int(($0 * 100).rounded()))%" }
         case "find.center": Switch(on: $prefs.findCenters)
-        case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
+        case "pages.120": Segmented(label: "Pages at 120 Hz", options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "pages.capture": Switch(on: $prefs.capturesPages)
         case "sites.styles": SiteStylesControl(prefs: prefs)
         case "autocorrect": Switch(on: $prefs.autocorrect)
@@ -1127,11 +1127,7 @@ extension View {
     /// A menu of choices in a row, as wide as the longest of them where
     /// there is room, and narrower where there isn't.
     func settingsMenu() -> some View {
-        let menu = labelsHidden().pickerStyle(.menu)
-        return ViewThatFits(in: .horizontal) {
-            menu.fixedSize()
-            menu
-        }
+        NoWiderThanItWants { labelsHidden().pickerStyle(.menu) }
     }
 }
 
@@ -1173,24 +1169,13 @@ struct SettingRow<Control: View>: View {
     @State private var open = false
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            if !wide {
-                HStack(alignment: .center, spacing: 12) {
-                    tile
-                    // What the words need to stay readable beside a control.
-                    words.frame(minWidth: 110, idealWidth: 110, alignment: .leading)
-                    Spacer(minLength: 8)
-                    control().fixedSize(horizontal: true, vertical: false)
-                }
-            }
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 12) {
-                    tile
-                    words
-                    Spacer(minLength: 8)
-                }
+        HStack(alignment: .center, spacing: 12) {
+            tile
+            WordsAndControl(gap: 32, under: wide) {
+                // As tall as the tile, so a control under a single line
+                // keeps clear of the tile too.
+                words.frame(minHeight: 26)
                 control()
-                    .padding(.leading, 38)
             }
         }
         .padding(.leading, 14)
@@ -1266,11 +1251,8 @@ struct Pictures<Option: Hashable>: View {
     @Binding var selection: Option
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .top, spacing: 14) { choices }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 82, maximum: 82), spacing: 14, alignment: .top)],
-                      alignment: .leading, spacing: 14) { choices }
-        }
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 82, maximum: 82), spacing: 14, alignment: .top)],
+                  alignment: .leading, spacing: 14) { choices }
     }
 
     private var choices: some View {
@@ -1424,6 +1406,8 @@ private struct LookPicture: View {
 /// A row of choices in a grey track, one of them lifted out in white. The
 /// white slides to the one you pick rather than appearing there.
 struct Segmented<Option: Hashable>: View {
+    /// What is being chosen, for VoiceOver: the menu shows only the choice.
+    let label: String
     let options: [(Option, String)]
     @Binding var selection: Option
     /// True when the control has the whole width to itself, so the choices
@@ -1437,7 +1421,7 @@ struct Segmented<Option: Hashable>: View {
         // some of them cut short or past the edge.
         ViewThatFits(in: .horizontal) {
             track
-            Picker("", selection: $selection) {
+            Picker(label, selection: $selection) {
                 ForEach(options, id: \.0) { option, title in Text(title).tag(option) }
             }
             .settingsMenu()
