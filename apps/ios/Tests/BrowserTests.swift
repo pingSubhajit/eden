@@ -1,7 +1,6 @@
 import EdenCore
 import Foundation
 import LocalAuthentication
-import Observation
 import Testing
 import WebKit
 @testable import Eden
@@ -790,24 +789,27 @@ struct BrowserTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
-    func closingAPrivateDataDownloadDeletesTheFile() async throws {
+    /// The page names its file: for one without a name WebKit first opens
+    /// the system's list of file types, which has taken a busy simulator
+    /// 39 seconds.
+    @Test func closingAPrivateDataDownloadDeletesTheFile() async throws {
         let b = browser()
         let page = b.newTab(private: true)
-        try #require(b.go("data:application/octet-stream;base64,SGVsbG8=", in: page))
-        _ = page.webView
-
-        // WebKit can take several seconds to hand over even a small file.
-        // Follow this tab's download through both registration and completion.
-        let states = Observations {
-            b.downloads.privateItems.first { $0.privateTab == page.id }?.state
+        page.webView.loadHTMLString("<title>In</title><a download=notes.txt href='data:text/plain,Hello'>Notes</a>",
+                                    baseURL: a)
+        try await arrival(of: "the page") { page.title == "In" && !page.isLoading }
+        // A tab of its own now, as one sent to an address is.
+        b.admitDestination(page)
+        _ = await page.ask("document.querySelector('a').click()")
+        try await arrival(of: "the download") {
+            b.downloads.privateItems.contains { $0.privateTab == page.id && !$0.isGoing }
         }
-        let result = await states.compactMap { $0 }.first { @Sendable state in state != .going }
-        guard case .done(let file) = result else {
-            Issue.record("The private download did not finish.")
-            return
-        }
+        let file = try #require(b.downloads.privateItems.first?.file, "The private download did not finish.")
         #expect(try Data(contentsOf: file) == Data("Hello".utf8))
+        // As a tab whose first address was the file is left: with no page to
+        // go back to, and still the one its file goes with.
+        #expect(page.returnFromDownload(to: nil) === page)
+        #expect(page.url == nil && b.privateTabs.contains { $0 === page })
         b.settings.phone.lockPrivate = true
         let profiles = Profiles(personal: b, file: folder.appendingPathComponent("profiles.json"))
         let work = try #require(profiles.add("Work"))
