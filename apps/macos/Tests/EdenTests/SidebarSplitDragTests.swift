@@ -104,6 +104,29 @@ final class SidebarSplitDragTests: XCTestCase {
         XCTAssertEqual(browser.tabs.map(\.id), t.map(\.id), "back where it was")
     }
 
+    /// The press on "three" is over, and "one" was gone back to without the
+    /// pointer (⌘1). Its split picked up by the end of a line, where no
+    /// press opens anything, owes nothing to that click.
+    func testAnEarlierClicksTabIsNotBroughtBack() async throws {
+        let (browser, t, window) = try await setUp()
+        browser.pair(t[1], with: t[0], on: .right)
+        browser.select(t[0])
+        try await settle()
+        let three = rowPoint(2, in: window)
+        try await send(.leftMouseDown, at: three, in: window)
+        try await send(.leftMouseUp, at: three, in: window)
+        XCTAssertEqual(browser.activeID, t[2].id, "the click opened it")
+        browser.select(t[0])
+        try await settle()
+        let edge = NSPoint(x: window.frame.width - 600 - 13, y: rowPoint(0, in: window).y)
+        try await carry(from: edge, toPage: 0.5, in: window)
+        XCTAssertNotNil(TabDrag.shared.source(of: t[0]), "the split is carried")
+        XCTAssertEqual(browser.activeID, t[0].id, "the page on screen stays")
+        TabDrag.shared.cancel()
+        try await send(.leftMouseUp, at: pagePoint(0.5, in: window), in: window)
+        try await settle()
+    }
+
     private func carry(from: CGFloat, to: CGFloat, x: CGFloat, in window: NSWindow) async throws {
         try await send(.leftMouseDown, at: from, x: x, in: window)
         for y in stride(from: from - 2, through: to, by: -2) {
@@ -157,7 +180,10 @@ final class SidebarSplitDragTests: XCTestCase {
     /// page to `share` of its width, 6 points a move, so it never reads as
     /// at rest on the way.
     private func carry(row: Int, toPage share: CGFloat, in window: NSWindow) async throws {
-        let start = rowPoint(row, in: window)
+        try await carry(from: rowPoint(row, in: window), toPage: share, in: window)
+    }
+
+    private func carry(from start: NSPoint, toPage share: CGFloat, in window: NSWindow) async throws {
         let end = pagePoint(share, in: window)
         try await send(.leftMouseDown, at: start, in: window)
         var x = start.x

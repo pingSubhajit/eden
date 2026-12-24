@@ -493,10 +493,12 @@ struct TabPress: ViewModifier {
     /// letting go wasn't moved at all.
     static let travel: CGFloat = 4
 
-    /// When the last press opened its tab, until the next press (or the
-    /// release, after a drag). A tab carried from it onto the page asks (see
-    /// TabDrag.begin): the page under the hand is then its own, with
-    /// nothing to split.
+    /// When the press under way opened its tab, until its release. A tab
+    /// carried from it onto the page asks (see TabDrag.begin): the page
+    /// under the hand is then its own, with nothing to split. Kept past the
+    /// release, a click was still answered for by a later carry picked up
+    /// where no press is heard, such as the end of a split's line: the tab
+    /// clicked before came back over the page being carried.
     private(set) static var openedAt: TimeInterval?
 
     func body(content: Content) -> some View {
@@ -508,13 +510,10 @@ struct TabPress: ViewModifier {
                 // did stands until the release, so the release can't take
                 // it for a fresh click on the tab now on screen.
                 if NSEvent.pressedMouseButtons & 1 != 0 {
-                    TabPress.untilRelease { selected = false; TabPress.openedAt = nil }
+                    TabPress.untilRelease { selected = false }
                     return
                 }
                 // The row's release handler must see which press selected it.
-                // `openedAt` stays until the next press: an event made by a
-                // test has no button down, and a drag it carries on with
-                // still asks.
                 DispatchQueue.main.async { selected = false }
                 return
             }
@@ -523,7 +522,12 @@ struct TabPress: ViewModifier {
                   !TabPress.otherButton else { return }
             selected = !active
             if selected {
-                TabPress.openedAt = ProcessInfo.processInfo.systemUptime
+                let opened = ProcessInfo.processInfo.systemUptime
+                TabPress.openedAt = opened
+                // By the button's own event, not this press giving way,
+                // which a drag also does. A press that came right after may
+                // have opened a tab by then: that one is its own.
+                TabPress.untilRelease { if TabPress.openedAt == opened { TabPress.openedAt = nil } }
                 act()
             }
         }, perform: {})
