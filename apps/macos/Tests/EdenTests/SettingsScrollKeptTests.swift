@@ -60,6 +60,52 @@ final class SettingsScrollKeptTests: XCTestCase {
         XCTAssertEqual(again.contentView.bounds.origin.y, 500, accuracy: 1)
     }
 
+    /// A narrow page makes some rows taller and others not.
+    func testANewWidthKeepsTheRowBeingRead() async throws {
+        _ = NSApplication.shared
+        let rows = GeometryReader { space in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(0..<80) { row in
+                        let grows = space.size.width < 400 && (row < 20 || row >= 60)
+                        Color.clear.frame(height: grows ? 60 : 30).keptRow()
+                    }
+                }
+                .scrollKept(nil) { _ in }
+            }
+        }
+        let window = NSWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 300, height: 400),
+                              styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: rows)
+        defer { window.contentView = nil; window.close() }
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(700))
+        let scroll = try XCTUnwrap(sectionScroll(in: try XCTUnwrap(window.contentView)))
+        func down(at width: CGFloat) async throws -> CGFloat {
+            window.setContentSize(NSSize(width: width, height: 400))
+            try await Task.sleep(for: .milliseconds(100))
+            return scroll.contentView.bounds.origin.y
+        }
+        func read(to down: CGFloat) {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: down))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+
+        read(to: 2110)
+        var place = try await down(at: 500)
+        XCTAssertEqual(place, 1510, accuracy: 1, "Row 50 should still be at the top")
+        place = try await down(at: 300)
+        XCTAssertEqual(place, 2110, accuracy: 1)
+
+        // Near the end: wide, the content is too short to bring row 72 up.
+        read(to: 3170)
+        place = try await down(at: 500)
+        XCTAssertEqual(place, 2000, accuracy: 1)
+        place = try await down(at: 300)
+        XCTAssertEqual(place, 3170, accuracy: 1, "The row was forgotten at the end of the content")
+    }
+
     func testASettingsTabKeepsItsPlaceAcrossATabSwitch() async throws {
         _ = NSApplication.shared
         let policy = NSApp.activationPolicy()

@@ -21,7 +21,7 @@ struct ApplePasswordsCard: View {
             } else {
                 Card {
                     Line("Passwords from Apple's Passwords app",
-                         "Accounts and verification codes saved in the Passwords app, under their box. Unofficial: Eden talks to the helper Apple made for its Chrome extension, as that extension. Never in private tabs.") {
+                         "Accounts and verification codes saved in the Passwords app, under their box. Unofficial: Eden talks to the helper Apple made for its Chrome extension, as that extension. Never in private tabs.", stacks: true) {
                         Switch(on: $prefs.applePasswords)
                     }
                     if prefs.applePasswords {
@@ -46,13 +46,13 @@ struct ApplePasswordsCard: View {
                 Line(apple.trouble ?? "Not connected", "macOS stops Apple's helper the moment Eden starts it. The iCloud Passwords extension needs that helper too.") { EmptyView() }
             } else {
                 Line(ApplePasswords.title(state: apple.state, trouble: apple.trouble, connecting: apple.connecting),
-                     "Your Mac shows a code, and you type it here. Once per launch of Eden, and only when you first want an account: under a sign-in box, Connect Apple Passwords… asks for it there.") {
+                     "Your Mac shows a code, and you type it here. Once per launch of Eden, and only when you first want an account: under a sign-in box, Connect Apple Passwords… asks for it there.", stacks: true) {
                     Pill("Connect…") { Task { await apple.connect() } }
                         .disabled(apple.state == .starting)
                 }
             }
         case .code, .checking:
-            Line("Enter the code your Mac shows", apple.state == .checking ? "Checking…" : "Six digits, from the Passwords window") {
+            Line("Enter the code your Mac shows", apple.state == .checking ? "Checking…" : "Six digits, from the Passwords window", stacks: true) {
                 HStack(spacing: 8) {
                     TextField("000000", text: $code)
                         .textFieldStyle(.plain)
@@ -75,7 +75,7 @@ struct ApplePasswordsCard: View {
                 }
             }
         case .paired:
-            Line("Connected", "Until Eden quits. Accounts show under sign-in boxes, marked Apple Passwords; macOS may ask for Touch ID before one is filled.") {
+            Line("Connected", "Until Eden quits. Accounts show under sign-in boxes, marked Apple Passwords; macOS may ask for Touch ID before one is filled.", stacks: true) {
                 Pill("Disconnect") { apple.disconnect() }
             }
         }

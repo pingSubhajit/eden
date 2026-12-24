@@ -42,7 +42,7 @@ struct ShortcutsPage: View {
                     Card {
                         ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
                             if index > 0 { Rule() }
-                            Line(command.title(for: packages.choice.defaultInspector)) {
+                            Line(command.title(for: packages.choice.defaultInspector), stacks: true) {
                                 KeyBox(browser: browser, store: store, id: command.id)
                             }
                             .contextMenu {
@@ -84,7 +84,7 @@ extension ShortcutsPage {
                 Card {
                     ForEach(Array(commands.enumerated()), id: \.element.id) { index, item in
                         if index > 0 { Rule() }
-                        Line(item.command.title, item.extensionName) {
+                        Line(item.command.title, item.extensionName, stacks: true) {
                             KeyBox(browser: browser, store: store, id: item.id)
                         }
                         .contextMenu {
