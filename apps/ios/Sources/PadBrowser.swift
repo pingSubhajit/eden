@@ -291,6 +291,10 @@ struct PadBrowser: View {
                 .frame(width: card.width)
                 .offset(x: card.minX)
         }
+        // Typing keeps VoiceOver from all that is behind. Marked here rather
+        // than on the field, so it still reaches a notice beside it.
+        .accessibilityElement(children: .contain)
+        .accessibilityAddTraits(typing.editing ? .isModal : [])
         .animation(.easeOut(duration: 0.12), value: typing.editing)
     }
 
