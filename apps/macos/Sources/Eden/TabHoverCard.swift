@@ -889,7 +889,7 @@ private struct HoverCard: View {
             .contentShape(Rectangle())
             // The card stands for the tab: a click on it goes there.
             .onTapGesture {
-                browser.select(tab)
+                browser.pick(tab)
                 TabHoverCard.hide()
             }
 
@@ -1030,7 +1030,7 @@ private struct GroupCard: View {
         return VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 8) {
                 Collage(tabs: shown, pictures: pictures, glyph: prefs.glyph) { tab in
-                    if let tab = browser.rowTab(for: tab) { browser.select(tab) }
+                    if let tab = browser.rowTab(for: tab) { browser.pick(tab) }
                     TabHoverCard.hide()
                 }
                 .overlay(alignment: .topLeading) {
@@ -1071,7 +1071,7 @@ private struct GroupCard: View {
 
     private func open(_ found: TabGroup, at tab: Tab?) {
         if found.collapsed { withAnimation(GroupLook.fold) { browser.toggleTabGroup(found.id) } }
-        if let tab = tab.flatMap(browser.rowTab(for:)) { browser.select(tab) }
+        if let tab = tab.flatMap(browser.rowTab(for:)) { browser.pick(tab) }
         TabHoverCard.hide()
     }
 

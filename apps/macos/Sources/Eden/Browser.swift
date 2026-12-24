@@ -5770,6 +5770,21 @@ final class Browser: NSObject, ObservableObject {
         typed = tab.isBlank ? tab.draft : ""
     }
 
+    /// The tab in front asked for again, for the column to bring it back
+    /// into sight (SideBar).
+    @Published private(set) var frontPicks = 0
+
+    /// A tab somebody chose: by its number, in New Tab, in the switcher.
+    /// Chosen while already in front it changes nothing, and yet the column
+    /// may have been scrolled away from it. Only a choice says so: select(_:)
+    /// is also how an extension, or a page that closed itself, comes to a
+    /// tab, and neither may move the column under someone looking through it.
+    func pick(_ tab: Tab, unfoldGroup: Bool = true) {
+        let before = activeID
+        select(tab, unfoldGroup: unfoldGroup)
+        if before == tab.id, activeID == before { frontPicks += 1 }
+    }
+
     /// ⌘W closes what is in front: a peek, then a card over the page (What's
     /// New), then Hide Elements, Capture or the list of what is hidden on
     /// the site, then the tabs picked in the column, or else the tab. Settings,
@@ -7699,7 +7714,7 @@ final class Browser: NSObject, ObservableObject {
             select(back)
             return
         }
-        select(tab, unfoldGroup: false)
+        pick(tab, unfoldGroup: false)
     }
 
     /// The tab last left that is still in the row, other than `tab`.
@@ -7807,7 +7822,7 @@ final class Browser: NSObject, ObservableObject {
     /// in front. A test run goes to the tab and puts nothing on a screen.
     func bringForward(_ id: Tab.ID) {
         guard let tab = openTab(id) else { return }
-        select(entry(tab))
+        pick(entry(tab))
         guard !Store.testing, let window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
@@ -7826,7 +7841,7 @@ final class Browser: NSObject, ObservableObject {
     func commitTabSwitch(picking id: Tab.ID? = nil) {
         guard let target = tabSwitcher.finish(picking: id) else { return }
         if let tab = tabs.first(where: { $0.id == target }) {
-            select(entry(tab))
+            pick(entry(tab))
         } else {
             // A moon: its small window comes forward, and the row stays as
             // it was. Open in Eden is still what moves it in.
@@ -9343,7 +9358,7 @@ final class Browser: NSObject, ObservableObject {
     /// That very tab in front — not the page of its pair focused last, as a
     /// click on the pair would — and its window raised.
     func raise(_ tab: Tab) {
-        select(tab)
+        pick(tab)
         guard !Store.testing, let window else { return }
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)

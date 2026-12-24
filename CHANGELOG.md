@@ -11,6 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On iPad, VoiceOver reaches a notice, such as Reopen after closing a tab, and Close Sidebar while the sidebar is open over the page.
+- On the Mac, choosing the tab you’re already on scrolls the sidebar back to it, whether by ⌘1–9, in New Tab or in the tab switcher. If the tab is in view, nothing moves.
 - The Mac’s test for closing a pin while it loads passes after other tests as it does alone. Its page no longer waits behind pages those tests left loading.
 - On iPhone and iPad, pressing ⌘L while you type an address selects all of it again, so the next word replaces it.
 - The Mac’s old test helper is gone. It stopped before running any download test, and those pass together in one run without it.

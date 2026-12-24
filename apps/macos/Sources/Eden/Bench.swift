@@ -4070,6 +4070,11 @@ final class Bench {
             browser.step(request["direction"] as? Int ?? 1)
             reply()
 
+        case "number":
+            // ⌘1–8 by `index`, and ⌘9, the last, without one.
+            browser.select(index: request["index"] as? Int ?? browser.tabShortcutTargets.count - 1)
+            reply()
+
         case "moveSpace":
             guard let page = tab(), let id = (request["spaceID"] as? String).flatMap(UUID.init) else {
                 answer(["error": "split moveSpace needs id and spaceID"]); return

@@ -186,7 +186,7 @@ extension Browser {
     /// unfolds it as going to any of its tabs does.
     func openGroup(_ id: UUID) {
         guard let tab = tabs(in: id).max(by: { $0.touched < $1.touched }) else { return }
-        select(tab)
+        pick(tab)
     }
 
     // MARK: - the link on the clipboard
