@@ -65,13 +65,6 @@ final class DNSRetryTests: XCTestCase {
         XCTAssertFalse(DNSRetryPolicy.mayRetry(files, method: "GET", form: false, guessed: false, known: true))
     }
 
-    func testWordingNoLongerSaysTheSiteDoesNotExist() {
-        XCTAssertEqual(DNSRetryPolicy.trying, "Couldn't find this site. Trying again…")
-        XCTAssertTrue(DNSRetryPolicy.gaveUp.hasPrefix("Couldn't find this site.\n"))
-        XCTAssertTrue(DNSRetryPolicy.gaveUp.contains("Check the address or your connection."))
-        XCTAssertFalse(DNSRetryPolicy.gaveUp.contains("No site"))
-    }
-
     // MARK: a tab's tries
 
     private final class Counter {

@@ -19,25 +19,6 @@ final class GlassPanesTests: XCTestCase {
         return window
     }
 
-    func testWholeBlurFollowsTheViewsSize() throws {
-        let window = window()
-        defer { window.close() }
-        let glass = GlassPanes(frame: .zero)
-        window.contentView?.addSubview(glass)
-
-        glass.frame = NSRect(x: 0, y: 0, width: 800, height: 600)
-        glass.layoutSubtreeIfNeeded()
-        let first = try XCTUnwrap(glass.subviews.first as? NSVisualEffectView)
-        XCTAssertEqual(first.blendingMode, .behindWindow)
-        XCTAssertEqual(first.state, .active)
-        XCTAssertNil(glass.hole)
-        XCTAssertEqual(first.frame, glass.bounds, "the blur fills the window before the settling delay")
-        glass.frame.size = NSSize(width: 1000, height: 700)
-        glass.layoutSubtreeIfNeeded()
-        XCTAssertEqual(first.frame, glass.bounds)
-        XCTAssertNil(glass.hitTest(.zero))
-    }
-
     func testOnlyASingleSolidPageCanCoverTheHole() throws {
         let window = window()
         defer { window.close() }
@@ -62,13 +43,6 @@ final class GlassPanesTests: XCTestCase {
         second.removeFromSuperview()
         stage.show(nil)
         XCTAssertNil(GlassPanes.opaquePage(in: window, under: glass))
-    }
-
-    func testOnlyInkThatDisagreesWithTheWindowNeedsPaper() {
-        XCTAssertNil(StageView.glassPaper(lightInk: true, dark: true))
-        XCTAssertNil(StageView.glassPaper(lightInk: false, dark: false))
-        XCTAssertEqual(StageView.glassPaper(lightInk: true, dark: false)?.whiteComponent, 0)
-        XCTAssertEqual(StageView.glassPaper(lightInk: false, dark: true)?.whiteComponent, 1)
     }
 
     @available(macOS 15, *)

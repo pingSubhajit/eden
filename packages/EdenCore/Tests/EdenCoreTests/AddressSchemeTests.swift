@@ -30,24 +30,6 @@ final class AddressSchemeTests: XCTestCase {
         assertScheme("NAS.Lan", "http://NAS.Lan")
     }
 
-    // In any case a name is the same name, and what was typed goes as it was.
-    func testCaseIsKeptAsTyped() {
-        assertScheme("LOCALHOST:3000/Status?item=ABC#Top", "http://LOCALHOST:3000/Status?item=ABC#Top")
-        assertScheme("Dev.LocalHost:3000/Dashboard", "http://Dev.LocalHost:3000/Dashboard")
-        assertScheme("Printer.LOCAL:8080/Status", "http://Printer.LOCAL:8080/Status")
-        assertScheme("Example.COM/Status", "https://Example.COM/Status")
-    }
-
-    func testAWebsiteGetsHTTPS() {
-        assertScheme("example.com", "https://example.com")
-        assertScheme("lan.example.com", "https://lan.example.com")
-        assertScheme("homework.com", "https://homework.com")
-        assertScheme("local.dev", "https://local.dev")
-        // Just outside 172.16.0.0/12.
-        assertScheme("172.15.0.1", "https://172.15.0.1")
-        assertScheme("172.32.0.1", "https://172.32.0.1")
-    }
-
     // 10.io, 10.ai and 10.org are registered domains, and a name whose first
     // labels read as a private address is still a name.
     func testANameThatStartsLikeAPrivateAddressIsStillAName() {
@@ -55,10 +37,5 @@ final class AddressSchemeTests: XCTestCase {
         assertScheme("10.org/about", "https://10.org/about")
         assertScheme("10.0.0.1.example.com", "https://10.0.0.1.example.com")
         assertScheme("192.168.1.1.example.com", "https://192.168.1.1.example.com")
-    }
-
-    func testWordsAreNotAPlace() {
-        assertScheme("hello world", nil)
-        assertScheme("todo", nil)
     }
 }

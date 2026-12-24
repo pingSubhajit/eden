@@ -1,0 +1,9 @@
+#!/bin/bash
+# All Eden checkouts on this Mac share one slot for builds and tests.
+# A script can also be called from inside a job that already holds it.
+set -eu
+if [[ -n "${EDEN_SERIAL_JOB:-}" ]]; then
+    exec "$@"
+fi
+export EDEN_SERIAL_JOB=1
+exec /usr/bin/lockf -k "$HOME/Library/Caches/eden-build.lock" "$@"

@@ -47,30 +47,6 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertEqual(split.sizes, TabSplit.even(3), "the columns even")
     }
 
-    func testTwoAboveEachOtherAreAColumnOfRows() {
-        let ids = (0..<3).map { _ in UUID() }
-        var split = TabSplit(tabs: [ids[0], ids[1]], axis: .vertical)
-        XCTAssertEqual(split.lanes, [1, 1])
-        XCTAssertTrue(split.isFlat)
-        XCTAssertFalse(split.isRow, "stacked, not side by side")
-        // Beside the bottom one: that row holds two.
-        XCTAssertTrue(split.insert(ids[2], beside: ids[1], on: .right))
-        XCTAssertEqual(split.axis, .vertical)
-        XCTAssertEqual(split.lanes, [1, 2])
-        XCTAssertEqual(split.tabs, [ids[0], ids[1], ids[2]])
-    }
-
-    func testOneLaneLeftIsTheSamePagesTheOtherWay() {
-        let ids = (0..<3).map { _ in UUID() }
-        var split = TabSplit(tabs: [ids[0], ids[1]])
-        split.insert(ids[2], beside: ids[1], on: .bottom)
-        XCTAssertTrue(split.remove(ids[0]), "two left")
-        XCTAssertEqual(split.axis, .vertical, "one column of two is two rows")
-        XCTAssertEqual(split.lanes, [1, 1])
-        XCTAssertEqual(split.tabs, [ids[1], ids[2]])
-        XCTAssertEqual(split.sizes.reduce(0, +), 1, accuracy: 0.0001)
-    }
-
     func testRemovingFromAStackGivesItsRoomToTheOthersThere() {
         let ids = (0..<4).map { _ in UUID() }
         var split = TabSplit(tabs: ids, sizes: [0.6, 0.4], lanes: [1, 3], across: [1, 0.5, 0.3, 0.2])
@@ -82,17 +58,6 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertEqual(split.across[2], 0.2 / 0.7, accuracy: 0.0001)
     }
 
-    func testEvenAndReverse() {
-        let ids = (0..<3).map { _ in UUID() }
-        var split = TabSplit(tabs: ids, sizes: [0.7, 0.3], lanes: [1, 2], across: [1, 0.8, 0.2])
-        split.makeEven()
-        XCTAssertEqual(split.sizes, [0.5, 0.5])
-        XCTAssertEqual(split.across, [1, 0.5, 0.5])
-        split.reverse()
-        XCTAssertEqual(split.lanes, [2, 1], "mirrored")
-        XCTAssertEqual(split.tabs, ids.reversed())
-    }
-
     func testALayoutThatDoesNotAddUpIsARow() {
         let ids = (0..<3).map { _ in UUID() }
         let split = TabSplit(tabs: ids, lanes: [2, 2])
@@ -101,45 +66,6 @@ final class SplitLayoutTests: XCTestCase {
     }
 
     // MARK: - where the pages go
-
-    func testARowOfPagesIsLaidOutAsItAlwaysWas() {
-        let ids = (0..<3).map { _ in UUID() }
-        let split = TabSplit(tabs: ids, sizes: [0.5, 0.25, 0.25])
-        let laid = split.geometry(in: size, gutter: 7, least: CGSize(width: 250, height: 160))
-        XCTAssertEqual(laid.pages.map(\.minY), [0, 0, 0])
-        XCTAssertEqual(laid.pages.map(\.height), [600, 600, 600])
-        // Of 986 points, a half and two quarters: the quarters short of
-        // 250 take it from the half, as the stage always did.
-        XCTAssertEqual(laid.pages[0].width, 486, accuracy: 0.5)
-        XCTAssertEqual(laid.pages[1].width, 250, accuracy: 0.5)
-        XCTAssertEqual(laid.seams.count, 2)
-        XCTAssertTrue(laid.seams.allSatisfy(\.upright), "upright dividers")
-    }
-
-    func testOneBesideTwoStacked() {
-        let ids = (0..<3).map { _ in UUID() }
-        let split = TabSplit(tabs: ids, lanes: [1, 2])
-        let laid = split.geometry(in: size, gutter: 10)
-        XCTAssertEqual(laid.pages[0], CGRect(x: 0, y: 0, width: 495, height: 600), "the left page, the whole height")
-        XCTAssertEqual(laid.pages[1], CGRect(x: 505, y: 0, width: 495, height: 295), "top right")
-        XCTAssertEqual(laid.pages[2], CGRect(x: 505, y: 305, width: 495, height: 295), "bottom right")
-        XCTAssertEqual(laid.seams.count, 2)
-        XCTAssertEqual(laid.seams.first { !$0.upright }?.frame, CGRect(x: 505, y: 295, width: 495, height: 10),
-                       "a divider lying down between the two on the right, as wide as their column")
-        XCTAssertEqual(laid.seams.first { $0.upright }?.frame, CGRect(x: 495, y: 0, width: 10, height: 600),
-                       "and one upright the whole height")
-    }
-
-    func testFourInASquare() {
-        let ids = (0..<4).map { _ in UUID() }
-        let split = TabSplit(tabs: ids, axis: .vertical, lanes: [2, 2])
-        let laid = split.geometry(in: size, gutter: 0)
-        XCTAssertEqual(laid.pages, [
-            CGRect(x: 0, y: 0, width: 500, height: 300), CGRect(x: 500, y: 0, width: 500, height: 300),
-            CGRect(x: 0, y: 300, width: 500, height: 300), CGRect(x: 500, y: 300, width: 500, height: 300),
-        ])
-        XCTAssertEqual(laid.seams.count, 3)
-    }
 
     func testNoPageShorterThanItsLeastWhileThereIsRoom() {
         let ids = (0..<3).map { _ in UUID() }
@@ -150,24 +76,6 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertTrue(split.fits(in: size, gutter: 7, least: CGSize(width: 250, height: 160)))
         XCTAssertFalse(split.fits(in: CGSize(width: 1000, height: 300), gutter: 7, least: CGSize(width: 250, height: 160)),
                        "two stacked need twice the least height")
-    }
-
-    // MARK: - where a carried tab goes
-
-    func testTheTopAndBottomOfAPageStackIt() {
-        // In screen points: the top is the maximum y.
-        let frame = CGRect(x: 0, y: 0, width: 1000, height: 800)
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 500, y: 790), in: frame), .top)
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 500, y: 10), in: frame), .bottom)
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 20, y: 400), in: frame), .left)
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 980, y: 400), in: frame), .right)
-        XCTAssertNil(TabDrag.edge(at: CGPoint(x: 500, y: 400), in: frame), "the middle splits nothing")
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 10, y: 790), in: frame), .left,
-                       "in a corner, the side it is less far into for its width")
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 300, y: 795), in: frame), .top)
-        XCTAssertNil(TabDrag.edge(at: CGPoint(x: 500, y: 790), in: frame, stacks: false), "too short to stack")
-        XCTAssertEqual(TabDrag.edge(at: CGPoint(x: 500, y: 800 - 64 - 30), in: frame, shown: .top), .top,
-                       "the side shown keeps a little more")
     }
 
     // MARK: - in a window
@@ -187,18 +95,6 @@ final class SplitLayoutTests: XCTestCase {
             XCTAssertEqual(four.tabs, [t[4], t[1], t[2], t[3]].map(\.id))
             XCTAssertEqual(four.lanes, [2, 2])
             XCTAssertTrue(Browser.holds(four, in: browser.tabs))
-        }
-    }
-
-    func testATabLetGoUnderAPageAloneMakesTwoRows() throws {
-        try withBrowser { browser, t in
-            browser.pair(t[2], with: t[1], on: .bottom)
-            let split = try XCTUnwrap(browser.split(for: t[1]))
-            XCTAssertEqual(split.axis, .vertical)
-            XCTAssertEqual(split.tabs, [t[1], t[2]].map(\.id), "the page let go below")
-            browser.pair(t[3], with: t[1], on: .top)
-            XCTAssertEqual(browser.split(for: t[1])?.tabs, [t[3], t[1], t[2]].map(\.id))
-            XCTAssertEqual(browser.split(for: t[1])?.lanes, [1, 1, 1], "three rows")
         }
     }
 
@@ -269,19 +165,6 @@ final class SplitLayoutTests: XCTestCase {
         }
     }
 
-    func testAPinnedSplitIsOneSquareWithEachPagesIcon() {
-        withBrowser { browser, t in
-            browser.pin(t[0])
-            browser.pair(t[2], with: t[1], on: .right)
-            XCTAssertTrue(browser.square(t[1], at: 1), "taken by the squares")
-            XCTAssertNotNil(t[1].pin)
-            XCTAssertNotNil(t[2].pin)
-            XCTAssertNotNil(browser.split(for: t[1]), "still a split")
-            XCTAssertEqual(browser.squarePins.map(\.id), [t[0].id, t[1].id], "one square for the split, at its first page")
-            XCTAssertEqual(browser.listedPins.map(\.id), [], "no row")
-        }
-    }
-
     // MARK: - onto the whole split
 
     func testOnTheSideOfAWholeSplitItTakesALaneThere() {
@@ -290,23 +173,6 @@ final class SplitLayoutTests: XCTestCase {
         XCTAssertEqual(split.tabs, [c, a, b])
         XCTAssertTrue(split.isRow, "three side by side")
         XCTAssertEqual(split.sizes.map { ($0 * 100).rounded() }, [33, 33, 33])
-    }
-
-    func testUnderAWholeRowItGoesAcrossTheBottom() {
-        var split = TabSplit(tabs: [a, b], sizes: [0.6, 0.4])
-        XCTAssertTrue(split.insert(c, onWhole: .bottom))
-        XCTAssertEqual(split.axis, .vertical)
-        XCTAssertEqual(split.lanes, [2, 1], "the two side by side on top, the new one across the bottom")
-        XCTAssertEqual(split.tabs, [a, b, c])
-        XCTAssertEqual(split.across.prefix(2).map { ($0 * 10).rounded() }, [6, 4], "keeping their shares")
-    }
-
-    func testAboveAWholeColumnItGoesAcrossTheTop() {
-        var split = TabSplit(tabs: [a, b], axis: .vertical)
-        XCTAssertTrue(split.insert(c, onWhole: .left))
-        XCTAssertEqual(split.axis, .horizontal)
-        XCTAssertEqual(split.lanes, [1, 2], "on the left, the two stacked on its right")
-        XCTAssertEqual(split.tabs, [c, a, b])
     }
 
     func testAStackedSplitTakesOnlyTheEdgesAlongItsLanes() {

@@ -85,16 +85,18 @@ The unit tests (Swift Testing, in `Tests/`) and the UI tests (XCTest, in
 `UITests/`, driving the app as a person would) run on a simulator:
 
     apps/ios/scripts/test.sh                      # "Eden iPhone 17 Pro"
-    apps/ios/scripts/test.sh "Eden iPad Pro 13"   # the iPad's layout
+    apps/ios/scripts/test.sh "Eden iPad Pro 13" smoke  # sidebar and navigation
+    apps/ios/scripts/test.sh "Eden iPhone 17 Pro" full  # both suites
     apps/ios/scripts/test.sh "Eden iPad Pro 13" -only-testing:EdenUITests/EdenUITests/testX
 
-The device is the first argument; anything after it goes to `xcodebuild`.
+The device comes first. With no selection the script runs unit tests.
+Use `smoke` for basic navigation and tabs, `full` for both suites or
+`-only-testing` for specific tests. Other options go to `xcodebuild`.
 
 The script serves `UITests/Fixtures` from this Mac, over http (the
 blocker, WebKit's content rules, doesn't apply to a `data:` page), and the
 UI tests load those pages and wait for their own words before going on: the
-address field says where a tab is going before the page has arrived. Only
-the search test reaches the network. The unit tests run in a test world of
+address field says where a tab is going before the page has arrived. The unit tests run in a test world of
 their own (`EDEN_PROBE` in the scheme), and each UI test starts the app in
 another with nothing in it (`EDEN_FRESH`), with a website store of its own
 cleared before any page loads, so nothing of anyone's browsing is read or

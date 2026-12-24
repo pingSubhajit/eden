@@ -76,21 +76,21 @@ final class ToastsTests: XCTestCase {
     }
 
     func testItGoesWhenItsTimeIsUpAndStaysWhileHeld() async throws {
-        let toasts = Toasts()
+        let toasts = Toasts(duration: { _ in 0 })
         toasts.show(Toast("Copied"))
         let id = try XCTUnwrap(toasts.current?.id)
         toasts.hold(true, id)
-        try await Task.sleep(for: .seconds(2.3))
+        await toasts.leaving?.value
         XCTAssertNotNil(toasts.current, "kept while the pointer is on it")
         toasts.hold(false, id)
-        try await Task.sleep(for: .seconds(2.3))
+        await toasts.leaving?.value
         XCTAssertNil(toasts.current)
     }
 
     /// Its button pressed, a toast goes from under the pointer and may never
     /// hear it leave.
     func testAToastGoneFromUnderThePointerDoesNotHoldTheNext() async throws {
-        let toasts = Toasts()
+        let toasts = Toasts(duration: { _ in 0 })
         toasts.show(Toast("Tab closed", action: Toast.Action("Reopen") {}))
         let gone = try XCTUnwrap(toasts.current?.id)
         toasts.hold(true, gone)
@@ -98,7 +98,7 @@ final class ToastsTests: XCTestCase {
         toasts.show(Toast("Copied"))
         // Heard late, it has no say in the one showing either.
         toasts.hold(true, gone)
-        try await Task.sleep(for: .seconds(2.3))
+        await toasts.leaving?.value
         XCTAssertNil(toasts.current)
     }
 }

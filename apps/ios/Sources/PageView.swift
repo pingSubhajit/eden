@@ -213,6 +213,7 @@ final class PageHost: UIView {
 final class LayeredBlur: UIView {
     private var layers: [(view: UIVisualEffectView, mask: GradientView)] = []
     private(set) var animators: [UIViewPropertyAnimator] = []
+    private var needsRestore = false
 
     init() {
         super.init(frame: .zero)
@@ -234,14 +235,26 @@ final class LayeredBlur: UIView {
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(hold),
                            name: UIAccessibility.reduceTransparencyStatusDidChangeNotification, object: nil)
-        // A blur held part-way loses its place while the app is away.
-        center.addObserver(self, selector: #selector(hold), name: UIApplication.didBecomeActiveNotification, object: nil)
+        // A blur held part-way loses its place in the background. On a
+        // cold launch the window has already set it up. Replacing those
+        // paused animations leaves UIKit waiting for them to finish.
+        center.addObserver(self, selector: #selector(backgrounded), name: UIApplication.didEnterBackgroundNotification, object: nil)
+        center.addObserver(self, selector: #selector(restore), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    @objc private func backgrounded() {
+        needsRestore = !animators.isEmpty
+    }
+
+    @objc private func restore() {
+        if needsRestore { hold() }
+    }
+
     @objc private func hold() {
+        needsRestore = false
         release()
         // Held only in a window, where they take.
         guard window != nil else { return }

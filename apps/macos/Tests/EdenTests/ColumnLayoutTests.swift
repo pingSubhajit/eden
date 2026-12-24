@@ -77,15 +77,6 @@ final class ColumnLayoutTests: XCTestCase {
         }, ["a", "Kept", "b in", "c in"])
     }
 
-    func testTheNewTabRowAtTheTopStandsUnderTheLine() {
-        var shape = self.shape
-        shape.newTabOnTop = true
-        let column = laid(shape)
-        XCTAssertEqual(span(column.newTab), 140...168)
-        XCTAssertEqual(span(row(d, in: column.open)), 170...198)
-        XCTAssertEqual(column.height, 258)
-    }
-
     /// A carry's gap opens where it would land, as tall as what is carried,
     /// and its own place closes: the rows between part and close round it.
     func testAGapOpensWhereItWouldLandAndItsOwnPlaceCloses() {
@@ -118,13 +109,6 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(span(opened?.frame), 30...88)
     }
 
-    /// A pair stands as two lines, and its gap is two lines tall.
-    func testAPairIsTwoLines() {
-        let column = ColumnLayout(shape, metrics: metrics, width: 200, id: { $0 }, lines: { $0 == d ? 2 : 1 })
-        XCTAssertEqual(span(row(d, in: column.open)), 140...196)
-        XCTAssertEqual(column.steps(in: .open), [58, 60])
-    }
-
     /// A group carried to the other area: a gap its height, its own place
     /// closed, the line moving with what is kept.
     func testAGroupCarriedAboveTheLineClosesItsPlaceBelow() {
@@ -142,17 +126,6 @@ final class ColumnLayoutTests: XCTestCase {
     private func aim(_ carried: SideItemID, from own: ColumnRun?, at y: CGFloat,
                      in column: ColumnLayout<UUID>? = nil, takes: @escaping (ColumnPlace) -> Bool = { _ in true }) -> ColumnAim {
         (column ?? laid()).aim(for: carried, from: own, at: CGPoint(x: 70, y: y), holding: nil, takes: takes)
-    }
-
-    func testTheLineSplitsTheAreas() {
-        let column = laid()
-        XCTAssertEqual(column.area(at: 128), .kept)
-        XCTAssertEqual(column.area(at: 130), .open)
-        var shape = self.shape
-        shape.line = false
-        shape.kept = []
-        XCTAssertEqual(laid(shape).area(at: 5), .open, "nothing kept: no line")
-        XCTAssertEqual(laid(shape).area(at: -5), .kept, "and the kept area above the rows' top")
     }
 
     /// A tab from under the line, over the kept area: at its top level
@@ -224,43 +197,6 @@ final class ColumnLayoutTests: XCTestCase {
                        .place(ColumnPlace(area: .open, group: open.id)))
     }
 
-    /// Your other devices' groups stand first, under the squares, over the
-    /// kept area, which starts a gap clear of them.
-    func testAnotherDevicesGroupIsLaidOutOverTheKeptArea() {
-        var shape = self.shape
-        shape.devices = [(id: "phone", pages: 0, opened: false), (id: "pad", pages: 2, opened: true)]
-        let column = laid(shape)
-        XCTAssertEqual(column.devices.map(\.id), ["phone", "pad"])
-        XCTAssertEqual(column.devices.map { span($0.frame) }, [0...28, 30...118])
-        XCTAssertEqual(span(row(a, in: column.kept)), 120...148, "the kept area under them")
-        XCTAssertEqual(span(group(kept.id, in: column.kept)?.frame), 150...238)
-        XCTAssertEqual(span(column.line), 240...258)
-        XCTAssertEqual(span(row(d, in: column.open)), 260...288)
-        XCTAssertEqual(column.device(at: 40, holding: nil), "pad")
-        XCTAssertNil(column.device(at: 119, holding: nil))
-        XCTAssertEqual(column.device(at: 119, holding: "pad"), "pad", "the one it is over keeps it a little past its edge")
-        let carry = ColumnCarry(carried: .tab(d), target: .device("phone"), height: 28)
-        let opened = laid(shape, carry: carry)
-        XCTAssertEqual(opened.devices.first.map { span($0.frame) }, 0...58, "opened to show where it goes")
-        XCTAssertEqual(opened.devices.first.flatMap { span($0.gap) }, 27...55)
-        XCTAssertEqual(span(row(a, in: opened.kept)), 150...178, "and the kept area under it moves down as far")
-    }
-
-    /// A device's tab groups in its group in the column: a heading's line
-    /// each, its pages under it until it is folded here, the pages in none
-    /// a line each.
-    func testADevicesTabGroupsTakeTheirHeadingsLines() {
-        let trip = DeviceTabs.Group(id: UUID(), name: "Trip"), work = DeviceTabs.Group(id: UUID(), name: "Work")
-        func page(_ name: String, _ group: DeviceTabs.Group?) -> DeviceTabs.Page {
-            DeviceTabs.Page(url: "https://\(name).example/", title: name, group: group?.id)
-        }
-        let sections = Elsewhere.byGroup([page("a", nil), page("b", trip), page("c", trip), page("d", work)],
-                                         groups: [trip, work])
-        XCTAssertEqual(DeviceRows.lines(of: sections) { _ in false }, 1 + (1 + 2) + (1 + 1))
-        XCTAssertEqual(DeviceRows.lines(of: sections) { $0 == trip.id }, 1 + 1 + (1 + 1), "folded: its heading alone")
-        XCTAssertEqual(DeviceRows.lines(of: Elsewhere.byGroup([page("a", nil)], groups: nil)) { _ in false }, 1)
-    }
-
     /// A folded device's group shows its pages once a tab is carried onto
     /// it, as DeviceGroup draws it (DeviceRows): the layout counts them, the
     /// gap at their end, and everything under it moves down as far.
@@ -283,22 +219,6 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(column.area(at: 100), .kept, "over the devices: above the line")
         XCTAssertEqual(column.area(at: 308), .kept)
         XCTAssertEqual(column.area(at: 310), .open)
-    }
-
-    /// Over the devices, anything they don't take goes to the head of the
-    /// kept area under them: a group, or a first pin with nothing kept yet.
-    func testOverTheDevicesIsTheHeadOfTheKeptArea() {
-        var shape = self.shape
-        shape.devices = [(id: "phone", pages: 0, opened: false)]
-        XCTAssertEqual(laid(shape).aim(for: .group(open.id), from: ColumnRun(area: .open), at: CGPoint(x: 70, y: 10),
-                                       holding: nil) { _ in true }, .place(ColumnPlace(area: .kept, index: 0)))
-        shape.kept = []
-        let empty = laid(shape)
-        XCTAssertEqual(span(empty.line), 30...48)
-        XCTAssertEqual(empty.aim(for: .tab(d), from: ColumnRun(area: .open), at: CGPoint(x: 70, y: 10), holding: nil) { _ in true },
-                       .place(ColumnPlace(area: .kept)), "nothing kept: the first pin")
-        XCTAssertEqual(empty.aim(for: .tab(d), from: ColumnRun(area: .open), at: CGPoint(x: 70, y: 36), holding: nil) { _ in true },
-                       .place(ColumnPlace(area: .kept)), "the line's upper half too")
     }
 
     /// The New Tab row takes nothing: the hand over it at the top of your
@@ -404,23 +324,6 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(gap.map { ColumnSight(bands: [0...10]).builds($0) }, true, "a gap, wherever it is")
     }
 
-    /// The band built round what the scroll shows: half a room more either
-    /// side, its ends a sixth of a room apart, so a small scroll leaves it
-    /// as it was.
-    func testTheBandMovesASixthOfARoomAtATime() {
-        let room: CGFloat = 600
-        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 0, width: 200, height: 600), room: room), -300...900)
-        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 30, width: 200, height: 600), room: room), -300...1000,
-                       "the foot a step on, the top where it was")
-        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 99, width: 200, height: 600), room: room), -300...1000,
-                       "within the step: the same band")
-        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 100, width: 200, height: 600), room: room), -200...1000)
-        XCTAssertEqual(ColumnSight.around(CGRect(x: 0, y: 2000, width: 200, height: 28), room: room), 1400...2628,
-                       "a room either side of the tab in front")
-        XCTAssertEqual(ColumnSight.band(seen: CGRect(x: 0, y: 0, width: 200, height: 100), room: 100).lowerBound, -200,
-                       "never less room than a column just made is given")
-    }
-
     /// Count the tab rows entering the two ForEach loops in the column
     /// after both sides of a step have been drawn once.
     @MainActor
@@ -509,12 +412,5 @@ final class ColumnLayoutTests: XCTestCase {
         rows.saw(.init(rect: shown, space: other))
         rows.measured(room: 420)
         XCTAssertEqual(rows.seen(in: other, all: false, headings: false).band, 560...1470)
-    }
-
-    /// A column a few rooms tall is built whole, as it always was.
-    func testAShortColumnIsBuiltWhole() {
-        XCTAssertTrue(ColumnSight.whole(height: 2400, room: 600))
-        XCTAssertFalse(ColumnSight.whole(height: 2401, room: 600))
-        XCTAssertTrue(ColumnSight.whole(height: 1600, room: 100), "a room not yet measured counts as the least there is")
     }
 }

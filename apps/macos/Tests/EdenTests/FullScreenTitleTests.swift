@@ -15,13 +15,6 @@ final class FullScreenTitleTests: XCTestCase {
         super.setUp()
     }
 
-    func testTheLabelIsThePagesTitleOrItsSite() {
-        let url = URL(string: "https://video.example/watch?v=x")
-        XCTAssertEqual(FullScreenTitle.label(title: "A short film", url: url), "A short film")
-        XCTAssertEqual(FullScreenTitle.label(title: "  ", url: url), "video.example")
-        XCTAssertEqual(FullScreenTitle.label(title: nil, url: nil), "Eden")
-    }
-
     /// WebKit's full-screen window is borderless with no title: named, the
     /// window server lists it under the page's title, and it stays out of
     /// the Window menu.

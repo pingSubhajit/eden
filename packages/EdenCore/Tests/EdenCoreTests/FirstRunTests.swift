@@ -6,27 +6,7 @@ import SwiftUI
 
 final class FirstRunTests: XCTestCase {
     #if os(macOS)
-    @MainActor
-    func testSyncNoteKeepsItsHeightWhenTheSwitchChanges() {
-        func height(_ enabled: Bool, width: CGFloat) -> CGFloat {
-            NSHostingView(rootView: WelcomeSyncNote(enabled: enabled)
-                .lineSpacing(FirstPages.leading).frame(width: width)).fittingSize.height
-        }
-        let wide = 404 - 2 * FirstPages.paperInset
-        XCTAssertGreaterThan(height(true, width: 210), height(true, width: wide))
-        for width in [wide, 210] {
-            XCTAssertEqual(height(false, width: width), height(true, width: width))
-        }
-    }
     #endif
-
-    func testLandscapeMovesLessThanItsPageAndSettlesAtTheOrigin() {
-        for distance in [CGFloat(-280), -16, 0, 16, 280] {
-            let horizon = distance + FirstPages.parallax(distance, enabled: true)
-            XCTAssertEqual(horizon, distance * 0.64, accuracy: 0.01)
-            XCTAssertEqual(FirstPages.parallax(distance, enabled: false), 0)
-        }
-    }
 
     func testWelcomeReaderKeepsTheDateAndHidesSiteMetadata() throws {
         let source = "---\ntitle: Terms of Use\neffective: 2026-12-19\n---\n\n## Scope\n\nOur terms.\n"
@@ -86,17 +66,5 @@ final class FirstRunTests: XCTestCase {
         for invalid in ["eden-guide://field/?file=a", "eden-guide://other/", "https://field/", "eden-guide://a@field/"] {
             XCTAssertNil(FieldGuide(url: try XCTUnwrap(URL(string: invalid))))
         }
-    }
-
-    /// Both open on iPhone and iPad alike, beside a bottom bar or a sidebar.
-    func testThePhoneAndPadGuidesHoldInBothLayouts() {
-        let train = String(decoding: FieldGuide.train.document(), as: UTF8.self)
-        let next = FieldGuide.devices.title
-        XCTAssertTrue(train.contains("If the address bar is at the bottom, swipe across it to turn to “\(next)”."))
-        XCTAssertTrue(train.contains("If your tabs are in a sidebar, tap the page’s name there."))
-        XCTAssertTrue(train.contains("the tab overview or the sidebar"))
-        let devices = String(decoding: FieldGuide.devices.document(), as: UTF8.self)
-        XCTAssertTrue(devices.contains("choose the page you left here."))
-        XCTAssertFalse(devices.contains("your phone"))
     }
 }

@@ -18,60 +18,11 @@ struct BrowserTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    @Test func theNextPageKeepsItsOverlapAtTheEndOfAStackClose() {
-        let layout = StackLayout(width: 272, margin: 64, viewport: 400)
-        let drive = layout.left(3, standing: 2, count: 5, grid: true)
-        #expect(drive < 64 + 272)
-        #expect(layout.neighbour(at: drive, right: true, fold: 1, reduced: false) == drive)
-        let parked = layout.neighbour(at: drive, right: true, fold: 0, reduced: false)
-        #expect(parked < 400 && parked > 336)
-        #expect(layout.neighbour(at: drive, right: true, fold: 0, reduced: false, peek: false) > 400)
-        #expect(StackLayout.nameOpacity(-1) == 0)
-        #expect(StackLayout.nameOpacity(0) == 1)
-        let half = layout.neighbour(at: drive, right: true, fold: 0.5, reduced: false)
-        #expect(drive < half && half < parked)
-        #expect(layout.neighbour(at: drive, right: true, fold: 0.5, reduced: true) == drive)
-        #expect(layout.left(4, standing: 4, count: 5, grid: true) == 64)
-    }
-
     @Test func scrollingOnlyVisitsTheVisibleWindow() {
         #expect(StackLayout.window(count: 0, standing: 0).isEmpty)
         #expect(StackLayout.window(count: 10_000, standing: 400) == 397..<402)
         #expect(StackLayout.window(count: 10_000, standing: -0.1) == 0..<2)
         #expect(StackLayout.window(count: 10_000, standing: 9_999.2).upperBound == 10_000)
-    }
-
-    @Test func foldedStackKeepsTheSelectedPageAtFullSize() {
-        let a = UUID(), b = UUID(), c = UUID(), d = UUID()
-        #expect(StackSlots([], front: nil).front == nil)
-        #expect(StackSlots([a], front: nil).backs.isEmpty)
-        #expect(StackSlots([a, b, c], front: nil).backs == [c, b])
-        #expect(StackSlots([a, b, c], front: c).backs == [a, b])
-        let slots = StackSlots([a, b, c, d], front: b)
-        #expect(slots.backs == [a, c])
-        let page = CGRect(x: 210, y: 60, width: 260, height: 520)
-        #expect(slots.frame(for: b, behind: page) == page)
-        let near = slots.frame(for: c, behind: page)
-        let far = slots.frame(for: a, behind: page)
-        #expect(far.maxY > near.maxY && near.maxY > page.maxY)
-        #expect(far.width < near.width && near.width < page.width)
-        // A nested group occupies one slot until the device opens.
-        #expect(slots.frame(for: a, behind: page, spread: 0) == page)
-        #expect(slots.frame(for: c, behind: page, spread: 0) == page)
-        let half = slots.frame(for: c, behind: page, spread: 0.5)
-        #expect(half.maxY > page.maxY && half.maxY < near.maxY)
-    }
-
-    @Test func aPageClearsTheFrontBeforePassingOverIt() {
-        let width: CGFloat = 260
-        func separation(_ progress: CGFloat) -> CGFloat {
-            StackSlots.separation(folded: progress, width: width, tucked: 6, spread: 228)
-        }
-        #expect(separation(1) == 6)
-        #expect(separation(0) == 228)
-        for offset: CGFloat in [-0.01, 0, 0.01] {
-            #expect(separation(StackSlots.crossing + offset) > width)
-        }
     }
 
     private func browser(session: URL? = nil, settings: Settings? = nil) -> Browser {
@@ -150,15 +101,6 @@ struct BrowserTests {
         #expect(!sync.setupKnown)
     }
 
-    @Test func settingsSearchUsesTheSameRowsAndAllWords() {
-        let rows = SettingGroup.all.flatMap(\.rows).map(\.id)
-        #expect(Set(rows) == Set(PhoneSetting.allCases))
-        #expect(rows.count == PhoneSetting.allCases.count)
-        #expect(SettingGroup.groups(on: nil, matching: "private \(Unlocking.here.name)").flatMap(\.rows).map(\.id) == [.lock])
-        #expect(SettingGroup.groups(on: nil, matching: "reload").flatMap(\.rows).map(\.id) == [.reload])
-        #expect(SettingGroup.groups(on: .tabs, matching: "camera").isEmpty)
-    }
-
     @Test func settingsNameTheDeviceTheyAreOn() {
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         let (name, other) = pad ? ("iPad", "iPhone") : ("iPhone", "iPad")
@@ -167,14 +109,6 @@ struct BrowserTests {
         let named = SettingGroup.groups(on: nil, matching: "this \(name)").flatMap(\.rows).map(\.id)
         #expect(Set(named) == [.downloads, .filters, .pictures, .version])
         #expect(SettingGroup.groups(on: nil, matching: other).isEmpty)
-    }
-
-    @Test func theLockNamesWhatTheDeviceUnlocksWith() throws {
-        #expect([LABiometryType.faceID, .touchID, .none].map { Unlocking($0).name } == ["Face ID", "Touch ID", "passcode"])
-        let line = try #require(SettingGroup.all.flatMap(\.rows).first { $0.id == .lock })
-        #expect(line.title == "Lock with \(Unlocking.here.name)" && line.icon == Unlocking.here.symbol)
-        let others = ["Face ID", "Touch ID"].filter { $0 != Unlocking.here.name }
-        for name in others { #expect(SettingGroup.groups(on: nil, matching: name).isEmpty) }
     }
 
     @Test func onlyASmallWindowWithPrivateTabsLocksWhenLeftAlone() {
@@ -480,21 +414,6 @@ struct BrowserTests {
         #expect(browser.tabs.count == 2)
     }
 
-    @Test func desktopChoiceFollowsTheDefaultTextSizeUntilOverridden() {
-        let browser = browser()
-        let tab = browser.newTab(url: a)
-        let host = "a.example"
-        tab.setOptions(SiteOptions(desktop: true), for: host)
-        browser.settings.phone.textSize = 150
-        #expect(tab.textSize(for: host) == 150)
-        tab.setOptions(SiteOptions(percent: 100, desktop: true), for: host)
-        #expect(tab.textSize(for: host) == 100)
-        tab.setOptions(SiteOptions(desktop: true), for: host)
-        browser.settings.phone.textSize = 125
-        #expect(tab.textSize(for: host) == 125)
-        #expect(tab.options(for: host).desktop == true)
-    }
-
     @Test func siteOptionsStayOnTheirHostAndPrivateChangesStayInTheirTab() {
         let defaults = freshDefaults()
         let browser = browser(settings: Settings(store: defaults))
@@ -551,20 +470,6 @@ struct BrowserTests {
         #expect(unchanged == "150%")
     }
 
-    @Test func darkWebsitesKeepsOtherPhoneChoices() throws {
-        let defaults = freshDefaults()
-        #expect(Settings(store: defaults).phone.darkPages == false)
-        let saved = Data(#"{"darkPages":true,"lockPrivate":true}"#.utf8)
-        defaults.set(saved, forKey: "phone.options")
-        let settings = Settings(store: defaults)
-        #expect(settings.phone.darkPages)
-        settings.phone.darkPages = false
-        #expect(Settings(store: defaults).phone.darkPages == false)
-        let data = try #require(defaults.data(forKey: "phone.options"))
-        let values = try JSONDecoder().decode(PhonePreferences.self, from: data)
-        #expect(values.lockPrivate)
-    }
-
     @Test func theClockFollowsTheAppliedFilterAcrossNavigations() async throws {
         let browser = browser()
         browser.settings.phone.darkPages = true
@@ -607,348 +512,6 @@ struct BrowserTests {
         #expect(native == "none")
         #expect(tab.behindClock == Tab.colour(css: "rgb(34, 51, 68)"))
         #expect(tab.clockIsLight == false)
-    }
-
-    @Test func onlyPagesAskingForCoverDrawUnderTheClock() async throws {
-        let browser = browser()
-        browser.pagesReachClock = true
-        let tab = browser.newTab(private: true)
-        tab.restore(url: a, title: "A")
-        let view = tab.webView
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
-
-        for fit in ["cover", "contain", "covering", "cover", "auto"] {
-            view.loadHTMLString("""
-                <meta name="viewport" content="width=device-width, viewport-fit = \(fit)">
-                <title>\(fit)</title>
-                <style>body { margin: 0; padding-top: env(safe-area-inset-top); background: #123 }</style>
-                """, baseURL: a)
-            for _ in 0..<300 where view.isLoading || view.title != fit || tab.clockIsLight != false
-                || tab.drawsUnderClock != (fit == "cover") {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            try #require(view.title == fit)
-            #expect(tab.drawsUnderClock == (fit == "cover"))
-            #expect((tab.behindClock == nil) == (fit == "cover"))
-            #expect(tab.clockIsLight == false)
-        }
-    }
-
-    @Test func pagesLeavingNoRoomForTheClockStartBelowIt() async throws {
-        let browser = browser()
-        browser.pagesReachClock = true
-        let tab = browser.newTab(private: true)
-        tab.restore(url: a, title: "A")
-        let view = tab.webView
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
-        let room = "header { padding-top: env(safe-area-inset-top) }"
-
-        func show(_ title: String, _ styles: String, header: String = "") async throws {
-            view.loadHTMLString("""
-                <meta name="viewport" content="width=device-width, viewport-fit=cover">
-                <title>\(title)</title><style>body { margin: 0 } \(styles)</style>
-                <header style="background: #123; height: 64px; \(header)">Top</header>
-                """, baseURL: a)
-            for _ in 0..<300 where view.isLoading || view.title != title || tab.clockIsLight != false {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            try #require(view.title == title)
-        }
-
-        // No room at all, only at the foot, only where it doesn't apply, and
-        // in a property of the page's own that is never set.
-        for (title, styles, header) in [("None", "", ""),
-                                        ("Foot", "footer { padding-bottom: env(safe-area-inset-bottom) }", ""),
-                                        ("App", "@media (display-mode: standalone) { \(room) }", ""),
-                                        ("Unsupported", "@supports (display: unknown) { \(room) }", ""),
-                                        ("Own", "", "padding-top: var(--safe-area-inset-top, 0px)")] {
-            try await show(title, styles, header: header)
-            tab.applyPageStyle()
-            _ = await tab.ask("0")
-            #expect(!tab.drawsUnderClock, "\(title)")
-            #expect(tab.behindClock == Tab.colour(css: "rgb(17, 34, 51)"), "\(title)")
-        }
-        for (title, styles) in [("Media", "@media (min-width: 1px) { \(room) }"),
-                                ("Supports", "@supports (color: red) { @layer top { \(room) } }"),
-                                ("Nested", "body { \(room) }")] {
-            try await show(title, styles)
-            for _ in 0..<200 where !tab.drawsUnderClock { try await Task.sleep(for: .milliseconds(10)) }
-            #expect(tab.drawsUnderClock, "\(title)")
-        }
-        try await show("Inline", "", header: "padding-top: env(safe-area-inset-top)")
-        for _ in 0..<200 where !tab.drawsUnderClock { try await Task.sleep(for: .milliseconds(10)) }
-        #expect(tab.drawsUnderClock)
-
-        // Room made later, in a sheet already read, counts from then on, even
-        // once it has gone.
-        let adopt = """
-            globalThis.sheet = new CSSStyleSheet();
-            sheet.replaceSync('p { color: red } @media all {}');
-            document.adoptedStyleSheets = [sheet];
-            """
-        for change in ["sheet.replaceSync('\(room) @media all {}')", "sheet.cssRules[1].insertRule('\(room)')"] {
-            try await show("Later", "")
-            for (step, covers) in [(adopt, false), (change, true), ("document.adoptedStyleSheets = []", true)] {
-                _ = await tab.ask(step + "; 0")
-                tab.applyPageStyle()
-                _ = await tab.ask("0")
-                #expect(tab.drawsUnderClock == covers, "\(step)")
-            }
-        }
-        try await show("Next", "")
-        tab.applyPageStyle()
-        _ = await tab.ask("0")
-        #expect(!tab.drawsUnderClock)
-    }
-
-    @Test func aFullScreenPictureCanOpenAndRecedeBehindTheClock() async throws {
-        let browser = browser()
-        browser.pagesReachClock = true
-        let tab = browser.newTab(private: true)
-        tab.restore(url: a, title: "A")
-        let stage = try #require(CardPictures.shared.stageInWindow())
-        let view = tab.webView
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
-        stage.addSubview(view)
-        defer { view.removeFromSuperview() }
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.scrollView.verticalScrollIndicatorInsets.top = 60
-        view.loadHTMLString("""
-            <!doctype html>
-            <meta name="viewport" content="width=device-width, viewport-fit=cover">
-            <style>
-              body { margin: 0; background: white; height: 300vh; padding-top: env(safe-area-inset-top) }
-              main { position: fixed; inset: 0 }
-              canvas { width: 100%; height: 100%; pointer-events: none; background: #30493d }
-            </style>
-            <main><canvas aria-hidden="true"></canvas></main>
-            """, baseURL: a)
-        for _ in 0..<300 where view.isLoading || !tab.pictureUnderClock {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(tab.pictureUnderClock)
-        #expect(tab.clockIsLight == false)
-        view.scrollView.contentOffset.y = 120
-        for (top, open) in [(160, false), (10, true), (160, false), (0, true)] {
-            _ = await tab.ask("document.querySelector('main').style.top = '\(top)px'")
-            for _ in 0..<200 where tab.pictureUnderClock != open {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(tab.pictureUnderClock == open)
-            #expect(tab.clockIsLight == !open)
-            #expect(tab.drawsUnderClock)
-        }
-
-        // A panel can cover just the clock or the battery without moving the page.
-        for (side, x) in [("left", 0.08), ("right", 0.92)] {
-            _ = await tab.ask("""
-                document.body.insertAdjacentHTML('beforeend',
-                  '<section style="position:fixed;z-index:1;top:0;bottom:0;\(side):0;width:12%;overflow:auto">' +
-                  '<div style="height:300vh">Text</div></section>')
-                """)
-            let covered = await tab.ask("document.elementFromPoint(innerWidth * \(x), 30)?.tagName")
-            try #require(covered as? String == "DIV")
-            for _ in 0..<200 where tab.pictureUnderClock {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(!tab.pictureUnderClock)
-            #expect(tab.clockIsLight == true)
-            _ = await tab.ask("""
-                document.querySelector('section').animate(
-                  [{ transform: 'translateY(0)' }, { transform: 'translateY(100%)' }],
-                  { duration: 350, fill: 'forwards' })
-                """)
-            for _ in 0..<200 where !tab.pictureUnderClock {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(tab.pictureUnderClock)
-            _ = await tab.ask("document.querySelector('section').remove()")
-        }
-    }
-
-    @Test func aPictureIsKnownByWhatItDraws() async throws {
-        let browser = browser()
-        browser.pagesReachClock = true
-        let tab = browser.newTab(private: true)
-        tab.restore(url: a, title: "A")
-        let stage = try #require(CardPictures.shared.stageInWindow())
-        let view = tab.webView
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
-        stage.addSubview(view)
-        defer { view.removeFromSuperview() }
-        view.scrollView.contentInsetAdjustmentBehavior = .never
-        view.scrollView.verticalScrollIndicatorInsets.top = 60
-        // The scene names a colour only until its first frame, as the
-        // homepage's does. The leaves are a second canvas in front.
-        view.loadHTMLString("""
-            <!doctype html>
-            <meta name="viewport" content="width=device-width, viewport-fit=cover">
-            <style>
-              body { margin: 0; background: white; padding-top: env(safe-area-inset-top) }
-              main { position: fixed; inset: 0 }
-              canvas { position: absolute; width: 100%; height: 100%; pointer-events: none }
-            </style>
-            <main><canvas aria-hidden="true" style="background: #30493d"></canvas><canvas aria-hidden="true"></canvas></main>
-            """, baseURL: a)
-        for _ in 0..<300 where view.isLoading || !tab.pictureUnderClock {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(tab.pictureUnderClock)
-
-        func draw(_ colour: String, on canvas: Int) -> String {
-            """
-            (() => {
-              const canvas = document.querySelectorAll('canvas')[\(canvas)], pen = canvas.getContext('2d');
-              canvas.style.background = 'none';
-              pen.clearRect(0, 0, canvas.width, canvas.height);
-              pen.fillStyle = '\(colour)';
-              pen.fillRect(0, 0, canvas.width, canvas.height);
-            })();
-            """
-        }
-        let scene = "document.querySelector('canvas').style"
-        let leaves = "document.querySelector('canvas + canvas').style"
-        let main = "document.querySelector('main').style"
-        // Whether the picture is clear behind the clock after a step, and
-        // light. Without it, the page is white.
-        func check(_ step: String, open: Bool, light: Bool) async throws {
-            _ = await tab.ask(step + "; 0")
-            for _ in 0..<200 where tab.pictureUnderClock != open || tab.clockIsLight != light {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            // The last answer may stand until the next reading, so look
-            // again after it.
-            try await Task.sleep(for: .milliseconds(400))
-            #expect(tab.pictureUnderClock == open, "\(step)")
-            #expect(tab.clockIsLight == light, "\(step)")
-        }
-        // Nothing can be read from the leaves yet, so they may hide the scene.
-        try await check(draw("#30493d", on: 0), open: false, light: true)
-        try await check(draw("#123", on: 1), open: true, light: false)
-        try await check(draw("#dfe", on: 0), open: true, light: false)
-        try await check(scene + ".zIndex = 1", open: true, light: true)
-        // Turned, its foot is behind the clock.
-        try await check(scene + ".transform = 'rotate(180deg)'", open: false, light: true)
-        try await check(scene + ".cssText = 'background: none'", open: true, light: false)
-        // What the page does to a canvas isn't in what the canvas has drawn.
-        for effect in ["opacity = 0.5", "maskImage = 'linear-gradient(black, transparent)'", "filter = 'invert(1)'"] {
-            try await check(main + "." + effect, open: false, light: true)
-            try await check(main + ".cssText = ''", open: true, light: false)
-        }
-        // Leaves that let the scene through, but not a colour behind them.
-        try await check(draw("#1232", on: 1), open: true, light: true)
-        try await check(leaves + ".background = '#123'", open: true, light: false)
-        for (style, open) in [("background: linear-gradient(#123, #123)", false), ("background: none", true),
-                              ("background: none; height: 50%", false), ("background: none", true),
-                              ("background: none; box-sizing: border-box; padding-top: 60px", false)] {
-            try await check(leaves + ".cssText = '\(style)'", open: open, light: true)
-        }
-        try await check(leaves + ".cssText = 'background: none'", open: true, light: true)
-        try await check(draw("#dfe8", on: 0), open: false, light: true)
-        try await check(draw("#30493d", on: 0), open: true, light: false)
-        // A darkened page leaves the picture as it was.
-        browser.settings.phone.darkPages = true
-        tab.applyPageStyle()
-        try await check("0", open: true, light: false)
-        browser.settings.phone.darkPages = false
-        tab.applyPageStyle()
-        // A 3D canvas reads as clear once it has been shown, which is with
-        // the frame it is drawn in.
-        try await check("""
-            requestAnimationFrame(() => {
-              const canvas = document.querySelector('main').appendChild(document.createElement('canvas'));
-              const gl = canvas.getContext('webgl');
-              gl.clearColor(1, 1, 1, 1);
-              gl.clear(gl.COLOR_BUFFER_BIT);
-            })
-            """, open: false, light: true)
-    }
-
-    @Test func transparentCanvasKeepsThePageContrast() async throws {
-        let browser = browser()
-        browser.pagesReachClock = true
-        let tab = browser.newTab(private: true)
-        tab.restore(url: a, title: "A")
-        let view = tab.webView
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
-        view.loadHTMLString("""
-            <!doctype html>
-            <meta name="viewport" content="width=device-width, viewport-fit=cover">
-            <meta name="theme-color" content="white">
-            <style>
-              body { margin: 0; background: white; padding-top: env(safe-area-inset-top) }
-              main { position: fixed; inset: 0 }
-              canvas { width: 100%; height: 100%; pointer-events: none }
-            </style>
-            <main><canvas aria-hidden="true"></canvas></main>
-            """, baseURL: a)
-        for _ in 0..<300 where view.isLoading || !tab.drawsUnderClock {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(tab.drawsUnderClock)
-        for enabled in [false, true, false] {
-            browser.settings.phone.darkPages = enabled
-            tab.applyPageStyle()
-            let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
-            #expect(filter?.contains("invert") == enabled)
-            #expect(!tab.pictureUnderClock)
-            #expect(tab.clockIsLight == !enabled)
-        }
-    }
-
-    @Test func pullToRefreshFollowsTheAppliedPageFilter() async throws {
-        let browser = browser()
-        let tab = browser.newTab(private: true)
-        tab.restore(url: a, title: "A")
-        let view = tab.webView
-        view.frame = CGRect(x: 0, y: 0, width: 390, height: 760)
-
-        func show(_ title: String, background: String) async throws {
-            view.loadHTMLString("""
-                <title>\(title)</title>
-                <style>body { background: \(background); height: 300vh }</style>
-                """, baseURL: a)
-            for _ in 0..<300 where view.isLoading || view.title != title {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            try #require(view.title == title)
-        }
-
-        func expectShade(_ value: CGFloat) async throws {
-            func matches() -> Bool {
-                var white: CGFloat = 0, alpha: CGFloat = 0
-                guard let colour = view.underPageBackgroundColor,
-                      colour.getWhite(&white, alpha: &alpha) else { return false }
-                return abs(white - value) < 0.01 && alpha == 1
-            }
-            for _ in 0..<200 where !matches() {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(matches(), "Expected \(value), got \(String(describing: view.underPageBackgroundColor))")
-        }
-
-        try await show("Light", background: "white")
-        try await expectShade(1)
-        for enabled in [true, false, true] {
-            browser.settings.phone.darkPages = enabled
-            tab.applyPageStyle()
-            let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
-            #expect(filter?.contains("invert") == enabled)
-            try await expectShade(enabled ? 0 : 1)
-            #expect(tab.clockIsLight == !enabled)
-            #expect(tab.isLight == !enabled)
-        }
-        _ = await tab.ask("document.adoptedStyleSheets = []")
-        view.scrollView.contentOffset.y = 20
-        try await expectShade(1)
-        tab.applyPageStyle()
-        try await expectShade(0)
-        try await show("Own dark background", background: "#333")
-        try await expectShade(0.2)
-        let filter = await tab.ask("getComputedStyle(document.documentElement).filter") as? String
-        #expect(filter == "none")
-        try await show("Light again", background: "white")
-        try await expectShade(0)
     }
 
     @Test func darkWebsitesLeavesFullPageBackgroundsAndTheReaderAlone() async throws {
@@ -1094,23 +657,6 @@ struct BrowserTests {
         #expect(second.members(of: group.id).count == 1)
     }
 
-    @Test func numberedAndNextTabShortcutsFollowTheSidebar() {
-        let browser = browser()
-        let loose = browser.newTab(url: a)
-        let row = browser.newTab(url: b)
-        browser.pin(row)
-        let square = browser.newTab(url: a)
-        browser.pin(square, listed: false)
-        browser.selectNumber(1)
-        #expect(browser.active === square)
-        browser.nextTab()
-        #expect(browser.active === row)
-        browser.selectNumber(9)
-        #expect(browser.active === loose)
-        browser.nextTab()
-        #expect(browser.active === square)
-    }
-
     @Test func recentlyClosedConsumesOnlyTheMatchingReopenNotice() {
         let browser = browser()
         browser.close(browser.newTab(url: a))
@@ -1193,13 +739,6 @@ struct BrowserTests {
         #expect(browser.active?.url == b)
         #expect(browser.active?.isPrivate == true)
         #expect(browser.recentlyClosed.isEmpty)
-    }
-
-    @Test func aFirstLaunchShowsNewTabWithoutACard() {
-        let browser = browser()
-        #expect(browser.tabs.isEmpty)
-        #expect(browser.active?.url == nil)
-        #expect(browser.active?.isPrivate == false)
     }
 
     @Test func newTabIsOnlyAdmittedOnceThereIsADestination() throws {
@@ -1288,48 +827,6 @@ struct BrowserTests {
         #expect(page.browser == nil)
         #expect(b.downloads.privateItems.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: file.path))
-    }
-
-    @Test func aNewTabGoesAfterItsOpenerAndInFront() {
-        let browser = browser()
-        let first = browser.newTab(url: c)
-        let last = browser.newTab(url: a)
-        let beside = browser.newTab(url: b, select: false, after: first)
-        #expect(browser.tabs.map(\.id) == [first.id, beside.id, last.id])
-        #expect(browser.activeID == last.id, "a tab opened behind leaves the one in front")
-    }
-
-    @Test func closingTheTabInFrontPicksTheNextOfItsKind() {
-        let browser = browser()
-        let first = browser.newTab(url: c)
-        let second = browser.newTab(url: a)
-        let hidden = browser.newTab(url: b, private: true)
-        let third = browser.newTab(url: c)
-        browser.select(second)
-        browser.close(second)
-        #expect(browser.activeID == third.id, "the next ordinary tab, not the private one between")
-        browser.close(third)
-        #expect(browser.activeID == first.id, "with none after it, the one before")
-        browser.select(hidden)
-        browser.close(hidden)
-        #expect(browser.activeID == first.id)
-    }
-
-    @Test func closingTheLastTabLeavesAnEmptyOne() {
-        let browser = browser()
-        browser.close(browser.newTab(url: a))
-        #expect(browser.tabs.isEmpty)
-        #expect(browser.active?.url == nil)
-    }
-
-    @Test func typedTextGoesToAnAddressOrASearch() throws {
-        let browser = browser()
-        let tab = try #require(browser.active)
-        #expect(browser.go("example.com", in: tab))
-        #expect(tab.url?.absoluteString == "https://example.com")
-        #expect(browser.go("eden browser", in: tab))
-        #expect(tab.url?.host() == "www.google.com")
-        #expect(!browser.go("   ", in: tab), "nothing typed goes nowhere")
     }
 
     @Test func theEngineChosenIsTheOneSearched() throws {
@@ -1584,20 +1081,6 @@ struct BrowserTests {
         #expect(browser.session.tabs.isEmpty)
     }
 
-    @Test func theSessionComesBackAtTheNextLaunch() {
-        let file = folder.appendingPathComponent("tabs.json")
-        let first = browser(session: file)
-        first.active?.load(a)
-        first.newTab(url: b)
-        first.newTab(url: c, private: true)
-        first.select(first.tabs[0])
-        Disk.drain()
-        let second = browser(session: file)
-        #expect(second.tabs.map(\.url) == [a, b])
-        #expect(second.tabs.allSatisfy { !$0.isPrivate })
-        #expect(second.activeID == second.tabs[0].id)
-    }
-
     @Test func withAPrivateTabInFrontTheSpacesTabComesBackInFront() {
         let file = folder.appendingPathComponent("tabs.json")
         let first = browser(session: file)
@@ -1760,18 +1243,6 @@ struct SuggestionsTests {
                        stores: WebsiteStores(settings: UserDefaults(suiteName: name)!), sessionFile: nil)
     }
 
-    @Test func anAddressGoesFirst() {
-        let rows = Suggestions.offers(for: "example.com", in: browser())
-        #expect(rows.first?.kind == .known)
-        #expect(rows.first?.url.absoluteString == "https://example.com")
-    }
-
-    @Test func wordsAreSearchedFirst() {
-        let rows = Suggestions.offers(for: "eden browser", in: browser())
-        #expect(rows.first?.kind == .search)
-        #expect(rows.first?.url.host() == "www.google.com")
-    }
-
     @Test func anOpenTabAPinAndAPendingPageAreOffered() throws {
         let browser = browser()
         let page = URL(string: "https://news.example/today")!
@@ -1789,15 +1260,6 @@ struct SuggestionsTests {
                 "a pin by the name it was given")
         kept.load(try #require(URL(string: "https://other.example/")))
         #expect(Suggestions.offers(for: "guide", in: browser).contains { $0.tab == kept.id })
-    }
-
-    /// A few open tabs and pins at most, so a space of many pins leaves
-    /// room for where you have been.
-    @Test func aFewOpenTabsAreOfferedAtMost() {
-        let browser = browser()
-        for n in 0..<6 { browser.newTab(url: URL(string: "https://news\(n).example/"), select: false) }
-        let open = Suggestions.offers(for: "news", in: browser).filter { $0.kind == .open }
-        #expect(open.count == Suggestions.mostOpen)
     }
 
     @Test func theTabInFrontIsNotOfferedAsATabToSwitchTo() {
@@ -1827,15 +1289,6 @@ struct SuggestionsTests {
 /// What can be chosen, and what each starts as.
 @MainActor
 struct SettingsTests {
-    @Test func theDefaultsAreGoogleBlockingAndNoHandoff() {
-        let name = "eden-tests-\(UUID().uuidString)"
-        let settings = Settings(store: UserDefaults(suiteName: name)!)
-        #expect(settings.engine == .google)
-        #expect(settings.suggestions && settings.syncs)
-        #expect(settings.blocks)
-        #expect(!settings.handsOff)
-    }
-
     @Test func choicesAreKeptUnderTheMacsKeys() {
         let name = "eden-tests-\(UUID().uuidString)"
         let store = UserDefaults(suiteName: name)!

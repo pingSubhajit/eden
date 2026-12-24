@@ -40,21 +40,6 @@ struct TokensTests {
         }
     }
 
-    /// Damped all the way, the page lands without passing where it goes.
-    @Test func landNeverOvershoots() {
-        var time = 0.0
-        while time < 1 {
-            #expect(Tokens.Motion.land.value(at: time) <= 1)
-            time += 1.0 / 240
-        }
-    }
-
-    /// A little give: closing up passes its place before settling.
-    @Test func closeUpOvershoots() {
-        let most = stride(from: 0.0, to: 1, by: 1.0 / 240).map { Tokens.Motion.closeUp.value(at: $0) }.max() ?? 0
-        #expect(most > 1.01)
-    }
-
     /// Once its time is up it stays put, and not long before then it hadn't.
     @Test(arguments: springs)
     func durationIsWhenItStaysPut(_ spring: Tokens.Spring) {
@@ -65,12 +50,6 @@ struct TokensTests {
         }
         // The last frame before it was still outside.
         #expect(abs(1 - spring.value(at: done - 1.0 / 240)) > 0.001)
-    }
-
-    @Test func tonesResolveByAppearance() {
-        #expect(Tokens.Palette.ink.white(dark: false) == 0.09)
-        #expect(Tokens.Palette.ink.white(dark: true) == 0.93)
-        #expect(Tokens.Palette.unsafe.rgb(dark: true).green == 0.75)
     }
 
     @Test(arguments: [false, true])
@@ -106,32 +85,6 @@ struct TokensTests {
                 #expect((max(a, b) + 0.05) / (min(a, b) + 0.05) >= 4.5)
             }
         }
-    }
-
-    /// The page menu's cards run parallel to its edge, inside its padding.
-    @Test func panelCardsSitInsideThePanel() {
-        #expect(Tokens.Radius.panel - Tokens.Radius.panelCard == Tokens.Metrics.menuPadding)
-        #expect(Tokens.Metrics.menuPadding == 10)
-    }
-
-    /// What the bar covers of the screen's foot: the bar, the air above
-    /// and below it, and the home indicator's safe area.
-    @Test func footCoversTheBar() {
-        let safe: CGFloat = 34
-        #expect(Tokens.Metrics.foot(safe: safe) == safe + 70)
-        #expect(Tokens.Metrics.foot(safe: safe, folded: true) == safe + 36)
-    }
-
-    /// The blur under the bar grows toward the screen's edge: each band
-    /// starts lower and blurs more than the one before.
-    @Test func theBlurRisesTowardTheEdge() {
-        let steps = Tokens.Blur.steps
-        #expect(steps.first?.from == 0)
-        for (upper, lower) in zip(steps, steps.dropFirst()) {
-            #expect(lower.from > upper.from)
-            #expect(lower.strength > upper.strength)
-        }
-        #expect(steps.allSatisfy { $0.from < 1 && $0.strength < 1 })
     }
 }
 

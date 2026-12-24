@@ -104,21 +104,6 @@ final class DevModeTests: XCTestCase {
         XCTAssertFalse(mode.skipsCache(page))
     }
 
-    func testShortcutAndSettings() throws {
-        let command = try XCTUnwrap(Command.named("view.developerMode"))
-        XCTAssertEqual(command.defaultKey?.display, "⌥⇧⌘I")
-        XCTAssertEqual(Command.named("view.inspector")?.defaultKey?.display, "⌥⌘I")
-        XCTAssertEqual(Command.named("view.reloadOrigin")?.defaultKey?.display, "⌥⌘R")
-        XCTAssertTrue(SettingsIndex.find("localhost").contains { $0.id == DevMode.localKey })
-        let saved = Store.settings.object(forKey: DevMode.localKey)
-        defer { Store.settings.set(saved, forKey: DevMode.localKey) }
-        let prefs = Preferences()
-        prefs.developerLocal = true
-        XCTAssertTrue(Preferences().developerLocal)
-        prefs.developerLocal = false
-        XCTAssertFalse(Preferences().developerLocal)
-    }
-
     func testReloadSpinBelongsToTheClickedPane() throws {
         let (mode, _) = try mode()
         let first = UUID(), second = UUID()

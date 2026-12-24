@@ -11,6 +11,9 @@
 #   apps/ios/scripts/test-device.sh <udid> [xcodebuild options…]
 #   apps/ios/scripts/test-device.sh 00008150-… -only-testing:EdenUITests/EdenUITests/testX
 set -euo pipefail
+if [[ -z "${EDEN_SERIAL_JOB:-}" ]]; then
+    exec "$(dirname "$0")/../../../scripts/serial" "$0" "$@"
+fi
 cd "$(dirname "$0")/.."
 DEVICE="${1:?usage: test-device.sh <udid> [xcodebuild options…]}"
 shift
@@ -29,4 +32,4 @@ if [[ -n "${EDEN_ASC_KEY:-}" ]]; then
             -authenticationKeyIssuerID "$EDEN_ASC_ISSUER")
 fi
 TEST_RUNNER_EDEN_FIXTURES="http://$ADDRESS:$PORT" xcodebuild -project Eden.xcodeproj -scheme Eden \
-  -destination "id=$DEVICE" -derivedDataPath .build/xcode-device "${SIGNING[@]}" test "$@"
+  -destination "id=$DEVICE" -derivedDataPath .build/xcode-device "${SIGNING[@]}" -parallel-testing-enabled NO test "$@"

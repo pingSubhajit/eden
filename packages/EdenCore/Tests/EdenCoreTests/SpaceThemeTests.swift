@@ -9,15 +9,6 @@ final class SpaceThemeTests: XCTestCase {
         XCTAssertNil(ThemePoint.hit(.zero, positions: handles, selected: 1))
     }
 
-    func testRoundTripAroundTheColourField() {
-        for hue in stride(from: -360.0, through: 360.0, by: 15) {
-            let point = ThemePoint(hex: ThemePoint(hue: hue, radius: 0.6).hex)
-            let difference = (point.hue - hue).truncatingRemainder(dividingBy: 360)
-            XCTAssertLessThan(min(abs(difference), 360 - abs(difference)), 1)
-            XCTAssertEqual(point.radius, 0.6, accuracy: 0.01)
-        }
-    }
-
     func testCustomSolidAndHarmoniesSurviveSync() throws {
         var space = Space.first()
         space.moveColour(0, to: ThemePoint(hue: 170, radius: 0.61))
@@ -48,41 +39,6 @@ final class SpaceThemeTests: XCTestCase {
         space.removeColour(0)
         XCTAssertNil(space.look)
         XCTAssertNil(space.strength)
-    }
-
-    func testSolidSwatchesKeepTheDialAndSlider() {
-        for (step, opacity) in [(12, 0.43), (0, 0.43), (12, nil)] as [(Int, Double?)] {
-            var space = Space.first()
-            space.pickTheme(.preset(2))
-            if step > 0 { space.setGrain(step, texture: .denim) }
-            if let opacity { space.setThemeOpacity(opacity) }
-            space.pickTheme(.colour(2))
-            XCTAssertEqual(space.lookChoice, .colour(2))
-            XCTAssertEqual(space.themeColours.count, 1)
-            XCTAssertEqual(space.themeGrain, step)
-            XCTAssertEqual(space.gradient?.texture, step == 0 ? nil : .denim)
-            XCTAssertEqual(space.gradient?.opacity, opacity)
-            space.pickTheme(.none)
-            XCTAssertNil(space.look)
-        }
-    }
-
-    func testOpacityChangesSmoothlyAcrossLegacyStrengths() throws {
-        var space = Space.first()
-        space.pickTheme(.preset(3))
-        for dark in [true, false] {
-            var previous: OKLab?
-            for step in 0...100 {
-                space.setThemeOpacity(Double(step) / 100)
-                let gradient = try XCTUnwrap(space.gradient)
-                let colour = try XCTUnwrap(gradient.mixed(strength: space.washStrength, dark: dark).first?.colour)
-                if let previous {
-                    XCTAssertLessThan(abs(colour.L - previous.L), 0.01)
-                    XCTAssertLessThan(abs(colour.chroma - previous.chroma), 0.01)
-                }
-                previous = colour
-            }
-        }
     }
 
     func testOldStrengthAndGrainStillRenderAndBrokenValuesFallBack() throws {

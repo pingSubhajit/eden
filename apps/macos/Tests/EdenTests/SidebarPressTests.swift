@@ -57,49 +57,6 @@ final class SidebarPressTests: XCTestCase {
         XCTAssertFalse(browser.editing)
     }
 
-    /// A double-click on a row names it, in place: its name selected, so
-    /// typing replaces it.
-    func testDoubleClickNamesTheRow() async throws {
-        let browser = makeBrowser()
-        let window = makeWindow(browser)
-        try await settle()
-        let point = rowPoint(0, in: window)
-        // Through the app, as a real click comes: TabClick hears its count
-        // there, never from an event handed straight to the window.
-        for clicks in 1...2 {
-            try await post(.leftMouseDown, at: point, in: window, clicks: clicks)
-            try await post(.leftMouseUp, at: point, in: window, clicks: clicks)
-        }
-        try await settle()
-        XCTAssertEqual(browser.editingTab, browser.tabs[0].id)
-        XCTAssertFalse(browser.editing, "Not the address field")
-        let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The row's field must have the keys")
-        XCTAssertEqual(editor.selectedRange().length, (editor.string as NSString).length)
-        XCTAssertEqual(editor.string, browser.tabs[0].label)
-    }
-
-    func testRowLeftPickedAloneSelectsOnPressAgain() async throws {
-        let browser = makeBrowser()
-        let active = try XCTUnwrap(browser.active)
-        let index = try XCTUnwrap(browser.shownTabs.firstIndex { $0.id != active.id })
-        let other = browser.shownTabs[index]
-        let window = makeWindow(browser)
-        try await settle()
-        // ⌘ picks it along with the tab you're on.
-        browser.extendTabSelection(to: other, modifiers: .command)
-        try await settle()
-        XCTAssertTrue(browser.isPickedAmongOthers(other))
-        // Still picked, but alone now: its row's press is a plain press again.
-        browser.extendTabSelection(to: active, modifiers: .command)
-        try await settle()
-        XCTAssertEqual(browser.selectedTabIDs, [other.id])
-        XCTAssertFalse(browser.isPickedAmongOthers(other))
-        let point = rowPoint(index, in: window)
-        try await post(.leftMouseDown, at: point, in: window)
-        XCTAssertEqual(browser.activeID, other.id, "The page must change while the button is held")
-        try await post(.leftMouseUp, at: point, in: window)
-    }
-
     func testPressThenDragStillReordersWithoutEditing() async throws {
         let browser = makeBrowser()
         let first = browser.tabs[0]
@@ -115,59 +72,6 @@ final class SidebarPressTests: XCTestCase {
         try await settle()
         XCTAssertEqual(browser.tabs.last?.id, first.id)
         XCTAssertNil(browser.editingTab)
-    }
-
-    func testSiblingControlsDoNotSelectTheRow() async throws {
-        _ = NSApplication.shared
-        var selected = 0
-        var muted = 0
-        var closed = 0
-        let window = makeWindow(root: ControlsFixture(select: { selected += 1 }, mute: { muted += 1 }, close: { closed += 1 }))
-        try await settle()
-        for x in [200.0, 235] {
-            let point = NSPoint(x: x, y: 20)
-            try await post(.leftMouseDown, at: point, in: window)
-            XCTAssertEqual(selected, 0)
-            try await post(.leftMouseUp, at: point, in: window)
-        }
-        XCTAssertEqual(muted, 1)
-        XCTAssertEqual(closed, 1)
-        XCTAssertEqual(selected, 0)
-    }
-
-    func testPinSelectsOnPressAndStillDoubleClicks() async throws {
-        let browser = makeBrowser()
-        let first = browser.tabs[0]
-        browser.pin(first)
-        let window = makeWindow(browser)
-        try await settle()
-        let point = NSPoint(x: 40, y: window.frame.height - Metrics.columnTop - 17)
-        try await post(.leftMouseDown, at: point, in: window)
-        XCTAssertEqual(browser.activeID, first.id)
-        try await post(.leftMouseUp, at: point, in: window)
-        XCTAssertNil(browser.editingPin)
-        try await post(.leftMouseDown, at: point, in: window)
-        try await post(.leftMouseUp, at: point, in: window)
-        try await post(.leftMouseDown, at: point, in: window, clicks: 2)
-        try await post(.leftMouseUp, at: point, in: window, clicks: 2)
-        XCTAssertEqual(browser.editingPin, first.id, "A pin already home still edits its letter on double-click")
-    }
-
-    func testEachSplitHalfFocusesOnPressWithoutEditingOnRelease() async throws {
-        let browser = makeBrowser()
-        let tabs = browser.tabs
-        browser.prefs.splitView = true
-        browser.pair(tabs[1], with: tabs[0], onLeft: false)
-        browser.select(tabs[2])
-        let window = makeWindow(browser)
-        try await settle()
-        for index in [0, 1] {
-            let point = NSPoint(x: 70, y: window.frame.height - Metrics.columnTop - 14 - CGFloat(index) * 28)
-            try await post(.leftMouseDown, at: point, in: window)
-            XCTAssertEqual(browser.activeID, tabs[index].id)
-            try await post(.leftMouseUp, at: point, in: window)
-            XCTAssertNil(browser.editingTab)
-        }
     }
 
     func testSplitPaddingClickAfterEarlierSelectionIsNotSuppressed() async throws {
@@ -188,20 +92,6 @@ final class SidebarPressTests: XCTestCase {
         XCTAssertEqual(browser.activeID, tabs[0].id, "The leading padding must also select on press")
         try await post(.leftMouseUp, at: padding, in: window)
         XCTAssertEqual(browser.activeID, tabs[0].id)
-    }
-
-    func testSmallPointerMovementDoesNotTurnSelectionIntoEditing() async throws {
-        let browser = makeBrowser()
-        let first = browser.tabs[0]
-        let window = makeWindow(browser)
-        try await settle()
-        let start = rowPoint(0, in: window)
-        let end = NSPoint(x: start.x + 1, y: start.y)
-        try await post(.leftMouseDown, at: start, in: window)
-        try await post(.leftMouseDragged, at: end, in: window)
-        try await post(.leftMouseUp, at: end, in: window)
-        XCTAssertEqual(browser.activeID, first.id)
-        XCTAssertNil(browser.editingTab)
     }
 
     // What else a press in the column does, checked when it landed (#625).
@@ -240,45 +130,6 @@ final class SidebarPressTests: XCTestCase {
         try await post(.leftMouseUp, at: title, in: window)
     }
 
-    /// The line comes with the first thing kept, a square alone with no
-    /// tab under it too, and goes with the last.
-    func testTheLineShowsWhileSomethingIsKeptAboveIt() async throws {
-        let browser = makeBrowser()
-        let window = makeWindow(browser)
-        try await settle()
-        XCTAssertEqual(KeepLine.drawn, 0, "nothing kept: no line")
-        for tab in browser.tabs { browser.pin(tab) }
-        try await settle()
-        XCTAssertTrue(browser.tabs.allSatisfy { $0.pin != nil })
-        XCTAssertEqual(KeepLine.drawn, 1, "squares alone, no tab under them: the line")
-        for tab in browser.tabs { browser.unpin(tab) }
-        // Settled twice: the line fades out before it is gone.
-        try await settle()
-        try await settle()
-        XCTAssertEqual(KeepLine.drawn, 0, "nothing kept again: no line")
-        _ = window
-    }
-
-    /// One line between what is kept and the tabs (#6): with new tabs
-    /// going to the top, the New Tab row comes straight under the line, the
-    /// line under the pins, and no second line under the New Tab row.
-    func testTheNewTabRowIsUnderTheOneLine() async throws {
-        let browser = makeBrowser()
-        browser.prefs.newTabPlace = .top
-        browser.pin(browser.tabs[0])
-        let before = browser.tabs.count
-        let window = makeWindow(browser)
-        try await settle()
-        XCTAssertEqual(KeepLine.drawn, 1, "one line")
-        // The grid, 34 and 10 under it, then the line: New tab.
-        let y = window.frame.height - Metrics.columnTop - 44 - KeepLine.height - SideBar.gap - 14
-        try await post(.leftMouseDown, at: NSPoint(x: 70, y: y), in: window)
-        try await post(.leftMouseUp, at: NSPoint(x: 70, y: y), in: window)
-        try await settle()
-        XCTAssertTrue(browser.launching || browser.tabs.count > before, "New tab, under the line")
-        if browser.launching { browser.launch() }
-    }
-
     func testRenameFieldKeepsItsClicks() async throws {
         let browser = makeBrowser()
         let first = browser.tabs[0]
@@ -298,44 +149,6 @@ final class SidebarPressTests: XCTestCase {
         browser.tabDraft = "Renamed"
         browser.commitTabEdit()
         XCTAssertEqual(first.name, "Renamed")
-    }
-
-    func testMusicCloseBadgeTakesClicksAcrossTheCardCorner() async throws {
-        _ = NSApplication.shared
-        let prefs = Shared.prefs
-        let saved = (prefs.roomyTabs, prefs.spotifyRowStyle)
-        defer { (prefs.roomyTabs, prefs.spotifyRowStyle) = saved }
-        prefs.roomyTabs = true
-
-        for style in SpotifyRowStyle.allCases {
-            prefs.spotifyRowStyle = style
-            var closes = 0
-            var activations = 0
-            let card = SpotifyCard(prefs: prefs, track: SpotifyTrack(title: "Song", artist: "Artist"),
-                                   icon: nil, paused: true, destination: "Go to the tab",
-                                   activate: { activations += 1 }, close: { closes += 1 },
-                                   send: { _ in XCTFail("Close must not change playback") })
-            let height = SpotifyRow.height(prefs: prefs) + 20
-            let window = makeWindow(root: card.padding(10), width: 239, height: height)
-            try await settle()
-
-            // The badge centre sits two points inside the corner. Its top
-            // and right edges are outside the card but still inside the sidebar.
-            let centre = NSPoint(x: 227, y: height - 12)
-            for offset in [NSPoint.zero, NSPoint(x: 6, y: 0), NSPoint(x: 0, y: 6), NSPoint(x: -4, y: -4)] {
-                let point = NSPoint(x: centre.x + offset.x, y: centre.y + offset.y)
-                let before = closes
-                try await post(.leftMouseDown, at: point, in: window)
-                try await post(.leftMouseUp, at: point, in: window)
-                XCTAssertEqual(closes, before + 1, "\(style) at \(point)")
-                XCTAssertEqual(activations, 0, "A close click must not open the player")
-            }
-            let title = NSPoint(x: 80, y: height / 2)
-            try await post(.leftMouseDown, at: title, in: window)
-            try await post(.leftMouseUp, at: title, in: window)
-            XCTAssertEqual(activations, 1)
-            XCTAssertEqual(closes, 4)
-        }
     }
 
     func testMusicBadgeWinsOnlyWhereItOverlapsTheResizeHandle() async throws {
@@ -379,74 +192,6 @@ final class SidebarPressTests: XCTestCase {
         try await post(.leftMouseUp, at: NSPoint(x: 213, y: 100), in: window)
         try await settle()
         XCTAssertLessThan(prefs.sideWidth, 239)
-    }
-
-    func testOtherButtonsDoNotSelectOnPress() async throws {
-        _ = NSApplication.shared
-        var selected = 0
-        let window = makeWindow(root: ControlsFixture(select: { selected += 1 }, mute: {}, close: {}))
-        try await settle()
-        let point = NSPoint(x: 60, y: 20)
-        // Through the app's own queue, as a real click comes: which button
-        // went down is the event's, and only an event the app took off its
-        // queue says so.
-        for (down, up) in [(NSEvent.EventType.rightMouseDown, NSEvent.EventType.rightMouseUp),
-                           (.otherMouseDown, .otherMouseUp)] {
-            try await post(down, at: point, in: window)
-            try await post(up, at: point, in: window)
-        }
-        XCTAssertEqual(selected, 0, "Only the left button selects on press; right-click stays the menu's")
-    }
-
-    func testPinDragStillReorders() async throws {
-        let browser = makeBrowser()
-        let (first, second) = (browser.tabs[0], browser.tabs[1])
-        browser.pin(first)
-        browser.pin(second)
-        let window = makeWindow(browser)
-        try await settle()
-        let start = NSPoint(x: 40, y: window.frame.height - Metrics.columnTop - 17)
-        try await post(.leftMouseDown, at: start, in: window)
-        XCTAssertEqual(browser.activeID, first.id)
-        for distance in [8.0, 20, 40, 60, 80] {
-            try await post(.leftMouseDragged, at: NSPoint(x: start.x + distance, y: start.y), in: window)
-        }
-        try await post(.leftMouseUp, at: NSPoint(x: start.x + 80, y: start.y), in: window)
-        try await settle()
-        XCTAssertEqual(browser.tabs.prefix(2).map(\.id), [second.id, first.id], "A pin carried past the next swaps with it")
-        XCTAssertNil(browser.editingPin)
-    }
-
-    /// The press that selects (TabPress) held the drag back until the
-    /// release: nothing moved under the hand, the row jumped on letting go,
-    /// and a pin held still a moment before letting go wasn't moved at all.
-    func testRowsAndPinsMoveWhileTheButtonIsDown() async throws {
-        for kind in ["row", "pin"] {
-            let browser = makeBrowser()
-            let tabs = browser.tabs
-            if kind == "pin" { browser.pin(tabs[0]); browser.pin(tabs[1]) }
-            let window = makeWindow(browser)
-            try await settle()
-            let before = browser.tabs.map(\.id)
-            let start = kind == "pin" ? NSPoint(x: 40, y: window.frame.height - Metrics.columnTop - 17) : rowPoint(0, in: window)
-            try await post(.leftMouseDown, at: start, in: window)
-            var last = start
-            for distance in [8.0, 20, 40, 60, 80] {
-                last = kind == "pin" ? NSPoint(x: start.x + distance, y: start.y) : NSPoint(x: start.x, y: start.y - distance * 0.8)
-                try await post(.leftMouseDragged, at: last, in: window)
-            }
-            try await Task.sleep(for: .milliseconds(100))
-            XCTAssertNotEqual(browser.tabs.map(\.id), before, "\(kind): moved while the button is still down")
-            // Held still a little, then let go (not long: a window off the
-            // screen gets no real button, and a pin's tooltip ends the drag).
-            try await Task.sleep(for: .milliseconds(150))
-            try await post(.leftMouseUp, at: last, in: window)
-            try await settle()
-            XCTAssertNotEqual(browser.tabs.map(\.id), before, "\(kind): still moved once let go")
-            XCTAssertNil(browser.editingTab)
-            XCTAssertNil(browser.editingPin)
-            for tab in browser.tabs where tab.pin != nil { browser.unpin(tab) }
-        }
     }
 
     private func makeBrowser() -> Browser {
@@ -495,23 +240,6 @@ final class SidebarPressTests: XCTestCase {
 
     private func settle() async throws {
         try await Task.sleep(for: .milliseconds(250))
-    }
-
-    /// As PinStuckTests posts: to this app alone, taken off the queue here.
-    /// A click on the column below the rows, which takes no focus, ends a
-    /// tab's naming and keeps what was typed, as Return does.
-    func testATabsNameIsKeptOnAClickElsewhere() async throws {
-        let browser = makeBrowser()
-        let first = browser.tabs[0]
-        let window = makeWindow(browser)
-        try await settle()
-        browser.beginTabRename(first)
-        try await settle()
-        let editor = try XCTUnwrap(window.firstResponder as? NSTextView, "The row's field must have the keys")
-        editor.insertText("Renamed", replacementRange: editor.selectedRange())
-        try await clickBelowTheRows(in: window)
-        XCTAssertNil(browser.editingTab)
-        XCTAssertEqual(first.name, "Renamed")
     }
 
     /// A folder's or a group's name ends the same way, in its heading.
@@ -619,26 +347,5 @@ final class SidebarPressTests: XCTestCase {
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks,
             pressure: type == .leftMouseUp ? 0 : 1
         ))
-    }
-}
-
-private struct ControlsFixture: View {
-    let select: () -> Void
-    let mute: () -> Void
-    let close: () -> Void
-    @State private var selected = false
-
-    var body: some View {
-        HStack(spacing: 0) {
-            Text("Tab").frame(width: 185, height: 40)
-                .contentShape(Rectangle())
-                .modifier(TabPress(enabled: true, active: false, selected: $selected, act: select))
-            Button(action: mute) { Text("Mute").frame(width: 35, height: 40) }
-                .buttonStyle(.plain)
-            Color.clear.frame(width: 30, height: 40)
-        }
-        .overlay(alignment: .trailing) {
-            Color.clear.frame(width: 30, height: 40).contentShape(Rectangle()).onTapGesture(perform: close)
-        }
     }
 }

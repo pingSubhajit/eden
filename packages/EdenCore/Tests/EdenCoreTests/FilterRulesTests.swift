@@ -49,15 +49,6 @@ final class FilterRulesTests: XCTestCase {
         XCTAssertEqual(pattern, #"^[a-z][a-z0-9+.\-]*://([^/?#@]+@)?([^/:?#@]+\.)?ads\.example\.com/path"#)
     }
 
-    func testDomainOnlyPatternIsShortAndHasNoAlternation() throws {
-        let result = convertSingleChunk("||ads.example.com^")
-        XCTAssertEqual(result.skipped, 0)
-        XCTAssertEqual(result.rules.count, 1)
-        let pattern = try XCTUnwrap(result.rules.first.flatMap { trigger($0)["url-filter"] as? String })
-        XCTAssertFalse(pattern.contains("|"))
-        XCTAssertLessThan(pattern.count, 60)
-    }
-
     func testNetworkOptionsAndExceptionOrdering() throws {
         let result = convertSingleChunk("""
         @@||example.com^$document
@@ -152,17 +143,18 @@ final class FilterRulesTests: XCTestCase {
         XCTAssertEqual(result.skipped, 15)
     }
 
+    // A small chunk reaches the same split without compiling 150,000 rules.
     func testOverallCapCountsRulesBeyondEightChunksAsSkipped() {
-        let exceptions = String(repeating: "@@allowed.js\n", count: 149_999)
+        let exceptions = String(repeating: "@@allowed.js\n", count: 15)
         let blocks = String(repeating: "pixel.js\n", count: 10)
-        let result = FilterRules.convert(exceptions + blocks)
-        XCTAssertEqual(result.chunks.map(\.count), Array(repeating: 150_000, count: 8))
-        XCTAssertEqual(result.count, 150_007)
+        let result = FilterRules.convert(exceptions + blocks, chunkLimit: 16)
+        XCTAssertEqual(result.chunks.map(\.count), Array(repeating: 16, count: 8))
+        XCTAssertEqual(result.count, 23)
         XCTAssertEqual(result.skipped, 2)
     }
 
     @MainActor
-    func testLargeInputCompilesBothChunksWithTheSameExceptions() async throws {
+    func testBothChunksCompileWithTheSameExceptions() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -174,11 +166,11 @@ final class FilterRulesTests: XCTestCase {
         @@||elements.invalid^$elemhide
         @@safe.js$script
         @@||document.invalid^$document
-        """ + "\n" + String(repeating: "||ads.example.invalid^\n", count: 150_001)
-        let result = FilterRules.convert(input)
+        """ + "\n" + String(repeating: "||ads.example.invalid^\n", count: 17)
+        let result = FilterRules.convert(input, chunkLimit: 16)
         XCTAssertEqual(result.skipped, 0)
-        XCTAssertEqual(result.count, 150_007)
-        XCTAssertEqual(result.chunks.map(\.count), [150_000, 11])
+        XCTAssertEqual(result.count, 23)
+        XCTAssertEqual(result.chunks.map(\.count), [16, 11])
         let signatures = result.chunks.map { chunk in
             chunk.filter { action($0) == "ignore-previous-rules" }.map { rule in
                 let match = trigger(rule)

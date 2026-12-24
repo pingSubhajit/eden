@@ -50,19 +50,6 @@ final class HistoryLoadingTests: XCTestCase {
         history.flush()
     }
 
-    func testHistoryInitTiming() throws {
-        let (name, file) = try fixture()
-        defer { try? FileManager.default.removeItem(at: file) }
-        var times: [Double] = []
-        for _ in 0..<7 {
-            let start = Date()
-            let history = History(file: name)
-            times.append(Date().timeIntervalSince(start) * 1_000)
-            history.flush()
-        }
-        print("History.init ms: \(times), median \(times.sorted()[times.count / 2])")
-    }
-
     func testEarlyChangesWaitForTheFileAndReplayInOrder() async throws {
         let (name, file) = try fixture()
         defer { try? FileManager.default.removeItem(at: file) }

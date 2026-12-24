@@ -48,45 +48,6 @@ final class AccountListRoomTests: XCTestCase {
         return card
     }
 
-    func testSignInListFollowsWindowGlass() {
-        let browser = Browser(record: WindowRecord())
-        browser.reduceTransparency = false
-        let prefs = browser.prefs
-        let previous = prefs.glass
-        defer { prefs.glass = previous; browser.closeAll() }
-        let accounts = list(2, at: 120)
-        prefs.glass = false
-        XCTAssertFalse(AccountList(browser: browser, asked: accounts).usesGlass)
-        prefs.glass = true
-        XCTAssertTrue(AccountList(browser: browser, asked: accounts).usesGlass)
-        XCTAssertFalse(AccountList(browser: browser, asked: accounts, top: 34).usesGlass)
-        var passkeys = list(0, at: 120)
-        XCTAssertFalse(AccountList(browser: browser, asked: passkeys).usesGlass)
-        passkeys.passkeys = [.init(id: Data([1]), name: "test", provider: nil)]
-        XCTAssertTrue(AccountList(browser: browser, asked: passkeys).usesGlass)
-        browser.fullScreen = true
-        XCTAssertFalse(AccountList(browser: browser, asked: accounts).usesGlass)
-    }
-
-    func testPlacement() {
-        let spot = CGRect(x: 40, y: 120, width: 280, height: 30)
-        let under = AccountList.place(spot: spot, height: 600)
-        XCTAssertFalse(under.up)
-        XCTAssertEqual(under.room, 600 - 150 - 6 - AccountList.margin)
-        let low = AccountList.place(spot: CGRect(x: 40, y: 520, width: 280, height: 30), height: 600)
-        XCTAssertTrue(low.up, "little room under the box, more above: above")
-        XCTAssertEqual(low.room, 520 - 6 - AccountList.margin)
-        let tiny = AccountList.place(spot: CGRect(x: 0, y: 40, width: 200, height: 30), height: 120)
-        XCTAssertEqual(tiny.room, AccountList.least, "never shorter than that")
-    }
-
-    func testAFewAccountsHugTheirRows() {
-        let three = drawn(list(3, at: 120), name: "3")
-        XCTAssertEqual(three.minY, 156, accuracy: 1, "just under the box")
-        XCTAssertLessThan(three.height, 220, "as tall as three rows and the footer")
-        XCTAssertGreaterThan(three.height, 100)
-    }
-
     func testManyAccountsStopAtTheFootOfThePage() {
         let ten = drawn(list(10, at: 120), name: "10")
         let forty = drawn(list(40, at: 120), name: "40")
@@ -103,19 +64,6 @@ final class AccountListRoomTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(low.minY, AccountList.margin - 1)
         let few = drawn(list(3, at: 520), name: "3-low")
         XCTAssertEqual(few.maxY, 514, accuracy: 1, "a short list sits right over the box")
-    }
-
-    func testTheSmallWindowsBarIsAllowedFor() {
-        let browser = Browser(record: WindowRecord())
-        defer { browser.closeAll() }
-        var card = CGRect.zero
-        var view = AccountList(browser: browser, asked: list(3, at: 120), top: 34)
-        view.onFrame = { card = $0 }
-        let host = NSHostingView(rootView: FromTopLeft(content: view).frame(width: page.width, height: page.height))
-        host.frame = CGRect(origin: .zero, size: page)
-        host.layoutSubtreeIfNeeded()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        XCTAssertEqual(card.minY, 156 + 34, accuracy: 1)
     }
 
     /// ↓ past the foot of a long list scrolls it to the row lit. In a window

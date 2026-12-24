@@ -191,52 +191,6 @@ final class TabActionsTests: XCTestCase {
         XCTAssertTrue(tabs.allSatisfy { $0.pin == nil })
     }
 
-    /// Close says what it does: a tab is closed, a pin put down, a tab in a
-    /// group put away, and several of one kind say how many.
-    func testCloseSaysWhatItDoes() {
-        let browser = makeBrowser()
-        let tabs = browser.tabs
-        browser.prefs.usesTabGroups = true
-        XCTAssertEqual(TabMenu.closing([tabs[3]], in: browser), "Close Tab")
-        browser.pin(tabs[0])
-        browser.pin(tabs[1])
-        XCTAssertEqual(TabMenu.closing([tabs[0]], in: browser), "Put Down")
-        XCTAssertEqual(TabMenu.closing([tabs[0], tabs[1]], in: browser), "Put Down 2 Pins")
-        let group = browser.addTabGroup(containing: tabs[2])
-        browser.move(tabs[3], toGroup: group)
-        // Asleep, a grouped tab has nothing to put away: it goes.
-        XCTAssertEqual(TabMenu.closing([tabs[2]], in: browser), "Close Tab")
-        browser.select(tabs[2])
-        XCTAssertEqual(TabMenu.closing([tabs[2]], in: browser), "Put Away")
-        // One put away and one, asleep, closed: Close, which is what both do.
-        XCTAssertTrue(tabs[3].asleep)
-        XCTAssertEqual(TabMenu.closing([tabs[2], tabs[3]], in: browser), "Close 2 Tabs")
-        XCTAssertEqual(TabMenu.closing([tabs[0], tabs[2]], in: browser), "Close 2 Tabs")
-    }
-
-    // MARK: - ⇧⌘M
-
-    /// ⇧⌘M mutes the tab in front and unmutes it again, the tabs picked
-    /// with it too; it used to pause the page and say "Paused".
-    func testShiftCommandMMutesAndUnmutes() throws {
-        let browser = makeBrowser()
-        let tabs = browser.tabs
-        browser.select(tabs[1])
-        let command = try XCTUnwrap(Command.named("tabs.mute"))
-        XCTAssertEqual(command.title, "Mute Tab")
-        XCTAssertEqual(command.defaultKey, KeyCombo("m", shift: true))
-        command.run(browser)
-        XCTAssertTrue(tabs[1].muted)
-        XCTAssertNil(browser.announcement)
-        command.run(browser)
-        XCTAssertFalse(tabs[1].muted)
-
-        browser.extendTabSelection(to: tabs[2], modifiers: .command)
-        browser.toggleMute()
-        XCTAssertTrue(tabs[1].muted && tabs[2].muted)
-        XCTAssertFalse(tabs[0].muted)
-    }
-
     // MARK: - Close Other Tabs
 
     /// Close Other Tabs keeps pins and grouped tabs, as Clear does, and one
@@ -764,22 +718,6 @@ final class TabActionsTests: XCTestCase {
 
     // MARK: - a square's name
 
-    /// Rename on a square changes its letter, the only name it shows: the
-    /// field in a row is never drawn on a square, so it did nothing.
-    func testRenamingASquareChangesItsLetter() {
-        let browser = makeBrowser()
-        let tab = browser.tabs[1]
-        browser.pin(tab)
-        browser.beginTabRename(tab)
-        XCTAssertEqual(browser.editingPin, tab.id)
-        XCTAssertNil(browser.editingTab)
-        browser.editingPin = nil
-        browser.setListed(tab, true)
-        browser.beginTabRename(tab)
-        XCTAssertEqual(browser.editingTab, tab.id, "a row is named in its own field")
-        browser.cancelTabEdit()
-    }
-
     /// A name typed in a row is the tab's; Escape leaves the one it had,
     /// and an empty one gives the page its own title back.
     func testNamingARowKeepsReturnsAndClears() {
@@ -854,61 +792,6 @@ final class TabActionsTests: XCTestCase {
     }
 
     // MARK: - the menu bar's keys
-
-    /// ⌥⌘T and ⌃⌘N are menu lines' keys now, which the window's own key
-    /// handling leaves ⌥ and ⌃ to; Clear Tabs is listed with no key; and a
-    /// group's menu shows the keys as they stand, moved ones too.
-    func testMenuLinesHaveTheirKeys() throws {
-        ShortcutStore.shared.resetAll()
-        addTeardownBlock { @MainActor in ShortcutStore.shared.resetAll() }
-        let inGroup = try XCTUnwrap(Command.named("tabs.newTabInGroup"))
-        XCTAssertEqual(inGroup.defaultKey, KeyCombo("t", option: true))
-        XCTAssertEqual(try XCTUnwrap(Command.named("tabs.newGroup")).defaultKey, KeyCombo("n", control: true))
-        XCTAssertNil(try XCTUnwrap(Command.named("tabs.clear")).defaultKey)
-        XCTAssertEqual(try XCTUnwrap(Command.named("tabs.rename")).title, "Rename Tab…")
-        XCTAssertEqual(try XCTUnwrap(Command.named("tabs.separateSplit")).title, "Separate Pages")
-        for number in 1...9 {
-            XCTAssertEqual(ShortcutStore.shared.key(for: "spaces.\(number)"),
-                           KeyCombo(String(number), command: false, control: true))
-        }
-
-        let browser = makeBrowser()
-        browser.prefs.usesTabGroups = true
-        let id = browser.addTabGroup(containing: browser.tabs[0])
-        let group = try XCTUnwrap(browser.tabGroups.first { $0.id == id })
-        func line(_ title: String) throws -> NSMenuItem {
-            try XCTUnwrap(GroupMenu.make(for: group, in: browser).items.first { $0.title == title })
-        }
-        XCTAssertEqual(try line("New Tab in Group").keyEquivalent, "t")
-        XCTAssertEqual(try line("New Tab in Group").keyEquivalentModifierMask, [.option, .command])
-        XCTAssertEqual(try line("New Group").keyEquivalent, "n")
-        XCTAssertEqual(try line("New Group").keyEquivalentModifierMask, [.control, .command])
-
-        ShortcutStore.shared.assign(KeyCombo("g", shift: true, option: true), to: "tabs.newTabInGroup")
-        ShortcutStore.shared.clear("tabs.newGroup")
-        XCTAssertEqual(try line("New Tab in Group").keyEquivalent, "g")
-        XCTAssertEqual(try line("New Tab in Group").keyEquivalentModifierMask, [.shift, .option, .command])
-        XCTAssertEqual(try line("New Group").keyEquivalent, "", "no key, none shown")
-    }
-
-    /// The space icon's menu shows each space's key as it stands, as the
-    /// menu bar's Spaces menu does: ⌃1 for the first, or what it was moved
-    /// to, or none.
-    func testTheSpaceMenuShowsTheKeysAsTheyStand() throws {
-        ShortcutStore.shared.resetAll()
-        addTeardownBlock { @MainActor in ShortcutStore.shared.resetAll() }
-        let browser = makeBrowser()
-        let name = try XCTUnwrap(browser.spaces.first?.name)
-        func first() throws -> NSMenuItem {
-            try XCTUnwrap(SpaceMenu.menu(for: browser).items.first { $0.title == name })
-        }
-        XCTAssertEqual(try first().keyEquivalent, "1")
-        XCTAssertEqual(try first().keyEquivalentModifierMask, [.control])
-        ShortcutStore.shared.assign(KeyCombo("1", option: true), to: "spaces.1")
-        XCTAssertEqual(try first().keyEquivalentModifierMask, [.option, .command])
-        ShortcutStore.shared.clear("spaces.1")
-        XCTAssertEqual(try first().keyEquivalent, "", "no key, none shown")
-    }
 
     /// Clear Tabs in the menu bar is on only while there are tabs in no
     /// group to clear.

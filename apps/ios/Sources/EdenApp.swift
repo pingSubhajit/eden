@@ -25,15 +25,10 @@ struct EdenApp: App {
         let made = Browser(history: History(), bookmarks: BookmarkStore(), settings: settings)
         made.sync = Syncing(browser: made)
         #if DEBUG
-        if Store.testing, let count = Int(ProcessInfo.processInfo.environment["EDEN_HISTORY_DAYS"] ?? ""), count > 0 {
-            let today = Calendar.current.startOfDay(for: Date())
-            for day in 1...count {
-                guard let date = Calendar.current.date(byAdding: .day, value: -day, to: today) else { continue }
-                for (index, title) in ["Field Notes", "Reading List", "Weekly Review"].enumerated() {
-                    guard let url = URL(string: "https://example.org/\(day)/\(index)") else { continue }
-                    made.history.take(url, title: title, count: 1, last: date.addingTimeInterval(Double(index + 9) * 3600))
-                }
-            }
+        // UIKit can keep the menu's highlight animation paused until the
+        // item is tapped. XCTest waits for it to finish before it taps.
+        if Store.testing, ProcessInfo.processInfo.environment["EDEN_STATIC_UI"] == "1" {
+            UIView.setAnimationsEnabled(false)
         }
         // UI tests use snapshots in their own store, without contacting iCloud.
         if Store.testing, let json = ProcessInfo.processInfo.environment["EDEN_REMOTE_TABS"],
@@ -48,17 +43,6 @@ struct EdenApp: App {
                 }
             }
             made.sync?.showOtherTabs(devices)
-            if let base = ProcessInfo.processInfo.environment["EDEN_DECK_PINS"], let root = URL(string: base) {
-                let names = ["Field Notes", "Drive", "Mail", "Calendar", "Videos", "Code", "Notes", "Shop"]
-                for (i, name) in names.enumerated() {
-                    let page = i == 0 ? "garden.html" : i == 1 ? "coast.html" : "page-one.html"
-                    let url = root.appendingPathComponent(page).appending(queryItems: [URLQueryItem(name: "pin", value: String(i))])
-                    let tab = made.backgroundTab(url: url, title: name, in: personal)
-                    made.pin(tab, listed: i < 2)
-                    made.editPin(tab) { $0.name = name; $0.letter = String(name.prefix(1)) }
-                    if i == 0 { made.newFolder(holding: tab, named: "Personal Projects") }
-                }
-            }
         }
         #endif
         let profiles = Profiles(personal: made)

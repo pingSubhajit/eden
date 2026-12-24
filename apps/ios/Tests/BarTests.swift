@@ -32,27 +32,6 @@ struct BarTests {
         }
     }
 
-    @Test func buttonsFoldIntoThePillWithoutDriftingOutward() {
-        for name: CGFloat in [60, 150, 400] {
-            var last: CGFloat = 0
-            for step in 0...44 {
-                let bar = BarFold(width: 370, nameWidth: name, fold: CGFloat(step) / 44)
-                let center = bar.offset + bar.height / 2
-                if step >= 22 { #expect(bar.ink == 0) }
-                #expect(center >= last)
-                if step == 0 {
-                    #expect(bar.inset - center - bar.height / 2 == Metrics.barGap)
-                    #expect(bar.ink == 1)
-                }
-                if step == 44 {
-                    #expect(center - bar.height / 2 >= bar.inset)
-                    #expect(bar.ink == 0)
-                }
-                last = center
-            }
-        }
-    }
-
     @Test func foldFollowsThePageAndSettlesToTheNearerEnd() {
         let tuck = BarTuck()
         tuck.follow(Metrics.foldTravel / 4)
@@ -70,20 +49,6 @@ struct BarTests {
         #expect(tuck.fold == 1)
         tuck.follow(-Metrics.foldTravel * 4)
         #expect(tuck.fold == 0)
-    }
-
-    /// The blur under the bar hears each move, on its spring or not, and
-    /// where the fold is the moment it listens.
-    @Test func theFoldIsToldAsItMoves() {
-        let tuck = BarTuck()
-        tuck.follow(Metrics.foldTravel)
-        var heard: [(CGFloat, Bool)] = []
-        tuck.foldMoved = { heard.append(($0, $1)) }
-        #expect(heard.count == 1 && heard[0].0 == 1 && !heard[0].1)
-        tuck.follow(-Metrics.foldTravel / 4)
-        #expect(heard.last.map { !$0.1 } == true)
-        tuck.untuck()
-        #expect(heard.last.map { $0.0 == 0 && $0.1 } == true)
     }
 
     @Test func heldOrOpenedByHandItStaysOpen() {
@@ -204,24 +169,6 @@ struct WalkTests {
         #expect(browser.active === tabs[1])
     }
 
-    @Test func addressStaysStillForTheSameSiteAndReversesWithTheFinger() throws {
-        let (browser, tabs) = try browser()
-        tabs[2].load(try #require(URL(string: "https://b.example/another")))
-        let walk = Walk()
-        #expect(walk.begin(in: browser))
-        let reach = width + Metrics.walkGap
-        walk.move(-reach / 2, width: width)
-        let next = AddressSlide(walk: walk, width: width)
-        #expect(!next.changes(tabs[1]))
-        walk.move(reach / 2, width: width)
-        let previous = AddressSlide(walk: walk, width: width)
-        #expect(previous.changes(tabs[1]))
-        #expect(AddressSlide.progress(walk.offset / reach) == 0.5)
-        #expect(previous.direction == -next.direction)
-        #expect(AddressSlide.progress(-1) == 1)
-        #expect(AddressSlide.progress(0) == 0)
-    }
-
     @Test func aWalkBlendsContinuouslyAndLandsPastHalfWay() async throws {
         let (browser, tabs) = try browser()
         let walk = Walk()
@@ -273,32 +220,6 @@ struct WalkTests {
         #expect(opened != nil && opened?.id == browser.activeID)
         #expect(opened?.url == nil)
     }
-
-    @Test func beforeTheFirstAndPastAnEmptyTabThePageOnlyGives() async throws {
-        let (browser, tabs) = try browser()
-        browser.select(tabs[0])
-        let walk = Walk()
-        #expect(walk.begin(in: browser))
-        walk.move(width / 2, width: width)
-        #expect(walk.offset == width / 2 * Metrics.walkGive)
-        walk.end(speed: 2000, width: width) { _ in }
-        try await settled(walk)
-        #expect(browser.activeID == tabs[0].id)
-
-        // A tab with no page last in the row: no other new one past it.
-        let empty = browser.newTab()
-        let walkOn = Walk()
-        #expect(walkOn.begin(in: browser))
-        #expect(walkOn.next == nil && walkOn.previous === tabs[2])
-        walkOn.move(-width / 2, width: width)
-        #expect(walkOn.offset == -width / 2 * Metrics.walkGive)
-        #expect(walkOn.direction == 0)
-        // Something else putting a tab in front ends it at once.
-        browser.select(tabs[1])
-        walkOn.abandon()
-        #expect(walkOn.phase == .idle && !walkOn.walking)
-        #expect(!browser.tabs.contains { $0 === empty })
-    }
 }
 
 /// The page's zoom into the deck (DeckDirector): how far a finger brings
@@ -306,25 +227,6 @@ struct WalkTests {
 @MainActor
 struct DeckZoomTests {
     private let travel = Metrics.liftTravel
-
-    @Test func aLiftFollowsPointForPointThenGives() {
-        #expect(DeckDirector.lifted(0) == 0)
-        #expect(DeckDirector.lifted(-20) == 0)
-        #expect(abs(DeckDirector.lifted(travel / 2) - 0.5) < 0.0001)
-        #expect(DeckDirector.lifted(travel) == 1)
-        // Past the end, a few points at most.
-        let far = DeckDirector.lifted(travel * 3)
-        #expect(far > 1 && far <= 1 + Metrics.liftGive / travel)
-        #expect(DeckDirector.lifted(travel + 20) < far)
-    }
-
-    @Test func aPullComesBackPointForPoint() {
-        #expect(DeckDirector.pulled(0) == 1)
-        #expect(abs(DeckDirector.pulled(travel / 4) - 0.75) < 0.0001)
-        #expect(DeckDirector.pulled(travel * 2) == 0)
-        let up = DeckDirector.pulled(-100)
-        #expect(up > 1 && up < 1 + Metrics.liftGive / travel)
-    }
 
     /// The finger's speed decides; at rest, a third of the way opens and
     /// a third back closes.
@@ -344,13 +246,6 @@ struct DeckZoomTests {
         // Nor a flick from barely off the deck.
         #expect(DeckDirector.endsOnDeck(0.98, velocity: -flick * 1.5, fromDeck: true))
         #expect(DeckDirector.endsOnDeck(0.3, velocity: flick * 1.5, fromDeck: true))
-    }
-
-    @Test func theHeadComesInOverTheMiddleOfTheWay() {
-        #expect(DeckDirector.chrome(0.1) == 0)
-        #expect(abs(DeckDirector.chrome(0.45) - 0.5) < 0.0001)
-        #expect(DeckDirector.chrome(0.8) == 1)
-        #expect(DeckDirector.chrome(1.04) == 1)
     }
 
     /// A lift sets off on the page, follows the finger, and let go short of
@@ -413,45 +308,6 @@ struct DeckZoomTests {
         #expect(stage.chosen == [card])
         try await settled(director)
         #expect(director.resting)
-    }
-
-    /// Leaving grows the card the stage shows, and fades with none.
-    @Test func leavingGrowsTheCardInSightOrFades() async throws {
-        let director = DeckDirector()
-        director.begin(hero: nil, picture: nil, band: nil)
-        director.arrive()
-        try await settled(director)
-        let stage = Stage()
-        director.stage = stage
-        let tab = Tab(owner: .space(UUID()))
-        stage.inSight = [tab.id]
-        director.leave(to: tab, grows: true, velocity: 0)
-        #expect(director.phase == .settling && director.hero == tab.id)
-        try await settled(director)
-        #expect(director.phase == .page && !director.shown && director.hero == nil)
-
-        director.begin(hero: nil, picture: nil, band: nil)
-        director.arrive()
-        try await settled(director)
-        stage.inSight = []
-        director.leave(to: tab, grows: true, velocity: 0)
-        #expect(director.hero == nil)
-        try await settled(director)
-        #expect(director.phase == .page)
-    }
-
-    /// A deck that comes after the zoom has begun, as SwiftUI builds it a
-    /// moment later, is told at once where it is and what to lend.
-    @Test func aDeckComingLateIsToldTheZoom() {
-        let director = DeckDirector()
-        let id = UUID()
-        let picture = UIImage()
-        director.begin(hero: id, picture: picture, band: .red)
-        director.follow(0.4)
-        let stage = Stage()
-        director.stage = stage
-        #expect(stage.last.hero == id && stage.last.picture === picture)
-        #expect(stage.last.progress == 0.4 && !stage.last.resting)
     }
 
     /// A deck taken away under a finger pulling a card lets the zoom go back

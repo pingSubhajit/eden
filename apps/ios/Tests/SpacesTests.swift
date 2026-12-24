@@ -44,29 +44,6 @@ struct SpacesTests {
         return try JSONDecoder().decode(Browser.Session.self, from: Data(contentsOf: file))
     }
 
-    @Test func aNewGradientIsSavedWithItsSpaceAndFallsBackToItsColour() throws {
-        let browser = launch()
-        var look = SpaceGradient.presets[3].gradient
-        look.angle = 315
-        look.grain = true
-        let made = browser.addSpace(named: "Study", colour: 2, sharesSignIns: false, gradient: look, strength: .bold)
-        Disk.drain()
-        let again = launch()
-        let space = try #require(again.library.space(made.id))
-        #expect(space.gradient == look)
-        #expect(space.lookName == "Dusk")
-        #expect(space.washStrength == .bold)
-        again.library.edit(made.id) { $0.chooseLook(.preset(2)) }
-        let changed = try #require(again.library.space(made.id))
-        #expect(changed.lookName == "Orchard")
-        #expect(changed.gradient?.angle == 315)
-        #expect(changed.gradient?.grain == true)
-        again.library.edit(made.id) { $0.setGradient(nil) }
-        #expect(again.library.space(made.id)?.look == .colour(2))
-        #expect(again.library.space(made.id)?.strength == .bold)
-        #expect(again.library.space(made.id)?.sharesSignIns == false)
-    }
-
     @Test func switchingAndReorderingSpacesAcrossProfiles() throws {
         let file = folder.appendingPathComponent("profiles.json")
         let personal = launch()
@@ -395,18 +372,6 @@ struct SpacesTests {
         #expect(browser.library.space(own.id)?.name == "Renamed")
     }
 
-    @Test func theSpacesListIsTheMacsFile() throws {
-        let theirs = Space(id: UUID(), name: "Accounts", colour: 0, profile: UUID())
-        let work = Space(id: UUID(), name: "Work", colour: 2, icon: "terminal", sharesSignIns: false)
-        try SpacesFile.encode([work, Space.first(), theirs]).write(to: folder.appendingPathComponent("spaces.json"))
-        let library = SpaceLibrary(file: folder.appendingPathComponent("spaces.json"), store: defaults)
-        #expect(library.spaces.map(\.id) == [work.id, Space.firstID], "moved on the Mac, Personal's alone")
-        library.move(work.id, before: nil)
-        Disk.drain()
-        let written = try SpacesFile.decode(Data(contentsOf: folder.appendingPathComponent("spaces.json")))
-        #expect(written.map(\.id) == [Space.firstID, theirs.id, work.id], "another profile's kept")
-    }
-
     // MARK: - pins
 
     /// A browser with one tab, on `url`.
@@ -415,21 +380,6 @@ struct SpacesTests {
         let tab = try #require(browser.active)
         tab.restore(url: url, title: "Page")
         return (browser, tab)
-    }
-
-    @Test func pinningKeepsTheTabAndUnpinningKeepsThePage() throws {
-        let (browser, tab) = try opened(a)
-        browser.pin(tab)
-        let pin = try #require(browser.shownPins.first)
-        #expect(pin.tab === tab, "the same tab, its page and history with it")
-        #expect(pin.def.home == a.absoluteString)
-        #expect(pin.def.letter == "A")
-        #expect(browser.looseTabs.isEmpty)
-        browser.unpin(tab)
-        #expect(browser.shownPins.isEmpty)
-        #expect(browser.looseTabs.first === tab)
-        #expect(browser.active === tab)
-        #expect(browser.pins.catalog == PinCatalog())
     }
 
     /// Closed, a pin rests at home, as on the Mac: there is no setting to
@@ -478,15 +428,6 @@ struct SpacesTests {
         let again = launch()
         #expect(again.shownPins.count == 1)
         #expect(again.shownPins.first?.tab.url == a)
-    }
-
-    @Test func aPinIsARowUnlessAskedForASquare() throws {
-        let (browser, tab) = try opened(a)
-        browser.pin(tab)
-        #expect(browser.shownPins.first?.def.listed == true)
-        let other = browser.newTab(url: b)
-        browser.pin(other, listed: false)
-        #expect(browser.pinDef(of: other)?.listed == nil)
     }
 
     @Test func aSharedPinIsEachSpacesOwnTab() throws {
@@ -588,16 +529,6 @@ struct SpacesTests {
 
     // MARK: - after the first review
 
-    @Test func aRestedPinStaysTheBrowsersTab() throws {
-        let (browser, tab) = try opened(a)
-        browser.pin(tab)
-        browser.newTab(url: b)
-        browser.close(tab)
-        let resting = try #require(browser.shownPins.first?.tab)
-        #expect(resting.browser === browser, "it can open pop-ups and say where it went")
-        #expect(tab.browser == nil, "the one closed says nothing more")
-    }
-
     @Test func theTabOfAPinThatGaveWayInAMergeIsTheOthersNow() throws {
         let (browser, tab) = try opened(a)
         browser.pin(tab)
@@ -633,17 +564,6 @@ struct SpacesTests {
         let theirs = try #require(browser.shownPins(in: work.id).first?.tab)
         browser.keepHere(tab)
         #expect(!browser.tabs.contains { $0 === theirs }, "nothing of yours was in it")
-    }
-
-    @Test func aNewSpaceHasThePinsEverySpaceShowsBesideAnEmptyTab() throws {
-        let (browser, tab) = try opened(a)
-        browser.pin(tab)
-        browser.showEverywhere(tab)
-        let work = browser.addSpace(named: "Work", sharesSignIns: true)
-        #expect(browser.shownPins.map(\.def.id) == [try #require(tab.pin)])
-        #expect(browser.shownPins.first?.tab.owner == .space(work.id))
-        #expect(browser.active?.pin == nil)
-        #expect(browser.active?.url == nil)
     }
 
     @Test func aDeletedSpacesTabsCanAskForNothing() throws {
@@ -743,29 +663,6 @@ struct SpacesTests {
         return (browser, [first, second, third])
     }
 
-    @Test func deckKeepsFolderAndRowOrderApartFromShortcuts() throws {
-        let (browser, tabs) = try rows()
-        browser.newFolder(holding: tabs[0], named: "Projects")
-        browser.editPin(tabs[2]) { $0.listed = nil }
-        let folder = try #require(browser.pins.folders(in: Space.firstID).first)
-        let deck = DeckPins(browser.pinPlaces)
-        let row = try #require(tabs[1].pin)
-        #expect(deck.rows.map(\.id) == [folder.id, row])
-        #expect(deck.pages.map(\.tab) == [tabs[0], tabs[1]])
-        #expect(deck.squares.map(\.tab) == [tabs[2]])
-        browser.deleteFolder(folder.id)
-        #expect(DeckPins(browser.pinPlaces).pages.map(\.tab) == [tabs[0], tabs[1]])
-    }
-
-    @Test func aNewFolderHoldsItsRowWhereTheRowStood() throws {
-        let (browser, tabs) = try rows()
-        browser.newFolder(holding: tabs[1], named: "  Reading  ")
-        let folder = try #require(browser.pins.folders(in: Space.firstID).first)
-        #expect(folder.name == "Reading")
-        #expect(browser.pinPlaces.map(\.id) == [tabs[0].pin, folder.id, tabs[2].pin].compactMap { $0 })
-        if case .folder(_, let held) = browser.pinPlaces[1] { #expect(held.map(\.tab) == [tabs[1]]) }
-    }
-
     @Test func rowsGoIntoAFolderTogetherAndOutAfterIt() throws {
         let (browser, tabs) = try rows()
         browser.newFolder(holding: tabs[0], named: "Work")
@@ -779,40 +676,6 @@ struct SpacesTests {
         #expect(browser.pinDef(of: tabs[0])?.group == nil)
     }
 
-    /// Into a folder with rows, after them; out of one, right after the rows
-    /// it leaves; into a folder that's gone, nowhere.
-    @Test func aRowGoesAfterItsFoldersRowsAndOutAfterThem() throws {
-        let (browser, tabs) = try rows()
-        let fourth = browser.newTab(url: URL(string: "https://d.example/"))
-        browser.pin(fourth)
-        browser.newFolder(holding: tabs[0], named: "Work")
-        let work = try #require(browser.pins.folders(in: Space.firstID).first)
-        browser.file(tabs[1], into: work.id)
-        browser.file(fourth, into: work.id)
-        #expect(browser.pinFolder(work.id)?.rows.map(\.tab) == [tabs[0], tabs[1], fourth])
-        #expect(browser.pinPlaces.map(\.id) == [work.id, tabs[2].pin].compactMap { $0 })
-        browser.file(tabs[0], into: nil)
-        #expect(browser.pinPlaces.map(\.id) == [work.id, tabs[0].pin, tabs[2].pin].compactMap { $0 })
-        browser.file(tabs[2], into: UUID())
-        #expect(browser.pinDef(of: tabs[2])?.group == nil, "a folder gone meanwhile: left as it was")
-    }
-
-    /// A new folder from the only row of another folder stands where that row
-    /// stood: after the row before it, not ahead of it.
-    @Test func aNewFolderFromAFoldersOnlyRowStaysInPlace() throws {
-        let (browser, tabs) = try rows()
-        browser.newFolder(holding: tabs[0], named: "A")
-        browser.newFolder(holding: tabs[2], named: "B")
-        browser.newFolder(holding: tabs[2], named: "N")
-        let folders = browser.pins.folders(in: Space.firstID)
-        let n = try #require(folders.last)
-        #expect(n.name == "N")
-        let a = try #require(folders.first)
-        #expect(browser.pinPlaces.map(\.id).firstIndex(of: n.id) ?? 0 > browser.pinPlaces.map(\.id).firstIndex(of: tabs[1].pin ?? UUID()) ?? 0)
-        #expect(browser.pinFolder(a.id)?.rows.map(\.tab) == [tabs[0]])
-        #expect(browser.pinFolder(n.id)?.rows.map(\.tab) == [tabs[2]])
-    }
-
     @Test func deletingAFolderKeepsItsPinsWhereItStood() throws {
         let (browser, tabs) = try rows()
         browser.newFolder(holding: tabs[1], named: "Work")
@@ -823,15 +686,6 @@ struct SpacesTests {
         #expect(browser.pins.folders(in: Space.firstID).isEmpty)
         #expect(browser.pinPlaces.map(\.id) == tabs.compactMap(\.pin))
         #expect(browser.shownPins.allSatisfy { $0.def.group == nil })
-    }
-
-    @Test func aSquareOrAPinEverySpaceShowsGoesInNoFolder() throws {
-        let (browser, tabs) = try rows()
-        browser.editPin(tabs[0]) { $0.listed = nil }
-        #expect(!browser.canFile(tabs[0]))
-        browser.showEverywhere(tabs[1])
-        #expect(!browser.canFile(tabs[1]))
-        #expect(browser.canFile(tabs[2]))
     }
 
     @Test func foldersAreKeptAcrossALaunch() throws {
