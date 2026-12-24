@@ -442,6 +442,19 @@ final class Browser {
         save(selectionOnly: true)
     }
 
+    /// How often the tab already in front has been chosen again. The iPad's
+    /// column scrolls back to it then, as nothing else has changed.
+    private(set) var frontPicks = 0
+
+    /// A tab chosen by whoever is browsing, from where its row may be out of
+    /// sight. What Eden selects by itself goes through `select`, and never
+    /// moves the column when that tab was in front already.
+    func pick(_ tab: Tab) {
+        let before = activeID
+        select(tab)
+        if before == tab.id, activeID == before { frontPicks += 1 }
+    }
+
     /// When the current page goes away, never wake a closed group member.
     func selectLastOpenTab() {
         if let next = looseTabs.last(where: { !$0.putAway }) { select(next) }

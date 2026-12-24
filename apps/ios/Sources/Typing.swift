@@ -236,7 +236,7 @@ final class Typing {
                   tab.isPrivate == (browser.active?.isPrivate == true) else { return }
             went = true
             cancel()
-            browser.select(tab)
+            browser.pick(tab)
             if let group = tab.group { browser.fold(group: group.id, false) }
             return
         }

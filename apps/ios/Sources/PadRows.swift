@@ -100,6 +100,10 @@ struct ColumnPage: View {
         .onChange(of: browser.activeID.flatMap { holding.tabs[$0]?.id }, initial: true) { before, front in
             reveal(front, in: plan, gliding: before != front)
         }
+        // Chosen again while in front, which changes nothing above.
+        .onChange(of: browser.frontPicks) {
+            reveal(browser.activeID.flatMap { holding.tabs[$0]?.id }, in: plan, gliding: true)
+        }
     }
 
     /// Under the last row, so it isn't flush with the column's foot.

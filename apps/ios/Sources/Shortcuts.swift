@@ -88,7 +88,7 @@ extension Browser {
     func selectNumber(_ number: Int, privateRoom: Bool? = nil) {
         let row = shortcutTabs(privateRoom: privateRoom)
         let index = number == 9 ? row.count - 1 : number - 1
-        if row.indices.contains(index) { select(row[index]) }
+        if row.indices.contains(index) { pick(row[index]) }
     }
 
     func nextTab(privateRoom: Bool? = nil) { stepTab(1, privateRoom: privateRoom) }
