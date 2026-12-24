@@ -114,7 +114,7 @@ private struct SpotifyTabRow: View {
                 if song.track != hidden {
                     SpotifyCard(prefs: prefs, track: song.track, icon: tab.icon, paused: tab.stilled,
                                 canGoBack: song.previous, canGoForward: song.next,
-                                destination: "Go to the tab", activate: { browser.select(tab) },
+                                destination: "Go to the tab", activate: { browser.pick(tab) },
                                 close: close, send: send)
                 }
             } else {
@@ -189,7 +189,7 @@ private struct PlainPlayerRow: View {
         .contentShape(RoundedRectangle(cornerRadius: Metrics.rowRadius, style: .continuous))
         // The buttons take their own clicks; the rest of the row is the way
         // to the tab.
-        .onTapGesture { browser.select(tab) }
+        .onTapGesture { browser.pick(tab) }
         .onHover { hovering = $0 }
         .help("Go to the tab")
         .animation(Motion.quick, value: hovering)

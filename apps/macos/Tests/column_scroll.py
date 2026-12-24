@@ -66,6 +66,21 @@ def check(label, loose, first):
     # All the way back up to the folders, with the wheel.
     c = col(wheel=-(c["content"] + 200))
     t.ok(f"{label}: the wheel takes the column back to its top", abs(c["offset"]) < 2, c)
+    # Selected while already in front, as an extension or a page closing
+    # itself does: nobody chose it, so the column stays where it was left.
+    sv.sp("select", id=loose[-1]); time.sleep(0.5)
+    c = col()
+    t.ok(f"{label}: the tab in front, not chosen again, leaves the column alone", abs(c["offset"]) < 2, c)
+    # Chosen again, with ⌘9: back to it, and nothing more once it is there.
+    sv.sp("number")
+    c = settle(lambda c: c["offset"] + c["visible"] >= c["content"] - 80)
+    t.ok(f"{label}: ⌘9 on the tab in front scrolls back to it",
+         c["offset"] + c["visible"] >= c["content"] - 80, c)
+    there = c["offset"]
+    sv.sp("number"); time.sleep(0.5)
+    c = col()
+    t.ok(f"{label}: ⌘9 with it in sight moves nothing", abs(c["offset"] - there) < 1, c)
+    col(wheel=-(c["content"] + 200))
     c = col(wheel=150)
     t.ok(f"{label}: …and down again", c["offset"] > 50, c)
     col(wheel=-400)

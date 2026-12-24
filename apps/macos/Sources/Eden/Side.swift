@@ -445,20 +445,10 @@ struct SideBar: View {
                         .fixedSize(horizontal: false, vertical: fits)
                         // The tab you go to is the tab you see — ⌘1–⌘9,
                         // ⇧⌘], a link opening beside the one on screen.
-                        // A turn of the run loop later, once the rows are laid
-                        // out: the tab that makes them run past the room is
-                        // there to be scrolled to only after they do.
-                        .onChange(of: browser.activeID) { _, id in
-                            guard let id else { return }
-                            let representative = browser.activeSplit?.left ?? id
-                            DispatchQueue.main.async {
-                                guard !fits, browser.editingGroupID == nil else { return }
-                                // Without the glide on a test run: a hidden
-                                // probe's window draws no frames, and the
-                                // scroll stopped where its first one left it.
-                                withAnimation(Store.testing ? nil : Motion.glide) { proxy.scrollTo(representative) }
-                            }
-                        }
+                        .onChange(of: browser.activeID) { showFront(proxy) }
+                        // Chosen again while in front, it is brought back
+                        // into sight the same way. In sight, it stays put.
+                        .onChange(of: browser.frontPicks) { showFront(proxy) }
                         // The heading, not the whole group, needs to fit.
                         // Wait for its place in the new layout before moving.
                         .onChange(of: browser.editingGroupID, initial: true) { _, id in
@@ -872,6 +862,20 @@ struct SideBar: View {
     /// page), as the column's scroll finds it (proxy.scrollTo).
     private var frontRow: Tab.ID? {
         browser.activeSplit?.left ?? browser.activeID
+    }
+
+    /// The tab in front's row scrolled into sight, unless it is there.
+    /// A turn of the run loop later, once the rows are laid out: the tab
+    /// that makes them run past the room is there to be scrolled to only
+    /// after they do.
+    private func showFront(_ proxy: ScrollViewProxy) {
+        guard let row = frontRow else { return }
+        DispatchQueue.main.async {
+            guard !fits, browser.editingGroupID == nil else { return }
+            // Without the glide on a test run: a hidden probe's window draws
+            // no frames, and the scroll stopped where its first one left it.
+            withAnimation(Store.testing ? nil : Motion.glide) { proxy.scrollTo(row) }
+        }
     }
 
     /// What of the space on screen's column is built (ColumnSight): the
@@ -2169,7 +2173,7 @@ private struct SideRow: View, Equatable {
     private func pressedBySpeech() {
         guard interactive, !editing else { return }
         browser.clearTabSelection()
-        browser.select(tab)
+        browser.pick(tab)
     }
 
     /// VoiceOver's mute, while the speaker shows.
