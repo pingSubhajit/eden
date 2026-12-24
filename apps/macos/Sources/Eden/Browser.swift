@@ -5585,7 +5585,7 @@ final class Browser: NSObject, ObservableObject {
         // From ⌘L the words already typed come along, only where they
         // go changes; or else the words a ⌘T put away was left with, selected
         // whole when the field takes the keys, so typing over them costs nothing.
-        let words = wordsToCarry ?? launchDraft.flatMap { Date() < $0.until ? $0.words : nil } ?? ""
+        let words = wordsToCarry ?? (active?.shy == true ? nil : launchDraft).flatMap { Date() < $0.until ? $0.words : nil } ?? ""
         launchDraft = nil
         reviewing = false
         cancelTabEdit()
@@ -8987,7 +8987,12 @@ final class Browser: NSObject, ObservableObject {
             || (siteChip == nil && fieldMode == .thisTab && typed == shownAddress)
     }
 
+    // Keep the original destination before an open tab replaces the
+    // history row. The grey ending may omit the site's www prefix.
+    private var completionURL: URL?
+
     private func guess() {
+        completionURL = nil
         if nothingAsked {
             suggester.stop()
             engineWords = ("", [])
@@ -9021,20 +9026,15 @@ final class Browser: NSObject, ObservableObject {
         }
         // "red": Reddit's search, a Tab away.
         let site = prefs.searchesSites
-            ? SiteSearch.match(typed, learnedToo: profileID == Profile.personalID, keywords: prefs.keywords) { [history] in history.visits(to: $0.map(\.host)) }
+            ? SiteSearch.match(typed, learnedToo: active?.shy != true && profileID == Profile.personalID, keywords: prefs.keywords) {
+                active?.shy == true ? [:] : history.visits(to: $0.map(\.host))
+            }
             : nil
         if siteOffer != site { siteOffer = site }
 
         (offers, ending) = placeOffers(for: typed)
-        // Pages open on your other devices and not here, after where Return
-        // goes (Elsewhere).
-        if active?.shy != true {
-            let elsewhere = Elsewhere.matching(typed, in: Sync.shared.elsewhere, openHere: openHere).map(Suggestion.init)
-            if !elsewhere.isEmpty {
-                let shown = Set(elsewhere.map { History.identity(for: $0.url) })
-                let rest = offers.dropFirst().filter { !shown.contains(History.identity(for: $0.url)) }
-                offers = Array(offers.prefix(1)) + elsewhere + rest
-            }
+        if let ending {
+            completionURL = History.finishedPlace(typed + ending, among: offers)
         }
         // The open tabs that answer to what is typed, and the groups and
         // spaces it names (FieldOffers.swift).
@@ -9103,7 +9103,7 @@ final class Browser: NSObject, ObservableObject {
         // By template: two sites on one host, on other ports, search apart.
         if let pastSearches, pastSearches.template == site.template { return pastSearches.words }
         let host = site.host.split(separator: "/").first.map(String.init) ?? site.host
-        let words = SiteSearch.pastSearches(on: site, in: history.everything(matching: host))
+        let words = SearchHistory.pastSearches(on: site, in: history.everything(matching: host))
         pastSearches = (site.template, words)
         return words
     }
@@ -9153,7 +9153,10 @@ final class Browser: NSObject, ObservableObject {
         // and space rows last.
         // The pages you keep are pins, which are tabs, so they come with the
         // open tabs, asleep or in a folded folder as well (#6).
-        var list = history.suggestions(for: typed, limit: 3)
+        var list = active?.shy == true ? [] : history.suggestions(for: typed, limit: 3)
+        if active?.shy == true, let url = Address.url(from: typed) {
+            list.append(Suggestion(key: Address.editable(url), title: "", url: url, kind: .known))
+        }
         // Last in the list, and only when what was typed cannot be a place.
         if !typed.isEmpty, Address.url(from: typed) == nil {
             if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
@@ -9162,7 +9165,7 @@ final class Browser: NSObject, ObservableObject {
                 // A shortcut is a site put in the field, typed out: what you
                 // searched it for before, as under the site's chip.
                 let site = SearchSite(name: keyword.name, host: keyword.name, template: keyword.template)
-                let before = String(typed.prefix(while: { !$0.isWhitespace })) + " "
+                let before = String(typed.trimmingCharacters(in: .whitespacesAndNewlines).prefix(while: { !$0.isWhitespace })) + " "
                 list += searchedOffers(for: rest, on: site, typedBefore: before)
             } else if let asked = searchURL(for: typed) {
                 list.append(
@@ -9185,7 +9188,7 @@ final class Browser: NSObject, ObservableObject {
         // grey ending in the field ("history" finishing as history.com)
         // would promise a place Return doesn't go to.
         let places = list.filter { $0.kind != .open && !$0.kind.isCommand }
-        let ending = command != nil ? nil : history.completion(for: typed, among: places)
+        let ending = command != nil || active?.shy == true ? nil : history.completion(for: typed, among: places)
         // Worked out from the addresses, before a search page's row is read
         // as the words it searched: the grey ending still finishes an address.
         return (readAsSearches(list, typed: typed), ending)
@@ -9212,7 +9215,7 @@ final class Browser: NSObject, ObservableObject {
         return list.compactMap { place in
             guard place.kind == .visited,
                   let (site, words) = sites.lazy.compactMap({ site in
-                      SiteSearch.words(in: place.url, searchedOn: site).map { (site, $0) }
+                      SearchHistory.words(in: place.url, searchedOn: site).map { (site, $0) }
                   }).first
             else { return place }
             if site.template == engine, words.lowercased() == asked { return nil }
@@ -9225,7 +9228,7 @@ final class Browser: NSObject, ObservableObject {
     /// The centred New Tab panel has room for previews. A split's
     /// empty pane already has a list of tabs to bring into the pair.
     var supportsContinueCards: Bool {
-        guard fieldShowing, fieldMode != .thisTab, barField == nil, active?.shy != true,
+        guard fieldShowing, fieldMode != .thisTab, barField == nil, active?.shy != true, profileID == Profile.personalID,
               !welcoming else { return false }
         if let active, active.isBlank, split(for: active) != nil { return false }
         return true
@@ -9237,7 +9240,7 @@ final class Browser: NSObject, ObservableObject {
 
     /// Keep the text shortcut in address fields without cards.
     func elsewhereOffers() -> [Suggestion] {
-        guard active?.shy != true else { return [] }
+        guard active?.shy != true, profileID == Profile.personalID else { return [] }
         let devices = Sync.shared.elsewhere
         let now = Date().timeIntervalSince1970
         let open = openHere
@@ -9363,34 +9366,94 @@ final class Browser: NSObject, ObservableObject {
         tab.toggleReader { _ in scroll() }
     }
 
-    /// What is open, most recently looked at first, filtered by what has been
-    /// typed. Not the tab in front, which the field is raised over — unless
-    /// `front`: the address field raised from another app (Launcher.swift)
-    /// is raised over none.
+    /// The external launcher asks each window separately. New Tab can
+    /// switch to another window or space belonging to this profile.
     func openPages(matching typed: String, front: Bool = false) -> [Suggestion] {
-        let needle = typed.trimmingCharacters(in: .whitespaces).lowercased()
-        let limit = needle.isEmpty ? 6 : 3
-        let found = tabs
-            .filter { (front || $0.id != activeID) && !$0.isBlank }
-            .filter { tab in
-                guard !needle.isEmpty else { return true }
-                let address = tab.address.map { Address.pretty($0) } ?? ""
-                return tab.label.lowercased().contains(needle) || address.contains(needle)
+        let asking = !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let shy = !front && active?.shy == true
+        let paired = active.map { $0.isBlank && split(for: $0) != nil } ?? false
+        let across = asking && !front && !paired && !shy
+        var local: [TabSearch.Local] = []
+        for window in across ? profileWindows : [self] {
+            let spaces = [window.spaceID] + (across && prefs.usesSpaces ? Array(window.parked.keys) : [])
+            for space in spaces {
+                let current = space == window.spaceID
+                let tabs = current ? window.tabs : window.parked[space]?.tabs ?? []
+                let groups = current ? window.tabGroups : window.parked[space]?.groups ?? []
+                let name = space == spaceID ? nil : window.spaces.first { $0.id == space }?.name
+                var found: [(Date, TabSearch.Local)] = []
+                for tab in tabs where !tab.bench && !tab.isBlank && tab.shy == shy {
+                    guard front || (asking && launching) || tab.id != activeID, let url = tab.address else { continue }
+                    var row = Suggestion(key: tab.label, title: Address.pretty(url), url: url, kind: .open, tab: tab.id)
+                    row.space = space
+                    let group = groups.first { $0.id == tab.groupID }?.name
+                    row.badge = [name, group].compactMap { $0 }.joined(separator: " / ")
+                    let pin = tab.pinID.flatMap(Pins.def)
+                    found.append((tab.touched, .init(row, aliases: [tab.title, pin?.title, pin?.name, tab.home?.absoluteString])))
+                }
+                if !shy && !paired {
+                    for id in window.heldPinIDs(in: space) {
+                        let date = window.lookedAt(heldPin: id)
+                        guard asking || date != nil, let pin = Pins.def(id), let url = URL(string: pin.home) else { continue }
+                        let address = Address.pretty(url)
+                        let title = pin.name.flatMap { $0.isEmpty ? nil : $0 } ?? (pin.title.isEmpty ? address : pin.title)
+                        var row = Suggestion(key: title, title: address, url: url, kind: .open, tab: window.pinTabID(id))
+                        row.space = space
+                        row.badge = name
+                        found.append((date ?? .distantPast, .init(row, aliases: [pin.title])))
+                    }
+                }
+                local += found.sorted { $0.0 > $1.0 }.map(\.1)
             }
-            .map { tab -> (at: Date, offer: Suggestion?) in
-                (tab.touched, tab.address.map { url in
-                    Suggestion(key: tab.label, title: Address.pretty(url), url: url, kind: .open, tab: tab.id)
-                })
+        }
+        let devices = shy || paired || front || profileID != Profile.personalID ? [] : Sync.shared.elsewhere
+        let results = TabSearch.results(for: typed, local: local, devices: devices)
+        return asking ? results : Array(results.prefix(6))
+    }
+
+    /// Don't fall through to loading the URL of a tab that went away.
+    private func switchToOffer(_ offer: Suggestion, aside: Bool = false) {
+        guard let id = offer.tab else { return }
+        let shy = active?.shy == true
+        for owner in profileWindows {
+            if !owner.hasTab(id), !shy, let space = offer.space, prefs.usesSpaces,
+               owner.parked[space]?.tabs.contains(where: { $0.id == id && !$0.shy }) == true ||
+                owner.heldPinIDs(in: space).contains(where: { owner.pinTabID($0) == id }) {
+                owner.switchSpace(to: space)
             }
-        // The rows held as data in folded folders (HeldPins.swift) are as
-        // open as their tabs were, by when each was last looked at, one
-        // never looked at found only by what is typed: offered by the id
-        // their tab will have, made as it is taken (openTab).
-        let held = heldOffers(matching: needle).map { (at: $0.at ?? .distantPast, offer: Optional($0.offer)) }
-        return (found + held).enumerated()
-            .sorted { $0.element.at != $1.element.at ? $0.element.at > $1.element.at : $0.offset < $1.offset }
-            .prefix(limit)
-            .compactMap(\.element.offer)
+            guard let tab = owner.openTab(id), tab.shy == shy else { continue }
+            if owner === self, !aside, let blank = active, blank.isBlank, split(for: blank) != nil,
+               split(for: tab)?.contains(blank.id) != true {
+                fill(blank, with: tab)
+            } else {
+                owner.raise(tab)
+            }
+            return
+        }
+    }
+
+    /// A redirected compose page may no longer look like mail. Its own
+    /// tab must vouch for the copy, even when a different tab is in front.
+    func openInBackground(_ offer: Suggestion) {
+        guard !offer.kind.isCommand, Continuity.page(offer.url) != nil else { return }
+        var source = active
+        if let id = offer.tab {
+            if let tab = profileWindows.lazy.compactMap({ window in
+                window.tabs.first { $0.id == id } ??
+                    offer.space.flatMap { window.parked[$0]?.tabs.first { $0.id == id } }
+            }).first {
+                guard tab.shy == (active?.shy == true), tab.address == offer.url else { return }
+                source = tab
+            } else {
+                // A folded pin has no live page to inherit from.
+                guard active?.shy != true, let space = offer.space, profileWindows.contains(where: { window in
+                    window.heldPinIDs(in: space).contains { window.pinTabID($0) == id && Pins.def($0)?.home == offer.url.absoluteString }
+                }) else { return }
+            }
+        }
+        open(offer.url, foreground: false, from: source, mayWait: source?.omitsHistory != true, loose: true)
+        editing = false
+        typed = ""
     }
 
     /// A row clicked in the list, taken directly rather than through the
@@ -9401,16 +9464,10 @@ final class Browser: NSObject, ObservableObject {
         if let command = offer.command {
             command.run(on: self)
         } else if let elsewhere = offer.elsewhere {
+            guard active?.shy != true else { return }
             open(elsewhere)
-        } else if let id = offer.tab, let tab = openTab(id) {
-            // From the empty page of a pair, as Return takes it (submit):
-            // that tab comes into the pair.
-            if let blank = active, blank.isBlank, split(for: blank) != nil,
-               tab.shy == blank.shy, split(for: tab)?.contains(blank.id) != true {
-                fill(blank, with: tab)
-            } else {
-                select(tab)
-            }
+        } else if offer.tab != nil {
+            switchToOffer(offer)
         } else if launching || active == nil {
             // With nothing in front, a tab of its own, never a pin of the row.
             open(offer.url, foreground: true, from: active, loose: true)
@@ -9426,6 +9483,13 @@ final class Browser: NSObject, ObservableObject {
     /// next keystroke is right; putting it back on this one is what makes a
     /// field impossible to shorten.
     func stopCompleting() { ending = nil }
+
+    func fillField(_ words: String) {
+        typed = words
+        ending = nil
+        focusRequest += 1
+        typing.fillRequest = focusRequest
+    }
 
     /// Tab with a site offered: the site goes into the field as a chip, and
     /// what was typed to name it is let go. True when it did.
@@ -9508,7 +9572,7 @@ final class Browser: NSObject, ObservableObject {
         // The floating new tab was never a tab: nothing is left behind but
         // what was typed, for the next ⌘T to carry on with.
         if launching {
-            launchDraft = (typed, Date().addingTimeInterval(Self.launchDraftLife))
+            launchDraft = active?.shy == true || siteChip != nil ? nil : (typed, Date().addingTimeInterval(Self.launchDraftLife))
             launching = false
             siteChip = nil
             editing = false
@@ -9574,20 +9638,19 @@ final class Browser: NSObject, ObservableObject {
     /// tab you were on is left as it was, behind it unless `front` (⇧⌘Return)
     /// asks to go there.
     func submit(aside: Bool = false, front: Bool = false) {
-        // A page already open is switched to, not opened again.
-        if let picked, offers.indices.contains(picked),
-           let id = offers[picked].tab,
-           let tab = openTab(id) {
-            // From the empty page of a pair: that tab comes into the pair.
-            if let blank = active, blank.isBlank, split(for: blank) != nil, !aside,
-               tab.shy == blank.shy, split(for: tab)?.contains(blank.id) != true {
-                fill(blank, with: tab)
+        if let picked, offers.indices.contains(picked) {
+            let offer = offers[picked]
+            if !aside, offer.tab != nil || offer.elsewhere != nil {
+                take(offer)
                 return
             }
-            select(tab)
-            editing = false
-            typed = ""
-            return
+            if aside, offer.tab != nil {
+                switchToOffer(offer, aside: true)
+                editing = false
+                typed = ""
+                self.picked = nil
+                return
+            }
         }
 
         // The row the arrow keys chose, or else the top one: a command on
@@ -9605,7 +9668,7 @@ final class Browser: NSObject, ObservableObject {
         if case .copiedLink(let change)? = chosen?.command {
             guard let url = copiedLinkURL(change) else { return }
             copied = url
-        } else if let command = chosen?.command {
+        } else if let command = chosen?.command, picked != nil || command == AddressCommand.matching(typed, in: self) {
             command.run(on: self)
             editing = false
             typed = ""
@@ -9619,13 +9682,21 @@ final class Browser: NSObject, ObservableObject {
         } else if let picked, offers.indices.contains(picked) {
             target = offers[picked].url
         } else if ending != nil {
-            target = History.finishedPlace(completed, among: offers) ?? Address.url(from: completed)
+            target = completionURL ?? History.finishedPlace(completed, among: offers) ?? Address.url(from: completed)
         } else {
             target = destination(for: typed)
         }
 
         guard let url = target else {
             refusals += 1
+            return
+        }
+        // Decide the destination once, including any visible completion,
+        // before looking for a tab. A prefix can itself be another host.
+        if !aside, picked == nil, launching, siteChip == nil, copied == nil,
+           ending != nil || Address.url(from: typed) != nil,
+           let row = offers.first(where: { $0.opens(url) }) {
+            take(row)
             return
         }
         // eden://settings and the rest: the page's own tab, one of each.

@@ -87,16 +87,14 @@ def main():
              any(o[1] == "open" and o[2].endswith("/alpha") for o in rows[1:]) and rows[0][1] != "open", rows)
         bare(53, "\x1b")
 
+        cmd_t()
+        t.ok("⌘T brings back a regular draft", sv.cmd({"do": "suggest"})["typed"] == "alph")
+        bare(53, "\x1b")
         shy = sv.cmd({"do": "open", "url": f"{sv.BASE}/india", "private": True})
         time.sleep(0.8)
         sv.sp("select", id=shy["id"]); time.sleep(0.5)
         cmd_t()
-        # What was typed a moment ago comes back with ⌘T, for 45 seconds.
-        t.ok("⌘T brings back what was typed into the last one put away", sv.cmd({"do": "suggest"})["typed"] == "alph")
-        # Emptied as a hand would, all of it chosen and deleted: the bench's
-        # own `field` takes words, never nothing.
-        sv.cmd({"do": "press", "code": 0, "chars": "a", "mods": ["cmd"]}); time.sleep(0.3)
-        bare(51, "\x7f")
+        t.ok("a private tab starts without the regular draft", sv.cmd({"do": "suggest"})["typed"] == "")
         s = sv.cmd({"do": "suggest"})
         t.ok("from a private tab: no history offered", not any(o[1] == "visited" for o in s["offers"]), s["offers"])
     finally:

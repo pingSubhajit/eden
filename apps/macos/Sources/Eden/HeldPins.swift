@@ -526,30 +526,6 @@ extension Browser {
         return heldRows.first { URL(string: $0.home).map(PinDef.page) == page }
     }
 
-    // MARK: - the address field
-
-    /// The rows held as data whose name or page holds `needle` (lowercased),
-    /// with when each was last looked at, offered in the address field as
-    /// open pages are, by the id their tab will have (pinTabID). With
-    /// nothing typed, only those that have been looked at: the rest were
-    /// never open.
-    func heldOffers(matching needle: String) -> [(at: Date?, offer: Suggestion)] {
-        guard let held = heldPins[spaceID] else { return [] }
-        var out: [(at: Date?, offer: Suggestion)] = []
-        for group in held {
-            for id in group.rows where group.held.contains(id) {
-                let at = heldLooks[id]
-                if needle.isEmpty, at == nil { continue }
-                guard let def = Pins.def(id), let url = URL(string: def.home) else { continue }
-                let address = Address.pretty(url)
-                let label = def.name.flatMap { $0.isEmpty ? nil : $0 } ?? (def.title.isEmpty ? address : def.title)
-                guard needle.isEmpty || label.lowercased().contains(needle) || address.contains(needle) else { continue }
-                out.append((at, Suggestion(key: label, title: address, url: url, kind: .open, tab: pinTabID(id))))
-            }
-        }
-        return out
-    }
-
     // MARK: - the row, as extensions see it
 
     /// The row of the space on screen with its rows held as data in their

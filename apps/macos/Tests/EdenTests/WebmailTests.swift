@@ -239,7 +239,12 @@ final class MailRoutingTests: XCTestCase {
         browser.duplicate([original])
         let copy = try XCTUnwrap(browser.active)
         XCTAssertFalse(copy === original)
-        for tab in [member, copy] {
+        browser.newTab()
+        let offer = try XCTUnwrap(browser.openPages(matching: "write").first)
+        let before = Set(browser.tabs.map(\.id))
+        browser.openInBackground(offer)
+        let background = try XCTUnwrap(browser.tabs.first { !before.contains($0.id) })
+        for tab in [member, copy, background] {
             XCTAssertTrue(tab.omitsHistory)
             XCTAssertNil(Sync.page(of: tab, in: browser.spaceID))
         }

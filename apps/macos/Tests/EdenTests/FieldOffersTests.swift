@@ -80,6 +80,29 @@ final class FieldOffersTests: XCTestCase {
         XCTAssertTrue(browser.elsewhereOffers().isEmpty)
     }
 
+    func testReturnMatchesTheCompletedHostBeforeLookingForTabs() throws {
+        let browser = browser()
+        let full = try page(browser, "https://github.com/", title: "Longer host")
+        try page(browser, "https://github.co/", title: "Shorter host")
+        browser.launch()
+        browser.typed = "github.co"
+        XCTAssertEqual(browser.completed, "github.com")
+        browser.submit()
+        XCTAssertEqual(browser.activeID, full.id)
+    }
+
+    func testCompletionReturnsToTheOriginalHostWhenItsTabReplacesHistory() throws {
+        let browser = browser()
+        let tab = try page(browser, "https://www.acme.example/", title: "Acme")
+        browser.history.record(try XCTUnwrap(tab.address), title: "Acme")
+        try page(browser, "https://bravo.example/", title: "Bravo")
+        browser.launch()
+        browser.typed = "acm"
+        XCTAssertEqual(browser.completed, "acme.example")
+        browser.submit()
+        XCTAssertEqual(browser.activeID, tab.id)
+    }
+
     /// Open tabs come before anything else on the empty field, most recent
     /// first and never the one in front; they come after the row Return
     /// takes once something is typed.
