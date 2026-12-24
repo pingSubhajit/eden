@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, the History toolbar has more room above it when the sidebar is open.
+
 - On iPhone and iPad, closing the last regular tab and reopening Eden
   leaves you on New Tab instead of loading a resting pin.
 

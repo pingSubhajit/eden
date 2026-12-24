@@ -248,6 +248,8 @@ struct PadBrowser: View {
             .environment(\.pageCovered, hidden && browser.picking == nil ? foot : 0)
             .environment(\.footNow, hidden ? foot : 0)
             .environment(\.barTuck, hidden ? tuck : nil)
+            // In a card, inset the stack itself so the toolbar comes with it.
+            .padding(.top, standing == .beside && tab?.historyPage != nil ? 12 : 0)
             .safeAreaPadding(.top, tab?.url == nil || tab?.failure != nil ? top : 0)
             // Below the page, never over what is to be tapped.
             .safeAreaInset(edge: .bottom, spacing: 0) {
