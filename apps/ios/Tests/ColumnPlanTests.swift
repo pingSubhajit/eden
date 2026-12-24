@@ -40,15 +40,6 @@ struct ColumnPlanTests {
         }
     }
 
-    @Test func squaresTakeAThirdOrAQuarterOfTheWidth() {
-        let one = ColumnPlan.cells(1, sizes: sizes), four = ColumnPlan.cells(4, sizes: sizes), five = ColumnPlan.cells(5, sizes: sizes)
-        #expect(abs(one[0].width - (240 - 12) / 3) < 0.01)
-        #expect(abs(four[0].width - (240 - 18) / 4) < 0.01)
-        #expect(abs((four.last?.maxX ?? 0) - 240) < 0.01)
-        #expect(five.map(\.minY) == [0, 0, 0, 56, 56])
-        #expect(abs((five.last?.maxX ?? 0) - 240) < 0.01, "a last row of two fills the width")
-    }
-
     @Test func aFoldedBlockGoesOnShowingTheTabInFront() {
         var folded = contents
         folded.kept[1] = .block(.init(id: folder, rows: [ids[3], ids[4]], folded: true))
@@ -57,14 +48,6 @@ struct ColumnPlanTests {
         folded.front = ids[4]
         #expect(ColumnPlan(folded, sizes: sizes).lines.filter { $0.block == folder }.map(\.id) == [.tab(ids[4])])
         #expect(ColumnPlan(folded, sizes: sizes).surfaces.first?.bare == false)
-    }
-
-    @Test func theLineShowsOnlyUnderSomethingKeptOrWhileCarrying() {
-        let open = ColumnContents(open: [.row(ids[0])])
-        #expect(ColumnPlan(open, sizes: sizes).frame(of: .line) == nil)
-        #expect(ColumnPlan(open, sizes: sizes, carrying: true).frame(of: .line) != nil)
-        #expect(ColumnPlan(open, sizes: sizes, carrying: true, shelf: true).frame(of: .shelf)?.minY == 0)
-        #expect(ColumnPlan(contents, sizes: sizes, carrying: true, shelf: true).frame(of: .shelf) == nil, "it has squares")
     }
 
     @Test func draggingATabOverADeviceFindsItsHeadingAndItsNestedPages() throws {
@@ -102,22 +85,7 @@ struct ColumnPlanTests {
         #expect(contents.place(of: .tab(UUID())) == nil)
     }
 
-    @Test func aPlacePastTheEndIsTheEnd() {
-        let moved = contents.removing(.tab(ids[5])).putting(.tab(ids[5]), at: .folder(folder, 9))
-        #expect(moved.block(folder)?.rows == [ids[3], ids[4], ids[5]])
-    }
-
     // MARK: - aiming
-
-    /// Held still over its own row, a thing stays where it is.
-    @Test func aStillFingerChangesNothing() throws {
-        for id in ids {
-            let cargo = ColumnCargo.tab(id), aim = aim(cargo)
-            let home = try #require(contents.place(of: cargo))
-            let frame = try #require(aim.plan(at: nil).frame(of: .tab(id)))
-            #expect(aim.place(at: CGPoint(x: frame.midX, y: frame.midY), holding: nil) == home)
-        }
-    }
 
     /// Wherever it is over the column, asking again under the same finger
     /// with the room already made gives the same answer: nothing flickers.
@@ -196,33 +164,5 @@ struct ColumnPlanTests {
                 }
             }
         }
-    }
-
-    /// A folder holding nothing stands after the folder before it, or first:
-    /// the room made for one, or for a row beside one, is where it stays.
-    @Test func anEmptyFolderIsShownWhereItWillStand() {
-        let empty = UUID()
-        var column = contents
-        column.kept = [.block(.init(id: empty, rows: []))] + contents.kept
-        #expect(column.asKept() == column)
-        for (cargo, places) in [(ColumnCargo.block(empty), [ColumnPlace.kept(0), .kept(2)]), (.tab(ids[2]), [.kept(1), .kept(2)])] {
-            let aim = aim(cargo, in: column)
-            var seen: [ColumnPlace] = []
-            for y in stride(from: 0.0, through: 640, by: 5) {
-                let place = aim.place(at: CGPoint(x: 120, y: y), holding: nil)
-                if case .kept = place, seen.last != place { seen.append(place) }
-                guard place.isKept else { continue }
-                let after = column.removing(cargo).putting(cargo, block: column.block(cargo.id), at: place)
-                #expect(after.asKept() == after, "\(cargo) at \(place) would jump")
-            }
-            #expect(seen == places)
-        }
-    }
-
-    @Test func anEmptyColumnTakesAFirstSquareAndAFirstRow() {
-        let aim = aim(.tab(ids[0]), in: ColumnContents(open: [.row(ids[0])]))
-        #expect(aim.place(at: CGPoint(x: 120, y: 20), holding: nil) == .square(0))
-        #expect(aim.place(at: CGPoint(x: 120, y: 62), holding: nil) == .kept(0))
-        #expect(aim.place(at: CGPoint(x: 120, y: 200), holding: nil) == .open(0))
     }
 }

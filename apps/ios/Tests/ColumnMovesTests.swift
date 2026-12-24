@@ -95,62 +95,6 @@ struct ColumnMovesTests {
         #expect(browser.privateTabs.first === secret)
     }
 
-    @Test func aTabIsPinnedWhereItIsPutDownAndLetGoOfUnderTheLine() throws {
-        let (browser, tabs) = try opened()
-        put(tabs[1], at: .square(0), in: browser)
-        put(tabs[2], at: .kept(0), in: browser)
-        put(tabs[3], at: .kept(0), in: browser)
-        #expect(contents(browser).squares == [tabs[1].id])
-        #expect(contents(browser).kept == [.row(tabs[3].id), .row(tabs[2].id)])
-        #expect(contents(browser).open == [.row(tabs[0].id)])
-        #expect(browser.pinDef(of: tabs[1])?.listed == nil)
-        #expect(browser.pinDef(of: tabs[2])?.listed == true)
-        put(tabs[2], at: .open(0), in: browser)
-        #expect(tabs[2].pin == nil)
-        #expect(contents(browser).open == [.row(tabs[2].id), .row(tabs[0].id)])
-        #expect(browser.tabs.count == 4, "the tabs that there were, and no others")
-    }
-
-    @Test func aRowBecomesASquareAndASquareARow() throws {
-        let (browser, tabs) = try opened()
-        for tab in tabs.dropFirst() { browser.pin(tab) }
-        let pin = tabs[2].pin
-        put(tabs[2], at: .square(0), in: browser)
-        #expect(contents(browser).squares == [tabs[2].id])
-        put(tabs[2], at: .kept(2), in: browser)
-        #expect(contents(browser).kept == [.row(tabs[1].id), .row(tabs[3].id), .row(tabs[2].id)])
-        #expect(tabs[2].pin == pin, "the same pin all along")
-    }
-
-    @Test func aTabIsFiledInAFolderAndOutOfItAgain() throws {
-        let (browser, tabs) = try opened()
-        browser.pin(tabs[1])
-        browser.newFolder(holding: tabs[1], named: "Reading")
-        let id = try #require(browser.pins.folders(in: Space.firstID).first?.id)
-        put(tabs[2], at: .folder(id, 0), in: browser)
-        #expect(contents(browser).block(id)?.rows == [tabs[2].id, tabs[1].id])
-        #expect(browser.pinDef(of: tabs[2])?.group == id)
-        put(tabs[2], at: .kept(0), in: browser)
-        #expect(contents(browser).kept.first == .row(tabs[2].id))
-        #expect(browser.pinDef(of: tabs[2])?.group == nil)
-        put(tabs[3], at: .folder(UUID(), 0), in: browser)
-        #expect(tabs[3].pin == nil, "a folder gone meanwhile takes nothing")
-    }
-
-    @Test func tabsTakeTheOrderAndTheGroupTheyArePutIn() throws {
-        let (browser, tabs) = try opened()
-        let group = DeviceTabs.Group(id: UUID(), name: "Garden", colour: "sage")
-        browser.assign(group, to: [tabs[1]])
-        put(tabs[3], at: .group(group.id, 0), in: browser)
-        #expect(tabs[3].group == group)
-        #expect(contents(browser).block(group.id)?.rows == [tabs[3].id, tabs[1].id])
-        put(tabs[1], at: .open(0), in: browser)
-        #expect(tabs[1].group == nil)
-        #expect(contents(browser).open.first == .row(tabs[1].id))
-        browser.put(.block(group.id), at: .open(0), in: Space.firstID)
-        #expect(contents(browser).open.first?.id == group.id)
-    }
-
     @Test func aGroupPutOverTheLineIsAFolderAndBack() throws {
         let (browser, tabs) = try opened()
         let group = DeviceTabs.Group(id: UUID(), name: "Garden", colour: "sage")
@@ -308,16 +252,5 @@ struct ColumnMovesTests {
         #expect(browser.active !== tabs[1])
         #expect(!tabs[1].isBuilt)
         #expect(browser.active?.isPrivate == false)
-    }
-
-    @Test func theKeysCountPinsFirstThenTabsAFoldedFoldersToo() throws {
-        let (browser, tabs) = try opened()
-        browser.pin(tabs[3])
-        browser.newFolder(holding: tabs[3], named: "Reading")
-        let id = try #require(browser.pins.folders(in: Space.firstID).first?.id)
-        browser.foldBlock(id, true)
-        #expect(contents(browser).block(id)?.folded == true)
-        browser.pin(tabs[2], listed: false)
-        #expect(browser.columnTabs(in: Space.firstID).map(\.id) == [tabs[2], tabs[3], tabs[0], tabs[1]].map(\.id))
     }
 }

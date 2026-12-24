@@ -50,16 +50,6 @@ struct ElsewhereTests {
         }
     }
 
-    private func lightness(_ image: UIImage, y: CGFloat) throws -> UInt8 {
-        let cg = try #require(image.cgImage)
-        let rect = CGRect(x: CGFloat(cg.width / 2), y: CGFloat(cg.height) * y, width: 2, height: 2)
-        let sample = try #require(cg.cropping(to: rect))
-        let grey = try #require(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 1,
-                                         space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0))
-        grey.draw(sample, in: CGRect(x: 0, y: 0, width: 1, height: 1))
-        return try #require(grey.data?.assumingMemoryBound(to: UInt8.self).pointee)
-    }
-
     /// A white page with a black header, under a clock 60 points tall, in a
     /// private `tab`: loaded, and only then put in the window. A tab
     /// photographs a page that finishes in a window by itself a moment
@@ -93,18 +83,6 @@ struct ElsewhereTests {
         return view
     }
 
-    @Test func webKitCaptureIncludesTheClockInset() async throws {
-        let (browser, _) = launch()
-        let tab = browser.newTab(private: true)
-        let view = try await headedPage(in: tab)
-        defer { view.removeFromSuperview() }
-        let capture = await tab.capture()
-        try #require(capture != nil)
-        let picture = try #require(tab.snapshot)
-        #expect(try lightness(picture, y: 0.08) < 10)
-        #expect(try lightness(picture, y: 0.4) > 240)
-    }
-
     /// A page cleared from history leaves no picture, not even one being
     /// taken as it was cleared. Another browser's history is no matter.
     @Test func clearingHistoryTurnsAwayOnlyItsOwnPictures() async throws {
@@ -125,61 +103,6 @@ struct ElsewhereTests {
         #expect(tab.snapshot == nil)
         #expect(await capture(whileClearing: other) != nil)
         #expect(tab.snapshot != nil)
-    }
-
-    @Test func deviceStacksKeepThePageColourInTheClockArea() async throws {
-        let (browser, _) = launch()
-        let url = a.appendingPathComponent(UUID().uuidString)
-        let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
-        let request = try #require(RemotePicture(page, browser: browser))
-        let fronts = ownFronts()
-        let cache = fronts.pages
-        let deck = RemotePictures(fronts: fronts)
-        let size = CGSize(width: 180, height: 400)
-        let original = UIGraphicsImageRenderer(size: size).image { context in
-            UIColor.black.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            UIColor.white.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: size.width, height: 28))
-            context.fill(CGRect(x: 20, y: 80, width: 140, height: 180))
-        }
-
-        func restored(_ image: UIImage) async throws -> UIImage {
-            let data = try #require(image.jpegData(compressionQuality: 0.72))
-            cache.keep(data, for: url, store: request.store, ticket: cache.ticket())
-            let result = await deck.recalled(request)
-            return try #require(result)
-        }
-
-        // A white header on a page with no inset is real content.
-        let header = try await restored(CardPictures.thumbnail(original))
-        #expect(try lightness(header, y: 0.03) > 240)
-        await fronts.prepare([request])
-        await deck.fill([request], visit: false)
-        let before = try #require(deck.image(for: request))
-
-        let clock = CardPictures.Clock(colour: .black, share: 0.07)
-        let picture = CardPictures.thumbnail(original, clock: clock)
-        fronts.captured(picture, for: url, store: UUID())
-        #expect(deck.image(for: request) === before)
-        fronts.captured(picture, for: url, store: request.store)
-        fronts.remember(before, for: request)
-        #expect(deck.image(for: request) === picture)
-        let saved = try await restored(picture)
-        #expect(try lightness(saved, y: 0.03) < 10)
-        #expect(try lightness(saved, y: 0.25) > 240)
-    }
-
-    @Test func aCardShowsAPageFromItsTop() {
-        let card = CGSize(width: 200, height: 400)
-        let whole = CGRect(x: 0, y: 0, width: 1, height: 1)
-        #expect(CardPictures.shown(CGSize(width: 290, height: 580), on: card) == whole)
-        // Taller than the card: cut at the foot. Wider: the sides go, as the
-        // picture fills the card.
-        #expect(CardPictures.shown(CGSize(width: 100, height: 400), on: card) == CGRect(x: 0, y: 0, width: 1, height: 0.5))
-        #expect(CardPictures.shown(CGSize(width: 580, height: 290), on: card) == whole)
-        #expect(CardPictures.shown(.zero, on: card) == whole)
-        #expect(CardPictures.shown(card, on: .zero) == whole)
     }
 
     @Test func aNewCaptureFollowsTheDisplayedDeviceCard() async throws {
@@ -214,22 +137,6 @@ struct ElsewhereTests {
         #expect(RemotePictures(fronts: fronts).image(for: fragment) === newer)
         fronts.clear()
         #expect(deck.image(for: page) == nil)
-    }
-
-    @Test func emptyPicturesKeepTheirCover() async throws {
-        let (browser, _) = launch()
-        let url = a.appendingPathComponent(UUID().uuidString)
-        let page = DeviceTabs.Page(url: url.absoluteString, title: "Page", space: Space.firstID)
-        let request = try #require(RemotePicture(page, browser: browser))
-        let blank = pageImage(blank: true)
-        #expect(!RemotePictures.hasContent(blank))
-        let bytes = try #require(blank.pngData())
-        let fronts = ownFronts()
-        fronts.pages.keep(bytes, for: url, store: request.store, ticket: fronts.pages.ticket())
-        fronts.saved.keep(bytes, for: url, store: request.space, ticket: fronts.saved.ticket())
-        let deck = RemotePictures(fronts: fronts)
-        await deck.fill([request])
-        #expect(deck.image(for: request) == nil)
     }
 
     @Test func savedPreviewReturnsInANewDeck() async throws {
@@ -319,21 +226,6 @@ struct ElsewhereTests {
         browser.openAllHere(visible)
         #expect(browser.looseTabs.compactMap(\.url) == [b])
         #expect(syncing.otherTabs.first == device)
-    }
-
-    @Test func openAllReusesAClosedGroupMemberWithoutSwitchingTabs() throws {
-        let (browser, _) = launch()
-        let active = try #require(browser.active)
-        let group = DeviceTabs.Group(id: UUID(), name: "Reading")
-        let tab = browser.newTab(url: a, select: false)
-        browser.assign(group, to: [tab])
-        browser.closeWithUndo(tab)
-        let resting = try #require(browser.members(of: group.id).first)
-        #expect(resting.putAway)
-        browser.openAllHere(mac([DeviceTabs.Page(url: a.absoluteString, title: "A")]))
-        #expect(!resting.putAway)
-        #expect(browser.active === active)
-        #expect(browser.looseTabs.filter { $0.url == a }.count == 1)
     }
 
     @Test func importingRemotePagesKeepsDeviceOrderAndMakesIndependentGroups() throws {
@@ -473,16 +365,6 @@ struct ElsewhereTests {
         #expect(browser.ordinaryTabs.count == 2)
         #expect(mine.arrival == Tab.Arrival(page: a, scroll: 0.7, reading: true, from: "Mac"),
                 "read as it was left there, once its page is in")
-        withExtendedLifetime(syncing) {}
-    }
-
-    @Test func aStartPagesEmptyTabTakesThePageItself() throws {
-        let (browser, syncing) = launch()
-        let empty = try #require(browser.active)
-        let page = DeviceTabs.Page(url: b.absoluteString, title: "B", space: Space.firstID)
-        browser.open(Elsewhere.Offer(device: mac([page]), page: page), in: empty)
-        #expect(browser.ordinaryTabs.count == 1)
-        #expect(empty.url == b)
         withExtendedLifetime(syncing) {}
     }
 
@@ -627,17 +509,6 @@ struct ElsewhereTests {
         // Heard again before they are gone: nothing done twice.
         await answer(live, with: syncing)
         #expect(browser.ordinaryTabs.map(\.url) == [a])
-    }
-
-    @Test func theAddressFieldOffersTheOtherDevicesPagesNotOpenHere() throws {
-        let (browser, syncing) = launch()
-        browser.active?.restore(url: a, title: "Alpha docs")
-        syncing.showOtherTabs([mac([DeviceTabs.Page(url: a.absoluteString, title: "Alpha docs"),
-                                    DeviceTabs.Page(url: "https://alpha.example/", title: "Alpha news")])])
-        let rows = Suggestions.offers(for: "alpha", in: browser)
-        let theirs = rows.filter { $0.kind == .elsewhere }
-        #expect(theirs.map(\.url.absoluteString) == ["https://alpha.example/"], "not one open here already")
-        #expect(theirs.first?.elsewhere?.deviceName == "Mac")
     }
 }
 

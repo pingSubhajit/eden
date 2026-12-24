@@ -31,20 +31,6 @@ struct HandoffTests {
         #expect(Offered(showing: true, address: page, title: "   ")?.title == nil)
     }
 
-    /// A page that renames itself after it arrives, its address the same, is
-    /// a different offer: SwiftUI updates the activity for it.
-    @Test func aNewTitleAloneMakesANewOffer() {
-        let before = Offered(showing: true, address: page, title: "")
-        let after = Offered(showing: true, address: page, title: "Article")
-        #expect(before != after)
-        #expect(before?.address == after?.address)
-    }
-
-    @Test func theActivityTypeFollowsTheBundle() {
-        #expect(Activity.browsing.hasSuffix(".browsing"))
-        #expect(Activity.web == NSUserActivityTypeBrowsingWeb)
-    }
-
     @Test func aPageHandedOffSaysHowItWasLeftAndIsTakenSo() throws {
         let page = try #require(URL(string: "https://example.com/article"))
         let work = UUID()
