@@ -119,15 +119,16 @@ struct PadField: View {
                 Rectangle().fill(Palette.hairline).frame(height: 1).padding(.horizontal, 14)
                 // A size under what is typed, as the column's titles are: the
                 // field leads.
-                SuggestionRows(browser: browser, typing: typing, offers: offers, fixedList: place == .page,
-                               titleFont: .subheadline, detailFont: .caption) {
-                    typing.filling($0) != nil
-                } pick: {
-                    typing.pick($0, in: browser)
-                } fill: {
-                    typing.fill($0)
+                HeightCap(most: typing.searching ? .infinity : 260) {
+                    SuggestionRows(browser: browser, typing: typing, offers: offers, fixedList: place == .page,
+                                   titleFont: .subheadline, detailFont: .caption) {
+                        typing.filling($0) != nil
+                    } pick: {
+                        typing.pick($0, in: browser)
+                    } fill: {
+                        typing.fill($0)
+                    }
                 }
-                .frame(maxHeight: typing.searching ? nil : 260)
                 .transition(.opacity)
             }
         }
@@ -143,6 +144,25 @@ struct PadField: View {
         guard !offers.isEmpty else { return .ignored }
         typing.mark(by: step, in: offers)
         return .handled
+    }
+}
+
+/// Gives its one piece no more than `most` of the height there is, and is as
+/// tall as the piece then is. A frame's maxHeight takes all it is offered up
+/// to that, and leaves a shorter piece between two blank bands.
+private struct HeightCap: Layout {
+    let most: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(capped(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: capped(proposal))
+    }
+
+    private func capped(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: proposal.width, height: min(proposal.height ?? .infinity, most))
     }
 }
 
