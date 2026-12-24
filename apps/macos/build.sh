@@ -47,6 +47,9 @@
 # paragraph each. The first paragraph goes into the appcast, and from there
 # under the version line in Settings.
 set -euo pipefail
+if [[ -z "${EDEN_SERIAL_JOB:-}" ]]; then
+    exec "$(dirname "$0")/../../scripts/serial" "$0" "$@"
+fi
 
 cd "$(dirname "$0")"
 CONFIG="${1:-release}"
@@ -103,7 +106,11 @@ MINIMUM="14.0"
 # launch 337 against 338 ms, a scroll frame 0.26 against 0.25 ms, a key typed
 # 0.41 ms either way, measured interleaved on 1.0.4 (27 Sep 2026).
 SWIFTFLAGS=(-c "$CONFIG" --arch "$ARCH")
-[ "$CONFIG" = "release" ] && SWIFTFLAGS+=(-Xswiftc -Osize)
+# Debug tests and Release builds otherwise overwrite each other's generated
+# module maps, forcing both developer tools to compile again.
+if [ "$CONFIG" = "release" ]; then
+  SWIFTFLAGS+=(--scratch-path .build/app -Xswiftc -Osize)
+fi
 swift build "${SWIFTFLAGS[@]}" --product Eden
 BINARY="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)/Eden"
 [ "$(lipo -archs "$BINARY")" = "$ARCH" ] || { echo "$BINARY is not a $ARCH binary" >&2; exit 1; }

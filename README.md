@@ -100,9 +100,9 @@ An ad hoc build asks for a right-click › Open on first launch. Its passwords s
 
 ### Testing it
 
-- Shared code: `swift test` in `packages/EdenCore`.
-- Mac: `swift test --filter …` in `apps/macos`.
-- iPhone and iPad: `apps/ios/scripts/test.sh "<simulator>"`.
+- Shared code: `scripts/serial swift test --package-path packages/EdenCore --filter …`.
+- Mac: `apps/macos/test.sh <filter>` or `apps/macos/test.sh tools <filter>`.
+- iPhone and iPad: `apps/ios/scripts/test.sh "<simulator>"` for unit tests. Add `smoke` for a short UI run or `full` for both suites.
 
 To drive a running Eden, turn on Settings › General › Let a script drive Eden and use `./bench` from `apps/macos`:
 
