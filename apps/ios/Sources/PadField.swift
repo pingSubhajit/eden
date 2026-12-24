@@ -74,7 +74,6 @@ struct PadField: View {
         }
         .environment(\.colorScheme, isPrivate ? .dark : scheme)
         .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(.isModal)
         .accessibilityAction(.escape) { typing.cancel() }
     }
 
