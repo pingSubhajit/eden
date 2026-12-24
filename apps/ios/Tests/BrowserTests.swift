@@ -134,8 +134,7 @@ struct BrowserTests {
         tab.restore(url: a, title: "A")
         let view = tab.webView
         view.loadHTMLString("<title>Form</title><input><video></video>", baseURL: a)
-        for _ in 0..<300 where view.isLoading || view.title != "Form" { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(view.title == "Form")
+        try await arrival(of: "the form") { !view.isLoading && view.title == "Form" }
         let before = browser.idle.used
         let wrote = await tab.ask("""
             (() => {
@@ -172,22 +171,19 @@ struct BrowserTests {
         let source = "src='data:audio/wav;base64,\(Data(wav).base64EncodedString())'"
         tab.webView.loadHTMLString("<title>In</title><audio muted loop \(source)></audio><audio loop \(source)></audio>",
                                    baseURL: a)
-        for _ in 0..<300 where tab.title != "In" || tab.isLoading { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(tab.title == "In" && !tab.isLoading)
+        try await arrival(of: "the page with its sounds") { tab.title == "In" && !tab.isLoading }
         // Among the browser's tabs, which a blank one isn't yet.
         browser.admitDestination(tab)
         try #require(browser.tabs.contains { $0 === tab })
         func become(_ state: Bool?) async throws {
-            for _ in 0..<500 where tab.mediaMuted != state { try await Task.sleep(for: .milliseconds(10)) }
-            try #require(tab.mediaMuted == state)
+            try await arrival(of: "muted: \(String(describing: state))") { tab.mediaMuted == state }
         }
         func ask(_ question: String) async -> Bool {
             await tab.ask("(([site, song]) => \(question))(document.querySelectorAll('audio'))") as? Bool == true
         }
 
         #expect(await ask("(site.play(), true)"))
-        for _ in 0..<500 where await !ask("site.currentTime > 0.3") { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(await ask("site.currentTime > 0.3"))
+        try await arrival(of: "the site's sound, playing") { await ask("site.currentTime > 0.3") }
         #expect(tab.mediaMuted == nil, "the site plays it in silence")
 
         #expect(await ask("(song.play(), true)"))
@@ -450,10 +446,7 @@ struct BrowserTests {
             <meta http-equiv="Content-Security-Policy" content="style-src 'none'">
             <title>Restricted</title><p>Reading</p>
             """, baseURL: a)
-        for _ in 0..<300 where view.isLoading || view.title != "Restricted" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(view.title == "Restricted")
+        try await arrival(of: "the restricted page") { !view.isLoading && view.title == "Restricted" }
         let script = "getComputedStyle(document.body).webkitTextSizeAdjust"
         tab.setOptions(SiteOptions(percent: 150), for: "a.example")
         let adjusted = await tab.ask(script) as? String
@@ -495,10 +488,7 @@ struct BrowserTests {
                 header { background: \(header); height: 80px }</style>
                 <header>Top</header>
                 """, baseURL: a)
-            for _ in 0..<300 where view.isLoading || view.title != title {
-                try await Task.sleep(for: .milliseconds(10))
-            }
-            #expect(view.title == title)
+            try await arrival(of: "the \(title) page") { !view.isLoading && view.title == title }
         }
 
         // A light blue header stays blue after CSS inverts the page
@@ -538,10 +528,7 @@ struct BrowserTests {
             main { min-height: 100vh; background: #111; color: white }</style>
             <main><article><h1>The lake</h1><p>\(paragraph)</p><p>\(paragraph)</p></article></main>
             """, baseURL: a)
-        for _ in 0..<300 where view.isLoading || view.title != "The lake" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(view.title == "The lake")
+        try await arrival(of: "the lake") { !view.isLoading && view.title == "The lake" }
         let filter = "getComputedStyle(document.documentElement).filter"
         let original = await tab.ask(filter) as? String
         #expect(original == "none")
@@ -910,10 +897,7 @@ struct BrowserTests {
                                                request: URLRequest(url: blank), from: opener))
         let view = popup.webView
         view.load(URLRequest(url: blank))
-        for _ in 0..<200 where view.isLoading || view.url != blank {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(view.url == blank)
+        try await arrival(of: "the blank window") { !view.isLoading && view.url == blank }
         _ = try await view.evaluateJavaScript("document.open(); document.write('<p>Report</p>'); document.close(); true")
         let report = try await view.evaluateJavaScript("document.body.textContent", contentWorld: Tab.world) as? String
         #expect(report == "Report")
@@ -1050,10 +1034,7 @@ struct BrowserTests {
         tab.webView(view, didFailProvisionalNavigation: nil, withError: error)
         #expect(tab.failure?.address == target)
         tab.retry()
-        for _ in 0..<300 where view.title != "Retried" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        #expect(view.title == "Retried")
+        try await arrival(of: "the page tried again") { view.title == "Retried" }
         #expect(tab.failure == nil)
     }
 

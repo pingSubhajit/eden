@@ -68,10 +68,9 @@ struct ElsewhereTests {
             <title>Header</title>
             <body style="margin:0;background:white"><header style="height:30px;background:black"></header></body>
             """, baseURL: a)
-        for _ in 0..<300 where view.isLoading || view.title != "Header" || tab.clockIsLight != false {
-            try await Task.sleep(for: .milliseconds(10))
+        try await arrival(of: "the headed page") {
+            !view.isLoading && view.title == "Header" && tab.clockIsLight == false
         }
-        try #require(!view.isLoading && tab.clockIsLight == false)
         stage.addSubview(view)
         // Let WebKit finish painting before asking for the current frame.
         do {

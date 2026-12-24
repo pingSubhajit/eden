@@ -79,10 +79,7 @@ struct ViewportTests {
             <!doctype html><meta name="viewport" content="width=device-width"><title>Units</title>
             <style>body { margin: 0 }</style><div></div>
             """, baseURL: address)
-        for _ in 0..<300 where tab.webView.isLoading || tab.webView.title != "Units" {
-            try await Task.sleep(for: .milliseconds(10))
-        }
-        try #require(tab.webView.title == "Units")
+        try await arrival(of: "the page of units") { !tab.webView.isLoading && tab.webView.title == "Units" }
 
         let below = size.height - clock
         try await expect(small: below - bar, dynamic: below - bar, large: below, "Below the clock")

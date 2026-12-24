@@ -65,22 +65,22 @@ final class SiteIconsTests {
     }
 
     private func icon(for tab: Tab, in icons: SiteIcons) async throws -> UIImage {
-        for _ in 0..<400 where icons.icon(for: tab) == nil { try await Task.sleep(for: .milliseconds(10)) }
+        try await arrival(of: "the icon") { icons.icon(for: tab) != nil }
         return try #require(icons.icon(for: tab))
     }
 
     /// `tab` with `page` in it, all of it in.
     private func open(_ page: String, at site: URL, in tab: Tab) async throws {
         tab.webView.loadHTMLString("<title>In</title>" + page, baseURL: site)
-        try await arrival(of: tab)
+        try await load(of: tab)
     }
 
     private func link(_ svg: String) -> String { "<link rel=icon href=\"data:image/svg+xml,\(svg)\">" }
 
     /// Waits for `tab`'s markup, or for all of its page.
-    private func arrival(of tab: Tab, finished: Bool = true) async throws {
-        for _ in 0..<300 where tab.title != "In" || (finished && tab.isLoading) { try await Task.sleep(for: .milliseconds(10)) }
-        try #require(tab.title == "In" && tab.isLoading == !finished)
+    private func load(of tab: Tab, finished: Bool = true) async throws {
+        try await arrival(of: "the page") { tab.title == "In" && !(finished && tab.isLoading) }
+        try #require(tab.isLoading == !finished)
     }
 
     /// The page used not to be asked then, and its tab kept a letter.
@@ -131,14 +131,14 @@ final class SiteIconsTests {
         let site = try await silent.address(), icons = empty()
         let tab = Tab(owner: .space(Space.firstID))
         tab.webView.loadHTMLString("<title>In</title><link rel=icon href=/never.png><img src=\(try await pictures.address())>", baseURL: site)
-        try await arrival(of: tab, finished: false)
+        try await load(of: tab, finished: false)
         icons.learn(from: tab, at: site)
         for _ in 0..<300 where silent.held.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         try #require(!silent.held.isEmpty, "the first is on its way")
 
         _ = await tab.ask("document.querySelector('link').href = \"data:image/svg+xml,\(red)\"; true")
         pictures.stop()
-        try await arrival(of: tab)
+        try await load(of: tab)
         icons.learn(from: tab, at: site)
         silent.stop()
         let icon = try await self.icon(for: tab, in: icons)
@@ -152,16 +152,16 @@ final class SiteIconsTests {
         let site = try #require(URL(string: "https://\(UUID().uuidString.lowercased()).invalid/")), icons = empty()
         let tab = Tab(owner: .space(Space.firstID))
         tab.webView.loadHTMLString("<title>In</title>\(link(red))<img src=\(try await pictures.address())>", baseURL: site)
-        try await arrival(of: tab, finished: false)
+        try await load(of: tab, finished: false)
         icons.learn(from: tab, at: site)
         let first = try await icon(for: tab, in: icons)
         #expect(try middle(of: first) == [255, 0, 0, 255])
 
         _ = await tab.ask("document.querySelector('link').href = \"data:image/svg+xml,\(blue)\"; true")
         pictures.stop()
-        try await arrival(of: tab)
+        try await load(of: tab)
         icons.learn(from: tab, at: site)
-        for _ in 0..<400 where icons.icon(for: tab) === first { try await Task.sleep(for: .milliseconds(10)) }
+        try await arrival(of: "the later icon") { icons.icon(for: tab) !== first }
         let last = try await icon(for: tab, in: icons)
         #expect(try middle(of: last) == [0, 0, 255, 255])
     }
