@@ -12,13 +12,21 @@ import XCTest
 final class PinLoadingCloseTests: XCTestCase {
     private var listener: NWListener?
     private var held: [NWConnection] = []
+    private let turns = LoadTurns.shared.at
 
     override class func setUp() {
         setenv("EDEN_PROBE", "pin-loading-close-\(getpid())", 1)
         super.setUp()
     }
 
+    /// The pin is out of sight, so its page would wait for a turn to load
+    /// (LoadTurns), and pages of the suites before can hold every one.
+    override func setUp() {
+        LoadTurns.shared.at = .max
+    }
+
     override func tearDown() {
+        LoadTurns.shared.at = turns
         listener?.cancel()
         listener = nil
         for connection in held { connection.cancel() }
@@ -34,7 +42,10 @@ final class PinLoadingCloseTests: XCTestCase {
             MainActor.assumeIsolated { self?.held.append(connection) }
         }
         listener.start(queue: .main)
-        for _ in 0..<50 where listener.port == nil { try await Task.sleep(for: .milliseconds(20)) }
+        // Its port says 0, not nil, until it is ready. A page sent there fails
+        // at once, and is only caught loading if looked at in that moment.
+        for _ in 0..<250 where listener.state != .ready { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(listener.state, .ready)
         let port = try XCTUnwrap(listener.port?.rawValue)
         return try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/slow"))
     }
@@ -47,7 +58,8 @@ final class PinLoadingCloseTests: XCTestCase {
         let tab = Tab(configuration: configuration)
         tab.pin = "P"
         tab.go(to: url)
-        for _ in 0..<100 where !tab.loading { try await Task.sleep(for: .milliseconds(20)) }
+        for _ in 0..<250 where !tab.loading || held.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(held.isEmpty, "the page reached the listener")
         XCTAssertTrue(tab.loading, "the page is loading")
         return tab
     }
