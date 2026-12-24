@@ -115,6 +115,28 @@ final class HistoryLoadingTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// Neither one an older version kept, which goes as soon as the file is
+    /// read, with nothing else visited, nor one in an address opened since.
+    func testAPasswordInAnAddressIsNeverKept() throws {
+        let (name, file) = try fixture()
+        defer { try? FileManager.default.removeItem(at: file) }
+        let rows: [[String: Any]] = [["url": "https://user:secret@old.example/page", "key": "https://old.example/page",
+                                      "title": "Old", "count": 4, "last": Date().timeIntervalSinceReferenceDate]]
+        try JSONSerialization.data(withJSONObject: rows).write(to: file)
+        let history = History(file: name)
+        func check(_ pages: Set<String>, line: UInt = #line) throws {
+            history.flush()
+            let saved = try String(contentsOf: file, encoding: .utf8)
+            XCTAssertFalse(saved.contains("secret"), line: line)
+            XCTAssertEqual(Set(history.everything().map(\.url.absoluteString)), pages, line: line)
+            XCTAssertFalse(history.syncItems().contains { $0.key.contains("secret") || $0.value.contains("secret") }, line: line)
+        }
+        try check(["https://old.example/page"])
+        history.record(try XCTUnwrap(URL(string: "https://user:secret@new.example/page")), title: "New")
+        history.take(try XCTUnwrap(URL(string: "https://user:secret@import.example/page")), title: "Import", count: 2, last: Date())
+        try check(["https://old.example/page", "https://new.example/page", "https://import.example/page"])
+    }
+
     func testCorruptFileIsQuarantinedBeforeEarlyVisitIsWritten() throws {
         let (name, file) = try fixture()
         let prefix = file.deletingPathExtension().lastPathComponent + ".unreadable-"
