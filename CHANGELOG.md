@@ -11,6 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On iPad, a tab, folder or tab group you’ve just moved in the sidebar can be dragged again straight away. Now and then the second drag did nothing.
+- The iPad test of dragging a tab into the pins and back passes on a busy Mac. It holds the tab long enough for a slow simulator to keep up.
 - On iPad, New Tab ends where its suggestions do before you type. A short list used to sit between two blank bands.
 - On iPhone and iPad, Reopen brings back a closed Field Guide page, and on iPad a closed History tab. Closed with other tabs they came back empty, and closed alone they weren’t offered.
 - On the Mac, dragging a tab or split over its page no longer brings back a tab you clicked a few seconds earlier. It could when you picked it up by the very end of its row.

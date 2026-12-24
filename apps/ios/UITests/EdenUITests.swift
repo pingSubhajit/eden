@@ -631,19 +631,22 @@ final class EdenUITests: XCTestCase {
         XCTAssertEqual(rows.count, 2)
         let address = app.buttons["address"]
         let head = address.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 1)).withOffset(CGVector(dx: 0, dy: 34))
-        // Held long enough to lift the row, and not so long that its menu
-        // opens instead.
+        // The touches keep to their times however far behind a busy Mac
+        // leaves the app: it can stop for seconds as the row lifts. Held
+        // until the row's menu is open, which moving on takes the row from,
+        // and over its place until the app has caught up.
         rows.element(boundBy: 1).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
-            .press(forDuration: 0.6, thenDragTo: head, withVelocity: .slow, thenHoldForDuration: 0.6)
+            .press(forDuration: 4, thenDragTo: head, withVelocity: .slow, thenHoldForDuration: 3)
         expectation(for: NSPredicate(format: "count == 1"), evaluatedWith: pinTiles)
         waitForExpectations(timeout: 5)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(pinTiles.firstMatch.frame.height, 50, accuracy: 1, "a square, not a row")
 
         expectPage("PAGE-TWO")
+        // Picked up again straight after it was put down.
         let last = rows.element(boundBy: 0).coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 1.4))
         pinTiles.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.6, thenDragTo: last, withVelocity: .slow, thenHoldForDuration: 0.6)
+            .press(forDuration: 4, thenDragTo: last, withVelocity: .slow, thenHoldForDuration: 3)
         expectation(for: NSPredicate(format: "count == 0"), evaluatedWith: pinTiles)
         waitForExpectations(timeout: 5)
         XCTAssertEqual(rows.count, 2)
