@@ -127,7 +127,7 @@ enum FieldCommands {
                 guard let group = tab.group, seen.insert(group.id).inserted, group.name.lowercased().contains(needle) else { continue }
                 add("group:\(group.id)", group.name, badge: "Tab Group") { _ in
                     browser.fold(group: group.id, false)
-                    browser.select(tab)
+                    browser.pick(tab)
                 }
             }
             if spaces {
