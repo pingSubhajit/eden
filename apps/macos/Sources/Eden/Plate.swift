@@ -150,6 +150,19 @@ extension EnvironmentValues {
     }
 }
 
+private struct SettingNameKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+
+extension EnvironmentValues {
+    /// What the row says it sets, so its control can say it to VoiceOver
+    /// too: on screen the words beside the control are enough.
+    var settingName: String {
+        get { self[SettingNameKey.self] }
+        set { self[SettingNameKey.self] = newValue }
+    }
+}
+
 /// One thing to set or do: what it is on the left, the control on the right.
 struct Line<Control: View>: View {
     let title: String
@@ -183,6 +196,7 @@ struct Line<Control: View>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+        .environment(\.settingName, title)
     }
 
     private var words: some View {
@@ -319,6 +333,7 @@ struct Hunt: View {
                     .textFieldStyle(.plain)
                     .foregroundStyle(Palette.ink)
                     .focused(focus)
+                    .accessibilityLabel(prompt)
             }
             .font(.system(size: 13))
             if !text.isEmpty {

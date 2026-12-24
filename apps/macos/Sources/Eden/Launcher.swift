@@ -739,6 +739,7 @@ struct LauncherKeyBox: View {
     @State private var monitor: Any?
     @State private var note: String?
     @State private var hovering = false
+    @Environment(\.settingName) private var name
 
     var body: some View {
         HStack(spacing: 8) {
@@ -768,6 +769,8 @@ struct LauncherKeyBox: View {
             }
             .buttonStyle(.plain)
             .help("Click, then press the key. ⌫ takes it away")
+            .accessibilityLabel(name)
+            .accessibilityValue(label)
             .onHover { hovering = $0 }
             .onDisappear(perform: stop)
         }

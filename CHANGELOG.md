@@ -24,6 +24,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On iPad and Mac, setup stays on the page you’re on when you rotate the device or the window changes size.
 - With iPhone on its side, setup’s artwork reaches both edges and the next page no longer shows beside it.
 - Settings fits narrow Mac windows. The list of sections is no longer cut off, and wide controls move under their words, without interrupting what you’re typing or recording in them.
+- VoiceOver can use every switch in Settings on Mac, and says which setting a choice or shortcut belongs to and what is chosen.
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 

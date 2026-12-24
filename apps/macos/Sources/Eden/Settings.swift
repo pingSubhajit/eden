@@ -556,7 +556,7 @@ struct SettingsPanel: View {
         case "window.glass": Switch(on: $prefs.glass)
         case "window.glass.pages": Switch(on: $prefs.glassPages)
         case "window.glass.style":
-            Segmented(label: "Glass style", options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
+            Segmented(options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
         case "window.glass.clear":
             Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Transparency")
         case "window.glass.grain":
@@ -571,8 +571,8 @@ struct SettingsPanel: View {
         case "sidebar.player": Switch(on: $prefs.showsPlayer)
         case SpotifyPlayer.settingKey: Switch(on: $prefs.showsSpotifyPlayer)
         case SpotifyRowStyle.key:
-            Segmented(label: "Spotify row", options: SpotifyRowStyle.allCases.map { ($0, $0.title) }, selection: $prefs.spotifyRowStyle)
-        case "glyph": Segmented(label: "Tabs show", options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
+            Segmented(options: SpotifyRowStyle.allCases.map { ($0, $0.title) }, selection: $prefs.spotifyRowStyle)
+        case "glyph": Segmented(options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
         case "tabs.reading": Switch(on: $prefs.showsReading)
         case "tabs.give": Switch(on: $prefs.tabsGive)
         case "motion.light": Switch(on: $prefs.lightMotion)
@@ -602,14 +602,14 @@ struct SettingsPanel: View {
         case "tabs.memory": Switch(on: $prefs.showsTabMemory)
         case "tabs.sleep":
             VStack(alignment: .leading, spacing: 7) {
-                Segmented(label: "Sleep tabs", options: SleepChoice.allCases.map { ($0, $0.title) }, selection: $prefs.sleepChoice, wide: true)
+                Segmented(options: SleepChoice.allCases.map { ($0, $0.title) }, selection: $prefs.sleepChoice, wide: true)
                     .frame(maxWidth: 340)
                 Text(prefs.sleepChoice.detail)
                     .font(.system(size: 11))
                     .foregroundStyle(Palette.muted)
             }
         case "tabs.close.after":
-            Picker("", selection: $prefs.tabLife) {
+            Picker("Close tabs you leave alone", selection: $prefs.tabLife) {
                 ForEach(TabLife.allCases) { life in
                     Text(life.title).tag(life)
                 }
@@ -626,14 +626,14 @@ struct SettingsPanel: View {
     private func browsingControl(_ id: String) -> some View {
         switch id {
         case "search.engine":
-            Picker("", selection: $prefs.engine) {
+            Picker("Search with", selection: $prefs.engine) {
                 ForEach(Engine.allCases) { engine in
                     Text(engine.title).tag(engine)
                 }
             }
             .settingsMenu()
         case "search.shift":
-            Picker("", selection: $prefs.shiftEngine) {
+            Picker("Shift-Return searches with", selection: $prefs.shiftEngine) {
                 Text("Off").tag(Engine?.none)
                 Divider()
                 ForEach(Engine.allCases) { engine in
@@ -656,9 +656,9 @@ struct SettingsPanel: View {
         case "links.little.tabs": Switch(on: $prefs.littleFindsTabs)
         case "reader.twins": Switch(on: $prefs.readsTwins)
         case "reader.follows": Switch(on: $prefs.readerFollowsLook)
-        case "float.style": Segmented(label: "Floating video", options: FloatStyle.allCases.map { ($0, $0.title) }, selection: $prefs.floatStyle)
+        case "float.style": Segmented(options: FloatStyle.allCases.map { ($0, $0.title) }, selection: $prefs.floatStyle)
         case "float.own":
-            Segmented(label: "Float the video on its own", options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
+            Segmented(options: FloatOwn.allCases.map { ($0, $0.title) }, selection: $prefs.floatOwn, wide: true)
                 .frame(maxWidth: 340)
         case "float.minimize": Switch(on: $prefs.floatMinimizes)
         case "media.click": Switch(on: $prefs.waitsForPlay)
@@ -671,7 +671,7 @@ struct SettingsPanel: View {
             // The number itself takes it back to 100%.
             Steps(stops: Preferences.zooms, value: $prefs.pageZoom, home: 1) { "\(Int(($0 * 100).rounded()))%" }
         case "find.center": Switch(on: $prefs.findCenters)
-        case "pages.120": Segmented(label: "Pages at 120 Hz", options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
+        case "pages.120": Segmented(options: FastPages.allCases.map { ($0, $0.title) }, selection: $prefs.fastPages)
         case "pages.capture": Switch(on: $prefs.capturesPages)
         case "sites.styles": SiteStylesControl(prefs: prefs)
         case "autocorrect": Switch(on: $prefs.autocorrect)
@@ -877,6 +877,7 @@ struct SettingsPanel: View {
             TextField("", text: text)
                 .textFieldStyle(.plain)
                 .foregroundStyle(Palette.ink)
+                .accessibilityLabel("Address of your search engine")
         }
         .font(.system(size: 12.5))
         .padding(.horizontal, 10)
@@ -897,6 +898,7 @@ struct SettingsPanel: View {
                 ))
                 .textFieldStyle(.plain)
                 .frame(width: 50)
+                .accessibilityLabel("Shortcut")
                 Text("→").foregroundStyle(Palette.muted)
                 TextField("https://www.youtube.com/results?search_query=%s", text: Binding(
                     get: { current.template },
@@ -904,6 +906,7 @@ struct SettingsPanel: View {
                 ))
                 .textFieldStyle(.plain)
                 .onSubmit(saveDraft)
+                .accessibilityLabel("Address it searches")
             }
             .font(.system(size: 12.5))
             .foregroundStyle(Palette.ink)
@@ -1182,6 +1185,7 @@ struct SettingRow<Control: View>: View {
         .padding(.trailing, 14)
         .padding(.vertical, 10)
         .background(lit ? Palette.hover : .clear)
+        .environment(\.settingName, title)
     }
 
     private var tile: some View {
@@ -1249,10 +1253,13 @@ struct Always: View {
 struct Pictures<Option: Hashable>: View {
     let options: [(Option, String, AnyView)]
     @Binding var selection: Option
+    @Environment(\.settingName) private var name
 
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 82, maximum: 82), spacing: 14, alignment: .top)],
                   alignment: .leading, spacing: 14) { choices }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(name)
     }
 
     private var choices: some View {
@@ -1406,8 +1413,6 @@ private struct LookPicture: View {
 /// A row of choices in a grey track, one of them lifted out in white. The
 /// white slides to the one you pick rather than appearing there.
 struct Segmented<Option: Hashable>: View {
-    /// What is being chosen, for VoiceOver: the menu shows only the choice.
-    let label: String
     let options: [(Option, String)]
     @Binding var selection: Option
     /// True when the control has the whole width to itself, so the choices
@@ -1415,13 +1420,14 @@ struct Segmented<Option: Hashable>: View {
     var wide = false
 
     @Namespace private var slide
+    @Environment(\.settingName) private var name
 
     var body: some View {
         // No room for every name: the same choices in a menu, rather than
         // some of them cut short or past the edge.
         ViewThatFits(in: .horizontal) {
             track
-            Picker(label, selection: $selection) {
+            Picker(name, selection: $selection) {
                 ForEach(options, id: \.0) { option, title in Text(title).tag(option) }
             }
             .settingsMenu()
@@ -1431,28 +1437,31 @@ struct Segmented<Option: Hashable>: View {
     private var track: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { option, title in
-                Text(title)
-                    .font(.system(size: 11.5, weight: option == selection ? .medium : .regular))
-                    .foregroundStyle(option == selection ? Palette.ink : Palette.muted)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(maxWidth: wide ? .infinity : nil)
-                    .padding(.horizontal, wide ? 4 : 10)
-                    .padding(.vertical, 5)
-                    .background {
-                        if option == selection {
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(Palette.ground)
-                                .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
-                                .matchedGeometryEffect(id: "chosen", in: slide)
+                Button { withAnimation(Motion.settle) { selection = option } } label: {
+                    Text(title)
+                        .font(.system(size: 11.5, weight: option == selection ? .medium : .regular))
+                        .foregroundStyle(option == selection ? Palette.ink : Palette.muted)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(maxWidth: wide ? .infinity : nil)
+                        .padding(.horizontal, wide ? 4 : 10)
+                        .padding(.vertical, 5)
+                        .background {
+                            if option == selection {
+                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                    .fill(Palette.ground)
+                                    .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                                    .matchedGeometryEffect(id: "chosen", in: slide)
+                            }
                         }
-                    }
-                    .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .onTapGesture {
-                        withAnimation(Motion.settle) { selection = option }
-                    }
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(option == selection ? .isSelected : [])
             }
         }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(name)
         .padding(2)
         .background(Palette.wash, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
         .animation(Motion.settle, value: selection)
@@ -1462,6 +1471,7 @@ struct Segmented<Option: Hashable>: View {
 /// On or off, in ink rather than in blue.
 struct Switch: View {
     @Binding var on: Bool
+    @Environment(\.settingName) private var name
 
     var body: some View {
         Capsule()
@@ -1476,6 +1486,8 @@ struct Switch: View {
             .contentShape(Capsule())
             .onTapGesture { withAnimation(Motion.settle) { on.toggle() } }
             .animation(Motion.settle, value: on)
+            // A drawn shape is nothing to VoiceOver, so it gets a real one.
+            .accessibilityRepresentation { Toggle(name, isOn: $on).toggleStyle(.switch).labelsHidden() }
     }
 }
 
