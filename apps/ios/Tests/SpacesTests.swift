@@ -427,7 +427,16 @@ struct SpacesTests {
         Disk.drain()
         let again = launch()
         #expect(again.shownPins.count == 1)
-        #expect(again.shownPins.first?.tab.url == a)
+        let pin = try #require(again.shownPins.first?.tab)
+        #expect(pin.url == a)
+        #expect(again.active === pin)
+
+        let other = again.newTab(url: c)
+        again.close(other)
+        again.flush()
+        let next = launch()
+        #expect(next.shownPins.count == 1)
+        #expect(next.draft != nil, "closing the last regular tab leaves New Tab across launches")
     }
 
     @Test func aSharedPinIsEachSpacesOwnTab() throws {
