@@ -115,7 +115,10 @@ struct PadField: View {
             }
             if !offers.isEmpty {
                 Rectangle().fill(Palette.hairline).frame(height: 1).padding(.horizontal, 14)
-                SuggestionRows(browser: browser, typing: typing, offers: offers, fixedList: place == .page) {
+                // A size under what is typed, as the column's titles are: the
+                // field leads.
+                SuggestionRows(browser: browser, typing: typing, offers: offers, fixedList: place == .page,
+                               titleFont: .subheadline, detailFont: .caption) {
                     typing.filling($0) != nil
                 } pick: {
                     typing.pick($0, in: browser)

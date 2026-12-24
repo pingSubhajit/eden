@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, suggestions under the address field are in smaller text, the size of the sidebar’s tab titles, so what you type stands out above them.
 - On Mac, iPhone and iPad, new illustrations fill each Welcome screen and darken behind the text to make it easier to read.
 - On iPhone and iPad, a site’s icon changes to the one its page names last. Now and then the first one stayed until Eden was opened again.
 - The iPhone and iPad test that closing a private tab deletes its download no longer runs out of time on a busy Mac. Private downloads themselves are unchanged.
