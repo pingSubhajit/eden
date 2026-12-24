@@ -10,8 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
-- History marks visits from your other devices. On Mac and iPad, choose
-  one device or see them all. Older visits with no known device stay in All Devices.
+- History marks visits from your other devices. Tap the History title on
+  iPhone or use the device menu on Mac and iPad to choose one device.
+  Older visits with no known device stay in All Devices.
 
 - On Mac, fold days in History, jump with the calendar, filter by site or
   dates and return to a search after seeing the pages around a visit.

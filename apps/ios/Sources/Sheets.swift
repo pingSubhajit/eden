@@ -138,7 +138,11 @@ struct HistoryPage: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .toolbar {
                     if phone {
-                        ToolbarItem(placement: .principal) { title }
+                        ToolbarItem(placement: .principal) {
+                            if selecting { title }
+                            else { phoneDeviceMenu }
+                        }
+                        .sharedBackgroundVisibility(.hidden)
                     } else {
                         ToolbarItem(placement: .topBarLeading) {
                             title.fixedSize().padding(.leading, 8)
@@ -287,33 +291,71 @@ struct HistoryPage: View {
 
     private var devices: [HistoryDevice] { browser.sync?.historyDevices ?? [] }
 
-    private func deviceMenu(compact: Bool) -> some View {
-        let local = browser.sync?.device
-        let selected = devices.first { $0.id == state.device }
-        let name = state.device == nil ? "All Devices" : (selected?.name ?? "This iPad")
-        return Menu {
-            Picker("Device", selection: Binding(get: { state.device }, set: {
-                state.device = $0
-                filter()
-            })) {
-                Label("All Devices", systemImage: "desktopcomputer.and.macbook").tag(String?.none)
-                if let local { Label("This iPad", systemImage: "ipad").tag(Optional(local)) }
-                ForEach(devices) { device in
-                    Label(device.name, systemImage: device.kind.symbol).tag(Optional(device.id))
+    private var localDevice: DeviceTabs.Kind { phone ? .iphone : .ipad }
+    private var selectedDevice: HistoryDevice? { devices.first { $0.id == state.device } }
+    private var deviceName: String {
+        state.device == nil ? "All Devices" : (selectedDevice?.name ?? "This \(localDevice.name)")
+    }
+
+    private var devicePicker: some View {
+        Picker("Device", selection: Binding(get: { state.device }, set: { id in
+            guard id != state.device else { return }
+            state.device = id
+            filter()
+        })) {
+            Label("All Devices", systemImage: "desktopcomputer.and.macbook").tag(String?.none)
+            if let local = browser.sync?.device {
+                Label("This \(localDevice.name)", systemImage: localDevice.symbol).tag(Optional(local))
+            }
+            ForEach(devices) { device in
+                Label(device.name, systemImage: device.kind.symbol).tag(Optional(device.id))
+            }
+        }
+    }
+
+    private var phoneDeviceMenu: some View {
+        Menu {
+            devicePicker
+        } label: {
+            VStack(spacing: 0) {
+                HStack(spacing: 5) {
+                    Text("History").displayFont(state.device == nil ? 24 : 20)
+                    Image(systemName: "chevron.down")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(Palette.muted)
+                }
+                if state.device != nil {
+                    Text(deviceName).font(.caption2).foregroundStyle(Palette.muted)
                 }
             }
+            .lineLimit(1)
+            .minimumScaleFactor(0.8)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .accessibilityLabel("History")
+        .accessibilityValue(deviceName)
+        .accessibilityHint("Filter by device")
+        .accessibilityAddTraits(.isHeader)
+        .accessibilityIdentifier("history-title")
+    }
+
+    private func deviceMenu(compact: Bool) -> some View {
+        Menu {
+            devicePicker
         } label: {
             HStack(spacing: 5) {
                 if compact {
-                    Image(systemName: state.device == nil ? "desktopcomputer.and.macbook" : selected?.kind.symbol ?? "ipad")
+                    Image(systemName: state.device == nil ? "desktopcomputer.and.macbook" : selectedDevice?.kind.symbol ?? localDevice.symbol)
                 } else {
-                    Text(name).lineLimit(1).fixedSize(horizontal: false, vertical: true)
+                    Text(deviceName).lineLimit(1).fixedSize(horizontal: false, vertical: true)
                 }
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .font(.subheadline)
         }
-        .accessibilityLabel(name)
+        .accessibilityLabel(deviceName)
         .accessibilityIdentifier("history-devices")
     }
 
