@@ -104,6 +104,7 @@ struct HistoryPage: View {
 
     private var page: some View {
         GeometryReader { room in
+            let compact = phone || room.size.width < 640
             let wide = !phone && room.size.width >= 880 && !typeSize.isAccessibilitySize
             let inset: CGFloat = phone ? 18 : (room.size.width > 540 ? 24 : 16)
             ScrollViewReader { proxy in
@@ -140,16 +141,20 @@ struct HistoryPage: View {
                     if phone {
                         ToolbarItem(placement: .principal) {
                             if selecting { title }
-                            else { phoneDeviceMenu }
+                            else { titleDeviceMenu }
                         }
                         .sharedBackgroundVisibility(.hidden)
                     } else {
                         ToolbarItem(placement: .topBarLeading) {
-                            title.fixedSize().padding(.leading, 8)
+                            if compact && !selecting {
+                                titleDeviceMenu.frame(maxWidth: 132)
+                            } else {
+                                title.fixedSize().padding(.leading, 8)
+                            }
                         }
                         .sharedBackgroundVisibility(.hidden)
-                        if !selecting {
-                            ToolbarItem(placement: .topBarLeading) { deviceMenu(compact: room.size.width < 640) }
+                        if !compact && !selecting {
+                            ToolbarItem(placement: .topBarLeading) { deviceMenu }
                         }
                         if !wide && !selecting {
                             ToolbarItem(placement: .topBarTrailing) { dateButton }
@@ -313,7 +318,7 @@ struct HistoryPage: View {
         }
     }
 
-    private var phoneDeviceMenu: some View {
+    private var titleDeviceMenu: some View {
         Menu {
             devicePicker
         } label: {
@@ -341,16 +346,12 @@ struct HistoryPage: View {
         .accessibilityIdentifier("history-title")
     }
 
-    private func deviceMenu(compact: Bool) -> some View {
+    private var deviceMenu: some View {
         Menu {
             devicePicker
         } label: {
             HStack(spacing: 5) {
-                if compact {
-                    Image(systemName: state.device == nil ? "desktopcomputer.and.macbook" : selectedDevice?.kind.symbol ?? localDevice.symbol)
-                } else {
-                    Text(deviceName).lineLimit(1).fixedSize(horizontal: false, vertical: true)
-                }
+                Text(deviceName).lineLimit(1).fixedSize(horizontal: false, vertical: true)
                 Image(systemName: "chevron.down").font(.caption2)
             }
             .font(.subheadline)

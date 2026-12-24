@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPad, History options stay available while searching with the sidebar
+  open. In a narrow pane, tap the History title to switch devices.
+
 - History marks visits from your other devices. Tap the History title on
   iPhone or use the device menu on Mac and iPad to choose one device.
   Older visits with no known device stay in All Devices.

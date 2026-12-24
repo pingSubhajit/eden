@@ -2317,11 +2317,20 @@ final class EdenUITests: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         all("history-day").firstMatch.tap()
         XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+        let sidebar = app.buttons["hide-column"]
+        let sidebarOpen = device == "iPad" && sidebar.isHittable
         let search = historySearch
+        if device == "iPad", !search.exists {
+            app.navigationBars.buttons["Search"].firstMatch.tap()
+        }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
         search.tap()
         search.typeText("page-one\n")
         XCTAssertTrue(row.waitForExistence(timeout: 5))
-        all("history-options").firstMatch.tap()
+        let options = all("history-options").firstMatch
+        XCTAssertTrue(options.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        if sidebarOpen { XCTAssertTrue(sidebar.isHittable) }
+        options.tap()
         tapShown("Select")
         row.tap()
         let remove = all("history-remove").firstMatch
