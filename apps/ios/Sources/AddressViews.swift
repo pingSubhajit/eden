@@ -650,6 +650,9 @@ struct SuggestionRows: View {
     let typing: Typing
     let offers: [Suggestion]
     var fixedList = false
+    /// What a row is called, and the smaller words under and beside it.
+    var titleFont = Font.body
+    var detailFont = Font.footnote
     let fills: (Suggestion) -> Bool
     let pick: (Suggestion) -> Void
     let fill: (Suggestion) -> Void
@@ -720,7 +723,7 @@ struct SuggestionRows: View {
             } label: {
                 HStack(spacing: Metrics.suggestionInset) {
                     Image(systemName: "globe").frame(width: Metrics.menuSymbol)
-                    Text("Search \(site.name)").lineLimit(1)
+                    Text("Search \(site.name)").font(titleFont).lineLimit(1)
                     Spacer(minLength: 0)
                     Image(systemName: "arrow.turn.down.right").font(.footnote)
                 }
@@ -763,16 +766,16 @@ struct SuggestionRows: View {
                     .foregroundStyle(Palette.muted)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(primary(offer))
-                            .font(.body.weight(first ? .medium : .regular))
+                            .font(titleFont.weight(first ? .medium : .regular))
                             .foregroundStyle(Palette.ink)
                             .lineLimit(1)
                         if let secondary = secondary(offer) {
-                            Text(secondary).font(.footnote).foregroundStyle(Palette.muted).lineLimit(1)
+                            Text(secondary).font(detailFont).foregroundStyle(Palette.muted).lineLimit(1)
                         }
                     }
                     Spacer(minLength: 0)
                     if let shortcut = offer.shortcut, UIDevice.current.userInterfaceIdiom == .pad {
-                        Text(shortcut).font(.footnote).foregroundStyle(Palette.muted)
+                        Text(shortcut).font(detailFont).foregroundStyle(Palette.muted)
                     }
                     if !offer.devices.isEmpty {
                         HStack(spacing: 4) {
@@ -786,9 +789,9 @@ struct SuggestionRows: View {
                                 }
                             }
                         }
-                        .font(.footnote).foregroundStyle(Palette.muted)
+                        .font(detailFont).foregroundStyle(Palette.muted)
                     } else if offer.kind == .open {
-                        Text("Switch to Tab").font(.footnote).foregroundStyle(Palette.muted).lineLimit(1)
+                        Text("Switch to Tab").font(detailFont).foregroundStyle(Palette.muted).lineLimit(1)
                     }
                 }
                 .padding(.leading, Metrics.suggestionInset)
