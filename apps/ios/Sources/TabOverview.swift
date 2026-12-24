@@ -738,6 +738,13 @@ struct TabOverview: View {
             focus = resting.id
             return
         }
+        // The iPad's History, in a narrow window. It has no address, and the
+        // browser knows how to bring it back.
+        if tab.historyPage != nil {
+            withAnimation(Motion.closeUp) { browser.closeWithUndo(tab) }
+            Feel.tick.play()
+            return
+        }
         let ids = deck.map(\.id)
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
             let thrown = Thrown(title: Self.name(tab.displayTitle, url) ?? url.absoluteString,

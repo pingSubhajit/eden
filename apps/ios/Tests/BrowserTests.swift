@@ -717,6 +717,56 @@ struct BrowserTests {
         #expect(second.tabs.filter { $0.url == b }.count == 1)
     }
 
+    @Test func fieldGuidesReopenLikeOtherPagesButStayOnThisDevice() throws {
+        let file = folder.appendingPathComponent("guides.json")
+        let first = browser(session: file)
+        let guide = try #require(FieldGuide.train.url), next = try #require(FieldGuide.devices.url)
+        first.newTab(url: a)
+        first.closeWithUndo(first.newTab(url: guide))
+        first.reopenLast()
+        #expect(first.active?.url == guide)
+        first.closeWithUndo([try #require(first.active), first.newTab(url: b)])
+        first.reopenLast()
+        #expect(first.tabs.map(\.url) == [a, guide, b])
+
+        // Private, it comes back from the notice alone.
+        first.closeWithUndo(first.newTab(url: next, private: true))
+        first.reopenLast()
+        #expect(first.active?.url == next && first.active?.isPrivate == true)
+        first.closeWithUndo(try #require(first.active))
+        first.toasts.dismiss()
+        #expect(!first.canReopenClosedTab)
+
+        first.close(try #require(first.tabs.first { $0.url == guide }))
+        #expect(first.recentlyClosed.map(\.url) == [b.absoluteString])
+        #expect(first.closedHere[Space.firstID]?.map(\.url) == [b.absoluteString])
+        first.flush()
+        let second = browser(session: file)
+        second.reopenLast()
+        #expect(second.active?.url == guide)
+        #expect(!second.canReopenClosedTab)
+    }
+
+    @Test func historyReopensFromItsNoticeAloneAndOnlyOnce() throws {
+        let app = browser()
+        let page = app.newTab(url: a)
+        app.showHistory(onPad: true)
+        let state = try #require(app.active?.historyPage)
+        app.closeWithUndo(try #require(app.active))
+        app.reopenLast()
+        #expect(app.active?.historyPage === state)
+        app.closeWithUndo([page, try #require(app.active)])
+        app.showHistory(onPad: true)
+        let open = app.active
+        app.reopenLast()
+        #expect(app.active?.url == a)
+        #expect(app.tabs.filter { $0.historyPage != nil }.count == 1)
+        #expect(app.tabs.compactMap(\.url) == [a])
+        app.closeWithUndo(try #require(open))
+        app.toasts.dismiss()
+        #expect(!app.canReopenClosedTab)
+    }
+
     @Test func keyboardNavigationStaysInTheRoomAndReopensTheLastTab() {
         let browser = browser()
         let first = browser.newTab(url: c)

@@ -11,6 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On iPad, New Tab ends where its suggestions do before you type. A short list used to sit between two blank bands.
+- On iPhone and iPad, Reopen brings back a closed Field Guide page, and on iPad a closed History tab. Closed with other tabs they came back empty, and closed alone they weren’t offered.
 - On iPad, see two or three pages at once. Drag a tab onto an edge of the page, choose Open in Split View in a tab’s or a link’s menu, select tabs and open them together, or press ⌥⌘N to choose a page to go beside this one. Drag the line between pages to give one more room, and double-tap it to make them even. The handle at the top of each page adds, swaps, moves, pins, separates and closes pages, and ⌃← and ⌃→ go between them.
 - On iPad, pages in a split share one row in the sidebar and one place among your pins. They come back when Eden is opened again. Where there’s no room for all of them, the page you last used has the whole space until there is. ⌘Z undoes the last change to a split. How a pinned split is laid out stays on the iPad: its pins sync, one by one.
 - On iPad, a tab dragged from the sidebar into another app gives it the page’s address as text. As a link, letting it go at the screen’s edge opened another window.

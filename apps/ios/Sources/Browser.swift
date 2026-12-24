@@ -514,6 +514,13 @@ final class Browser {
         return resting
     }
 
+    /// An address kept on this device, in the session and to reopen a closed
+    /// tab: a web page's, or one of the Field Guide's. What other devices may
+    /// be sent is narrower, and is `Continuity.page` alone.
+    private static func kept(_ address: URL?) -> URL? {
+        Continuity.page(address) ?? address.flatMap { FieldGuide(url: $0) == nil ? nil : $0 }
+    }
+
     /// Reopen under the same sign-in, even if another space is in front
     /// by the time the offer is taken. A private address lives only in the
     /// action, never in the session or the text of the notice.
@@ -523,17 +530,19 @@ final class Browser {
     }
 
     /// One notice for a group of closures. Keep only the values needed to
-    /// reopen them, never the web views or their private data stores.
+    /// reopen them, never the web views or their private data stores. The
+    /// iPad's History has no address, so only its notice can bring it back.
     func closeWithUndo(_ targets: [Tab], remotely: Bool = false) {
         let here = targets.filter { $0.browser === self }
         guard let first = here.first else { return }
         let together = splits.filter { split in here.contains { split.contains($0.id) } }
         let pages = here.map { tab in
-            (id: tab.id, owner: tab.owner, pin: tab.pin, title: tab.title, nickname: tab.nickname, group: tab.group, url: Continuity.page(tab.url))
+            (id: tab.id, owner: tab.owner, pin: tab.pin, title: tab.title, nickname: tab.nickname, group: tab.group,
+             url: Self.kept(tab.url), history: tab.historyPage)
         }
         rest(here.filter { $0.pin != nil })
         for tab in here where tab.pin == nil { close(tab) }
-        guard pages.count > 1 || pages[0].url != nil else { return }
+        guard pages.count > 1 || pages[0].url != nil || pages[0].history != nil else { return }
         let message: String
         if remotely { message = "Closed from another device" }
         else if pages.count > 1 { message = "Closed \(pages.count) tabs" }
@@ -543,13 +552,19 @@ final class Browser {
             guard let self else { return }
             var last: Tab?
             var ids: [Tab.ID: Tab.ID] = [:]
-            for (id, owner, pin, title, nickname, group, url) in pages {
+            for (id, owner, pin, title, nickname, group, url, history) in pages {
                 let back: Tab
                 switch owner {
                 case .private:
                     back = newTab(url: url, private: true, select: false)
                 case .space(let space):
                     guard library.space(space) != nil, space == spaceID || settings.usesSpaces else { continue }
+                    // A space has one History. Opened again since, it stands,
+                    // behind any page that does come back.
+                    if history != nil, let open = tabs.first(where: { $0.owner == owner && $0.historyPage != nil }) {
+                        last = last ?? open
+                        continue
+                    }
                     if let url, let pin, let resting = tabs.first(where: {
                         $0.owner == owner && $0.pin == pin && ($0.restsAtHome || $0.wasClosed)
                     }) {
@@ -561,6 +576,7 @@ final class Browser {
                         back = backgroundTab(url: url, title: title, in: space)
                     } else {
                         back = makeTab(owner)
+                        back.historyPage = history
                         insert(back, after: nil)
                     }
                 }
@@ -650,20 +666,13 @@ final class Browser {
         if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
         if tab.pin != nil { return rest([tab]) }
-        if remembered, case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
+        if remembered, case .space(let space) = tab.owner, let url = Self.kept(tab.url) {
             let now = Date().timeIntervalSince1970
-            let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
-            let picture = tab.closingPicture(for: url)
-            if library.profile.isPersonal { sync?.keepClosed(page, store: tab.storeID, image: picture?.cgImage) }
-            recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
-            let entry = Session.Entry(url: page.url, title: tab.title, closedAt: Date(timeIntervalSince1970: now), nickname: tab.nickname, group: tab.group)
+            let entry = Session.Entry(url: url.absoluteString, title: tab.title, closedAt: Date(timeIntervalSince1970: now), nickname: tab.nickname, group: tab.group)
             closedTabs[space] = Array(((closedTabs[space] ?? []) + [entry]).suffix(12))
-            var previous = closedHere[space] ?? []
-            let identity = History.identity(for: url)
-            previous.removeAll { URL(string: $0.url).map(History.identity(for:)) == identity }
-            let local = Session.Closed(url: page.url, title: page.title, space: space, at: now,
-                                       nickname: tab.nickname, group: tab.group)
-            closedHere[space] = Array((previous + [local]).suffix(12))
+            // Recently Closed is shown among other devices' pages, and like
+            // them holds only the web's.
+            if let url = Continuity.page(url) { listClosed(tab, at: url, in: space, now: now) }
         }
         let wasActive = tab.id == activeID
         let partner = partner(of: tab)
@@ -689,6 +698,21 @@ final class Browser {
         }
         if activeID == nil { newTab() }
         save()
+    }
+
+    /// A web page just closed, in Recently Closed here and offered to your
+    /// other devices.
+    private func listClosed(_ tab: Tab, at url: URL, in space: UUID, now: Double) {
+        let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
+        let picture = tab.closingPicture(for: url)
+        if library.profile.isPersonal { sync?.keepClosed(page, store: tab.storeID, image: picture?.cgImage) }
+        recentlyClosed = DeviceTabs.recent(recentlyClosed + [page], now: now)
+        var previous = closedHere[space] ?? []
+        let identity = History.identity(for: url)
+        previous.removeAll { URL(string: $0.url).map(History.identity(for:)) == identity }
+        let local = Session.Closed(url: page.url, title: page.title, space: space, at: now,
+                                   nickname: tab.nickname, group: tab.group)
+        closedHere[space] = Array((previous + [local]).suffix(12))
     }
 
     /// A tab a page opened for a file alone, which became a download:
@@ -1237,7 +1261,7 @@ final class Browser {
 
     /// `row`: the space's tabs, in their order.
     private func session(of space: UUID, from row: [Tab]) -> Session {
-        let kept = row.filter { Continuity.page($0.url) != nil || $0.url.flatMap(FieldGuide.init(url:)) != nil }
+        let kept = row.filter { Self.kept($0.url) != nil }
         let entries = kept.compactMap { tab in
             tab.url.map { Session.Entry(url: $0.absoluteString, title: tab.title, pinID: tab.pin, lastUsed: tab.lastUsed,
                                         putAway: tab.putAway ? true : nil, nickname: tab.nickname, group: tab.group) }
@@ -1323,7 +1347,7 @@ final class Browser {
             closedHere[space] = Array(closed.filter { $0.space == space }.suffix(12))
         }
         if let stack = read.closedTabs {
-            closedTabs[space] = Array(stack.filter { Continuity.page(URL(string: $0.url)) != nil }.suffix(12))
+            closedTabs[space] = Array(stack.filter { Self.kept(URL(string: $0.url)) != nil }.suffix(12))
         } else {
             closedTabs[space] = closedHere[space]?.map {
                 Session.Entry(url: $0.url, title: $0.title, nickname: $0.nickname, group: $0.group)
