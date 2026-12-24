@@ -167,8 +167,8 @@ extension EnvironmentValues {
 struct Line<Control: View>: View {
     let title: String
     let detail: String?
-    /// For a wide control, a field or a long menu: it goes under the words
-    /// where there isn't room for both.
+    /// For a control that takes room, in a page that can be narrow: it goes
+    /// under the words where there isn't enough for both.
     let stacks: Bool
     @ViewBuilder let control: () -> Control
 
@@ -197,6 +197,7 @@ struct Line<Control: View>: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
         .environment(\.settingName, title)
+        .keptRow()
     }
 
     private var words: some View {

@@ -29,6 +29,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - With iPhone on its side, setup’s artwork reaches both edges and the next page no longer shows beside it.
 - Settings fits narrow Mac windows. The list of sections is no longer cut off, and wide controls move under their words, without interrupting what you’re typing or recording in them.
 - VoiceOver can use every switch in Settings on Mac, and says which setting a choice or shortcut belongs to and what is chosen.
+- Settings stays usable when a wide sidebar leaves it little room on Mac. A menu at the top picks the section in place of the list.
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 

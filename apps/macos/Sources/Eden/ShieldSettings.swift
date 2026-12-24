@@ -31,13 +31,13 @@ struct ShieldSettings: View {
         }
         ForEach(shield.paused.sorted(), id: \.self) { host in
             Rule()
-            Line(host) {
+            Line(host, stacks: true) {
                 Pill("Remove") { shield.pause(host, false) }
                     .accessibilityLabel("Remove \(host) from sites Shield is off for")
             }
         }
         Rule()
-        Line("Use my own filters", "Add rules and subscribe to filter lists on this Mac.") {
+        Line("Use my own filters", "Add rules and subscribe to filter lists on this Mac.", stacks: true) {
             Switch(on: Binding(get: { custom.enabled }, set: custom.setEnabled))
                 .accessibilityLabel("Use my own filters")
         }
@@ -84,13 +84,13 @@ struct ShieldSettings: View {
             }
             ForEach(custom.lists, id: \.self) { list in
                 Rule()
-                Line(list, custom.listStatus(list)) {
+                Line(list, custom.listStatus(list), stacks: true) {
                     Pill("Remove") { custom.remove(list) }
                         .accessibilityLabel("Remove subscription \(list)")
                 }
             }
             Rule()
-            Line(custom.summary, custom.status) {
+            Line(custom.summary, custom.status, stacks: true) {
                 Pill("Update now") { custom.updateNow() }
                     .disabled(custom.lists.isEmpty || custom.refreshing)
             }

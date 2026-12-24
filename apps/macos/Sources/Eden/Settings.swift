@@ -51,6 +51,9 @@ struct SettingsPanel: View {
 
     private static let rail: CGFloat = 196
     private static let column: CGFloat = 600
+    /// What a section needs to have the list of them beside it: room for a
+    /// slider at its full length, with the margins around it.
+    private static let least: CGFloat = 260
     private static let width: CGFloat = 720
     private static let height: CGFloat = 540
     /// Where a row's words start, past its icon. What goes under a row's
@@ -74,19 +77,27 @@ struct SettingsPanel: View {
 
     /// In a tab of its own (see InternalPages.swift): the sections down the
     /// left, the window's whole height, and the section down the middle of
-    /// the rest.
+    /// the rest. In a page without room for both, a menu of the sections is
+    /// above the section instead.
     private var tabbed: some View {
         // Laid out from its left edge: anything too wide for a narrow page
         // must not push the sections out of it.
         GeometryReader { space in
-            HStack(spacing: 0) {
-                pages
-                Rectangle().fill(Palette.hairline).frame(width: 1)
-                content(width: space.size.width - SettingsPanel.rail - 1)
-                    .padding(.top, 26)
+            // Told by the page's width alone, which neither arrangement
+            // changes, so it can't go back and forth between them.
+            let narrow = space.size.width < SettingsPanel.rail + 1 + SettingsPanel.least
+            // The same views in either: a field being typed in, a sheet and
+            // how far down the section was read all stay as the page resizes.
+            let layout = narrow ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            layout {
+                pages(narrow: narrow)
+                Rectangle().fill(Palette.hairline).frame(width: narrow ? nil : 1, height: narrow ? 1 : nil)
+                content(width: narrow ? space.size.width : space.size.width - SettingsPanel.rail - 1,
+                        titled: !narrow)
+                    .padding(.top, narrow ? 0 : 26)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
-            .frame(width: space.size.width, height: space.size.height, alignment: .leading)
+            .frame(width: space.size.width, height: space.size.height, alignment: .topLeading)
         }
         .onAppear { follow(asked) }
         .onChange(of: asked) { _, asked in follow(asked) }
@@ -103,7 +114,7 @@ struct SettingsPanel: View {
 
     private var card: some View {
         HStack(spacing: 0) {
-            pages
+            pages(narrow: false)
             Rectangle().fill(Palette.hairline).frame(width: 1)
             content(width: SettingsPanel.width - SettingsPanel.rail - 1)
         }
@@ -132,36 +143,64 @@ struct SettingsPanel: View {
 
     static func scrollKey(tab: UUID, page: Page) -> String { "\(tab.uuidString)/\(page.rawValue)" }
 
-    private var pages: some View {
-        let counts = Dictionary(grouping: hits, by: \.page).mapValues(\.count)
-        return VStack(alignment: .leading, spacing: 2) {
-            Text("Settings")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(Palette.ink)
-                .padding(.horizontal, 10)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+    /// The sections and the field that finds a setting. In a narrow page the
+    /// sections are a menu. The field is the same one in both, so it keeps
+    /// what is typed in it.
+    private func pages(narrow: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if narrow {
+                sectionMenu
+                    .padding(.bottom, 6)
+            } else {
+                Text("Settings")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.ink)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 14)
+                    .padding(.bottom, 10)
+            }
             FindField(text: $query, focus: $finding)
-                .padding(.bottom, 10)
+                .padding(.bottom, narrow ? 0 : 10)
+            if !narrow {
+                sectionList
+                Spacer(minLength: 0)
+            }
+        }
+        .padding(narrow ? 12 : 8)
+        .frame(width: narrow ? nil : SettingsPanel.rail, alignment: .leading)
+        .frame(maxHeight: narrow ? nil : .infinity, alignment: .top)
+        .background(Palette.wash.opacity(0.45), in: Rectangle())
+    }
+
+    private var sectionList: some View {
+        let counts = Dictionary(grouping: hits, by: \.page).mapValues(\.count)
+        return ForEach(Array(Page.blocks.enumerated()), id: \.offset) { index, block in
+            if index > 0 {
+                Rectangle().fill(Palette.hairline).frame(height: 1)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+            }
+            ForEach(block) { item in
+                PageRow(page: item, on: !searching && page == item,
+                        count: searching ? counts[item] ?? 0 : nil) { show(item) }
+            }
+        }
+    }
+
+    private var sectionMenu: some View {
+        Picker("Settings section", selection: Binding(get: { page }, set: show)) {
             ForEach(Array(Page.blocks.enumerated()), id: \.offset) { index, block in
-                if index > 0 {
-                    Rectangle().fill(Palette.hairline).frame(height: 1)
-                        .padding(.horizontal, 10).padding(.vertical, 7)
-                }
+                if index > 0 { Divider() }
                 ForEach(block) { item in
-                    PageRow(page: item, on: !searching && page == item,
-                            count: searching ? counts[item] ?? 0 : nil) {
-                        query = ""
-                        page = item
-                    }
+                    Label(item.title, systemImage: item.icon).tag(item)
                 }
             }
-            Spacer(minLength: 0)
         }
-        .padding(8)
-        .frame(width: SettingsPanel.rail, alignment: .leading)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Palette.wash.opacity(0.45), in: Rectangle())
+        .settingsMenu()
+    }
+
+    private func show(_ item: Page) {
+        query = ""
+        page = item
     }
 
     /// Find a setting: the wash, the glass, ⌘F beside it until something
@@ -252,27 +291,30 @@ struct SettingsPanel: View {
 
     // MARK: - the page
 
-    private func content(width: CGFloat) -> some View {
+    private func content(width: CGFloat, titled: Bool = true) -> some View {
         // Its own width, not its widest card's: one that can't get any
         // narrower must not carry the others past the page's edge.
         let column = max(0, min(width, asTab ? SettingsPanel.column : width) - (width < 360 ? 32 : 48))
         return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
-                Text(searching ? "Settings matching “\(query.trimmingCharacters(in: .whitespaces))”" : page.title)
-                    .displayFont(30)
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    // A search's title, the query in it, shrinks a little
-                    // before it is cut short, never under 21 points.
-                    .minimumScaleFactor(0.7)
-                Spacer()
-                if !asTab {
-                    Door(icon: "xmark", help: "Done   esc") { browser.tuning = false }
+            // The menu above a narrow page already says which section it is.
+            if titled || searching {
+                HStack(spacing: 10) {
+                    Text(searching ? "Settings matching “\(query.trimmingCharacters(in: .whitespaces))”" : page.title)
+                        .displayFont(30)
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(1)
+                        // A search's title, the query in it, shrinks a little
+                        // before it is cut short, never under 21 points.
+                        .minimumScaleFactor(0.7)
+                    Spacer()
+                    if !asTab {
+                        Door(icon: "xmark", help: "Done   esc") { browser.tuning = false }
+                    }
                 }
+                .padding(.bottom, 18)
+                .frame(width: column)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.bottom, 18)
-            .frame(width: column)
-            .frame(maxWidth: .infinity)
 
             ScrollViewReader { reader in
                 ScrollView {
@@ -558,9 +600,9 @@ struct SettingsPanel: View {
         case "window.glass.style":
             Segmented(options: GlassStyle.allCases.map { ($0, $0.title) }, selection: $prefs.glassStyle)
         case "window.glass.clear":
-            Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Transparency")
+            Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(idealWidth: 160, maxWidth: 160).accessibilityLabel("Transparency")
         case "window.glass.grain":
-            Slider(value: $prefs.glassGrain, in: 0...1).controlSize(.small).frame(width: 160).accessibilityLabel("Grain")
+            Slider(value: $prefs.glassGrain, in: 0...1).controlSize(.small).frame(idealWidth: 160, maxWidth: 160).accessibilityLabel("Grain")
         case "split.controls": Switch(on: $prefs.splitControls)
         case "address.paneToolbars": Switch(on: $prefs.paneToolbars)
         case "sidebar.roomy":
@@ -801,7 +843,7 @@ struct SettingsPanel: View {
         case "shield":
             if let trouble = shield.trouble {
                 Rule()
-                Line(trouble, "Nothing is being blocked until this clears. Try again, or restart Eden") {
+                Line(trouble, "Nothing is being blocked until this clears. Try again, or restart Eden", stacks: true) {
                     Pill("Try again") { shield.compile() }
                 }
                 .under()
@@ -1186,6 +1228,7 @@ struct SettingRow<Control: View>: View {
         .padding(.vertical, 10)
         .background(lit ? Palette.hover : .clear)
         .environment(\.settingName, title)
+        .keptRow()
     }
 
     private var tile: some View {
@@ -1592,7 +1635,7 @@ private struct NotificationSites: View {
         if !sites.isEmpty {
             ForEach(sites, id: \.self) { site in
                 Rule()
-                Line(URL(string: site).map(SiteName.of) ?? site, "Can send notifications") {
+                Line(URL(string: site).map(SiteName.of) ?? site, "Can send notifications", stacks: true) {
                     Pill("Remove") { SiteNotifications.forget(site) }
                 }
             }

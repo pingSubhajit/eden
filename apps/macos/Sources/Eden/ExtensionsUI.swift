@@ -67,7 +67,7 @@ struct ExtensionsPage: View {
                 }
 
                 Card {
-                    Line("From another browser", "What Chrome, Arc, Brave and the others added from the Chrome Web Store — installed fresh from the store, you say yes to each one") {
+                    Line("From another browser", "What Chrome, Arc, Brave and the others added from the Chrome Web Store — installed fresh from the store, you say yes to each one", stacks: true) {
                         Pill("Bring them over…") {
                             browser.bringingExtensions = true
                             browser.lead(to: InternalPage(.importing))
@@ -93,7 +93,7 @@ struct ExtensionsPage: View {
                 Recorders()
 
                 Card {
-                    Line("Load an unpacked extension", "A folder with a manifest.json — your own, or one exported from another browser. Reload picks up what you've changed in it since.") {
+                    Line("Load an unpacked extension", "A folder with a manifest.json — your own, or one exported from another browser. Reload picks up what you've changed in it since.", stacks: true) {
                         Pill("Choose…") { extensions.installFolder() }
                     }
                 }
@@ -119,7 +119,7 @@ struct ExtensionsPage: View {
                     VStack(spacing: 0) {
                         ForEach(Array(ids.enumerated()), id: \.element) { index, id in
                             if index > 0 { Rule() }
-                            Line(Browser.extensionName(id), "Can record your screen — macOS asks what to share each time") {
+                            Line(Browser.extensionName(id), "Can record your screen — macOS asks what to share each time", stacks: true) {
                                 Pill("Remove") { ExtensionCapture.forget(id) }
                             }
                         }
