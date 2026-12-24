@@ -488,8 +488,16 @@ public final class History: ObservableObject {
     /// on each visit. The history list deliberately leaves those out.
     public func forget(since cutoff: Date) {
         if loading != nil { duringLoad.append { $0.forget(since: cutoff) } }
-        let keys = Set(visits.values.lazy.filter { $0.last >= cutoff }.map(\.key))
-        remove(keys, local: true) { _, stamp in stamp.date >= cutoff }
+        // Asked of the visits themselves. A page's `last` is only a summary:
+        // rounded on its way through seconds since 1970, and earlier than
+        // some of its visits if the clock was put back. A credit has no
+        // visits of its own, so its `last` is all there is to ask.
+        let start = cutoff.timeIntervalSince1970
+        let keys = Set(visits.values.lazy.filter { page in
+            page.homeCredit == true ? page.last.timeIntervalSince1970 >= start
+                : page.items.values.contains { $0.reaches(cutoff) }
+        }.map(\.key))
+        remove(keys, local: true) { _, item in item.stamps(before: cutoff) }
     }
 
     public func forget() {
@@ -599,8 +607,8 @@ public final class History: ObservableObject {
     public func forget(visits ids: Set<Moment.ID>) {
         if loading != nil { duringLoad.append { $0.forget(visits: ids) } }
         let pages = Set(ids.compactMap { URL(string: $0.key).map { History.keys(for: $0).page } })
-        remove(pages, local: true) { address, stamp in
-            ids.contains(.init(key: address, date: stamp.date, origin: stamp.origin))
+        remove(pages, local: true) { address, item in
+            item.stamps.filter { !ids.contains(.init(key: address, date: $0.date, origin: $0.origin)) }
         }
     }
 
@@ -653,7 +661,7 @@ public final class History: ObservableObject {
         return homes
     }
 
-    private func remove(_ keys: Set<String>, local: Bool, matching matches: ((String, Stamp) -> Bool)? = nil) {
+    private func remove(_ keys: Set<String>, local: Bool, keeping remains: ((String, SyncedVisit) -> [Stamp])? = nil) {
         guard !keys.isEmpty else { return }
         let pages = keys.compactMap { visits[$0] }.filter { $0.homeCredit != true }
         let now = Date().timeIntervalSince1970
@@ -661,10 +669,10 @@ public final class History: ObservableObject {
         for page in pages {
             // Only erase an address when its last known visit goes.
             var older: [String: SyncedVisit] = [:]
-            if let matches {
+            if let remains {
                 for (address, var item) in page.items {
                     let dates = item.stamps
-                    let remaining = dates.filter { !matches(address, $0) }
+                    let remaining = remains(address, item)
                     guard let last = remaining.last else { continue }
                     if remaining.count != dates.count {
                         item.count = max(remaining.count, item.count - (dates.count - remaining.count))
@@ -1194,6 +1202,18 @@ public struct SyncedVisit: Codable, Equatable, Sendable {
         let dates = recorded
         let sources = origins?.count == dates.count ? origins : nil
         return dates.enumerated().map { Stamp(date: $1, origin: sources?[$0] ?? nil) }
+    }
+
+    /// Whether any visit was made at the cutoff or after it. An entry from an
+    /// older device has only `last`, already rounded to seconds since 1970,
+    /// so it is held against the cutoff rounded the same way.
+    fileprivate func reaches(_ cutoff: Date) -> Bool {
+        times?.contains { $0 >= cutoff } ?? (last >= cutoff.timeIntervalSince1970)
+    }
+
+    fileprivate func stamps(before cutoff: Date) -> [Stamp] {
+        guard times != nil else { return reaches(cutoff) ? [] : stamps }
+        return stamps.filter { $0.date < cutoff }
     }
 
     fileprivate mutating func keep(_ stamps: [Stamp]) {
