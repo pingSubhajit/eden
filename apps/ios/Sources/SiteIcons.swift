@@ -217,8 +217,12 @@ final class SiteIcons {
         Self.disk.async {
             let files = FileManager.default
             try? files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? png.write(to: file, options: .atomic)
-            Self.date(file, Date(timeIntervalSince1970: 0))
+            // Dated before it is in place: seen first with today's date, it
+            // would pass for the page's own, and that never be asked for.
+            let fresh = file.appendingPathExtension("new")
+            guard (try? png.write(to: fresh)) != nil else { return }
+            Self.date(fresh, Date(timeIntervalSince1970: 0))
+            rename(fresh.path, file.path)
         }
         return true
     }
