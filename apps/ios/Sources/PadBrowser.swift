@@ -195,8 +195,10 @@ struct PadBrowser: View {
                 .onColumnGlass(shape, stage: stage, as: .rows)
                 // Still there, out of sight, so it comes back as it was left.
                 .allowsHitTesting(standing != .away)
+                // Over the page it isn't marked modal: VoiceOver would then
+                // miss the notices and the way out, which are beside it. The
+                // page and the bar behind are hidden one by one instead.
                 .accessibilityHidden(standing == .away)
-                .accessibilityAddTraits(standing == .over ? .isModal : [])
                 .accessibilityAction(.escape) {
                     if spaceEditor != nil { closeSpaceEditor() }
                     else if standing == .over { stand(.away) }
