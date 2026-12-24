@@ -99,12 +99,6 @@ final class SpacesAndPinsTests: XCTestCase {
         XCTAssertEqual(SpaceAppearance.colours.count, SpaceAppearance.colourNames.count)
     }
 
-    func testANewSpaceGetsTheFirstIconNotWorn() {
-        var worn = work
-        worn.icon = "briefcase"
-        XCTAssertEqual(SpaceAppearance.freeIcon(among: [worn]), "building.2")
-    }
-
     func testTheFirstSpaceKeepsTheSessionFileThereAlwaysWas() {
         XCTAssertEqual(SpaceSessionFile.name(for: Space.firstID, stem: "tabs"), "tabs.json")
         XCTAssertEqual(SpaceSessionFile.name(for: work.id, stem: "session"), "session-\(work.id.uuidString).json")

@@ -123,6 +123,8 @@ public final class SessionCookies: NSObject {
     private var polls = Polls()
     private var polling: Task<Void, Never>?
 
+    var retryDelay: (Int) -> Duration = Backoff.delay(after:)
+
     /// How long after a change its store is written: long enough for a page
     /// setting a dozen at once to be one write.
     private static let settle: Duration = .milliseconds(500)
@@ -578,7 +580,7 @@ public final class SessionCookies: NSObject {
         one.settling?.cancel()
         one.settling = nil
         one.failures += 1
-        let delay = Backoff.delay(after: one.failures)
+        let delay = retryDelay(one.failures)
         one.retrying?.cancel()
         one.retrying = Task { [weak self] in
             try? await Task.sleep(for: delay)

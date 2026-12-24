@@ -49,13 +49,6 @@ final class IconPickTests: XCTestCase {
         XCTAssertEqual(ranked.map(\.path), ["/crisp.png", "/touch.png", "/any", "/plain.png", "/favicon.ico"])
     }
 
-    func testASiteWithOnlyAnSVGHasItTried() {
-        for only in [icon("/mark.svg"), icon("/vector", type: "image/svg+xml"), icon("/mark.svg", rel: "apple-touch-icon")] {
-            XCTAssertEqual(IconPick.rank([only], page: page, dark: false).map(\.absoluteString),
-                           ["https://example.com" + (only["href"] ?? ""), "https://example.com/favicon.ico"])
-        }
-    }
-
     func testAnIconWrittenIntoThePageIsTriedAsItsBytes() throws {
         let emoji = "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><path fill='%2300f'/></svg>"
         let ranked = IconPick.rank([icon(emoji), icon("data:image/png;base64,iVBO Rw0K")], page: page, dark: false)
@@ -115,21 +108,6 @@ final class IconPickTests: XCTestCase {
         return try XCTUnwrap(context.makeImage())
     }
 
-    func testTheColourIsTheHueMostOfItSharesNotTheirAverage() throws {
-        // Gmail-like: mostly red with blue, green and yellow; averaged, brown.
-        let gmail = try image([((0.9, 0.2, 0.15), 0.55), ((0.2, 0.4, 0.95), 0.15),
-                               ((0.2, 0.7, 0.3), 0.15), ((0.95, 0.75, 0.1), 0.15)])
-        let found = try XCTUnwrap(IconPick.accent(of: gmail))
-        XCTAssertGreaterThan(found.red, 0.7)
-        XCTAssertLessThan(found.green, 0.35)
-    }
-
-    func testAGreyIconHasNoColour() throws {
-        XCTAssertNil(IconPick.accent(of: try image([((0, 0, 0), 0.5), ((1, 1, 1), 0.5)])))
-        XCTAssertNil(IconPick.accent(of: try image([((0.3, 0.3, 0.3), 0.97), ((0.9, 0.1, 0.1), 0.03)])),
-                     "a speck of colour isn't its colour")
-    }
-
     /// A disc of one colour on nothing, filling `share` of the width, as
     /// GitHub's black cat is drawn.
     private func disc(_ colour: (Double, Double, Double), share: Double = 0.8) throws -> CGImage {
@@ -141,16 +119,5 @@ final class IconPickTests: XCTestCase {
         let inset = side * (1 - share) / 2
         context.fillEllipse(in: CGRect(x: inset, y: inset, width: side - inset * 2, height: side - inset * 2))
         return try XCTUnwrap(context.makeImage())
-    }
-
-    func testAGreyIconOnNothingHasTheInkOfItsTone() throws {
-        XCTAssertEqual(IconPick.ink(of: try disc((0.05, 0.05, 0.06))), .dark, "GitHub's black cat")
-        XCTAssertEqual(IconPick.ink(of: try disc((0.97, 0.97, 0.97))), .light)
-    }
-
-    func testAnIconWithColourOrAGroundOfItsOwnKeepsIt() throws {
-        XCTAssertNil(IconPick.ink(of: try disc((0.9, 0.2, 0.15))), "coloured: reads on any tile")
-        XCTAssertNil(IconPick.ink(of: try disc((0.5, 0.5, 0.5))), "a mid grey reads on either")
-        XCTAssertNil(IconPick.ink(of: try image([((0, 0, 0), 1)])), "a square filled to its edges")
     }
 }

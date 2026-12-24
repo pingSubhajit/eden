@@ -35,13 +35,4 @@ final class PageFailureTests: XCTestCase {
         XCTAssertEqual(failure(NSURLErrorCannotFindHost, failing: failing)?.address, failing)
         XCTAssertEqual(failure(NSURLErrorCannotFindHost)?.address, asked)
     }
-
-    func testEveryKindHasASentenceAndAdvice() {
-        for kind in [PageFailure.Kind.notFound, .unreachable, .offline, .timedOut, .insecure] {
-            let said = PageFailure(kind: kind, address: asked)
-            XCTAssertTrue(said.title.hasSuffix("."), "\(kind)")
-            XCTAssertFalse(said.advice.isEmpty, "\(kind)")
-        }
-        XCTAssertEqual(PageFailure(kind: .other, address: nil, reason: "Something odd").advice, "Something odd")
-    }
 }

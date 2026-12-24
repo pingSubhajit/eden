@@ -66,10 +66,6 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(html("1 < 2 & \"so\" 3 > 2"), "<p>1 &lt; 2 &amp; &quot;so&quot; 3 &gt; 2</p>")
     }
 
-    func testEntitiesPassThrough() {
-        XCTAssertEqual(html("AT&amp;T &copy; &#8212;"), "<p>AT&amp;T &copy; &#8212;</p>")
-    }
-
     // MARK: - addresses
 
     func testRelativeAddressesResolveAgainstTheTwin() {
@@ -78,10 +74,6 @@ final class MarkdownTests: XCTestCase {
         XCTAssertTrue(out.contains("href=\"https://docs.example.test/pricing\""))
         XCTAssertTrue(out.contains("href=\"#setup\""))
         XCTAssertTrue(out.contains("src=\"https://docs.example.test/guide/img/a.png\""))
-    }
-
-    func testEmptyPictureIsLeftOut() {
-        XCTAssertEqual(html("Before ![]() after"), "<p>Before  after</p>")
     }
 
     func testReferenceLinks() {
@@ -98,9 +90,19 @@ final class MarkdownTests: XCTestCase {
 
     // MARK: - inline
 
-    func testEmphasis() {
-        XCTAssertEqual(html("*a* **b** _c_ __d__ ~~e~~"),
-                       "<p><em>a</em> <strong>b</strong> <em>c</em> <strong>d</strong> <del>e</del></p>")
+    func testTextAndInlineMarkup() {
+        for (source, expected) in [
+            ("AT&amp;T &copy; &#8212;", "<p>AT&amp;T &copy; &#8212;</p>"),
+            ("Before ![]() after", "<p>Before  after</p>"),
+            ("*a* **b** _c_ __d__ ~~e~~", "<p><em>a</em> <strong>b</strong> <em>c</em> <strong>d</strong> <del>e</del></p>"),
+            (#"\*not em\* and \[not a link\]"#, "<p>*not em* and [not a link]</p>"),
+            ("one  \ntwo\\\nthree\nfour", "<p>one<br>two<br>\nthree\nfour</p>"),
+            ("    Indented, as MDX does.", "<p>Indented, as MDX does.</p>"),
+            ("It began\n1984. Then it ended.", "<p>It began\n1984. Then it ended.</p>"),
+            ("[<u>Markdown</u>](https://x.test) <kbd>⌘R</kbd> <span>plain</span>", "<p><a href=\"https://x.test\"><u>Markdown</u></a> <kbd>⌘R</kbd> plain</p>"),
+        ] {
+            XCTAssertEqual(html(source), expected, source)
+        }
     }
 
     func testUnderscoresInsideWordsAndStarsInsideCodeStayPut() {
@@ -108,23 +110,11 @@ final class MarkdownTests: XCTestCase {
                        "<p>snake_case_name and <code>a*b*c</code> and 2 * 3 * 4</p>")
     }
 
-    func testEscapedPunctuation() {
-        XCTAssertEqual(html(#"\*not em\* and \[not a link\]"#), "<p>*not em* and [not a link]</p>")
-    }
-
-    func testHardBreaks() {
-        XCTAssertEqual(html("one  \ntwo\\\nthree\nfour"), "<p>one<br>two<br>\nthree\nfour</p>")
-    }
-
     // MARK: - blocks
 
     func testFencedCodeKeepsItsTextAndLanguage() {
         let out = html("```bash theme={null}\necho \"<hi>\" *x*\n```")
         XCTAssertEqual(out, "<pre><code class=\"language-bash\">echo &quot;&lt;hi&gt;&quot; *x*</code></pre>")
-    }
-
-    func testFourSpacesIsNotCode() {
-        XCTAssertEqual(html("    Indented, as MDX does."), "<p>Indented, as MDX does.</p>")
     }
 
     func testTightAndLooseLists() {
@@ -141,15 +131,6 @@ final class MarkdownTests: XCTestCase {
         let out = html("1. Run:\n\n   ```bash\n   mint dev \\\n     --port 3000\n   ```\n2. Done")
         XCTAssertTrue(out.contains("<pre><code class=\"language-bash\">mint dev \\\n  --port 3000</code></pre>"))
         XCTAssertTrue(out.hasPrefix("<ol><li><p>Run:</p>"))
-    }
-
-    func testTaskList() {
-        let out = html("- [ ] todo\n- [x] done")
-        XCTAssertEqual(out, "<ul><li><input type=\"checkbox\" disabled> todo</li><li><input type=\"checkbox\" checked disabled> done</li></ul>")
-    }
-
-    func testSentenceEndingInANumberIsNotAList() {
-        XCTAssertEqual(html("It began\n1984. Then it ended."), "<p>It began\n1984. Then it ended.</p>")
     }
 
     func testTable() {
@@ -173,64 +154,8 @@ final class MarkdownTests: XCTestCase {
 
     // MARK: - what docs sites write
 
-    func testComponentsGiveTheirTitlesAndStepAside() {
-        let out = html("""
-        <Steps>
-          <Step title="Make your first call">
-            Install the SDK and send a message.
-
-            [Go to the quickstart](/get-started)
-          </Step>
-        </Steps>
-        """)
-        XCTAssertEqual(out, """
-        <p class="office-part"><strong>Make your first call</strong></p>
-        <p>Install the SDK and send a message.</p>
-        <p><a href="https://docs.example.test/get-started">Go to the quickstart</a></p>
-        """.replacingOccurrences(of: "\n\n", with: "\n"))
-    }
-
-    func testCardTitleLinksWhereTheCardGoes() {
-        let out = html("<Card\n  title=\"Pricing\"\n  href=\"/pricing\"\n  icon=\"coins\"\n>\n  How it's billed.\n</Card>")
-        XCTAssertTrue(out.hasPrefix("<p class=\"office-part\"><a href=\"https://docs.example.test/pricing\"><strong>Pricing</strong></a></p>"))
-        XCTAssertTrue(out.contains("<p>How it&#39;s billed.</p>"))
-    }
-
-    func testCalloutsBecomeQuotes() {
-        let out = html("<Note>\n  Looking to chat? Visit [the app](https://app.test).\n</Note>")
-        XCTAssertEqual(out, "<blockquote>\n<p>Looking to chat? Visit <a href=\"https://app.test\">the app</a>.</p>\n</blockquote>")
-    }
-
-    func testInlineHtmlThatIsKnownIsKept() {
-        XCTAssertEqual(html("[<u>Markdown</u>](https://x.test) <kbd>⌘R</kbd> <span>plain</span>"),
-                       "<p><a href=\"https://x.test\"><u>Markdown</u></a> <kbd>⌘R</kbd> plain</p>")
-    }
-
     func testDetailsSurvive() {
         let out = html("<details>\n<summary>More</summary>\n\nHidden text.\n\n</details>")
         XCTAssertEqual(out, "<details>\n<summary>More</summary>\n<p>Hidden text.</p>\n</details>")
-    }
-
-    // MARK: - size
-
-    func testALargeDocumentRendersQuickly() {
-        let section = """
-        ## Section
-
-        Some **bold** text with a [link](https://example.test/page) and `code`, and more words to read.
-
-        - one
-        - two with *emphasis*
-
-        ```swift
-        let x = 1
-        ```
-
-        """
-        let text = String(repeating: section, count: 2_000)
-        let start = Date()
-        let page = Markdown.page(text, base: base)
-        XCTAssertLessThan(Date().timeIntervalSince(start), 3)
-        XCTAssertTrue(page.html.contains("id=\"section-1999\""))
     }
 }

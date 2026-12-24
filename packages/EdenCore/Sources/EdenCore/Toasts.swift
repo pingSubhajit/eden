@@ -56,12 +56,15 @@ public final class Toasts: ObservableObject {
     @Published public private(set) var said = 0
 
     private var waiting: Toast?
-    private var leaving: Task<Void, Never>?
+    private(set) var leaving: Task<Void, Never>?
+    private let duration: (Toast) -> Double
     /// The toast the pointer is on. Kept by its id: one gone from under the
     /// pointer may never hear it leave, and mustn't hold the next one.
     private var held: Toast.ID?
 
-    public init() {}
+    public init() { duration = Self.lifetime }
+
+    init(duration: @escaping (Toast) -> Double) { self.duration = duration }
 
     public func show(_ toast: Toast) {
         if var current, Self.same(current, toast) {
@@ -121,7 +124,7 @@ public final class Toasts: ObservableObject {
     private func schedule() {
         leaving?.cancel()
         guard let toast = current, held != toast.id else { return }
-        let lifetime = Self.lifetime(toast)
+        let lifetime = duration(toast)
         leaving = Task { [weak self] in
             try? await Task.sleep(for: .seconds(lifetime))
             guard !Task.isCancelled else { return }

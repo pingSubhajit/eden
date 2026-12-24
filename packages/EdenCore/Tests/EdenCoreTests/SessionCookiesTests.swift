@@ -382,6 +382,13 @@ final class SessionCookiesTests: XCTestCase {
             onRead?()
             return 100
         })
+        // Still longer than the half-second settling timer. The backoff
+        // schedule itself is checked separately.
+        let delay = Duration.milliseconds(800)
+        keeper.retryDelay = { attempt in
+            XCTAssertEqual(attempt, 1)
+            return delay
+        }
         keeper.keep(store, as: "space", restoring: true)
         let jar = store.httpCookieStore
         await change(jar) { await jar.setCookie(cookie("wide")) }
@@ -391,14 +398,17 @@ final class SessionCookiesTests: XCTestCase {
         onRead = { keeper.cookiesDidChange(in: jar) }
         let start = ContinuousClock.now
         await keeper.flush()
-        onRead = nil
+        // Measure the next read itself. Polling for the file can report
+        // it well after a premature write.
+        var firstRead: Duration?
+        onRead = { if firstRead == nil { firstRead = start.duration(to: .now) } }
         XCTAssertTrue(keeper.unwritten, "a try waits")
         try FileManager.default.removeItem(at: folder)
         let file = folder.appendingPathComponent("space.sealed")
         let saved = NSPredicate { _, _ in FileManager.default.fileExists(atPath: file.path) }
         await fulfillment(of: [XCTNSPredicateExpectation(predicate: saved, object: nil)], timeout: 8)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "written by the try five seconds on")
-        XCTAssertGreaterThanOrEqual(start.duration(to: .now), SessionCookies.Backoff.delay(after: 1))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "written by the retry")
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(firstRead), delay)
     }
 
     /// The same process all along: a page goes at once.
