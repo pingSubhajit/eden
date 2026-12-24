@@ -707,7 +707,15 @@ final class Bench {
             // session and windows.json written on the way out.
             guard Store.testing else { answer(["error": "quit only works on a --test run"]); return }
             answer(["quitting": true])
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { NSApp.terminate(nil) }
+            // From a timer, on the run loop, as ⌘Q's event comes. terminate()
+            // doesn't return until the writes are answered for, and they are
+            // finished on the main queue, which runs nothing more while a
+            // block of its own is waiting inside terminate(): called from
+            // there, the quit hung until the run was killed, its last changes
+            // unwritten.
+            Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { _ in
+                MainActor.assumeIsolated { NSApp.terminate(nil) }
+            }
 
         case "alive":
             // What is still in memory: tabs, their page views, and the web
