@@ -7,6 +7,8 @@ struct SettingDetail: View {
     let browser: Browser
     @Bindable var settings: Settings
     @State private var field = ""
+    @State private var keyword = ""
+    @State private var template = ""
     @State private var problem: String?
     @State private var asking: PinAsk?
     @State private var range: HistoryRange?
@@ -75,6 +77,14 @@ struct SettingDetail: View {
             } footer: {
                 Text("Use %s where your search words go. Custom engines do not receive suggestions as you type.")
             }
+            Section {
+                Picker("Shift-Return searches with", selection: $settings.phone.shiftEngine) {
+                    Text("Off").tag(String?.none)
+                    ForEach(Engine.allCases.filter { $0 != .custom || Engine.accepts(settings.customEngine) }) { engine in
+                        Text(engine.title).tag(Optional(engine.rawValue))
+                    }
+                }
+            }
         }
         .onAppear { field = settings.customEngine }
         .navigationTitle("Search engine")
@@ -82,6 +92,28 @@ struct SettingDetail: View {
 
     private var shortcuts: some View {
         List {
+            Section("Your shortcuts") {
+                ForEach(settings.keywords) { key in
+                    LabeledContent(key.keyword, value: key.name)
+                }
+                .onDelete { settings.keywords.remove(atOffsets: $0) }
+                TextField("Keyword", text: $keyword)
+                TextField("https://example.com/search?q=%s", text: $template).keyboardType(.URL)
+                let word = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
+                let address = Engine.written(template)
+                let problem = Keyword.problem(word: word, template: address, among: settings.keywords)
+                if let problem, !keyword.isEmpty, !template.isEmpty {
+                    Text(problem).font(.footnote).foregroundStyle(Palette.muted)
+                }
+                Button("Add shortcut") {
+                    settings.keywords.append(Keyword(keyword: word, template: address))
+                    keyword = ""
+                    template = ""
+                }
+                .disabled(problem != nil)
+            }
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
             Section {
                 ForEach(SearchSite.builtIn) { site in
                     Toggle(isOn: Binding(get: { !settings.phone.hiddenSites.contains(site.host) }, set: { on in

@@ -296,6 +296,26 @@ final class EdenUITests: XCTestCase {
         """
     }
 
+    func testNewTabShowsOnePageWithBothDevices() throws {
+        let url = try fixture("garden.html")
+        let now = Date().timeIntervalSince1970
+        app.launchEnvironment["EDEN_REMOTE_TABS"] = """
+        [{"device":"mac","name":"Studio","kind":"mac","at":\(now),
+          "tabs":[{"title":"The winter garden","url":"\(url)"}]},
+         {"device":"phone","name":"Phone","kind":"iphone","at":\(now),
+          "tabs":[{"title":"Garden","url":"\(url)"}]}]
+        """
+        app.launch()
+        newTab()
+        app.textFields["address-field"].typeText("winter garden")
+        let pages = app.buttons.matching(NSPredicate(format: "identifier == 'suggestion' AND label CONTAINS 'Studio'"))
+        XCTAssertTrue(pages.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(pages.count, 1)
+        XCTAssertTrue(pages.firstMatch.label.contains("Phone"))
+        pages.firstMatch.tap()
+        expectPage("The winter garden")
+    }
+
     func testContinueFromTwoDevices() throws {
         try seedTwoDevices()
         app.launch()

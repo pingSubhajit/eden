@@ -50,7 +50,7 @@ struct PadField: View {
                     if place == .page, browser.active?.url == nil, !isPrivate {
                         // Clearing the field brings the cards back in the
                         // same order even if another device synced meanwhile.
-                        ContinuePages(browser.elsewhere) { pages in
+                        ContinuePages(browser.fieldDevices) { pages in
                             if !typing.searching, !pages.isEmpty {
                                 PadContinueRow(count: pages.count, room: frame.height - Self.height - 10) { size in
                                     ForEach(pages, id: \.device) { offer in
@@ -104,7 +104,7 @@ struct PadField: View {
         let offers = typing.offers(in: browser)
         let shape = RoundedRectangle(cornerRadius: Self.radius, style: .continuous)
         return VStack(spacing: 0) {
-            AddressEditor(typing: typing, focus: focus, height: place == .page ? Self.height : ColumnLook.address + 4,
+            AddressEditor(browser: browser, offers: offers, typing: typing, focus: focus, height: place == .page ? Self.height : ColumnLook.address + 4,
                           isPrivate: isPrivate, isAligned: true) {
                 typing.submit(in: browser)
             }
@@ -123,6 +123,7 @@ struct PadField: View {
                 } fill: {
                     typing.fill($0)
                 }
+                .frame(maxHeight: typing.searching ? nil : 260)
                 .transition(.opacity)
             }
         }

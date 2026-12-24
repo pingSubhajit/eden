@@ -31,6 +31,7 @@ struct SyncingTests {
         settings.engine = .kagi
         settings.blocks = false
         settings.suggestions = false
+        settings.keywords = [Keyword(keyword: "ex", template: "https://example.org/?q=%s")]
         let items = settings.syncItems
         #expect(items["set:search.suggest"] == "false")
         #expect(items["set:search.engine"] == "\"kagi\"")

@@ -1276,6 +1276,9 @@ extension Tab: WKNavigationDelegate {
         finishedPage(url, title: webView.title ?? "")
         guard !peeking else { return }
         browser?.tabChanged(self)
+        if !isPrivate, !Store.testing, webView.window != nil, let browser, browser.active === self {
+            browser.learnedSearches.inspect(webView, at: url)
+        }
         // Its card in the tab overview, as it shows now, once it has drawn:
         // not only the tab the overview is opened from has a fresh one.
         if webView.window != nil {

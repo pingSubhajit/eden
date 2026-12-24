@@ -359,6 +359,12 @@ struct BrowserKeys: ViewModifier {
                 browser.homeAction = nil
                 take(action)
             }
+            .onChange(of: browser.activeID) { typing.checkTab(in: browser) }
+            .onChange(of: typing.requestedSheet) { _, requested in
+                guard let requested else { return }
+                typing.requestedSheet = nil
+                show(requested)
+            }
             .focusedSceneValue(\.browserKeys, pad && available ? self : nil)
             .background {
                 if browser.peek == nil && browser.picking == nil && (!pad || available) {

@@ -10,6 +10,11 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Search open tabs across spaces and devices in New Tab. Each page appears once with the devices that have it open. Pick it to return to a local tab first.
+- On iPhone and iPad, type History, Downloads or Settings in New Tab. Find groups, spaces and page actions, finish addresses, revisit searches and add site shortcuts.
+- On Mac, fill in a suggestion without opening it. Pressing Return on another device’s tab restores the space, reading mode and position just as clicking it does.
+- Private searches keep regular tabs, history, groups and synced tabs out of their results on all devices.
+
 - On iPad, the History toolbar has more room above it when the sidebar is open.
 
 - On iPhone and iPad, closing the last regular tab and reopening Eden

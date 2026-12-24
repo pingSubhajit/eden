@@ -11,7 +11,7 @@ struct PadBrowser: View {
     let browser: Browser
     @State private var column = ColumnState()
     @Binding private var spaceEditor: SidebarEditor?
-    @State private var typing = Typing()
+    @State private var typing = Typing(hasSidebar: true)
     @FocusState private var focused: Bool
     /// The field was raised by the address in the column, and stands there.
     @State private var overAddress = false
@@ -85,6 +85,17 @@ struct PadBrowser: View {
         })
         .sheet(item: $sheet) { BrowserSheets(which: $0, browser: browser) }
         .environment(\.sidebarEditor, $spaceEditor.animation(Motion.glide))
+        .onChange(of: typing.sidebarAction) { _, action in
+            guard let action else { return }
+            typing.sidebarAction = nil
+            switch action {
+            case .toggle: stand(hidden ? .beside : .away)
+            case .rename(let id):
+                if let tab = browser.active, tab.id == id { column.renaming = tab }
+            case .group(let id):
+                if let tab = browser.active, tab.id == id { column.askingGroup = .new(holding: [tab]) }
+            }
+        }
         .onChange(of: spaceEditor?.id) {
             guard spaceEditor != nil else { return }
             sheet = nil

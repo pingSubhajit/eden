@@ -14,6 +14,13 @@ final class Settings {
         didSet { store.set(try? JSONEncoder().encode(sites), forKey: "siteOptions") }
     }
 
+    var keywords: [Keyword] {
+        didSet {
+            store.set(try? JSONEncoder().encode(keywords), forKey: Keys.keywords)
+            if keywords != oldValue { changed?() }
+        }
+    }
+
     /// Where words typed in the address field are searched.
     var engine: Engine {
         didSet {
@@ -93,6 +100,7 @@ final class Settings {
     }
 
     enum Keys {
+        static let keywords = "search.keywords"
         static let engine = "search.engine"
         static let customEngine = "search.custom"
         static let blocks = "shield"
@@ -113,6 +121,7 @@ final class Settings {
             try? JSONDecoder().decode(PhonePreferences.self, from: $0)
         } ?? PhonePreferences()
         phone = options
+        keywords = store.data(forKey: Keys.keywords).flatMap { try? JSONDecoder().decode([Keyword].self, from: $0) } ?? []
         suggestions = store.object(forKey: EngineSuggest.preferenceKey) as? Bool
             ?? options.suggestions ?? EngineSuggest.enabledByDefault
         sites = store.data(forKey: "siteOptions").flatMap {
@@ -140,9 +149,10 @@ final class Settings {
 
     /// The settings that sync, as the Mac's items for the same settings
     /// (SyncSettings there): the same keys, the same JSON.
+    static let keywordItem = "set:" + Keys.keywords
     static let suggestionItem = "set:" + EngineSuggest.preferenceKey
     static let synced = Set(["set:" + Keys.engine, "set:" + Keys.customEngine, "set:" + Keys.blocks,
-                             suggestionItem]).union(spaceSettings)
+                             suggestionItem, keywordItem]).union(spaceSettings)
 
     /// The spaces setting: synced once this device speaks for it (Syncing's
     /// AppScope), carried before. Pinned rows and pins going home are always
@@ -155,6 +165,7 @@ final class Settings {
         out["set:" + Keys.engine] = SyncMerge.text(engine.rawValue)
         out["set:" + Keys.customEngine] = SyncMerge.text(customEngine)
         out["set:" + Keys.blocks] = SyncMerge.text(blocks)
+        if !untouched(Self.keywordItem) { out[Self.keywordItem] = SyncMerge.text(keywords) }
         if !untouched(Self.suggestionItem) { out[Self.suggestionItem] = SyncMerge.text(suggestions) }
         out["set:" + Keys.usesSpaces] = SyncMerge.text(usesSpaces)
         return out
@@ -222,11 +233,20 @@ final class Settings {
 
     /// An older phone carried this item without applying it. If it already
     /// matches the server there will be no change for sync to deliver.
-    func adoptSuggestions(from agreed: [String: String]) {
+    func adoptSearchSettings(from agreed: [String: String]) {
+        if untouched(Self.keywordItem), let text = agreed[Self.keywordItem], let value = Self.shortcuts(text) {
+            keywords = value
+        }
         if untouched(Self.suggestionItem), let text = agreed[Self.suggestionItem],
            let value = SyncMerge.value(Bool.self, text) {
             suggestions = value
         }
+    }
+
+    static func shortcuts(_ text: String) -> [Keyword]? {
+        guard let keys = SyncMerge.value([Keyword].self, text), Set(keys.map(\.id)).count == keys.count,
+              keys.allSatisfy({ Keyword.accepts($0.template) }) else { return nil }
+        return keys
     }
 
     /// The settings as your devices now agree on them.
@@ -237,6 +257,10 @@ final class Settings {
         }
         if let value = live["set:" + Keys.customEngine].flatMap({ SyncMerge.value(String.self, $0) }), value != customEngine {
             customEngine = value
+        }
+        if let text = live[Self.keywordItem], let value = Self.shortcuts(text),
+           value != keywords || untouched(Self.keywordItem) {
+            keywords = value
         }
         if let text = live[Self.suggestionItem], let value = SyncMerge.value(Bool.self, text),
            value != suggestions || untouched(Self.suggestionItem) {

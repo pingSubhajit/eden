@@ -5,11 +5,21 @@ struct SettingsSheet: View {
     @Bindable var settings: Settings
     let browser: Browser
     @Environment(\.dismiss) private var dismiss
+    @State private var path: NavigationPath
     @State private var query = ""
+
+    init(settings: Settings, browser: Browser, page: SettingsPage? = nil, detail: PhoneSetting? = nil) {
+        self.settings = settings
+        self.browser = browser
+        var path = NavigationPath()
+        if let page { path.append(page) }
+        if let detail { path.append(detail) }
+        _path = State(initialValue: path)
+    }
     @FocusState private var finding: Bool
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             page(nil)
                 .navigationDestination(for: SettingsPage.self) { section in
                     if section == .spaces {

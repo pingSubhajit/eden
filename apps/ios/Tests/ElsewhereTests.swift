@@ -210,6 +210,80 @@ struct ElsewhereTests {
                    front: front, seen: seen, closed: closed)
     }
 
+    @Test func newTabSearchSwitchesSpacesAndKeepsPrivateTabsSeparate() throws {
+        let (browser, syncing) = launch()
+        let local = browser.newTab(url: a)
+        let remote = DeviceTabs.Page(url: a.absoluteString, title: "Quarterly sales report")
+        syncing.showOtherTabs([mac([remote])])
+        browser.addSpace(named: "Work", sharesSignIns: true)
+        let typing = Typing()
+        typing.start(over: browser.active)
+        typing.text = "quarterly report"
+        let row = try #require(typing.offers(in: browser).first { $0.tab == local.id })
+        #expect(row.devices.map(\.id) == ["mac"])
+        typing.pick(row, in: browser)
+        #expect(browser.active === local)
+        let other = browser.newTab(url: a.appendingPathComponent("another"))
+        typing.start(over: browser.newTab())
+        typing.text = "a.example"
+        let rows = typing.offers(in: browser)
+        #expect(rows.first?.tab == local.id)
+        #expect(rows.filter { History.identity(for: $0.url) == History.identity(for: a) }.count == 1)
+        typing.submit(in: browser)
+        #expect(browser.active === local)
+        typing.start(over: browser.newTab())
+        typing.text = "a.example"
+        let choices = typing.offers(in: browser)
+        let otherIndex = try #require(choices.firstIndex { $0.tab == other.id })
+        typing.mark(by: otherIndex, in: choices)
+        typing.submit(in: browser)
+        #expect(browser.active === other)
+        let draft = browser.newTab(private: true)
+        typing.start(over: draft)
+        typing.text = "quarterly"
+        #expect(!typing.offers(in: browser).contains { $0.tab != nil || $0.elsewhere != nil })
+        typing.pick(Suggestion(Elsewhere.Offer(device: mac([remote]), page: remote)), in: browser)
+        #expect(browser.active === draft)
+        typing.pick(row, in: browser)
+        #expect(browser.active === draft)
+        typing.text = "private words"
+        browser.openExternal(b)
+        let opened = browser.active
+        #expect(typing.query(in: browser) == nil)
+        #expect(typing.offers(in: browser).isEmpty)
+        typing.submit(in: browser)
+        #expect(browser.active === opened && opened?.url == b)
+        typing.checkTab(in: browser)
+        #expect(!typing.editing && typing.text.isEmpty)
+    }
+
+    @Test func onlyAnExactCommandTakesReturn() throws {
+        let (browser, _) = launch()
+        let typing = Typing()
+        typing.start(over: browser.active)
+        typing.text = "git"
+        let rows = typing.offers(in: browser)
+        let target = try #require(rows.first?.url)
+        #expect(target.host == "github.com")
+        typing.submit(in: browser)
+        #expect(browser.active?.url == target)
+        let original = try #require(URL(string: "https://www.acme.example/"))
+        browser.history.record(original, title: "Acme")
+        typing.start(over: browser.newTab())
+        typing.text = "acm"
+        let matches = typing.offers(in: browser)
+        #expect(typing.acceptCompletion(in: browser, offers: matches))
+        typing.submit(in: browser)
+        #expect(browser.active?.url?.host == "www.acme.example")
+        typing.start(over: browser.newTab())
+        typing.text = "sett"
+        #expect(typing.offers(in: browser).first?.kind == .search)
+        typing.text = "preferences"
+        typing.submit(in: browser)
+        #expect(typing.requestedSheet == .settings)
+        #expect(browser.active?.url == nil)
+    }
+
     @Test func columnDeviceActionsOnlySeeTheListedSpace() throws {
         let (browser, syncing) = launch()
         let work = browser.addSpace(named: "Work", sharesSignIns: true)
