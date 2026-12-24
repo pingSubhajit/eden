@@ -83,6 +83,7 @@ You need Xcode 27. From `apps/macos/`:
 
 - `swift build` runs the app from SwiftPM.
 - `./build.sh` makes `build/Eden.app`. It signs with a Developer ID or development certificate from your keychain if it finds one, and ad hoc otherwise.
+- `./install.sh` replaces the Eden in `/Applications` with a build signed by the team, and reopens it if it was open.
 - `EDEN_DEV=1 ./build.sh` makes a dev build with a sage icon, named after its branch.
 - `./build.sh release dmg` adds `Eden.dmg` and `Eden.zip`. `./build.sh release ship` also notarizes, which needs the owner's Apple credentials.
 

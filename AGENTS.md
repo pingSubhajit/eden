@@ -101,10 +101,13 @@ Rules for agents working in this repository.
   settings. Docs and test-only changes need no install.
 - The scripts below queue builds and tests across checkouts on this Mac.
   Run other heavy jobs through `scripts/serial` from the repository root.
-- Mac: `apps/macos/build.sh`, then quit Eden, copy `build/Eden.app` into
-  `/Applications` with `ditto`, and reopen it.
-  - Install only if the build itself succeeded
-    (`if ./build.sh > log; then …`), never through a pipe.
+- Mac: from `apps/macos`, `./build.sh > /tmp/eden-build.log && ./install.sh`. The second
+  checks the build, quits Eden, replaces the app in `/Applications` whole
+  and reopens it if it was open.
+  - Never copy a build over the installed app by hand. That leaves behind
+    files the new build dropped, which breaks the signature.
+  - Install only if the build itself succeeded, as `&&` does, never through
+    a pipe.
   - Another session building in the same folder can make a build fail. Wait
     and rebuild rather than install a stale app.
   - Build from the working tree, not from a cleaned-up export. An export
