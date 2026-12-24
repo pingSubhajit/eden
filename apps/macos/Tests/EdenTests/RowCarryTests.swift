@@ -39,6 +39,7 @@ final class RowCarryTests: XCTestCase {
     override func tearDown() async throws {
         for window in windows { window.contentView = nil; window.close() }
         for browser in browsers { browser.closeAll() }
+        TabDrag.testPointer = nil
         restorePreferences?()
         if let activationPolicy { NSApp.setActivationPolicy(activationPolicy) }
         windows.removeAll()
@@ -52,6 +53,10 @@ final class RowCarryTests: XCTestCase {
     /// "one", "two" and "three" in a group at the top, "four" and "five"
     /// in none below it. The group: its heading 3–25, its tabs 27–55,
     /// 57–85 and 87–115, its foot at 118; the loose tabs from 120, 30 apart.
+    ///
+    /// A hand held over the middle half of a row offers a split with it, so
+    /// a carried tab passes a row only once the hand is through that middle
+    /// (TabDrag.ontoShare), and a gap is asked for at a row's edge.
     private func makeGrouped() -> (Browser, UUID, [Eden.Tab]) {
         let browser = makeBrowser()
         browser.prefs.usesTabGroups = true
@@ -136,10 +141,10 @@ final class RowCarryTests: XCTestCase {
         let (browser, group, t) = makeGrouped()
         let window = makeWindow(browser)
         try await ready(browser)
-        try await carry(from: 41, to: 101, in: window, letGo: false)
+        try await carry(from: 41, to: 111, in: window, letGo: false)
         XCTAssertEqual(browser.tabs(in: group).map(\.id), [t[1], t[2], t[0]].map(\.id),
                        "the others made way before it was let go")
-        try await send(.leftMouseUp, at: point(y: 101, in: window), in: window)
+        try await send(.leftMouseUp, at: point(y: 111, in: window), in: window)
         try await settle()
         XCTAssertEqual(browser.tabs(in: group).map(\.id), [t[1], t[2], t[0]].map(\.id), "and it stays where it was shown")
     }
@@ -153,25 +158,25 @@ final class RowCarryTests: XCTestCase {
         try await ready(browser)
         SideBar.shownGap = nil
         // "five" up past "four": along its own run, it moves as it goes.
-        try await carry(from: 164, to: 128, in: window, letGo: false)
+        try await carry(from: 164, to: 126, in: window, letGo: false)
         try await settle()
         XCTAssertEqual(browser.tabs(in: nil).map(\.id), [t[4], t[3]].map(\.id), "four made way, while held")
         XCTAssertNil(SideBar.shownGap, "no gap along its own run")
         // On up over "three", then "two": the group parts before each.
-        for y in stride(from: CGFloat(126), through: 100, by: -2) {
+        for y in stride(from: CGFloat(124), through: 90, by: -2) {
             try await send(.leftMouseDragged, at: point(y: y, in: window), in: window)
         }
         try await settle()
-        XCTAssertEqual(SideBar.shownGap?.place, ColumnPlace(area: .open, group: group, index: 2), "over three's upper half: before three")
+        XCTAssertEqual(SideBar.shownGap?.place, ColumnPlace(area: .open, group: group, index: 2), "over three's upper edge: before three")
         XCTAssertEqual(SideBar.shownGap?.carried, .tab(t[4].id))
         XCTAssertEqual(SideBar.shownGap?.whole, true)
         XCTAssertEqual(browser.tabs(in: group).map(\.id), [t[0], t[1], t[2]].map(\.id), "nothing moved into it yet")
-        for y in stride(from: CGFloat(98), through: 66, by: -2) {
+        for y in stride(from: CGFloat(88), through: 60, by: -2) {
             try await send(.leftMouseDragged, at: point(y: y, in: window), in: window)
         }
         try await settle()
         XCTAssertEqual(SideBar.shownGap?.place, ColumnPlace(area: .open, group: group, index: 1), "on up: before two")
-        try await send(.leftMouseUp, at: point(y: 66, in: window), in: window)
+        try await send(.leftMouseUp, at: point(y: 60, in: window), in: window)
         try await settle()
         XCTAssertNil(SideBar.shownGap, "closed once let go")
         XCTAssertEqual(browser.tabs(in: group).map(\.id), [t[0], t[4], t[1], t[2]].map(\.id), "where the gap was")
@@ -188,12 +193,12 @@ final class RowCarryTests: XCTestCase {
         SideBar.shownGap = nil
         // "one" down past "two" and "three": along its own group it moves as
         // it goes, no gap.
-        try await carry(from: 41, to: 101, in: window, letGo: false)
+        try await carry(from: 41, to: 111, in: window, letGo: false)
         try await settle()
         XCTAssertEqual(browser.tabs(in: group).map(\.id), [t[1], t[2], t[0]].map(\.id))
         XCTAssertNil(SideBar.shownGap)
         // On down, out of the group, over "four": the tabs in none part.
-        for y in stride(from: CGFloat(103), through: 150, by: 2) {
+        for y in stride(from: CGFloat(113), through: 150, by: 2) {
             try await send(.leftMouseDragged, at: point(y: y, in: window), in: window)
         }
         try await settle()
@@ -201,12 +206,12 @@ final class RowCarryTests: XCTestCase {
         XCTAssertEqual(browser.group(of: t[0]), group, "still in its group while held")
         // Back up over its group: the gap there closes, and it moves along
         // its own group again.
-        for y in stride(from: CGFloat(148), through: 70, by: -2) {
+        for y in stride(from: CGFloat(148), through: 62, by: -2) {
             try await send(.leftMouseDragged, at: point(y: y, in: window), in: window)
         }
         try await settle()
         XCTAssertNil(SideBar.shownGap, "back over its own group: no gap")
-        try await send(.leftMouseUp, at: point(y: 70, in: window), in: window)
+        try await send(.leftMouseUp, at: point(y: 62, in: window), in: window)
         try await settle()
         XCTAssertEqual(browser.group(of: t[0]), group, "stays in its group")
         XCTAssertEqual(browser.tabs(in: nil).map(\.id), [t[3], t[4]].map(\.id))
@@ -448,7 +453,6 @@ final class RowCarryTests: XCTestCase {
         t[2].restore(url: away, title: "")
         browser.pair(t[2], with: t[1], onLeft: false)
         let window = makeWindow(browser)
-        browser.window = window
         browser.select(t[1])
         try await until { t[1].committed == home && t[2].committed == away && !t[1].loading && !t[2].loading }
         browser.select(t[4])
@@ -459,8 +463,6 @@ final class RowCarryTests: XCTestCase {
         // pair 80–136, its second half from 108. That half carried up onto
         // the phone's heading.
         let y: CGFloat = 122
-        TabDrag.testPointer = NSPoint(x: window.frame.minX + 70, y: window.frame.minY + point(y: y, in: window).y)
-        defer { TabDrag.testPointer = nil }
         try await carry(from: y, to: 14, in: window, letGo: false)
         try await settle()
         XCTAssertEqual(SideBar.shownGap?.device, "phone", "taken on the way")
@@ -669,7 +671,6 @@ final class RowCarryTests: XCTestCase {
     func testTheFloatingTabGoesWhenItsTabCloses() async throws {
         let browser = makeBrowser()
         let window = try await liftOffTheColumn(browser)
-        defer { TabDrag.testPointer = nil }
         let held = try XCTUnwrap(browser.tabs.first { $0.id == TabLift.shared.shown })
         browser.closeTab(held)
         try await settle()
@@ -683,10 +684,8 @@ final class RowCarryTests: XCTestCase {
     private func liftOffTheColumn(_ browser: Browser) async throws -> NSWindow {
         browser.select(browser.tabs[4])
         let window = makeWindow(browser)
-        browser.window = window
         try await settle()
         let y: CGFloat = 44
-        TabDrag.testPointer = NSPoint(x: window.frame.minX + 70, y: window.frame.minY + point(y: y, in: window).y)
         try await send(.leftMouseDown, at: point(y: y, in: window), in: window)
         for x in stride(from: CGFloat(73), through: browser.prefs.columnWidth + 30, by: 3) {
             try await send(.leftMouseDragged, at: NSPoint(x: x, y: point(y: y, in: window).y), in: window)
@@ -733,6 +732,7 @@ final class RowCarryTests: XCTestCase {
         window.orderFrontRegardless()
         XCTAssertFalse(NSScreen.screens.contains { $0.frame.intersects(window.frame) }, "never on a screen")
         windows.append(window)
+        browser.window = window
         return window
     }
 
@@ -772,6 +772,7 @@ final class RowCarryTests: XCTestCase {
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
             pressure: type == .leftMouseUp ? 0 : 1
         ))
+        TabDrag.testPointer = window.convertPoint(toScreen: point)
         NSApp.postEvent(event, atStart: true)
         let queued = try XCTUnwrap(NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true))
         NSApp.sendEvent(queued)
