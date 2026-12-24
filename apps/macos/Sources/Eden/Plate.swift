@@ -169,28 +169,20 @@ struct Line<Control: View>: View {
     var body: some View {
         Group {
             if stacks {
-                ViewThatFits(in: .horizontal) {
-                    beside(words.frame(minWidth: 110, idealWidth: 110, alignment: .leading))
-                    VStack(alignment: .leading, spacing: 10) {
-                        words
-                        control()
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                WordsAndControl(gap: 40) {
+                    words
+                    control()
                 }
             } else {
-                beside(words)
+                HStack(alignment: .center, spacing: 16) {
+                    words
+                    Spacer(minLength: 8)
+                    control()
+                }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
-    }
-
-    private func beside(_ words: some View) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            words
-            Spacer(minLength: 8)
-            control()
-        }
     }
 
     private var words: some View {
@@ -206,6 +198,93 @@ struct Line<Control: View>: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+}
+
+/// Words on the left with their control on the right, or the control under
+/// them where there isn't room for both. The control is one view that moves,
+/// not a copy in each arrangement: a field being typed in, a shortcut being
+/// recorded or an open sheet would be lost with the copy it belonged to.
+/// It takes one view for each: several buttons need a stack of their own.
+struct WordsAndControl: Layout {
+    /// The least there is between the two when they are side by side.
+    let gap: CGFloat
+    /// True for a control that always goes under the words.
+    var under = false
+
+    /// What the words need to stay readable beside a control.
+    private static let words: CGFloat = 110
+    private static let spacing: CGFloat = 10
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let plan = arrange(proposal.width, subviews)
+        guard let control = plan.control else { return CGSize(width: plan.width, height: plan.words.height) }
+        return CGSize(width: plan.width, height: plan.beside
+            ? max(plan.words.height, control.height)
+            : plan.words.height + Self.spacing + control.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let plan = arrange(bounds.width, subviews)
+        subviews.first?.place(
+            at: CGPoint(x: bounds.minX, y: plan.beside ? bounds.midY : bounds.minY),
+            anchor: plan.beside ? .leading : .topLeading,
+            proposal: ProposedViewSize(width: plan.wordsWidth, height: nil))
+        guard plan.control != nil else { return }
+        subviews[1].place(
+            at: plan.beside
+                ? CGPoint(x: bounds.maxX, y: bounds.midY)
+                : CGPoint(x: bounds.minX, y: bounds.minY + plan.words.height + Self.spacing),
+            anchor: plan.beside ? .trailing : .topLeading,
+            proposal: ProposedViewSize(width: plan.beside ? nil : bounds.width, height: nil))
+    }
+
+    /// Whatever is centred on the row, such as its icon, is centred on the
+    /// words, also when the control is under them.
+    func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                           subviews: Subviews, cache: inout ()) -> CGFloat? {
+        guard guide == .center else { return nil }
+        let plan = arrange(bounds.width, subviews)
+        return plan.beside ? nil : plan.words.height / 2
+    }
+
+    private struct Plan {
+        var width: CGFloat
+        var beside: Bool
+        var wordsWidth: CGFloat
+        var words: CGSize
+        /// Nil for a row with nothing to set.
+        var control: CGSize?
+    }
+
+    private func arrange(_ proposed: CGFloat?, _ subviews: Subviews) -> Plan {
+        // Asked for no width in particular, a control has the one it wants.
+        let wanted = subviews.count > 1 ? subviews[1].sizeThatFits(.unspecified) : nil
+        let least = Self.words + (wanted.map { gap + $0.width } ?? 0)
+        let width = proposed ?? least
+        let beside = !under && width >= least
+        let wordsWidth = beside ? width - (wanted.map { gap + $0.width } ?? 0) : width
+        return Plan(
+            width: width, beside: beside, wordsWidth: wordsWidth,
+            words: subviews.first?.sizeThatFits(ProposedViewSize(width: wordsWidth, height: nil)) ?? .zero,
+            control: beside || wanted == nil ? wanted : subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil)))
+    }
+}
+
+/// A view at the width it wants, or at the width there is where that is less.
+struct NoWiderThanItWants: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first.map { $0.sizeThatFits(room(proposal.width, $0)) } ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        view.place(at: bounds.origin, proposal: room(proposal.width, view))
+    }
+
+    private func room(_ width: CGFloat?, _ view: LayoutSubview) -> ProposedViewSize {
+        guard let width, width < view.sizeThatFits(.unspecified).width else { return .unspecified }
+        return ProposedViewSize(width: width, height: nil)
     }
 }
 
