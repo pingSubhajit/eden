@@ -10,6 +10,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, closing the last regular tab and reopening Eden
+  leaves you on New Tab instead of loading a resting pin.
+
 - On iPhone and iPad, the toolbar keeps its blur when a page opens at launch.
 
 - Mac builds keep their compiled files between test runs. iPhone and iPad tests run only unit tests by default.

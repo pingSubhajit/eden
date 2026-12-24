@@ -240,7 +240,7 @@ final class Browser {
             settings.select(home, for: library.profile)
         }
         restore()
-        // A first launch starts at New Tab without putting a blank card in the deck.
+        // With no page to show, start at New Tab without putting a blank card in the deck.
         if activeID == nil { newTab() }
         stores.sweep()
     }
@@ -1124,8 +1124,7 @@ final class Browser {
             restore(space.id)
             reconcilePins(in: space.id)
         }
-        let row = spaceTabs
-        activeID = selections[spaceID].flatMap { id in row.first { $0.id == id } }?.id ?? row.last(where: { !$0.putAway })?.id
+        activeID = selections[spaceID]
     }
 
     private func restore(_ space: UUID) {
@@ -1165,9 +1164,11 @@ final class Browser {
             // anything that no longer reads was dropped.
             if index == read.active, !tab.putAway { selections[space] = tab.id }
         }
-        // A private or empty tab was in front, and no session keeps those:
-        // the last that came back is, never none.
-        if selections[space] == nil { selections[space] = tabs.last { $0.owner == owner && !$0.putAway }?.id }
+        // Only wake a pin if it was in front. With no saved selection,
+        // use the last open tab, as when switching spaces.
+        if selections[space] == nil {
+            selections[space] = tabs.last { $0.owner == owner && $0.pin == nil && !$0.putAway }?.id
+        }
         written[space] = session(of: space)
     }
 
