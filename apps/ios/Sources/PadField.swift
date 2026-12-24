@@ -116,7 +116,7 @@ struct PadField: View {
             }
             if !offers.isEmpty {
                 Rectangle().fill(Palette.hairline).frame(height: 1).padding(.horizontal, 14)
-                SuggestionRows(browser: browser, typing: typing, offers: offers) {
+                SuggestionRows(browser: browser, typing: typing, offers: offers, fixedList: place == .page) {
                     typing.filling($0) != nil
                 } pick: {
                     typing.pick($0, in: browser)

@@ -649,6 +649,7 @@ struct SuggestionRows: View {
     let browser: Browser
     let typing: Typing
     let offers: [Suggestion]
+    var fixedList = false
     let fills: (Suggestion) -> Bool
     let pick: (Suggestion) -> Void
     let fill: (Suggestion) -> Void
@@ -656,22 +657,37 @@ struct SuggestionRows: View {
     var corner = Radius.row
 
     var body: some View {
-        // Whole where it fits over the keyboard; scrolling, the first row in
-        // sight, where it doesn't: in landscape, or at the largest text.
+        let marked = typing.marked(in: offers)
+        let site = typing.suggestedSite(in: browser)
         ViewThatFits(in: .vertical) {
-            rows.padding(Metrics.floatingPadding)
-            // The padding inside the scrolling, so rows pass under the
-            // card's round edge rather than cut off square inside it.
-            ScrollViewReader { reader in
-                ScrollView { rows }
-                    .onChange(of: typing.marked(in: offers)) { _, index in
-                        guard offers.indices.contains(index) else { return }
-                        reader.scrollTo(index == 0 ? Row.ID.first : .offer(offers[index].id))
+            if fixedList {
+                // Fit whole rows above the keyboard. Arrow keys can still
+                // reach every result, keeping the chosen one in sight.
+                ForEach(offers.indices.prefix(10).reversed(), id: \.self) { index in
+                    let count = index + 1
+                    let start = max(0, marked + 1 - count)
+                    VStack(spacing: 0) {
+                        rows(offers.dropFirst(start).prefix(count), marked: marked, site: start == 0 ? site : nil)
                     }
-            }
+                    .padding(Metrics.floatingPadding)
+                }
+                Color.clear.frame(height: 0)
+            } else {
+                let list = LazyVStack(spacing: 0) {
+                    rows(offers[...], marked: marked, site: site)
+                }
+                list.padding(Metrics.floatingPadding)
+                ScrollViewReader { reader in
+                    ScrollView { list }
+                        .onChange(of: marked) { _, index in
+                            guard offers.indices.contains(index) else { return }
+                            reader.scrollTo(index == 0 ? Row.ID.first : .offer(offers[index].id))
+                        }
+                }
                 .contentMargins(Metrics.floatingPadding, for: .scrollContent)
                 .scrollBounceBehavior(.basedOnSize)
                 .scrollIndicators(.hidden)
+            }
         }
         // As rows come and go with each letter.
         .animation(Motion.settle, value: offers.map(\.id))
@@ -697,34 +713,31 @@ struct SuggestionRows: View {
         var id: ID { first ? .first : .offer(offer.id) }
     }
 
-    private var rows: some View {
-        LazyVStack(spacing: 0) {
-            if let site = typing.suggestedSite(in: browser) {
-                Button {
-                    typing.scope(to: site)
-                } label: {
-                    HStack(spacing: Metrics.suggestionInset) {
-                        Image(systemName: "globe").frame(width: Metrics.menuSymbol)
-                        Text("Search \(site.name)").lineLimit(1)
-                        Spacer(minLength: 0)
-                        Image(systemName: "arrow.turn.down.right").font(.footnote)
-                    }
-                    .padding(.horizontal, Metrics.suggestionInset)
-                    .frame(minHeight: Metrics.suggestionRow)
-                    .contentShape(Rectangle())
+    @ViewBuilder private func rows(_ visible: ArraySlice<Suggestion>, marked: Int, site: SearchSite?) -> some View {
+        if let site {
+            Button {
+                typing.scope(to: site)
+            } label: {
+                HStack(spacing: Metrics.suggestionInset) {
+                    Image(systemName: "globe").frame(width: Metrics.menuSymbol)
+                    Text("Search \(site.name)").lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "arrow.turn.down.right").font(.footnote)
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("search-site")
+                .padding(.horizontal, Metrics.suggestionInset)
+                .frame(minHeight: Metrics.suggestionRow)
+                .contentShape(Rectangle())
             }
-            let marked = typing.marked(in: offers)
-            ForEach(offers.enumerated().map { Row(offer: $1, first: $0 == 0, marked: $0 == marked) }) { item in
-                row(item.offer, first: item.first, marked: item.marked)
-                    .contextMenu {
-                        if !item.offer.kind.isCommand {
-                            OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active)
-                        }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("search-site")
+        }
+        ForEach(visible.indices.map { Row(offer: visible[$0], first: $0 == 0, marked: $0 == marked) }) { item in
+            row(item.offer, first: item.first, marked: item.marked)
+                .contextMenu {
+                    if !item.offer.kind.isCommand {
+                        OpenInNewTab(browser: browser, url: item.offer.url, source: browser.active)
                     }
-            }
+                }
         }
     }
 

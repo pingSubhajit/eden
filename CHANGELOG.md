@@ -12,6 +12,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 
+- On iPad, New Tab shows whole suggestions without scrolling. Arrow keys still reach the rest.
+
 - Search open tabs across spaces and devices in New Tab. Each page appears once with the devices that have it open. Pick it to return to a local tab first.
 - On iPhone and iPad, type History, Downloads or Settings in New Tab. Find groups, spaces and page actions, finish addresses, revisit searches and add site shortcuts.
 - On Mac, fill in a suggestion without opening it. Pressing Return on another device’s tab restores the space, reading mode and position just as clicking it does.
