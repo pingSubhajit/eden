@@ -55,13 +55,27 @@ Rules for agents working in this repository.
 
 ## Review and commit
 
-- When a piece of work is done, get an independent review from GPT-6.1 Sol
-  at high effort.
+- Decide whether to start an independent review by the risk of the
+  whole change, regardless of how few lines changed.
+  - Always review changes that affect privacy, security, sync, persistence
+    or the risk of data loss.
+  - Review significant changes to behaviour or architecture, changes to
+    complex logic, and meaningful changes to builds, signing or releases.
+  - Otherwise, skip independent review for documentation (including
+    `AGENTS.md` and the changelog), cosmetic or wording changes, simple
+    refactors and small, low-risk functional fixes.
+- When review is required, get an independent review from GPT-6.1 Sol at
+  high effort.
   - Give the reviewer the code and context, not your conclusions.
   - Ask it to cover correctness, architecture, optimisation, readability,
     formatting and data modelling.
   - Fix what it finds and send a fresh review each time, until nothing is
     blocking.
+  - If two review rounds flag the same issue or close variants, the
+    implementing agent must stop patching individual symptoms. Trace the
+    whole flow, identify the shared cause and simplify the logic. Verify
+    the fix against both rounds of findings, then resume the same review
+    loop until nothing is blocking.
 - Don't commit or push until the owner asks. When they do, break the work
   into logical conventional commits (`feat`, `fix`, `docs` and so on, with
   scopes such as `core`, `macos` and `ios`), each one building on its own.
@@ -82,9 +96,11 @@ Rules for agents working in this repository.
 
 ## Build and install
 
-- After every change, build and install it on the devices it reaches, the
-  Mac, the iPhone or both for shared code, without being asked and whether
-  or not it has been committed.
+- Build and install each affected app once when its changes are ready,
+  even if uncommitted. Reuse a successful build of the same sources and
+  settings. Docs and test-only changes need no install.
+- The scripts below queue builds and tests across checkouts on this Mac.
+  Run other heavy jobs through `scripts/serial` from the repository root.
 - Mac: `apps/macos/build.sh`, then quit Eden, copy `build/Eden.app` into
   `/Applications` with `ditto`, and reopen it.
   - Install only if the build itself succeeded
@@ -93,22 +109,107 @@ Rules for agents working in this repository.
     and rebuild rather than install a stale app.
   - Build from the working tree, not from a cleaned-up export. An export
     signs ad hoc, which breaks iCloud and passwords.
-- iPhone: build with `xcodebuild` and the App Store Connect key, then install
-  with `xcrun devicectl device install app`.
+- Build one signed Release with `scripts/serial xcodebuild` and the App Store
+  Connect key for iPhone and iPad. Install it on the affected devices with
+  `xcrun devicectl device install app`.
+
+### Build performance
+
+- Default to incremental builds. Reuse the existing build directories
+  and compiled dependencies for each configuration.
+- Never clean a build, clear caches or delete DerivedData without a
+  specific reason. Limit cleanup to the affected files.
+- Batch related edits before rebuilding. Build only the platforms and
+  targets the change affects.
+- Save Release builds for the final install unless an earlier check
+  needs Release settings.
+- Never rebuild just because another agent finished an implementation
+  or review. Review agents must reuse successful builds of the same
+  sources and settings unless they can name a specific verification gap.
+- Avoid changes to dependencies or architecture that substantially
+  increase compile time. Treat unnecessary recompilation and build
+  slowdowns as performance defects.
 
 ## Testing and verifying
 
-- Shared code: `swift test` in `packages/EdenCore`.
-- Mac: targeted `swift test --filter …` runs in `apps/macos`.
-- iOS: `apps/ios/scripts/test.sh "<simulator>"`. The device is the first
-  argument; a `DEVICE=` variable is ignored.
-- UI tests on a real iPhone: `apps/ios/scripts/test-device.sh <udid>`.
-- Don't run the full Mac suite and simulator UI runs at the same time:
-  together they overload the Mac.
-- Check visual changes in a live window, not only an offscreen render. Some
-  effects, such as blend modes inside Liquid Glass, only fail live.
-- Say plainly what wasn't checked on real devices, and which failures
-  already existed before your change.
+Tests are expensive to write, maintain and run. Add them sparingly.
+The default is no new test unless there is a clear reason for one.
+
+### When to add tests
+
+- Test behaviour whose failure would meaningfully hurt the user.
+- Prioritise data loss, privacy, security, sync, persistence, recovery,
+  destructive actions and complex business logic.
+- Add regression tests for meaningful bugs that could realistically recur.
+- Ask yourself whether you would care if this test failed six months
+  from now. If not, don't write it.
+- A feature or bug fix does not automatically warrant a test.
+
+### What not to test
+
+- Cosmetic changes, colours, spacing, typography, exact dimensions,
+  animation curves, artwork, wording and implementation details.
+- Simple getters, setters, constants and straightforward mappings.
+- Standard platform behaviour.
+- Every permutation of the same behaviour.
+- Speculative edge cases with negligible real-world impact.
+- Behaviour already adequately covered by another test.
+
+Exceptions must protect a meaningful user-facing requirement.
+
+### Keep tests small
+
+- Prefer extending an existing test over creating another.
+- Prefer unit tests over integration tests, and integration tests
+  over UI tests.
+- Add a UI test only when the behaviour cannot be reliably verified
+  at a lower level.
+- Test shared behaviour once in EdenCore wherever possible.
+- Avoid duplicating tests across Mac, iPhone and iPad.
+- Avoid real-time sleeps, unnecessary app launches, network requests
+  and screenshots.
+- Remove obsolete and redundant tests when changing the behaviour
+  they cover.
+- Never weaken a meaningful assertion just to make a test pass.
+
+### Running tests
+
+- Run only tests directly relevant to the change.
+- Cosmetic changes generally need visual verification alone.
+- For shared code, run
+  `scripts/serial swift test --package-path packages/EdenCore --filter <pattern>`.
+- For Mac, run `apps/macos/test.sh <filter>` or `apps/macos/test.sh tools <filter>`
+  for the developer tools.
+- For iOS, run `apps/ios/scripts/test.sh "<simulator>" -only-testing:<identifier>`.
+  The simulator comes first. With no selection it runs unit tests. Use
+  `smoke` for a quick UI check or `full` for both suites.
+- On a real iPhone, run `apps/ios/scripts/test-device.sh <udid> -only-testing:<identifier>`.
+- Run UI tests only on the affected device or layout.
+- If you boot a simulator, even through a test script, shut it down
+  after your last check, including after a failure or cancellation.
+  Before finishing, check for stray simulators and shut down any you
+  can confirm are idle. Leave simulators in use by the owner or
+  another agent running.
+- Do not run entire suites for routine changes. Reserve them for
+  releases, broad high-risk changes or explicit owner requests.
+- Reuse successful builds and test results when the relevant code
+  and configuration have not changed.
+- Review agents should reuse existing verification results unless
+  they have a specific reason to rerun a test.
+- Never run heavy test suites concurrently.
+- Check visual changes in a live window. Some effects, such as blend
+  modes inside Liquid Glass, only fail live.
+- State what was tested, what was skipped and what remains unverified.
+  Say what wasn't checked on real devices and which failures already
+  existed before your change.
+
+### Test growth
+
+- Every new test must justify its ongoing cost.
+- Reviewers must flag unnecessary, redundant and disproportionately
+  expensive tests.
+- Treat unnecessary test code as a defect in the implementation.
+- Prefer the smallest test suite that protects meaningful behaviour.
 
 ## Debugging
 
