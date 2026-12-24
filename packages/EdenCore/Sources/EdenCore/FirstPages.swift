@@ -279,11 +279,23 @@ public struct FirstSteps: View {
     private var current: Page { returning ? .returning : page ?? .hello }
 
     public var body: some View {
+        // A phone on its side has room beside the safe area. The pages take
+        // it too, so the artwork reaches both edges and the next page stays
+        // out of sight. Only their controls keep clear of it.
+        GeometryReader { space in
+            let safe = space.safeAreaInsets
+            steps(sides: EdgeInsets(top: 0, leading: safe.leading, bottom: 0, trailing: safe.trailing))
+                .ignoresSafeArea(.container, edges: .horizontal)
+        }
+    }
+
+    private func steps(sides: EdgeInsets) -> some View {
         Group {
             if returning {
                 WelcomeLayout(.cable) { compact in
                     VStack(spacing: FirstPages.spacing(compact: compact)) { welcomeBack }
                 }
+                .safeAreaPadding(sides)
             } else {
                 ScrollViewReader { pager in
                     // The artwork extends under the status bar and home indicator.
@@ -293,6 +305,7 @@ public struct FirstSteps: View {
                             WelcomeLayout(.dawn, skip: replay || waiting ? nil : { finish(.skip) }) { compact in
                                 hello(compact: compact)
                             }
+                            .safeAreaPadding(sides)
                             .containerRelativeFrame(.horizontal)
                             .accessibilityHidden(current != .hello)
                             .id(Page.hello)
@@ -300,6 +313,7 @@ public struct FirstSteps: View {
                                 WelcomeLayout(.balloons, back: { go(.hello) }, skip: { finish(.skip) }) { compact in
                                     settings(compact: compact)
                                 }
+                                .safeAreaPadding(sides)
                                 .containerRelativeFrame(.horizontal)
                                 .accessibilityHidden(current != .settings)
                                 .id(Page.settings)
