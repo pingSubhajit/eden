@@ -115,6 +115,7 @@ private struct KeyBox: View {
     @State private var hovering = false
     /// A key another command has, pressed once: pressed again, it moves here.
     @State private var taking: KeyCombo?
+    @Environment(\.settingName) private var name
 
     var body: some View {
         Button(action: listen) {
@@ -135,6 +136,8 @@ private struct KeyBox: View {
         .buttonStyle(.plain)
         // What the Shortcuts group's line under its title used to say.
         .help("Click, then press the new shortcut")
+        .accessibilityLabel(name)
+        .accessibilityValue(label)
         .onHover { hovering = $0 }
         .onDisappear(perform: stop)
     }

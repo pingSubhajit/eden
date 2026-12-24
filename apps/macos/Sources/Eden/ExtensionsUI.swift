@@ -45,6 +45,7 @@ struct ExtensionsPage: View {
                                     .textFieldStyle(.plain)
                                     .foregroundStyle(Palette.ink)
                                     .onSubmit(add)
+                                    .accessibilityLabel("Link to an extension, or its id")
                             }
                             .font(.system(size: 12.5))
                             .padding(.horizontal, 10)
@@ -192,6 +193,7 @@ struct ExtensionsPage: View {
                 .accessibilityLabel("More for \(item.name)")
                 .help("More for \(item.name)")
                 Switch(on: Binding(get: { item.enabled }, set: { extensions.setEnabled(item.id, $0) }))
+                    .accessibilityLabel(item.name)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
