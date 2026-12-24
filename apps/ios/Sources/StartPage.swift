@@ -30,6 +30,8 @@ struct StartPage: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     /// What covers the screen's foot: the bar, or the field and keyboard.
     @Environment(\.footNow) private var foot
+    /// The bar at rest, unchanged while editing on the phone.
+    @Environment(\.pageCovered) private var covered
     @State private var asking: PinAsk?
     @State private var opened: UUID?
 
@@ -48,6 +50,9 @@ struct StartPage: View {
 
     var body: some View {
         GeometryReader { space in
+            let phone = openDeck != nil
+            let bottom = phone ? covered : foot
+            let lift = max(0, foot - bottom)
             ScrollView {
                 if let type {
                     VStack(alignment: .leading, spacing: 20) {
@@ -79,16 +84,19 @@ struct StartPage: View {
                     .padding(.bottom, 16)
                     .frame(maxWidth: 640)
                     .frame(maxWidth: .infinity)
-                    .frame(minHeight: max(0, space.size.height - foot), alignment: .bottom)
+                    .frame(minHeight: max(0, space.size.height - bottom), alignment: .bottom)
                 }
             }
             .defaultScrollAnchor(type == nil ? .bottom : .top)
             .allowsHitTesting(!showingClosed)
             .accessibilityHidden(showingClosed)
-            // Kept clear of the bar, or of the field and keyboard while
-            // typing, the tiles just above them, moving with them.
-            .contentMargins(.bottom, foot, for: .scrollContent)
-            .animation(Motion.settle, value: foot)
+            // A new bottom margin jumps a bottom-anchored scroll view to
+            // its final offset. Move the whole view instead, reserving the
+            // same space at the top so the first row stays reachable.
+            .contentMargins(.bottom, bottom, for: .scrollContent)
+            .contentMargins(.top, lift, for: .scrollContent)
+            .offset(y: -lift)
+            .animation(phone ? Motion.land : Motion.settle, value: foot)
             .overlayPreferenceValue(ClosedSlot.self) { slot in
                 // The phone draws its folded stack here too. On iPad the
                 // folded card stays inside the scrolling row so it clips there.

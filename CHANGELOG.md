@@ -12,6 +12,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 
+- On iPhone, New Tab cards move smoothly when you open or close the address field.
 - On iPad, New Tab shows whole suggestions without scrolling. Arrow keys still reach the rest.
 
 - Search open tabs across spaces and devices in New Tab. Each page appears once with the devices that have it open. Pick it to return to a local tab first.

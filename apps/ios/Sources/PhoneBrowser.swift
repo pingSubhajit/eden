@@ -106,7 +106,9 @@ struct PhoneBrowser: View {
                 .accessibilityHidden(veiled || director.shown)
                 .environment(\.startPageInFront, !director.shown && !veiled && sheet == nil && !menuShown)
                 .environment(\.pageCovered, covered)
-                .environment(\.footNow, footInset)
+                // On Cancel the suggestions go before the keyboard. Move
+                // straight to the resting bar instead of stopping halfway.
+                .environment(\.footNow, typing.editing ? footInset : covered)
                 .environment(\.pageTop, top)
                 .environment(\.barTuck, tuck)
                 .safeAreaPadding(.top, tab?.url == nil || tab?.failure != nil ? top : 0)
