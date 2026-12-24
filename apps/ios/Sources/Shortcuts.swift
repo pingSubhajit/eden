@@ -81,8 +81,18 @@ extension Browser {
 
     /// Follow the sidebar, counting a folder's tabs where it stands.
     private func shortcutTabs(privateRoom: Bool?) -> [Tab] {
-        if privateRoom ?? (active?.isPrivate == true) { return privateTabs }
-        return columnTabs(in: spaceID)
+        let row = privateRoom ?? (active?.isPrivate == true) ? privateTabs : columnTabs(in: spaceID)
+        guard splitRoom != nil else { return row }
+        // Tabs shown together are one stop: the one in front, or else the
+        // one last touched.
+        var seen: [TabSplit] = []
+        return row.compactMap { tab in
+            guard let split = split(of: tab) else { return tab }
+            guard !seen.contains(split) else { return nil }
+            seen.append(split)
+            let front = activeID.flatMap { split.contains($0) ? $0 : nil } ?? split.focused
+            return row.first { $0.id == front } ?? tab
+        }
     }
 
     func selectNumber(_ number: Int, privateRoom: Bool? = nil) {
@@ -262,12 +272,47 @@ struct BrowserKeys: ViewModifier {
     }
 
     private var pin: some View {
-        Button(front?.pin == nil ? "Pin Tab" : "Unpin Tab") {
-            guard let tab = front else { return }
-            if tab.pin != nil { browser.unpin(tab) } else if browser.canPin(tab) { browser.pin(tab) }
+        let tab = front, kind = tab.map(browser.pinKind) ?? "Tab", pins = tab.map(browser.shownPins(with:)) ?? []
+        return Button(pins.isEmpty ? "Pin \(kind)" : "Unpin \(kind)") {
+            // What it says, or nothing: a sync can pin or unpin the tab
+            // while the menu is open.
+            guard let tab, tab === front else { return }
+            if !pins.isEmpty { browser.unpin(pins) } else if browser.canPin(tab) { browser.pin(tab) }
         }
         .keyboardShortcut("d")
         .disabled(page?.isEnabled(.pin) != true)
+    }
+
+    /// Nothing where one page is all the window has room for.
+    @ViewBuilder private var splitKeys: some View {
+        if browser.splitRoom != nil, let column {
+            let picked = column.selection(in: browser)
+            Button(picked.count > 1 ? "Open \(picked.count) Tabs in Split View"
+                   : browser.activeSplit == nil ? "Split Current Page" : "Separate Pages") {
+                let picked = column.selection(in: browser)
+                prepare()
+                typing.cancel()
+                if picked.count > 1 {
+                    browser.openTogether(picked)
+                    column.finishSelecting()
+                } else if let split = browser.activeSplit {
+                    browser.separate(split)
+                } else {
+                    browser.splitWithNewPage()
+                }
+            }
+            .keyboardShortcut("n", modifiers: [.command, .option])
+            .disabled(picked.count > 1 ? !browser.canOpenTogether(picked)
+                      : browser.activeSplit == nil && front.map(browser.hasRoomBeside) != true)
+            if browser.activeSplit != nil, let tab = front {
+                Button("Previous Page in Split View") { browser.stepPage(-1) }
+                    .keyboardShortcut(.leftArrow, modifiers: .control)
+                Button("Next Page in Split View") { browser.stepPage(1) }
+                    .keyboardShortcut(.rightArrow, modifiers: .control)
+                Menu("Split View") { TabActionItems(actions: browser.splitActions(for: tab)) }
+            }
+            Divider()
+        }
     }
 
     @ViewBuilder private var neighbours: some View {
@@ -281,6 +326,7 @@ struct BrowserKeys: ViewModifier {
         Divider()
         neighbours
         Divider()
+        splitKeys
         pin
         if let tab = front, page?.page != nil {
             if let column, tab.pin != nil {

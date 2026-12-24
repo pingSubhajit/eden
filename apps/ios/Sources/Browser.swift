@@ -108,6 +108,17 @@ final class Browser {
     /// session entry or sync record. Only the current draft can become a tab.
     private(set) var draft: Tab?
     private var beforeDraft: UUID?
+    /// Beside which page the draft goes, when it was asked for there.
+    var draftPlace: SplitPlace?
+    /// The tabs shown together, in every space and private (Splits.swift).
+    var splits: [TabSplit] = []
+    /// The room the window has for them; none on iPhone, or in a window as
+    /// narrow, where only the page in front shows.
+    var splitRoom: CGSize?
+    /// How often one has been made or changed, for the pages to glide to
+    /// their places then, and not as another tab comes to the front.
+    var splitMoves = 0
+    @ObservationIgnored weak var splitUndo: UndoManager?
     var frontForSync: UUID? { draft == nil ? activeID : beforeDraft }
     /// The page a new address is being typed over: where giving it up goes
     /// back to, if it is still open and still of the space in front.
@@ -129,13 +140,19 @@ final class Browser {
                 draft.close()
                 self.draft = nil
                 beforeDraft = nil
+                draftPlace = nil
             }
             if draft == nil, oldValue != activeID {
                 let now = Date()
-                tabs.first { $0.id == previous }?.lastUsed = now
-                active?.lastUsed = now
+                for tab in [tabs.first { $0.id == previous }, active] {
+                    tab.map(pages(with:))?.forEach { $0.lastUsed = now }
+                }
+                if let index = splits.firstIndex(where: { split in activeID.map(split.contains) == true }) {
+                    splits[index].focused = activeID
+                }
             }
             if active?.putAway == true { active?.putAway = false }
+            active?.wasClosed = false
             if let session = picking, session.tab != activeID { stopHiding() }
             if draft == nil, let active, case .space(let id) = active.owner { selections[id] = active.id }
         }
@@ -263,6 +280,7 @@ final class Browser {
         let after = after.flatMap { opener in tabs.contains { $0 === opener } ? opener : nil }
         let owner: TabOwner = isPrivate ? .private : after.map(\.owner).flatMap { $0 == .private ? nil : $0 } ?? .space(spaceID)
         guard let url else {
+            draftPlace = nil
             if let draft, draft.owner == owner {
                 draft.group = nil
                 return draft
@@ -296,14 +314,16 @@ final class Browser {
         // A local page belongs in the deck even when it cannot be synced.
         guard draft === tab, tab.url != nil else { return }
         let neighbour = newNeighbour(for: tab)
+        let place = draftPlace
         tabs.first { $0.id == beforeDraft }?.lastUsed = Date()
         tab.lastUsed = Date()
         draft = nil
         beforeDraft = nil
+        draftPlace = nil
         if let group = tab.group { tab.group = members(of: group.id).first?.group }
         insert(tab, after: neighbour)
         activeID = tab.id
-        save()
+        if !fill(place, with: tab) { save() }
     }
 
     /// A tab in `space`, after its last one, behind the page in front: its
@@ -391,20 +411,29 @@ final class Browser {
     }
 
     /// A space's loose tabs in this order, each in the group beside it: what
-    /// a drag in the iPad's column leaves. Each takes one of the places they
-    /// already have among every space's tabs, so nobody else's move.
+    /// a drag in the iPad's column leaves.
     func arrange(_ rows: [(tab: Tab.ID, group: DeviceTabs.Group?)], in space: UUID) {
-        let slots = tabs.indices.filter { tabs[$0].owner == .space(space) && tabs[$0].pin == nil }
-        let byID = Dictionary(slots.map { (tabs[$0].id, tabs[$0]) }, uniquingKeysWith: { first, _ in first })
-        guard rows.count == slots.count, Set(rows.map(\.tab)) == Set(byID.keys) else { return }
-        var next = tabs
-        for (slot, row) in zip(slots, rows) {
-            guard let tab = byID[row.tab] else { return }
-            next[slot] = tab
-            if tab.group != row.group { tab.group = row.group }
+        guard order(rows.map(\.tab), of: .space(space)) else { return }
+        for row in rows {
+            if let tab = tabs.first(where: { $0.id == row.tab }), tab.group != row.group { tab.group = row.group }
         }
-        tabs = next
         save()
+    }
+
+    /// One owner's loose tabs in this order. Each takes one of the places
+    /// they already have among every space's tabs, so nobody else's move.
+    /// False, and nothing done, when these aren't all of them.
+    @discardableResult
+    func order(_ ids: [Tab.ID], of owner: TabOwner) -> Bool {
+        let slots = tabs.indices.filter { tabs[$0].owner == owner && tabs[$0].pin == nil }
+        let byID = Dictionary(slots.map { (tabs[$0].id, tabs[$0]) }, uniquingKeysWith: { first, _ in first })
+        let row = ids.compactMap { byID[$0] }
+        guard row.count == slots.count, Set(ids).count == ids.count, ids.count == slots.count else { return false }
+        guard slots.map({ tabs[$0].id }) != ids else { return true }
+        var next = tabs
+        for (slot, tab) in zip(slots, row) { next[slot] = tab }
+        tabs = next
+        return true
     }
 
     /// A tab group folded to its heading, or opened again.
@@ -468,6 +497,7 @@ final class Browser {
               let url = Continuity.page(tab.url), let index = tabs.firstIndex(where: { $0 === tab }) else { return nil }
         if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
+        let partner = partner(of: tab)
         let resting = makeTab(tab.owner)
         resting.restore(url: url, title: tab.title)
         resting.nickname = tab.nickname
@@ -476,8 +506,11 @@ final class Browser {
         if let image = tab.snapshot { resting.adopt(snapshot: image) }
         tabs[index] = resting
         tab.close()
-        if activeID == tab.id { selectLastOpenTab() }
-        else { save() }
+        if activeID == tab.id {
+            if let partner { select(partner) } else { selectLastOpenTab() }
+        } else {
+            save()
+        }
         return resting
     }
 
@@ -494,10 +527,12 @@ final class Browser {
     func closeWithUndo(_ targets: [Tab], remotely: Bool = false) {
         let here = targets.filter { $0.browser === self }
         guard let first = here.first else { return }
+        let together = splits.filter { split in here.contains { split.contains($0.id) } }
         let pages = here.map { tab in
-            (owner: tab.owner, pin: tab.pin, title: tab.title, nickname: tab.nickname, group: tab.group, url: Continuity.page(tab.url))
+            (id: tab.id, owner: tab.owner, pin: tab.pin, title: tab.title, nickname: tab.nickname, group: tab.group, url: Continuity.page(tab.url))
         }
-        for tab in here { close(tab) }
+        rest(here.filter { $0.pin != nil })
+        for tab in here where tab.pin == nil { close(tab) }
         guard pages.count > 1 || pages[0].url != nil else { return }
         let message: String
         if remotely { message = "Closed from another device" }
@@ -507,7 +542,8 @@ final class Browser {
         announce(message, action: Toast.Action("Reopen", identifier: "reopen-tab") { [weak self] in
             guard let self else { return }
             var last: Tab?
-            for (owner, pin, title, nickname, group, url) in pages {
+            var ids: [Tab.ID: Tab.ID] = [:]
+            for (id, owner, pin, title, nickname, group, url) in pages {
                 let back: Tab
                 switch owner {
                 case .private:
@@ -515,9 +551,10 @@ final class Browser {
                 case .space(let space):
                     guard library.space(space) != nil, space == spaceID || settings.usesSpaces else { continue }
                     if let url, let pin, let resting = tabs.first(where: {
-                        $0.owner == owner && $0.pin == pin && $0.restsAtHome
+                        $0.owner == owner && $0.pin == pin && ($0.restsAtHome || $0.wasClosed)
                     }) {
                         resting.restsAtHome = false
+                        resting.wasClosed = false
                         resting.load(url)
                         back = resting
                     } else if let url {
@@ -532,8 +569,10 @@ final class Browser {
                 }
                 restoreGroup(group, to: back)
                 back.nickname = nickname
+                ids[id] = back.id
                 last = back
             }
+            for split in together { rejoin(split, as: ids) }
             if let last { select(last) }
         }, key: key)
     }
@@ -610,7 +649,7 @@ final class Browser {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
-        if tab.pin != nil { return rest(tab, at: index) }
+        if tab.pin != nil { return rest([tab]) }
         if remembered, case .space(let space) = tab.owner, let url = Continuity.page(tab.url) {
             let now = Date().timeIntervalSince1970
             let page = DeviceTabs.Closed(url: url.absoluteString, title: tab.title, space: space, at: now)
@@ -627,9 +666,12 @@ final class Browser {
             closedHere[space] = Array((previous + [local]).suffix(12))
         }
         let wasActive = tab.id == activeID
+        let partner = partner(of: tab)
         tabs.remove(at: index)
         tab.close()
-        if wasActive {
+        if wasActive, let partner {
+            activeID = partner.id
+        } else if wasActive {
             // A pin can still have a live page from an earlier visit.
             // Picking it here would save it as the choice for next launch.
             let open = { (other: Tab) in !other.putAway && other.pin == nil }
@@ -697,7 +739,7 @@ final class Browser {
     /// Open in New Tab: the preview kept as it is, scrolled where it was
     /// left, a tab behind the one it was held on, as a link's own Open in
     /// New Tab does.
-    func keepPeek() {
+    func keepPeek(inSplit: Bool = false) {
         guard let peek else { return }
         self.peek = nil
         peek.opener.unselect()
@@ -708,6 +750,7 @@ final class Browser {
         tab.keepPreview()
         if tab.previewIsFile { tab.load(peek.url) }
         save()
+        if inSplit { open(tab, beside: peek.opener) }
     }
 
     /// The preview put away, its page let go once it has faded.
@@ -732,7 +775,8 @@ final class Browser {
     func expireInactiveTabs(now: Date = Date()) {
         guard let cutoff = settings.phone.lifetime.cutoff(from: now), !downloads.busy else { return }
         // Keep the chosen page of every space, including the one behind a draft.
-        let chosen = Set(selections.values)
+        // With each, those shown with it.
+        let chosen = Set(selections.values.flatMap { id in splits.first { $0.contains(id) }?.tabs ?? [id] })
         for tab in tabs where !tab.isPrivate && tab.pin == nil && tab.group == nil &&
             !chosen.contains(tab.id) && tab !== active && tab.mediaMuted == nil &&
             !tab.isLoading && tab.lastUsed < cutoff {
@@ -841,6 +885,7 @@ final class Browser {
         activeID = nil
         for tab in tabs { tab.close() }
         tabs.removeAll()
+        splits.removeAll()
         for id in ids {
             if let space = library.space(id), case .space = space.storeKey(profileHome: library.profile.home) {
                 stores.erase(id)
@@ -861,49 +906,95 @@ final class Browser {
 
     /// The tab's page pinned in its space, the tab kept as it is: last among
     /// its pins, a row unless asked for a square. A row is how a page is
-    /// kept, as the Mac's ⌘D keeps it.
+    /// kept, as the Mac's ⌘D keeps it. Shown with others, all of them,
+    /// together still.
     func pin(_ tab: Tab, listed: Bool = true, in folder: UUID? = nil) {
-        guard canPin(tab), case .space(let space) = tab.owner, let url = tab.url else { return }
+        guard canPin(tab), case .space(let space) = tab.owner else { return }
         // A folder can disappear during a drag. Never leave a loose pin
         // behind when the intended destination has gone.
         if let folder {
             guard listed, pins.folders(in: space).contains(where: { $0.id == folder }) else { return }
         }
-        let def = PinDef(id: UUID(), letter: PinDef.letter(for: url), home: url.absoluteString, title: tab.title,
-                         name: tab.nickname, listed: listed ? true : nil, group: folder)
-        pins.add(def, in: space)
-        tab.group = nil
-        tab.pin = def.id
+        let split = split(of: tab), pages = pages(with: tab)
+        let lent = lentPins(for: pages) ?? [:]
+        for tab in pages {
+            guard let url = tab.url else { continue }
+            if let pin = lent[tab.id] {
+                give(pin, to: tab)
+                pins.edit(pin) {
+                    $0.listed = listed ? true : nil
+                    $0.group = folder
+                }
+                continue
+            }
+            let def = PinDef(id: UUID(), letter: PinDef.letter(for: url), home: url.absoluteString, title: tab.title,
+                             name: tab.nickname, listed: listed ? true : nil, group: folder)
+            pins.add(def, in: space)
+            tab.group = nil
+            tab.pin = def.id
+        }
+        if let split { pins.pair(pages.compactMap(\.pin), as: split) }
         save()
     }
 
     /// Not a pin any more, anywhere it was — every space, for a shared one —
-    /// the page kept in front as an ordinary tab.
-    func unpin(_ tab: Tab) {
-        guard let id = tab.pin else { return }
-        if let home = pins.def(id)?.homeURL { removePendingPage(home) }
-        tab.pin = nil
-        pins.remove(id)
+    /// the page kept in front as an ordinary tab. A split's are all
+    /// named by whoever asks: a sync can change which they are meanwhile.
+    /// None are unpinned if one is another pin by then, or every space's.
+    func unpin(_ asked: [ShownPin]) {
+        guard !asked.isEmpty, asked.allSatisfy({ $0.tab.browser === self && $0.tab.pin == $0.id && pins.isShared($0.id) == $0.shared })
+        else { return }
+        for pin in asked {
+            if let home = pins.def(pin.id)?.homeURL { removePendingPage(home) }
+            pin.tab.pin = nil
+            pins.remove(pin.id)
+        }
         pinsChanged()
     }
 
-    /// A pin closed: its page let go, the pin kept, back at its home when it
-    /// is next shown, as on the Mac. In front, the tab beside it takes its
-    /// place, or an empty one.
-    private func rest(_ tab: Tab, at index: Int) {
-        guard let id = tab.pin else { return }
-        let wasActive = tab.id == activeID
-        let resting = makeTab(tab.owner)
-        resting.pin = id
-        let home = pins.def(id)?.homeURL
-        if let url = home ?? tab.url {
-            resting.restore(url: url, title: tab.title)
-            resting.restsAtHome = Browser.samePage(url, home)
+    /// Pins closed: their pages let go, the pins kept, back at their homes
+    /// when next shown, as on the Mac. In front, a page still open beside it
+    /// takes its place, or the last tab, or an empty one: never one closed
+    /// before it, or closing them in turn would go round for ever.
+    private func rest(_ pages: [Tab]) {
+        guard !pages.isEmpty else { return }
+        let front = pages.first { $0.id == activeID }
+        let beside = front.map { [partner(of: $0)].compactMap(\.self) + self.pages(with: $0) } ?? []
+        let partner = beside.first { page in !page.restsAtHome && !page.wasClosed && !pages.contains { $0 === page } }
+        for tab in pages {
+            guard let id = tab.pin, let index = tabs.firstIndex(where: { $0 === tab }) else { continue }
+            if peek?.opener === tab { dropPeek() }
+            if picking?.tab == tab.id { stopHiding() }
+            let resting = makeTab(tab.owner)
+            resting.pin = id
+            let home = pins.def(id)?.homeURL
+            if let url = home ?? tab.url {
+                resting.restore(url: url, title: tab.title)
+                resting.restsAtHome = Browser.samePage(url, home)
+            }
+            resting.wasClosed = true
+            tabs[index] = resting
+            tab.close()
         }
-        tabs[index] = resting
-        tab.close()
-        if wasActive { selectLastOpenTab() }
+        if let partner { select(partner) }
+        else if front != nil { selectLastOpenTab() }
         else { save() }
+    }
+
+    /// The space's tab for a pin, if nobody has been to it since it was put
+    /// there: only something to come back to.
+    func untouchedTab(for pin: UUID, of owner: TabOwner) -> Tab? {
+        tabs.first { $0.owner == owner && $0.pin == pin && $0.restsAtHome && !$0.isBuilt && $0.id != activeID }
+    }
+
+    /// `tab` as the pin, in place of the one untouched.
+    func give(_ pin: UUID, to tab: Tab) {
+        if let resting = untouchedTab(for: pin, of: tab.owner) {
+            tabs.removeAll { $0 === resting }
+            resting.close()
+        }
+        tab.group = nil
+        tab.pin = pin
     }
 
     /// Back to the page it was pinned at.
@@ -932,7 +1023,27 @@ final class Browser {
         save()
     }
 
-    /// Its name, letter, or whether it is a row, as `edit` leaves them.
+    /// A row of the column, or a square, with those it is shown with.
+    func setListed(_ tab: Tab, _ listed: Bool) {
+        eachPin(with: tab) { id in
+            pins.edit(id) { pin in
+                pin.listed = listed ? true : nil
+                // A square is in no folder.
+                if !listed { pin.group = nil }
+            }
+        }
+    }
+
+    /// Done to a pin, or to every one of a split pinned whole, whose order
+    /// and layout it keeps.
+    func eachPin(with tab: Tab, _ change: (UUID) -> Void) {
+        let ids = pages(with: tab).compactMap(\.pin)
+        ids.forEach(change)
+        if let split = split(of: tab), ids.count == split.tabs.count { pins.pair(ids, as: split) }
+        settleSplits()
+    }
+
+    /// Its name or letter, as `edit` leaves them.
     func editPin(_ tab: Tab, _ edit: (inout PinDef) -> Void) {
         guard let id = tab.pin else { return }
         pins.edit(id, edit)
@@ -940,16 +1051,16 @@ final class Browser {
 
     /// Shown by every space from now on, each with a tab of its own for it.
     func showEverywhere(_ tab: Tab) {
-        guard let id = tab.pin, case .space(let space) = tab.owner else { return }
-        pins.share(id, from: space)
+        guard tab.pin != nil, case .space(let space) = tab.owner else { return }
+        eachPin(with: tab) { pins.share($0, from: space) }
         pinsChanged()
     }
 
     /// A shared pin kept by this space alone: the others' tabs for it are
     /// let go — or kept, as ordinary tabs, if they were taken elsewhere.
     func keepHere(_ tab: Tab) {
-        guard let id = tab.pin, case .space(let space) = tab.owner else { return }
-        pins.keep(id, in: space)
+        guard tab.pin != nil, case .space(let space) = tab.owner else { return }
+        eachPin(with: tab) { pins.keep($0, in: space) }
         pinsChanged()
     }
 
@@ -983,7 +1094,7 @@ final class Browser {
     /// A space's tabs made to match its pins: a tab for each it shows, made
     /// only once shown; a tab whose pin it no longer has an ordinary tab
     /// again — let go instead if it was only resting, out of sight.
-    private func reconcilePins(in owner: TabOwner) {
+    func reconcilePins(in owner: TabOwner) {
         guard case .space(let space) = owner else { return }
         var seen = Set<UUID>()
         var letGo: [Tab] = []
@@ -1037,6 +1148,7 @@ final class Browser {
             draft = tab
             beforeDraft = looseTabs.last(where: { !$0.putAway })?.id
             selections[spaceID] = beforeDraft
+            settleSplits()
         }
     }
 
@@ -1091,6 +1203,31 @@ final class Browser {
         var closedTabs: [Entry]?
         /// Its tab groups folded in the iPad's column.
         var folded: [UUID]?
+
+        /// Tabs shown together, by their places in `tabs`. One pinned whole
+        /// is kept by its pins.
+        nonisolated struct Split: Codable, Equatable, Sendable {
+            var tabs: [Int]
+            var shape: PinDef.SplitShape?
+            var focused: Int?
+
+            init(tabs: [Int], shape: PinDef.SplitShape?, focused: Int?) {
+                self.tabs = tabs
+                self.shape = shape
+                self.focused = focused
+            }
+
+            /// One that can't be read is dropped, or laid out evenly, and
+            /// never costs the tabs written beside it.
+            init(from decoder: Decoder) throws {
+                let values = try? decoder.container(keyedBy: CodingKeys.self)
+                tabs = (try? values?.decode([Int].self, forKey: .tabs)) ?? []
+                shape = try? values?.decode(PinDef.SplitShape.self, forKey: .shape)
+                focused = try? values?.decode(Int.self, forKey: .focused)
+            }
+        }
+
+        var splits: [Split]?
     }
 
     /// The space in front's session.
@@ -1112,7 +1249,19 @@ final class Browser {
         let folded = kept.compactMap(\.group?.id).filter { foldedGroups.contains($0) && seen.insert($0).inserted }
         return Session(tabs: entries, active: pin == nil ? front : nil, activePin: pin,
                        closed: closedHere[space], closedTabs: closedTabs[space],
-                       folded: folded.isEmpty ? nil : folded)
+                       folded: folded.isEmpty ? nil : folded, splits: written(splits, among: kept))
+    }
+
+    private func written(_ splits: [TabSplit], among row: [Tab]) -> [Session.Split]? {
+        guard !splits.isEmpty else { return nil }
+        let places = Dictionary(row.enumerated().map { ($1.id, $0) }) { first, _ in first }
+        let entries = splits.compactMap { split -> Session.Split? in
+            var split = split
+            for id in split.tabs where places[id].map({ row[$0].pin != nil }) ?? true { split.remove(id) }
+            guard split.tabs.count > 1 else { return nil }
+            return Session.Split(tabs: split.tabs.compactMap { places[$0] }, shape: split.shape, focused: split.focused.flatMap { places[$0] })
+        }
+        return entries.isEmpty ? nil : entries
     }
 
     /// Where a space's tabs are kept: Personal's in the file there always
@@ -1123,6 +1272,7 @@ final class Browser {
 
     /// Every space whose tabs changed, written.
     private func save(selectionOnly: Bool = false) {
+        settleSplits()
         if selectionOnly, let selectionChanged { selectionChanged() }
         else { changed?() }
         guard sessionFile != nil else { return }
@@ -1136,6 +1286,8 @@ final class Browser {
             Disk.write(file) { try? JSONEncoder().encode(snapshot) }
         }
     }
+
+    func settleAndSave() { save() }
 
     /// Every space's tabs written again, whether or not they changed since
     /// they were last: for what must be known to be on disk now
@@ -1159,6 +1311,7 @@ final class Browser {
             restore(space.id)
             reconcilePins(in: space.id)
         }
+        settleSplits()
         activeID = selections[spaceID]
     }
 
@@ -1179,6 +1332,7 @@ final class Browser {
         foldedGroups.formUnion(read.folded ?? [])
         let owner = TabOwner.space(space)
         let selected = read.selectedIndex
+        var ids: [Int: Tab.ID] = [:]
         for (index, entry) in read.tabs.enumerated() {
             guard var url = URL(string: entry.url) else { continue }
             let tab = makeTab(owner)
@@ -1196,9 +1350,18 @@ final class Browser {
             tab.putAway = tab.group != nil && entry.putAway == true
             tab.restore(url: url, title: entry.title)
             insert(tab, after: nil)
+            ids[index] = tab.id
             // The one in front by its place among what was written, before
             // anything that no longer reads was dropped.
             if index == selected, !tab.putAway { selections[space] = tab.id }
+        }
+        var claimed = Set<Tab.ID>()
+        for split in read.splits ?? [] {
+            let tabs = split.tabs.compactMap { ids[$0] }
+            guard Set(tabs).count == split.tabs.count, (2...Self.mostPages).contains(tabs.count),
+                  claimed.isDisjoint(with: tabs) else { continue }
+            claimed.formUnion(tabs)
+            splits.append(TabSplit(tabs: tabs, shape: split.shape, focused: split.focused.flatMap { ids[$0] }))
         }
         // Only wake a pin if it was in front. With no saved selection,
         // use the last open tab, as when switching spaces.

@@ -188,7 +188,8 @@ struct StartPage: View {
             if let openDeck {
                 destinations(DeckPins(places), open: openDeck)
             } else if type == nil, !places.isEmpty {
-                padPins(DeckPins(places))
+                // As in the sidebar, a split pinned whole is one place.
+                padPins(DeckPins(places.filter { if case .pin(let pin) = $0 { browser.leads(pin.tab) } else { true } }))
             }
         }
     }
@@ -365,7 +366,7 @@ struct StartPage: View {
                     ForEach(pins.rows) { place in
                         switch place {
                         case .pin(let pin): startPin(pin, square: false)
-                        case .folder(let folder, let pins): startFolder(folder, count: pins.count)
+                        case .folder(let folder, let pins): startFolder(folder, count: pins.filter { browser.leads($0.tab) }.count)
                         }
                     }
                 }
@@ -377,13 +378,14 @@ struct StartPage: View {
     private func startPin(_ pin: ShownPin, square: Bool) -> some View {
         Button {
             Feel.tick.play()
-            browser.select(pin.tab)
+            browser.select(browser.lastPage(with: pin.tab))
         } label: {
+            let split = browser.split(of: pin.tab)
             let layout = square ? AnyLayout(VStackLayout(spacing: 7)) : AnyLayout(HStackLayout(spacing: 10))
             let shared = Image(systemName: "square.on.square").font(.caption2).foregroundStyle(.secondary)
             layout {
-                PinFace(pin: pin, size: square ? 28 : 22)
-                Text(pin.def.label)
+                if let split { SplitIcons(browser: browser, split: split) } else { PinFace(pin: pin, size: square ? 28 : 22) }
+                Text(PinTile.names(pin, in: browser))
                     .font(square ? .footnote.weight(.medium) : .subheadline.weight(.medium))
                     .lineLimit(square ? 1 : 2)
                     .multilineTextAlignment(.leading)
@@ -401,7 +403,7 @@ struct StartPage: View {
         }
         .contextMenu { PinActions(browser: browser, tab: pin.tab, asking: $asking) }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(PinTile.label(pin))
+        .accessibilityLabel(PinTile.label(pin, in: browser))
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("start-pin-\(pin.id.uuidString)")
     }

@@ -126,8 +126,13 @@ private struct PreviewMenu: View {
         var list = [
             Item(title: "Open", symbol: "arrow.up.right.square", identifier: "preview-open", act: browser.openPeek),
             Item(title: "Open in New Tab", symbol: "plus.square.on.square", identifier: "preview-new-tab",
-                 act: browser.keepPeek),
+                 act: { browser.keepPeek() }),
         ]
+        if browser.hasRoomBeside(peek.opener) {
+            list.append(Item(title: "Open in Split View", symbol: "rectangle.split.2x1", identifier: "preview-split") {
+                browser.keepPeek(inSplit: true)
+            })
+        }
         // A private page's new tab is private already.
         if !peek.opener.isPrivate {
             list.append(Item(title: "Open in Private Tab", symbol: "eye.slash", identifier: "preview-private") {

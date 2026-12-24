@@ -655,11 +655,7 @@ struct PinActions: View {
             }
             Button(def.listed == true ? "Show as Square" : "Show as Row",
                    systemImage: def.listed == true ? "square" : "list.bullet") {
-                browser.editPin(tab) { pin in
-                    pin.listed = pin.listed == true ? nil : true
-                    // A square is in no folder.
-                    if pin.listed != true { pin.group = nil }
-                }
+                browser.setListed(tab, def.listed != true)
                 then()
             }
             if browser.canFile(tab) {
@@ -700,20 +696,23 @@ struct PinActions: View {
                     }
                 }
             }
-            Button("Close Tab", systemImage: "xmark") {
+            // Those there as it is read, and no others: a sync can put more
+            // beside it while the menu is up.
+            let pages = browser.pages(with: tab), pins = browser.shownPins(with: tab), several = pages.count > 1
+            Button(several ? "Close Pages" : "Close Tab", systemImage: "xmark") {
                 onClose()
-                browser.closeWithUndo(tab)
+                browser.closeWithUndo(pages)
                 then()
             }
                 .accessibilityIdentifier("pin-close")
-            Button("Unpin", systemImage: "pin.slash") {
+            Button(several ? "Unpin Split View" : "Unpin", systemImage: "pin.slash") {
                 Feel.nudge.play()
-                browser.unpin(tab)
+                browser.unpin(pins)
                 then()
             }
             .accessibilityIdentifier("pin-unpin")
         } else if browser.canPin(tab) {
-            Button("Pin Tab", systemImage: "pin") {
+            Button("Pin \(browser.pinKind(tab))", systemImage: "pin") {
                 Feel.nudge.play()
                 browser.pin(tab)
                 then()

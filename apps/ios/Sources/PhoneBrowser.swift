@@ -713,13 +713,17 @@ private struct PhoneHistoryBar: View {
 @MainActor @Observable
 final class BarTuck {
     private(set) var fold: CGFloat = 0 {
-        didSet { if fold != oldValue { foldMoved?(fold, animating) } }
+        didSet { if fold != oldValue { hosts.allObjects.forEach { $0.folded(fold, animated: animating) } } }
     }
-    /// Told each time the fold moves, and whether it settles on its spring
-    /// or follows the page: the blur under the bar (PageHost) follows it.
-    /// Told the fold as it is at once, too.
-    @ObservationIgnored var foldMoved: ((CGFloat, Bool) -> Void)? {
-        didSet { foldMoved?(fold, false) }
+    /// The pages the bar lies over: one, or those of a split along its foot.
+    /// The blur under the bar goes with the fold, whether it settles on its
+    /// spring or follows the page.
+    @ObservationIgnored private let hosts = NSHashTable<PageHost>.weakObjects()
+
+    /// Told of the fold each time it moves, and as it is now.
+    func tell(_ host: PageHost) {
+        hosts.add(host)
+        host.folded(fold, animated: false)
     }
     @ObservationIgnored private var animating = false
     /// Typing, picking things to hide, the page menu up, or the tabs on

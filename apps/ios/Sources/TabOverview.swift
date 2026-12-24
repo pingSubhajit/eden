@@ -40,7 +40,7 @@ struct TabOverview: View {
     @State private var closingStack: UUID?
     @State private var positions: [UUID: UUID] = [:]
     @State private var askingGroup: GroupAsk?
-    @State private var deletingPin: ShownPin?
+    @State private var deletingPins: [ShownPin]?
     @State private var closing: Elsewhere.Offer?
     @State private var showingSettings = false
     @State private var confirmingCloseAll = false
@@ -105,6 +105,10 @@ struct TabOverview: View {
         let owner: TabOwner
         let after: Tab.ID?
         let group: DeviceTabs.Group?
+        /// The tab it was, and the pages it was shown with, which a wider
+        /// window shows again.
+        let id: Tab.ID
+        let split: TabSplit?
     }
 
     /// What the search asks for, nothing when it is empty or only spaces.
@@ -129,7 +133,7 @@ struct TabOverview: View {
         let wanted: [UUID] = director.resting ? pages.map(\.id) : []
         content(levels, pins: pins, shown: shown)
         .groupQuestions($askingGroup, browser: browser) { focus = $0.id }
-        .deletePinQuestion($deletingPin, browser: browser)
+        .deletePinQuestion($deletingPins, browser: browser)
         .alert("Close tab on \(closing?.deviceName ?? "")?",
                isPresented: Binding(get: { closing != nil }, set: { if !$0 { closing = nil } }),
                presenting: closing) { target in
@@ -412,7 +416,7 @@ struct TabOverview: View {
             if let pin = item.pin {
                 guard pin.tab.browser === browser, pin.tab.pin == pin.id else { return false }
                 if pin.tab.restsAtHome {
-                    deletingPin = pin
+                    deletingPins = [pin]
                     return false
                 }
                 browser.closeWithUndo(pin.tab)
@@ -499,10 +503,7 @@ struct TabOverview: View {
         }
         list.append(TabAction("Rename…", "pencil") { asking = .rename(tab) })
         list.append(TabAction(def.listed == true ? "Show as Square" : "Show as Row", "square.grid.2x2") {
-            browser.editPin(tab) {
-                $0.listed = def.listed == true ? nil : true
-                $0.group = nil
-            }
+            browser.setListed(tab, def.listed != true)
         })
         if browser.canFile(tab) {
             list.append(TabAction("New Folder…", "folder.badge.plus") { asking = .newFolder(holding: tab) })
@@ -522,11 +523,12 @@ struct TabOverview: View {
             })
         }
         if tab.restsAtHome {
-            list.append(TabAction("Delete Pin…", "trash", destructive: true) { deletingPin = pin })
+            list.append(TabAction("Delete Pin…", "trash", destructive: true) { deletingPins = [pin] })
         } else {
             list.append(TabAction("Close Tab", "xmark") { browser.closeWithUndo(tab) })
         }
-        list.append(TabAction("Unpin", "pin.slash") { browser.unpin(tab) })
+        let pins = browser.shownPins(with: tab)
+        list.append(TabAction(pins.count > 1 ? "Unpin Split View" : "Unpin", "pin.slash") { browser.unpin(pins) })
         return list
     }
 
@@ -740,7 +742,8 @@ struct TabOverview: View {
         if let url = tab.url, let at = ids.firstIndex(of: tab.id) {
             let thrown = Thrown(title: Self.name(tab.displayTitle, url) ?? url.absoluteString,
                                 nickname: tab.nickname, url: url,
-                                owner: tab.owner, after: at > 0 ? ids[at - 1] : nil, group: tab.group)
+                                owner: tab.owner, after: at > 0 ? ids[at - 1] : nil, group: tab.group,
+                                id: tab.id, split: browser.split(of: tab))
             browser.announce(tab.isPrivate ? "Private tab closed" : "Closed “\(thrown.title)”",
                              action: Toast.Action("Reopen", identifier: Self.reopenID) { reopen(thrown) },
                              key: Browser.reopenKey(url, owner: tab.owner))
@@ -774,6 +777,7 @@ struct TabOverview: View {
             guard let back = browser.reopenCard(thrown.url, owner: thrown.owner, after: thrown.after) else { return }
             browser.restoreGroup(thrown.group, to: back)
             back.nickname = thrown.nickname
+            if let split = thrown.split { browser.rejoin(split, as: [thrown.id: back.id]) }
             browser.tabChanged(back)
             showingPrivate = back.isPrivate
             focus = back.id

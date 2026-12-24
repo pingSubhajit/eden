@@ -118,7 +118,7 @@ extension Browser {
             list.append(TabAction("Copy Link", "doc.on.doc") { UIPasteboard.general.url = url })
             list.append(TabAction("Share", "square.and.arrow.up") { ShareSheet.present(url) })
             if canPin(tab) {
-                list.append(TabAction("Pin Tab", "pin") { if tab.browser === self { self.pin(tab) } })
+                list.append(TabAction("Pin \(pinKind(tab))", "pin") { if tab.browser === self { self.pin(tab) } })
             }
             if let muted = tab.mediaMuted {
                 list.append(TabAction(muted ? "Unmute" : "Mute", muted ? "speaker.wave.2" : "speaker.slash") { tab.toggleMuted() })
@@ -126,6 +126,7 @@ extension Browser {
             list.append(TabAction("Rename…", "pencil", perform: rename))
             list += destinations(for: tab)
         }
+        if let split = splitAction(for: tab) { list.append(split) }
         list += neighbourActions(for: tab)
         list.append(TabAction("Close Tab", "xmark", destructive: true, perform: closeTab))
         return list
@@ -154,7 +155,11 @@ extension Browser {
         guard let others = closeOthersAction(for: tab) else { return [] }
         var actions = [others]
         let group = tab.group?.id
-        let peers = (tab.isPrivate ? privateTabs : looseTabs).filter { !$0.putAway && $0.group?.id == group }
+        // Those it is shown with are neither above it nor below.
+        let shown = Set(pages(with: tab).map(\.id))
+        let peers = (tab.isPrivate ? privateTabs : looseTabs).filter {
+            !$0.putAway && $0.group?.id == group && ($0 === tab || !shown.contains($0.id))
+        }
         guard let index = peers.firstIndex(where: { $0 === tab }) else { return actions }
         for above in [true, false] {
             let targets = above ? peers[..<index] : peers[(index + 1)...]
@@ -176,8 +181,9 @@ extension Browser {
 
     func closeOthersAction(for tab: Tab) -> TabAction? {
         let group = tab.group?.id
+        let shown = Set(pages(with: tab).map(\.id))
         let others = tabs.filter {
-            $0.owner == tab.owner && $0 !== tab && $0.pin == nil && $0.group?.id == group
+            $0.owner == tab.owner && !shown.contains($0.id) && $0.pin == nil && $0.group?.id == group
         }
         guard !others.isEmpty else { return nil }
         return TabAction(group == nil ? "Close Other Tabs" : "Close Others in Group", "rectangle.stack.badge.minus", destructive: true) {

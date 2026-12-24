@@ -60,7 +60,7 @@ struct PageActions {
         case .copyLink: "Copy Link"
         case .reload: tab.isLoading ? "Stop" : "Reload"
         case .share: "Share"
-        case .pin: pinned ? "Pinned" : "Pin Tab"
+        case .pin: pinned ? "Pinned" : "Pin \(browser.pinKind(tab))"
         case .find: "Find on Page"
         case .reading: tab.isReading ? "Leave Reading Mode" : "Reading Mode"
         case .hideElements: "Hide Elements…"
@@ -445,6 +445,12 @@ struct BrowserMenu: View {
             Section {
                 if !besideNewTab { Button("New Tab", systemImage: "plus.square") { newTab(false) } }
                 Button("New Private Tab", systemImage: "eye.slash") { newTab(true) }
+                if let tab, browser.split(of: tab) != nil, browser.splitRoom != nil {
+                    Menu("Split View", systemImage: "rectangle.split.2x1") { TabActionItems(actions: browser.splitActions(for: tab)) }
+                } else if let tab, browser.hasRoomBeside(tab) {
+                    Button("Split Current Page", systemImage: "rectangle.split.2x1") { browser.splitWithNewPage() }
+                        .accessibilityIdentifier("menu-split")
+                }
             }
             if let tab {
                 let actions = PageActions(browser: browser, tab: tab) { sheet = $0 }

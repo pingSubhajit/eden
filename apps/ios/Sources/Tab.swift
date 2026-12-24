@@ -19,6 +19,9 @@ final class Tab: NSObject, Identifiable {
     /// A pin's tab made to stand at its home, never shown since: nothing of
     /// yours is in it, so a pin taken away elsewhere takes it too.
     @ObservationIgnored var restsAtHome = false
+    /// A pin's page closed and not gone back to since, though it may be on
+    /// screen again, at its home, beside another.
+    @ObservationIgnored var wasClosed = false
     /// How far down the page is read, nought to one, as your other devices
     /// are told (Syncing).
     @ObservationIgnored private(set) var readFraction: Double = 0
@@ -261,7 +264,11 @@ final class Tab: NSObject, Identifiable {
         view.navigationDelegate = self
         view.uiDelegate = self
         view.accessibilityIdentifier = "page"
-        if !isPrivate { view.addGestureRecognizer(PageUse()) }
+        view.addGestureRecognizer(PageUse { [weak self] in
+            guard let self else { return }
+            if !isPrivate { SessionCookies.shared.active(configuration.websiteDataStore) }
+            browser?.focusPage(self)
+        })
         PageSwipe.install(on: view, tab: self)
         // A link held: its page, in a preview (LinkPreview).
         view.addGestureRecognizer(LinkHold { [weak self] point in self?.held(at: point) })
@@ -572,6 +579,11 @@ final class Tab: NSObject, Identifiable {
         guard let built else { return nil }
         return try? await built.evaluateJavaScript(script, in: nil, contentWorld: Tab.world)
     }
+
+    var isOnScreen: Bool { built?.window != nil }
+
+    /// Whether the page has the keyboard, or takes its keys.
+    var hasKeys: Bool { built?.scrollView.subviews.contains { $0.isFirstResponder } == true }
 
     /// Whether this tab's page is `page`.
     func shows(_ page: WKWebView?) -> Bool { page != nil && built === page }
@@ -1276,7 +1288,7 @@ extension Tab: WKNavigationDelegate {
         finishedPage(url, title: webView.title ?? "")
         guard !peeking else { return }
         browser?.tabChanged(self)
-        if !isPrivate, !Store.testing, webView.window != nil, let browser, browser.active === self {
+        if !isPrivate, !Store.testing, webView.window != nil, let browser, browser.isShown(self) {
             browser.learnedSearches.inspect(webView, at: url)
         }
         // Its card in the tab overview, as it shows now, once it has drawn:
@@ -1329,7 +1341,7 @@ extension Tab: WKNavigationDelegate {
 extension Tab: WKUIDelegate {
     func webView(_ webView: WKWebView, decideMediaCapturePermissionsFor origin: WKSecurityOrigin,
                  initiatedBy frame: WKFrameInfo, type: WKMediaCaptureType) async -> WKPermissionDecision {
-        guard !peeking, let browser, browser.active === self else { return .deny }
+        guard !peeking, let browser, browser.isShown(self) else { return .deny }
         let choice = browser.settings.phone
         switch type {
         case .camera: return choice.camera == .block ? .deny : .prompt
@@ -1383,21 +1395,32 @@ extension Tab: WKUIDelegate {
                 guard let self else { return }
                 self.browser?.newTab(url: link, private: true, select: false, after: self)
             }
-            return UIMenu(children: [newTab, newPrivate] + suggested)
+            let inSplit = UIAction(title: "Open in Split View", image: UIImage(systemName: "rectangle.split.2x1")) { _ in
+                guard let self, let browser = self.browser else { return }
+                browser.open(browser.newTab(url: link, private: self.isPrivate, select: false, after: self), beside: self)
+            }
+            let room = self.map { $0.browser?.hasRoomBeside($0) == true } ?? false
+            return UIMenu(children: [newTab] + (room ? [inSplit] : []) + [newPrivate] + suggested)
         }
     }
 }
 
 /// A tap, swipe or hardware key can start a fetch long after the page loaded.
-/// Renew checks for this store alone. Fail immediately so WebKit keeps the input.
+/// Renew checks for this store alone, and give the page the address and the
+/// keys if it is one of a split. Fail immediately so WebKit keeps the input.
 private final class PageUse: UIGestureRecognizer {
+    private let use: () -> Void
+
+    init(_ use: @escaping () -> Void) {
+        self.use = use
+        super.init(target: nil, action: nil)
+    }
+
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) { used() }
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent) { used() }
 
     private func used() {
         state = .failed
-        if let page = view as? WKWebView {
-            SessionCookies.shared.active(page.configuration.websiteDataStore)
-        }
+        use()
     }
 }

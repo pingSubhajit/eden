@@ -56,7 +56,8 @@ extension Browser {
                                   from: offer.deviceName)
         let open = ordinaryTabs.filter { $0.url.map(History.identity(for:)) == identity }
         if let here = open.first(where: { $0.owner == .space(space) }) ?? open.first {
-            pick(here)
+            // Asked for beside a page, it goes there.
+            if !fill(draftPlace, with: here) { pick(here) }
             // Shown as it was left there, when there was anything to carry.
             if arrival.scroll != nil || arrival.reading { here.carry(on: arrival) }
             return

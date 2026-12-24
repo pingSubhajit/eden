@@ -89,12 +89,14 @@ struct PadField: View {
             return CGRect(x: address.minX, y: address.minY, width: width,
                           height: min(Self.height + Self.most, max(0, room.height - address.minY - Self.margin)))
         case .page:
-            let width = min(Self.width, card.width - Self.margin * 2)
+            // In a split, wider than its page where that is narrow.
+            let width = min(Self.width, max(card.width, Self.overAddress) - Self.margin * 2)
             // Up from its usual place for the keyboard, so the list isn't
             // left a slit to show in.
             let spare = room.height - Self.height - Self.most - Self.margin
-            let top = min(Self.top(in: card.height), max(Self.margin, spare))
-            return CGRect(x: card.midX - width / 2, y: top, width: width,
+            let top = min(card.minY + Self.top(in: card.height), max(Self.margin, spare))
+            let x = min(max(Self.margin, card.midX - width / 2), room.width - Self.margin - width)
+            return CGRect(x: x, y: top, width: width,
                           height: min(Self.height + Self.most, max(0, room.height - top - Self.margin)))
         }
     }

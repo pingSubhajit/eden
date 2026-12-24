@@ -55,6 +55,11 @@ nonisolated struct ColumnContents: Equatable {
     var sharedRows = 0
     /// The tab in front, which a folded block goes on showing.
     var front: UUID?
+    /// Tabs shown together have one row, or one square, known by the first
+    /// of them: here, all of them by that one.
+    var splits: [UUID: [UUID]] = [:]
+
+    func pages(of row: UUID) -> [UUID] { splits[row] ?? [row] }
 
     var hasKept: Bool { !squares.isEmpty || !devices.isEmpty || !kept.isEmpty }
 }
@@ -236,6 +241,9 @@ nonisolated struct ColumnPlan: Equatable {
         let id: ID
         let frame: CGRect
         var isSquare = false
+        /// The tabs it stands for, a line of its height each: one, but for
+        /// a split's.
+        var pages: [UUID] = []
         /// The block it is in: a folder or a group, not a device's.
         var block: UUID?
     }
@@ -259,16 +267,18 @@ nonisolated struct ColumnPlan: Equatable {
     private(set) var openFrames: [CGRect] = []
 
     let sizes: Sizes
+    private let splits: [UUID: [UUID]]
 
     /// `carrying`: something that could land anywhere is over the column, so
     /// the line shows, and a shelf for a first square with `shelf`.
     init(_ contents: ColumnContents, sizes: Sizes, carrying: Bool = false, shelf: Bool = false) {
         self.sizes = sizes
+        splits = contents.splits
         var y: CGFloat = 0
 
         let cells = Self.cells(contents.squares.count, sizes: sizes)
         for (id, frame) in zip(contents.squares, cells) {
-            lines.append(Line(id: .tab(id), frame: frame, isSquare: true))
+            lines.append(Line(id: .tab(id), frame: frame, isSquare: true, pages: contents.pages(of: id)))
         }
         if let last = cells.last {
             y = last.maxY + sizes.underSquares
@@ -329,9 +339,11 @@ nonisolated struct ColumnPlan: Equatable {
     private mutating func row(_ id: ID, at y: CGFloat, x: CGFloat = 0, block: UUID? = nil) -> CGFloat {
         // As far from the block's far edge as from the column's, when in one.
         let trailing = x > 0 ? sizes.inset * (x > sizes.inset + sizes.indent ? 2 : 1) : 0
-        lines.append(Line(id: id, frame: CGRect(x: x, y: y, width: sizes.width - x - trailing, height: sizes.row),
-                          block: block))
-        return y + sizes.row + sizes.gap
+        let pages: [UUID] = if case .tab(let tab) = id { splits[tab] ?? [tab] } else { [] }
+        let height = sizes.row * CGFloat(max(1, pages.count))
+        lines.append(Line(id: id, frame: CGRect(x: x, y: y, width: sizes.width - x - trailing, height: height),
+                          pages: pages, block: block))
+        return y + height + sizes.gap
     }
 
     private mutating func lay(_ item: ColumnContents.Item, at y: CGFloat, front: UUID?) -> CGFloat {
