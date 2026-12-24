@@ -97,12 +97,24 @@ final class Typing {
         selection = nil
         went = false
         editing = true
+        // Started again while it was being typed in (⌘L), the field keeps the
+        // keyboard, and no focus comes to select the address.
+        if hasKeyboard { selectAll() }
     }
 
-    /// The field has the keyboard: all of the address in it selected. Only
-    /// once it has it — selected before, the field putting its cursor at the
-    /// end as it takes the keyboard undid it.
-    func focused() {
+    /// Whether the field has the keyboard, as its view last said.
+    private var hasKeyboard = false
+
+    /// The field took the keyboard, or lost it, which gives the typing up.
+    func focus(_ now: Bool) {
+        hasKeyboard = now
+        if now { selectAll() } else if editing { cancel() }
+    }
+
+    /// All of the address selected. Only once the field has the keyboard:
+    /// selected before, the field putting its cursor at the end as it takes
+    /// the keyboard undid it.
+    private func selectAll() {
         let typed = text
         Task { @MainActor [weak self] in
             await Task.yield()

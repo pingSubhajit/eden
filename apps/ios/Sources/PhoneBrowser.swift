@@ -204,9 +204,7 @@ struct PhoneBrowser: View {
             if editing { menuShown = false }
             if !wasFocused { followFoot() }
         }
-        .onChange(of: focused) { _, now in
-            if now { typing.focused() } else if typing.editing { typing.cancel() }
-        }
+        .onChange(of: focused) { _, now in typing.focus(now) }
         // Another tab, another page, typing or picking: the controls in
         // full, as Safari brings them back for each page, and kept so
         // while typing or picking whatever the page does.
