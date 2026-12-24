@@ -178,7 +178,7 @@ private func testRootCreditsKeepOriginAndDirectRootCountsOnce() {
     Checks.expect(home.count == 1 && home.first?.count == 1, "recording a homepage should credit its root only once")
     direct.record(url("https://home.example.test/deep"), title: "Deep page")
     home = traces(direct, host: "home.example.test").filter { $0.url.path() == "/" }
-    Checks.expect(home.count == 1 && home.first?.count == 2 && home.first?.title == "Home", "later deep-page credits should update the titled homepage once")
+    Checks.expect(home.count == 1 && home.first?.count == 1 && home.first?.title == "Home", "later deep-page credits should not show as visits to the titled homepage")
 
     Store.use("canonical-root")
     let canonical = History()
