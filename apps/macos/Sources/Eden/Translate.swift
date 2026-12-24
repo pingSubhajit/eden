@@ -1143,9 +1143,7 @@ struct TranslateTargetPicker: View {
                 Text(PageTranslator.name(code)).tag(code)
             }
         }
-        .labelsHidden()
-        .pickerStyle(.menu)
-        .fixedSize()
+        .settingsMenu()
         .task {
             if #available(macOS 15, *) {
                 let supported = await LanguageAvailability().supportedLanguages
