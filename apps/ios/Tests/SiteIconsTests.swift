@@ -42,12 +42,18 @@ final class SiteIconsTests {
     private final class Silent {
         private let listener: NWListener
         private(set) var held: [NWConnection] = []
+        private var stopped = false
 
         init() throws {
             listener = try NWListener(using: .tcp)
             listener.newConnectionHandler = { [weak self] connection in
                 connection.start(queue: .main)
-                MainActor.assumeIsolated { self?.held.append(connection) }
+                // One accepted before the site stopped can be handed over
+                // after it. Left open, its page would load for good.
+                MainActor.assumeIsolated {
+                    guard let self, !self.stopped else { return connection.cancel() }
+                    self.held.append(connection)
+                }
             }
             listener.start(queue: .main)
         }
@@ -59,6 +65,7 @@ final class SiteIconsTests {
         }
 
         func stop() {
+            stopped = true
             listener.cancel()
             held.forEach { $0.cancel() }
         }
