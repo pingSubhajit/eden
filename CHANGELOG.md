@@ -13,6 +13,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - The Mac’s old test helper is gone. It stopped before running any download test, and those pass together in one run without it.
 - Hidden test runs of the Mac app quit by themselves again, saving what changed last. They hung and were killed, losing it. Quitting Eden yourself was never affected.
 - Clear History removes a visit made at the exact moment the chosen range starts, and one made before the clock was put back.
+- On iPad and Mac, setup stays on the page you’re on when you rotate the device or the window changes size.
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 

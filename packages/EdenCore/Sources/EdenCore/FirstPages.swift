@@ -285,40 +285,47 @@ public struct FirstSteps: View {
                     VStack(spacing: FirstPages.spacing(compact: compact)) { welcomeBack }
                 }
             } else {
-                // The artwork extends under the status bar and home indicator.
-                // Each page still lays its controls inside the safe area.
-                ScrollView(.horizontal) {
-                    HStack(spacing: 0) {
-                        WelcomeLayout(.dawn, skip: replay || waiting ? nil : { finish(.skip) }) { compact in
-                            hello(compact: compact)
-                        }
-                        .containerRelativeFrame(.horizontal)
-                        .accessibilityHidden(current != .hello)
-                        .id(Page.hello)
-                        if !waiting {
-                            WelcomeLayout(.balloons, back: { go(.hello) }, skip: { finish(.skip) }) { compact in
-                                settings(compact: compact)
+                ScrollViewReader { pager in
+                    // The artwork extends under the status bar and home indicator.
+                    // Each page still lays its controls inside the safe area.
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 0) {
+                            WelcomeLayout(.dawn, skip: replay || waiting ? nil : { finish(.skip) }) { compact in
+                                hello(compact: compact)
                             }
                             .containerRelativeFrame(.horizontal)
-                            .accessibilityHidden(current != .settings)
-                            .id(Page.settings)
+                            .accessibilityHidden(current != .hello)
+                            .id(Page.hello)
+                            if !waiting {
+                                WelcomeLayout(.balloons, back: { go(.hello) }, skip: { finish(.skip) }) { compact in
+                                    settings(compact: compact)
+                                }
+                                .containerRelativeFrame(.horizontal)
+                                .accessibilityHidden(current != .settings)
+                                .id(Page.settings)
+                            }
                         }
+                        .scrollTargetLayout()
                     }
-                    .scrollTargetLayout()
+                    .scrollClipDisabled(!FirstPages.desktop)
+                    .scrollIndicators(.hidden, axes: .horizontal)
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                    .scrollTargetBehavior(.paging)
+                    .scrollPosition(id: $page, anchor: .center)
+                    // Rotating or resizing changes the width of every page, but
+                    // the pager keeps its old offset and thinks nothing moved.
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { _ in
+                        pager.scrollTo(current, anchor: .center)
+                    }
+                    // Pulling past either end of the pager exposes its backing.
+                    .background {
+                        HStack(spacing: 0) {
+                            WelcomeScene.dawn.shade
+                            WelcomeScene.balloons.shade
+                        }.ignoresSafeArea().allowsHitTesting(false)
+                    }
+                    .welcomePickerMenu(engines)
                 }
-                .scrollClipDisabled(!FirstPages.desktop)
-                .scrollIndicators(.hidden, axes: .horizontal)
-                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-                .scrollTargetBehavior(.paging)
-                .scrollPosition(id: $page, anchor: .center)
-                // Pulling past either end of the pager exposes its backing.
-                .background {
-                    HStack(spacing: 0) {
-                        WelcomeScene.dawn.shade
-                        WelcomeScene.balloons.shade
-                    }.ignoresSafeArea().allowsHitTesting(false)
-                }
-                .welcomePickerMenu(engines)
             }
         }
         #if !os(macOS)
