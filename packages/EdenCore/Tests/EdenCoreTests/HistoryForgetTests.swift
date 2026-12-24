@@ -206,6 +206,45 @@ final class HistoryForgetTests: XCTestCase {
         XCTAssertFalse(history.suggestions(for: "today").contains { $0.url.host() == "today.example" })
     }
 
+    /// Seconds since 1970 can't hold this cutoff exactly and round it down.
+    /// That may neither hide a visit made right at it, whether its own date
+    /// or only an older file's summary is known, nor take one just before it.
+    func testRangeStartsExactlyAtTheCutoff() throws {
+        let cutoff = Date(timeIntervalSinceReferenceDate: 819_784_506.127246)
+        let before = Date(timeIntervalSince1970: cutoff.timeIntervalSince1970)
+        XCTAssertLessThan(before, cutoff)
+        let legacy: [[String: Any]] = [[
+            "url": "https://legacy.example/", "key": "https://legacy.example/",
+            "title": "Legacy", "count": 1, "last": cutoff.timeIntervalSinceReferenceDate,
+        ]]
+        let data = try JSONSerialization.data(withJSONObject: legacy)
+        let history = History(file: "history-boundary-\(UUID()).json", read: { _ in data })
+        defer { history.retire() }
+        history.flush()
+        let kept = try XCTUnwrap(URL(string: "https://kept.example/old"))
+        let page = try XCTUnwrap(URL(string: "https://kept.example/new"))
+        history.take(kept, title: "Old", count: 1, last: before)
+        history.take(page, title: "New", count: 1, last: cutoff)
+        XCTAssertEqual(history.everything().count, 3)
+        history.forget(since: cutoff)
+        XCTAssertEqual(history.timeline().map(\.id.date), [before])
+        XCTAssertEqual(Array(history.syncItems().keys), [History.syncKey(kept.absoluteString)])
+        XCTAssertTrue(history.understands(History.syncKey(page.absoluteString)), "sync must send the deletion")
+    }
+
+    func testRangeFindsALaterVisitAfterTheClockWasPutBack() throws {
+        let history = History(file: "history-clock-\(UUID()).json", read: { _ in nil })
+        defer { history.retire() }
+        history.flush()
+        let page = try XCTUnwrap(URL(string: "https://example.org/read"))
+        let noon = Date(timeIntervalSince1970: 1_750_000_000)
+        let morning = noon.addingTimeInterval(-7200)
+        history.record(page, title: "Read", at: noon)
+        history.record(page, title: "Read", at: morning)
+        history.forget(since: noon.addingTimeInterval(-3600))
+        XCTAssertEqual(history.timeline().map(\.id.date), [morning])
+    }
+
     func testForgettingAPlaceTellsTheApp() async throws {
         let name = "history-forget-\(UUID().uuidString).json"
         defer { try? FileManager.default.removeItem(at: Store.file(name)) }

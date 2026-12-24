@@ -10,6 +10,8 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Clear History removes a visit made at the exact moment the chosen range starts, and one made before the clock was put back.
+
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 
 - On iPhone, New Tab cards move smoothly when you open or close the address field.

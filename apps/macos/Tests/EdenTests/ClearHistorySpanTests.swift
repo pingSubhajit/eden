@@ -20,7 +20,8 @@ final class ClearHistorySpanTests: XCTestCase {
         let history = History(file: "history-range-\(UUID()).json")
         defer { history.retire() }
         history.flush()
-        let cutoff = Date()
+        // Rounded down by a trip through seconds since 1970, as some dates are.
+        let cutoff = Date(timeIntervalSinceReferenceDate: 819_784_506.127246)
         let old = try XCTUnwrap(URL(string: "https://kept.example/old"))
         history.take(old, title: "Old", count: 1, last: cutoff.addingTimeInterval(-1))
         for host in ["kept", "other", "third"] {
