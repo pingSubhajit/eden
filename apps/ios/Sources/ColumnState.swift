@@ -98,7 +98,7 @@ final class ColumnState {
 
     /// Something of the column's is being carried, over the column or not:
     /// the page then shows where it can be split (SplitDropLayer).
-    var dragging = false
+    private(set) var dragging = false
     /// The edge of the pages it would go on, let go now.
     var edge: TabSplit.Edge?
 
@@ -108,8 +108,8 @@ final class ColumnState {
         return id
     }
 
-    /// What a finger has lifted, which may only open its menu: carried once
-    /// it comes over the column.
+    /// What is being dragged, as it was when its drag began: carried once it
+    /// comes over the column.
     @ObservationIgnored private var lifted: (cargo: ColumnCargo, space: UUID, pages: [Lifted])?
     /// Folded blocks opened by holding something over them, to be folded
     /// again if it goes somewhere else.
@@ -120,13 +120,22 @@ final class ColumnState {
 
     // MARK: - carrying
 
+    /// A drag of a row has begun, or is going on, and is told of again: what
+    /// it picked up is noted the once. Not from `item(page:)`, which SwiftUI
+    /// asks for when it likes, just after a drop too, and then keeps for the
+    /// row's next drag without asking again.
+    func lift(_ cargo: ColumnCargo, from space: UUID, in browser: Browser) {
+        guard !dragging || lifted?.cargo != cargo || lifted?.space != space else { return }
+        lifted = (cargo, space, Self.pages(of: cargo, from: space, in: browser))
+        dragging = true
+    }
+
     /// What a row gives a drag: its page's address for anywhere, and that it
     /// is a row of this column for the column itself. On iPad other apps are
     /// given the address as words: given a link, iPadOS opens it in a new
     /// window at the screen's edge, just where a tab is let go to split the
     /// page.
-    func lift(_ cargo: ColumnCargo, from space: UUID, page: URL?, in browser: Browser) -> NSItemProvider {
-        lifted = (cargo, space, Self.pages(of: cargo, from: space, in: browser))
+    static func item(page: URL?) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.registerDataRepresentation(for: .columnCargo, visibility: .ownProcess) { done in
             done(Data(), nil)

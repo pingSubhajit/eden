@@ -106,9 +106,11 @@ struct ColumnMovesTests {
         #expect(contents(browser).block(kept.id)?.rows == [tabs[1].id, tabs[2].id])
         #expect(tabs[1].group == nil && tabs[1].pin != nil)
         let column = ColumnState()
-        _ = column.lift(.block(kept.id), from: Space.firstID, page: nil, in: browser)
+        column.lift(.block(kept.id), from: Space.firstID, in: browser)
         #expect(column.isAsLifted(in: browser))
         browser.pin(tabs[3], in: kept.id)
+        // Told of again as the drag goes on, it is still what was picked up.
+        column.lift(.block(kept.id), from: Space.firstID, in: browser)
         #expect(!column.isAsLifted(in: browser), "a pin put in meanwhile isn't let go of with the rest")
         browser.unpin(browser.shownPins(with: tabs[3]))
         browser.put(.block(kept.id), at: .open(1), in: Space.firstID)
@@ -224,7 +226,7 @@ struct ColumnMovesTests {
         let folder = PinFolder(name: "Reading", folded: true)
         browser.pins.addFolder(folder, in: Space.firstID)
 
-        _ = column.lift(.tab(tabs[0].id), from: Space.firstID, page: a, in: browser)
+        column.lift(.tab(tabs[0].id), from: Space.firstID, in: browser)
         try #require(column.enter(Space.firstID, isLink: false))
         try await spring(folder.id, in: browser, by: column)
         column.leave(in: browser)
@@ -232,7 +234,7 @@ struct ColumnMovesTests {
         column.end(in: browser)
         #expect(browser.isFolded(folder.id))
 
-        _ = column.lift(.tab(tabs[0].id), from: Space.firstID, page: a, in: browser)
+        column.lift(.tab(tabs[0].id), from: Space.firstID, in: browser)
         try #require(column.enter(Space.firstID, isLink: false))
         try await spring(folder.id, in: browser, by: column)
         column.end(in: browser, keeping: folder.id)

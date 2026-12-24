@@ -288,11 +288,11 @@ private struct Lifts<Preview: View>: ViewModifier {
         if cargo != nil || page != nil {
             content
                 .onDrag {
-                    guard let cargo else {
+                    guard cargo != nil else {
                         // Another device's page: a link, wherever it goes.
                         return page.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
                     }
-                    return column.lift(cargo, from: space, page: page, in: browser)
+                    return ColumnState.item(page: page)
                 } preview: {
                     let shape = RoundedRectangle(cornerRadius: isSquare ? Radius.pin : ColumnLook.radius, style: .continuous)
                     preview()
@@ -303,9 +303,9 @@ private struct Lifts<Preview: View>: ViewModifier {
                         .environment(\.greys, .plain)
                 }
                 .onDragSessionUpdated { session in
-                    guard cargo != nil else { return }
+                    guard let cargo else { return }
                     switch session.phase {
-                    case .active: column.dragging = true
+                    case .active: column.lift(cargo, from: space, in: browser)
                     case .ended: column.end(in: browser)
                     default: break
                     }
