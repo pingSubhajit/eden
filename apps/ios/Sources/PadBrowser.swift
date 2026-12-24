@@ -517,6 +517,9 @@ private struct PadBar: View {
                 }
                 .accessibilityIdentifier("show-column")
             }
+            // Or once the bar has been hidden from VoiceOver and is back, it
+            // takes this to reach over the address, and taps there.
+            .accessibilityElement(children: .contain)
             .offset(x: from(glass.minX, to: first, shown))
             piece(fold, height: height, shown: shown) { TravelButton(tab: tab, way: .back) }
                 .offset(x: from(glass.minX, to: first + room + gap, shown))
