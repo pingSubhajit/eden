@@ -11,6 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - On the Mac, installing a new build replaces the old app whole. Files the new build had dropped used to stay behind, and the app no longer matched its signature.
+- On iPhone and iPad, closing a Field Guide page in a tab group leaves it in its place there, dimmed, as other pages are, and it opens again from there. It used to leave the group.
 - On iPad, a tab, folder or tab group you’ve just moved in the sidebar can be dragged again straight away. Now and then the second drag did nothing.
 - The iPad test of dragging a tab into the pins and back passes on a busy Mac. It holds the tab long enough for a slow simulator to keep up.
 - On iPad, New Tab ends where its suggestions do before you type. A short list used to sit between two blank bands.

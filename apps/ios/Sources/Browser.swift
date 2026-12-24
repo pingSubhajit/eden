@@ -494,7 +494,7 @@ final class Browser {
     /// live page so WebKit, its delegates and any preview can let go.
     func putAwayIfGrouped(_ tab: Tab) -> Tab? {
         guard let group = tab.group, !tab.putAway, !tab.isPrivate, tab.pin == nil,
-              let url = Continuity.page(tab.url), let index = tabs.firstIndex(where: { $0 === tab }) else { return nil }
+              let url = Self.kept(tab.url), let index = tabs.firstIndex(where: { $0 === tab }) else { return nil }
         if peek?.opener === tab { dropPeek() }
         if picking?.tab == tab.id { stopHiding() }
         let partner = partner(of: tab)
@@ -514,9 +514,10 @@ final class Browser {
         return resting
     }
 
-    /// An address kept on this device, in the session and to reopen a closed
-    /// tab: a web page's, or one of the Field Guide's. What other devices may
-    /// be sent is narrower, and is `Continuity.page` alone.
+    /// An address kept on this device, in the session, at rest in a tab group
+    /// and to reopen a closed tab: a web page's, or one of the Field Guide's.
+    /// What other devices may be sent is narrower, and is `Continuity.page`
+    /// alone.
     private static func kept(_ address: URL?) -> URL? {
         Continuity.page(address) ?? address.flatMap { FieldGuide(url: $0) == nil ? nil : $0 }
     }

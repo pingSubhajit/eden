@@ -604,11 +604,14 @@ struct BrowserTests {
         #expect(browser.members(of: group.id).first?.putAway == true)
     }
 
-    @Test func aGroupedPageRestsUntilOpenedOrClosedAgain() throws {
+    /// One of the web's, and one of the Field Guide's, which stays on this device.
+    @Test(arguments: ["https://a.example/", "eden-guide://train/"])
+    func aGroupedPageRestsUntilOpenedOrClosedAgain(address: String) throws {
+        let page = try #require(URL(string: address))
         let file = folder.appendingPathComponent("rest.json")
         let group = DeviceTabs.Group(id: UUID(), name: "Reading", colour: "sage")
         let first = browser(session: file)
-        let tab = first.newTab(url: a)
+        let tab = first.newTab(url: page)
         tab.nickname = "Notes"
         first.assign(group, to: [tab])
         first.closeWithUndo(tab)
@@ -619,13 +622,14 @@ struct BrowserTests {
         first.flush()
         let second = browser(session: file)
         let restored = try #require(second.members(of: group.id).first)
-        #expect(restored.putAway && restored.url == a && restored.nickname == "Notes")
+        #expect(restored.putAway && restored.url == page && restored.nickname == "Notes")
         second.select(restored)
-        #expect(!restored.putAway)
+        #expect(!restored.putAway && restored.url == page)
         second.closeWithUndo(restored)
         let closed = try #require(second.members(of: group.id).first)
         second.closeWithUndo(closed)
         #expect(second.members(of: group.id).isEmpty)
+        #expect(second.recentlyClosed.map(\.url) == [page].compactMap(Continuity.page).map(\.absoluteString))
         second.reopenLast()
         #expect(second.members(of: group.id).first?.nickname == "Notes")
     }
