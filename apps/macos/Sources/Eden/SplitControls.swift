@@ -1,3 +1,4 @@
+import EdenCore
 import SwiftUI
 
 /// The capsule itself, over the top of one page of a split.

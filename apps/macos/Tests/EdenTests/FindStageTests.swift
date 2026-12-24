@@ -1,4 +1,5 @@
 import AppKit
+import EdenCore
 import SwiftUI
 import WebKit
 import XCTest

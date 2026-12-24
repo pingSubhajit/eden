@@ -1,4 +1,4 @@
-import EdenCore
+import CoreGraphics
 import Foundation
 
 /// Tabs shown side by side, sharing one place in the row. The first tab is
@@ -13,44 +13,44 @@ import Foundation
 /// one page is the split there always was, a row of pages side by side,
 /// written to the file as it always was (see Session.Split), so a file
 /// written with two reads as it always did.
-struct TabSplit: Identifiable, Equatable {
-    typealias Axis = PinDef.SplitShape.Axis
+public struct TabSplit: Identifiable, Equatable, Sendable {
+    public typealias Axis = PinDef.SplitShape.Axis
 
     /// The most pages one split holds: past four side by side,
     /// each is too narrow to read in most windows.
-    static let most = 4
+    public static let most = 4
 
     /// A side of a page, where another page goes beside it.
-    enum Edge: String, Equatable, CaseIterable {
+    public enum Edge: String, Equatable, CaseIterable, Sendable {
         case left, right, top, bottom
 
         /// Left and right lie across; top and bottom down.
-        var across: Bool { self == .left || self == .right }
+        public var across: Bool { self == .left || self == .right }
         /// Before the page: on its left, or above it.
-        var before: Bool { self == .left || self == .top }
+        public var before: Bool { self == .left || self == .top }
     }
 
-    let id: UUID
+    public let id: UUID
     /// In the order they are read: lane by lane, and in each lane from its
     /// start (left, or top).
-    var tabs: [Tab.ID]
+    public var tabs: [UUID]
     /// The way the lanes go: across, each lane a column, or down, each a row.
-    var axis: Axis
+    public var axis: Axis
     /// How many pages each lane holds, in order, adding up to the pages.
     /// One each, the pages simply go along the axis.
-    var lanes: [Int]
+    public var lanes: [Int]
     /// Each lane's share of the stage along the axis, in order, adding up to
     /// 1. With a page in each lane, each page's share, as it always was.
-    var sizes: [Double]
+    public var sizes: [Double]
     /// Each page's share of its lane the other way, in the pages' order,
     /// those of a lane adding up to 1. A page alone in its lane has it all.
-    var across: [Double]
+    public var across: [Double]
     /// The page last focused, to come back to.
-    var focused: Tab.ID?
+    public var focused: UUID?
 
-    init(id: UUID = UUID(), tabs: [Tab.ID], axis: Axis = .horizontal,
-         sizes: [Double]? = nil, focused: Tab.ID? = nil,
-         lanes: [Int]? = nil, across: [Double]? = nil) {
+    public init(id: UUID = UUID(), tabs: [UUID], axis: Axis = .horizontal,
+                sizes: [Double]? = nil, focused: UUID? = nil,
+                lanes: [Int]? = nil, across: [Double]? = nil) {
         self.id = id
         self.tabs = tabs
         self.axis = axis
@@ -68,39 +68,39 @@ struct TabSplit: Identifiable, Equatable {
         normalize()
     }
 
-    init(left: Tab.ID, right: Tab.ID, fraction: Double = 0.5) {
+    public init(left: UUID, right: UUID, fraction: Double = 0.5) {
         self.init(tabs: [left, right], sizes: [fraction, 1 - fraction])
     }
 
     /// The first page: the split's place in the row.
-    var left: Tab.ID { tabs[0] }
+    public var left: UUID { tabs[0] }
     /// The last page.
-    var right: Tab.ID { tabs[tabs.count - 1] }
+    public var right: UUID { tabs[tabs.count - 1] }
 
     /// The first page's share.
-    var fraction: Double {
+    public var fraction: Double {
         get { sizes.first ?? 0.5 }
         set { if lanes.count == 2 { sizes = TabSplit.clamp([newValue, 1 - newValue]) } }
     }
 
     /// No room for another page.
-    var isFull: Bool { tabs.count >= TabSplit.most }
+    public var isFull: Bool { tabs.count >= TabSplit.most }
 
     /// Every page in a lane of its own: a row of pages along the axis, as
     /// every split was before they could be stacked.
-    var isFlat: Bool { lanes.allSatisfy { $0 == 1 } }
+    public var isFlat: Bool { lanes.allSatisfy { $0 == 1 } }
 
     /// Side by side and nothing else: the split there always was.
-    var isRow: Bool { isFlat && axis == .horizontal }
+    public var isRow: Bool { isFlat && axis == .horizontal }
 
     /// The pages of lane `lane`, as places in `tabs`.
-    func places(inLane lane: Int) -> Range<Int> {
+    public func places(inLane lane: Int) -> Range<Int> {
         let start = lanes.prefix(lane).reduce(0, +)
         return start..<(start + (lanes.indices.contains(lane) ? lanes[lane] : 0))
     }
 
     /// The lane the page at place `index` stands in, and its place in it.
-    func lane(of index: Int) -> (lane: Int, at: Int)? {
+    public func lane(of index: Int) -> (lane: Int, at: Int)? {
         var start = 0
         for (lane, count) in lanes.enumerated() {
             if index < start + count { return index >= start ? (lane, index - start) : nil }
@@ -109,26 +109,26 @@ struct TabSplit: Identifiable, Equatable {
         return nil
     }
 
-    func contains(_ tab: Tab.ID) -> Bool { tabs.contains(tab) }
+    public func contains(_ tab: UUID) -> Bool { tabs.contains(tab) }
 
     /// The page beside this one: the next to its right, or, for the last,
     /// the one to its left. Of two, the other one. Where the keys go when
     /// this one leaves.
-    func partner(of tab: Tab.ID) -> Tab.ID? {
+    public func partner(of tab: UUID) -> UUID? {
         guard let index = tabs.firstIndex(of: tab), tabs.count > 1 else { return nil }
         return index + 1 < tabs.count ? tabs[index + 1] : tabs[index - 1]
     }
 
     /// Whether `tab` stands before `other` in it (to the left, side by side).
-    func isBefore(_ tab: Tab.ID, _ other: Tab.ID?) -> Bool {
+    public func isBefore(_ tab: UUID, _ other: UUID?) -> Bool {
         guard let other, let a = tabs.firstIndex(of: tab), let b = tabs.firstIndex(of: other) else { return false }
         return a < b
     }
 
     /// Every page but this one, in order.
-    func others(than tab: Tab.ID) -> [Tab.ID] { tabs.filter { $0 != tab } }
+    public func others(than tab: UUID) -> [UUID] { tabs.filter { $0 != tab } }
 
-    mutating func replace(_ old: Tab.ID, with new: Tab.ID) {
+    public mutating func replace(_ old: UUID, with new: UUID) {
         tabs = tabs.map { $0 == old ? new : $0 }
         if focused == old { focused = new }
     }
@@ -139,7 +139,7 @@ struct TabSplit: Identifiable, Equatable {
     /// even, as each one coming in is given an equal share. Nothing when
     /// full, or already in it.
     @discardableResult
-    mutating func insert(_ tab: Tab.ID, beside neighbour: Tab.ID? = nil, before: Bool = false) -> Bool {
+    public mutating func insert(_ tab: UUID, beside neighbour: UUID? = nil, before: Bool = false) -> Bool {
         guard let neighbour, contains(neighbour) else {
             guard !isFull, !contains(tab) else { return false }
             tabs.append(tab)
@@ -160,7 +160,7 @@ struct TabSplit: Identifiable, Equatable {
     /// pages made even, the other lanes keeping their room. Nothing when
     /// full, or already in it.
     @discardableResult
-    mutating func insert(_ tab: Tab.ID, beside neighbour: Tab.ID, on edge: Edge) -> Bool {
+    public mutating func insert(_ tab: UUID, beside neighbour: UUID, on edge: Edge) -> Bool {
         guard !isFull, !contains(tab), let index = tabs.firstIndex(of: neighbour),
               let found = lane(of: index) else { return false }
         let lane = found.lane
@@ -190,12 +190,12 @@ struct TabSplit: Identifiable, Equatable {
     /// its own at that end); the other way only while every page has a lane
     /// of its own, which all become one lane beside it. A split already
     /// stacked both ways would need a third level for that.
-    func takesWhole(_ edge: Edge) -> Bool { !isFull && (alongLanes(edge) || isFlat) }
+    public func takesWhole(_ edge: Edge) -> Bool { !isFull && (alongLanes(edge) || isFlat) }
 
     /// A page added on `edge` of the whole split (see takesWhole): on the
     /// left of everything, under everything. The lanes are made even.
     @discardableResult
-    mutating func insert(_ tab: Tab.ID, onWhole edge: Edge) -> Bool {
+    public mutating func insert(_ tab: UUID, onWhole edge: Edge) -> Bool {
         guard takesWhole(edge), !contains(tab) else { return false }
         if alongLanes(edge) {
             if edge.before {
@@ -226,7 +226,7 @@ struct TabSplit: Identifiable, Equatable {
     /// (or one above the other), and those lanes one after the other. Nil
     /// past four pages, or when either is stacked the other way already, a
     /// layout three deep.
-    static func combine(_ base: TabSplit, _ added: TabSplit, on edge: Edge) -> TabSplit? {
+    public static func combine(_ base: TabSplit, _ added: TabSplit, on edge: Edge) -> TabSplit? {
         guard base.tabs.count + added.tabs.count <= most,
               Set(base.tabs).isDisjoint(with: added.tabs) else { return nil }
         let along: Axis = edge.across ? .horizontal : .vertical
@@ -242,7 +242,7 @@ struct TabSplit: Identifiable, Equatable {
     /// Its pages as lanes going along `axis`: its own lanes when it goes
     /// that way; one lane of them all when every page has a lane of its own
     /// the other way; nil when it is stacked both ways.
-    private func lanesGoing(_ axis: Axis) -> [(pages: [Tab.ID], shares: [Double], weight: Double)]? {
+    private func lanesGoing(_ axis: Axis) -> [(pages: [UUID], shares: [Double], weight: Double)]? {
         if tabs.count == 1 { return [([tabs[0]], [1], 1)] }
         if self.axis == axis {
             return lanes.indices.map { lane in
@@ -256,14 +256,14 @@ struct TabSplit: Identifiable, Equatable {
 
     /// Whether a page put on `edge` of another takes a lane of its own
     /// (the side the lanes run along) rather than joining that page's lane.
-    func alongLanes(_ edge: Edge) -> Bool { edge.across == (axis == .horizontal) }
+    public func alongLanes(_ edge: Edge) -> Bool { edge.across == (axis == .horizontal) }
 
     /// A page out of it: the others keep their order and their places, and
     /// its share goes to the others in its lane in proportion, or, alone in
     /// its lane, the lane's to the other lanes. Whether two or more are
     /// left — one alone is no split, and the caller lets it go.
     @discardableResult
-    mutating func remove(_ tab: Tab.ID) -> Bool {
+    public mutating func remove(_ tab: UUID) -> Bool {
         guard let index = tabs.firstIndex(of: tab) else { return tabs.count >= 2 }
         if let lane = lane(of: index)?.lane {
             tabs.remove(at: index)
@@ -289,7 +289,7 @@ struct TabSplit: Identifiable, Equatable {
     }
 
     /// Every lane and every page in it even.
-    mutating func makeEven() {
+    public mutating func makeEven() {
         sizes = TabSplit.even(lanes.count)
         across = lanes.flatMap { count in Array(repeating: 1 / Double(count), count: count) }
     }
@@ -330,7 +330,7 @@ struct TabSplit: Identifiable, Equatable {
 
     /// The order turned round: each page where its opposite was, the lanes
     /// and the pages in them mirrored, as Swap Pages turns a row of pages.
-    mutating func reverse() {
+    public mutating func reverse() {
         tabs.reverse()
         lanes.reverse()
         sizes.reverse()
@@ -339,10 +339,10 @@ struct TabSplit: Identifiable, Equatable {
 
     /// The narrowest share a page has, of `count`: a fifth of the stage
     /// for two, as it always was; a tenth for three or four.
-    static func least(_ count: Int) -> Double { count <= 2 ? 0.2 : 0.1 }
+    public static func least(_ count: Int) -> Double { count <= 2 ? 0.2 : 0.1 }
 
     /// No page narrower than its least share; shares that add up to 1.
-    static func clamp(_ sizes: [Double]) -> [Double] {
+    public static func clamp(_ sizes: [Double]) -> [Double] {
         if sizes.count == 2 {
             let first = min(0.8, max(0.2, sizes[0].isFinite ? sizes[0] : 0.5))
             return [first, 1 - first]
@@ -364,7 +364,7 @@ struct TabSplit: Identifiable, Equatable {
         return shares
     }
 
-    static func even(_ count: Int) -> [Double] {
+    public static func even(_ count: Int) -> [Double] {
         Array(repeating: 1 / Double(max(1, count)), count: count)
     }
 }
@@ -374,7 +374,7 @@ struct TabSplit: Identifiable, Equatable {
 extension TabSplit {
     /// A divider between pages: between two lanes, the whole way across the
     /// stage, or between two pages of one lane, the length of that lane.
-    enum Seam: Equatable {
+    public enum Seam: Equatable {
         /// After lane `index`.
         case lanes(Int)
         /// After the page at `index` in lane `lane`.
@@ -388,17 +388,17 @@ extension TabSplit {
     /// that, what one is short taken from the others in proportion to what
     /// they have over it. `sizes` and `across` in place of the split's own,
     /// for a divider held.
-    struct Geometry: Equatable {
-        var pages: [CGRect]
-        var seams: [(seam: Seam, frame: CGRect, upright: Bool)]
+    public struct Geometry: Equatable {
+        public var pages: [CGRect]
+        public var seams: [(seam: Seam, frame: CGRect, upright: Bool)]
 
-        static func == (a: Geometry, b: Geometry) -> Bool {
+        public static func == (a: Geometry, b: Geometry) -> Bool {
             a.pages == b.pages && a.seams.map(\.frame) == b.seams.map(\.frame)
         }
     }
 
-    func geometry(in size: CGSize, gutter: CGFloat, least: CGSize = .zero,
-                  sizes: [Double]? = nil, across: [Double]? = nil) -> Geometry {
+    public func geometry(in size: CGSize, gutter: CGFloat, least: CGSize = .zero,
+                         sizes: [Double]? = nil, across: [Double]? = nil) -> Geometry {
         let sizes = sizes.flatMap { $0.count == lanes.count ? $0 : nil } ?? self.sizes
         let across = across.flatMap { $0.count == tabs.count ? $0 : nil } ?? self.across
         let wide = axis == .horizontal
@@ -440,7 +440,7 @@ extension TabSplit {
     }
 
     /// Whether every page gets its least room in a stage `size` big.
-    func fits(in size: CGSize, gutter: CGFloat, least: CGSize) -> Bool {
+    public func fits(in size: CGSize, gutter: CGFloat, least: CGSize) -> Bool {
         let wide = axis == .horizontal
         let along = wide ? size.width : size.height
         let other = wide ? size.height : size.width
@@ -456,7 +456,7 @@ extension TabSplit {
     /// for that: what one is short is taken from the others in proportion
     /// to what they have over theirs. Of two, the first clamped between the
     /// least and the room less the least, as the divider always was.
-    static func lengths(_ shares: [Double], room: CGFloat, least: CGFloat) -> [CGFloat] {
+    public static func lengths(_ shares: [Double], room: CGFloat, least: CGFloat) -> [CGFloat] {
         guard !shares.isEmpty else { return [] }
         let room = max(0, room)
         if shares.count == 1 { return [room] }
