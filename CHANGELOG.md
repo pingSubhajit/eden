@@ -15,6 +15,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - On Mac, fill in a suggestion without opening it. Pressing Return on another device’s tab restores the space, reading mode and position just as clicking it does.
 - Private searches keep regular tabs, history, groups and synced tabs out of their results on all devices.
 
+- On iPhone, the page behind the title on Continue and Last closed cards
+  stays blurred as you scroll.
+
 - On iPad, the History toolbar has more room above it when the sidebar is open.
 
 - On iPhone and iPad, Eden opens on New Tab even if an older version
