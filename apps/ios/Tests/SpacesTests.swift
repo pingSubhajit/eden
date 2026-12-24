@@ -439,6 +439,45 @@ struct SpacesTests {
         #expect(next.draft != nil, "closing the last regular tab leaves New Tab across launches")
     }
 
+    @Test func closingTheLastTabDoesNotSelectALoadedPin() throws {
+        let browser = launch()
+        let tab = try #require(browser.active)
+        _ = tab.webView
+        tab.restore(url: a, title: "Page")
+        browser.pin(tab)
+        let other = browser.newTab(url: b)
+        browser.close(other)
+        #expect(browser.draft != nil)
+    }
+
+    @Test func anOldLastPinSelectionDoesNotKeepComingBack() throws {
+        let (browser, tabs) = try rows()
+        browser.newFolder(holding: tabs[2], named: "Reading")
+        browser.flush()
+        // Older versions saved the last pin as active even when nobody chose it.
+        let old = Browser.Session(tabs: browser.session.tabs, active: 2)
+        try JSONEncoder().encode(old).write(to: tabsFile)
+
+        let again = launch()
+        #expect(again.draft != nil)
+        #expect(again.shownPins.count == 3)
+        again.flush()
+        #expect(try session(Space.firstID).active == nil)
+        let last = try #require(again.tabs.last)
+        again.select(last)
+        again.flush()
+        let chosen = launch()
+        #expect(chosen.active?.pin == last.pin)
+
+        chosen.newTab()
+        #expect(chosen.underDraft?.pin == last.pin)
+        chosen.flush()
+        #expect(launch().draft != nil)
+        chosen.addSpace(named: "Work", sharesSignIns: true)
+        chosen.enter(Space.firstID)
+        #expect(chosen.draft != nil)
+    }
+
     @Test func aSharedPinIsEachSpacesOwnTab() throws {
         let (browser, tab) = try opened(a)
         browser.pin(tab)

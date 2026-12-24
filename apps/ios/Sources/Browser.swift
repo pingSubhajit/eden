@@ -272,6 +272,9 @@ final class Browser {
             let page = makeTab(owner)
             draft = page
             activeID = page.id
+            // Cancel can still return to the pin through beforeDraft.
+            // Leaving the space or relaunching should stay on New Tab.
+            if owner == .space(spaceID), underDraft?.pin != nil { selections[spaceID] = nil }
             return page
         }
         let tab = makeTab(owner)
@@ -614,17 +617,17 @@ final class Browser {
         tabs.remove(at: index)
         tab.close()
         if wasActive {
-            // Never a pin that sleeps: it would be woken for no more than
-            // being next to what went.
-            let awake = { (other: Tab) in !other.putAway && (other.pin == nil || other.isBuilt) }
-            let kin = { (other: Tab) in other.owner == tab.owner && awake(other) }
+            // A pin can still have a live page from an earlier visit.
+            // Picking it here would save it as the choice for next launch.
+            let open = { (other: Tab) in !other.putAway && other.pin == nil }
+            let kin = { (other: Tab) in other.owner == tab.owner && open(other) }
             if let next = tabs[index...].first(where: kin) ?? tabs.last(where: kin) {
                 activeID = next.id
             } else if tab.isPrivate {
                 // The page left for the private ones, whatever it is, else
-                // any other awake.
+                // another open tab.
                 activeID = selections[spaceID].flatMap { id in spaceTabs.first { $0.id == id && !$0.putAway } }?.id
-                    ?? spaceTabs.last(where: awake)?.id
+                    ?? spaceTabs.last(where: open)?.id
             } else {
                 activeID = nil
             }
@@ -1048,6 +1051,18 @@ final class Browser {
         }
         var tabs: [Entry]
         var active: Int?
+        /// Pins have a stable identity. An old position alone could be
+        /// the last pin Eden used to pick when no open tab was left.
+        var activePin: UUID?
+
+        var selectedIndex: Int? {
+            if let activePin { return tabs.firstIndex { $0.pinID == activePin } }
+            guard let active else { return nil }
+            if active == tabs.lastIndex(where: { $0.putAway != true }),
+               tabs.allSatisfy({ $0.pinID != nil || $0.putAway == true }) { return nil }
+            return active
+        }
+
         /// The menu keeps distinct pages longer than keyboard undo keeps
         /// individual closures. Preserve the old on-disk fields as well.
         nonisolated struct Closed: Codable, Equatable, Sendable {
@@ -1078,10 +1093,12 @@ final class Browser {
                                         putAway: tab.putAway ? true : nil, nickname: tab.nickname, group: tab.group) }
         }
         let front = selections[space].flatMap { id in kept.firstIndex { $0.id == id } }
+        let pin = front.flatMap { kept[$0].pin }
         // Only those still here: a group gone is never folded again.
         var seen = Set<UUID>()
         let folded = kept.compactMap(\.group?.id).filter { foldedGroups.contains($0) && seen.insert($0).inserted }
-        return Session(tabs: entries, active: front, closed: closedHere[space], closedTabs: closedTabs[space],
+        return Session(tabs: entries, active: pin == nil ? front : nil, activePin: pin,
+                       closed: closedHere[space], closedTabs: closedTabs[space],
                        folded: folded.isEmpty ? nil : folded)
     }
 
@@ -1148,6 +1165,7 @@ final class Browser {
         }
         foldedGroups.formUnion(read.folded ?? [])
         let owner = TabOwner.space(space)
+        let selected = read.selectedIndex
         for (index, entry) in read.tabs.enumerated() {
             guard var url = URL(string: entry.url) else { continue }
             let tab = makeTab(owner)
@@ -1167,14 +1185,16 @@ final class Browser {
             insert(tab, after: nil)
             // The one in front by its place among what was written, before
             // anything that no longer reads was dropped.
-            if index == read.active, !tab.putAway { selections[space] = tab.id }
+            if index == selected, !tab.putAway { selections[space] = tab.id }
         }
         // Only wake a pin if it was in front. With no saved selection,
         // use the last open tab, as when switching spaces.
         if selections[space] == nil {
             selections[space] = tabs.last { $0.owner == owner && $0.pin == nil && !$0.putAway }?.id
         }
-        written[space] = session(of: space)
+        // Compare the next save to the file we read, so an old automatic
+        // selection is cleared even when nothing else changes.
+        written[space] = read
     }
 
     /// Everything asked to be written, written now: the app is going to the

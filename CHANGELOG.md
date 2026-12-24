@@ -17,8 +17,9 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 - On iPad, the History toolbar has more room above it when the sidebar is open.
 
-- On iPhone and iPad, closing the last regular tab and reopening Eden
-  leaves you on New Tab instead of loading a resting pin.
+- On iPhone and iPad, Eden opens on New Tab even if an older version
+  picked the last pin after all regular tabs closed. A pin you choose
+  stays selected across launches until you leave it.
 
 - On iPhone and iPad, the toolbar keeps its blur when a page opens at launch.
 
