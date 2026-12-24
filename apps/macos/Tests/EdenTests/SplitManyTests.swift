@@ -13,43 +13,6 @@ final class SplitManyTests: XCTestCase {
         super.setUp()
     }
 
-    // MARK: - the model
-
-    func testInsertMakesEvenAndStopsAtFour() {
-        let ids = (0..<5).map { _ in UUID() }
-        var split = TabSplit(tabs: [ids[0], ids[1]], sizes: [0.3, 0.7])
-        XCTAssertTrue(split.insert(ids[2], beside: ids[0]))
-        XCTAssertEqual(split.tabs, [ids[0], ids[2], ids[1]], "after the page it went beside")
-        XCTAssertEqual(split.sizes, TabSplit.even(3), "each page coming in makes them even")
-        XCTAssertTrue(split.insert(ids[3], beside: ids[0], before: true))
-        XCTAssertEqual(split.tabs, [ids[3], ids[0], ids[2], ids[1]])
-        XCTAssertTrue(split.isFull)
-        XCTAssertFalse(split.insert(ids[4]), "no fifth")
-        XCTAssertFalse(split.insert(ids[0]), "no page twice")
-        XCTAssertEqual(split.tabs.count, TabSplit.most)
-    }
-
-    func testRemoveKeepsOrderAndSharesThenCollapses() {
-        let ids = (0..<3).map { _ in UUID() }
-        var split = TabSplit(tabs: ids, sizes: [0.5, 0.3, 0.2], focused: ids[1])
-        XCTAssertTrue(split.remove(ids[1]), "two left is still a split")
-        XCTAssertEqual(split.tabs, [ids[0], ids[2]])
-        XCTAssertEqual(split.sizes[0], 0.5 / 0.7, accuracy: 0.0001, "its share goes to the others in proportion")
-        XCTAssertEqual(split.sizes.reduce(0, +), 1, accuracy: 0.0001)
-        XCTAssertNil(split.focused, "the page that had the keys has gone")
-        XCTAssertFalse(split.remove(ids[0]), "one alone is no split")
-        XCTAssertEqual(split.tabs, [ids[2]])
-    }
-
-    func testClampKeepsEveryPageVisible() {
-        let shares = TabSplit.clamp([0.9, 0.05, 0.05])
-        XCTAssertEqual(shares.reduce(0, +), 1, accuracy: 0.0001)
-        XCTAssertTrue(shares.allSatisfy { $0 >= TabSplit.least(3) - 0.0001 }, "\(shares)")
-        let two = TabSplit.clamp([0.95, 0.05])
-        XCTAssertEqual(two[0], 0.8, accuracy: 0.0001, "two as it always was")
-        XCTAssertEqual(two[1], 0.2, accuracy: 0.0001)
-    }
-
     // MARK: - the file
 
     func testAnOldTwoPageRecordStillReads() throws {

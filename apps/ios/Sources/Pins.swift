@@ -165,6 +165,30 @@ final class PinStore {
         }
     }
 
+    /// These pins shown together as `split`, in this order, or no longer
+    /// together. This device's own, as the Mac's is its own.
+    func pair(_ ids: [UUID], as split: TabSplit?) {
+        let mine = Set(ids)
+        change { catalog in
+            func paired(_ defs: [PinDef]) -> [PinDef] {
+                let byID = Dictionary(defs.filter { mine.contains($0.id) }.map { ($0.id, $0) }) { first, _ in first }
+                var row = ids.compactMap { byID[$0] }.makeIterator()
+                return defs.map { def in
+                    guard mine.contains(def.id), var next = row.next() else { return def }
+                    next.pair = split?.id
+                    next.shape = next.id == ids.first ? split?.shape : nil
+                    return next
+                }
+            }
+            for space in catalog.bySpace.keys where owns(space) { catalog.bySpace[space] = paired(catalog.pins(of: space)) }
+            catalog.sharedByProfile[profile] = paired(catalog.shared(by: profile))
+        }
+    }
+
+    var hasPairs: Bool {
+        shared.contains { $0.pair != nil } || catalog.bySpace.contains { owns($0.key) && $0.value.contains { $0.pair != nil } }
+    }
+
     /// A pin gone, wherever it was kept.
     func remove(_ id: UUID) {
         change { catalog in
@@ -240,13 +264,6 @@ final class PinStore {
         }
     }
 
-    /// A new folder in `space`, holding the row `pin`, standing where the
-    /// row stood.
-    func addFolder(_ folder: PinFolder, holding pin: UUID, in space: UUID) {
-        changeFolders { $0[space, default: []].append(folder) }
-        file(pin, into: folder.id, in: space)
-    }
-
     /// A folder named anew.
     func renameFolder(_ id: UUID, to name: String) {
         changeFolders { folders in
@@ -274,7 +291,8 @@ final class PinStore {
         }
     }
 
-    /// A folder with nothing in it yet, last in its space.
+    /// A folder with nothing in it yet, last in its space. It stands where
+    /// its first row does (PinTree), once it has one.
     func addFolder(_ folder: PinFolder, in space: UUID) {
         changeFolders { $0[space, default: []].append(folder) }
     }
@@ -444,16 +462,32 @@ extension Browser {
         }
     }
 
-    /// A sync or a reopen can change the pin while confirmation is up.
-    /// Leave the pin attached until reconciliation discards its resting tab.
-    func deleteClosedPin(_ pin: ShownPin) {
-        guard let current = shownPins.first(where: { $0.id == pin.id }),
-              current.tab === pin.tab, current.def == pin.def, current.shared == pin.shared,
-              pin.tab.restsAtHome, !pin.tab.isBuilt, pin.tab.id != activeID else { return }
-        if let home = pin.def.homeURL { removePendingPage(home) }
-        pins.remove(pin.id)
+    /// The pin a tab is, with those it is shown with. None for a tab that
+    /// is no pin.
+    func shownPins(with tab: Tab) -> [ShownPin] {
+        pages(with: tab).compactMap { tab in
+            pinDef(of: tab).map { ShownPin(def: $0, tab: tab, shared: pins.isShared($0.id)) }
+        }
+    }
+
+    /// The pins asked about, and no others. A sync or a reopen can change one
+    /// while confirmation is up: then nothing is deleted.
+    /// Leave each attached until reconciliation discards its resting tab.
+    func deleteClosedPins(_ asked: [ShownPin]) {
+        let shown = Dictionary(shownPins.map { ($0.id, $0) }) { first, _ in first }
+        guard asked.allSatisfy({ pin in
+            guard let now = shown[pin.id] else { return false }
+            return now.tab === pin.tab && now.def == pin.def && now.shared == pin.shared && isClosed(now.tab)
+        }) else { return }
+        for pin in asked {
+            if let home = pin.def.homeURL { removePendingPage(home) }
+            pins.remove(pin.id)
+        }
         pinsChanged()
     }
+
+    /// A pin's page at rest, with nothing on it to lose.
+    func isClosed(_ tab: Tab) -> Bool { tab.restsAtHome && !tab.isBuilt && tab.id != activeID }
 
     /// Whether the space in front has anything to show among its pins: a
     /// pin with its tab, or a folder, an empty one too, so it can still be
@@ -471,14 +505,16 @@ extension Browser {
 
     /// A new folder holding the row, where the row stood.
     func newFolder(holding tab: Tab, named name: String) {
-        guard canFile(tab), let id = tab.pin, case .space(let space) = tab.owner else { return }
-        pins.addFolder(PinFolder(name: PinFolder.name(name)), holding: id, in: space)
+        guard canFile(tab), case .space(let space) = tab.owner else { return }
+        let folder = PinFolder(name: PinFolder.name(name))
+        pins.addFolder(folder, in: space)
+        file(tab, into: folder.id)
     }
 
     /// The row into a folder of its space, or out of the one it is in (nil).
     func file(_ tab: Tab, into folder: UUID?) {
-        guard canFile(tab), let id = tab.pin, case .space(let space) = tab.owner else { return }
-        pins.file(id, into: folder, in: space)
+        guard canFile(tab), case .space(let space) = tab.owner else { return }
+        eachPin(with: tab) { pins.file($0, into: folder, in: space) }
     }
 
     func renameFolder(_ id: UUID, to name: String) {
@@ -502,7 +538,30 @@ extension Browser {
     static func samePage(_ one: URL?, _ other: URL?) -> Bool { PinDef.samePage(one, other) }
 
     /// Whether a tab's page can be pinned: an ordinary tab, on a web page.
+    /// Shown with others, all of them can or none.
     func canPin(_ tab: Tab) -> Bool {
-        !tab.isPrivate && tab.pin == nil && Continuity.page(tab.url) != nil
+        let pages = pages(with: tab)
+        return pages.allSatisfy { !$0.isPrivate && $0.pin == nil && Continuity.page($0.url) != nil } && lentPins(for: pages) != nil
+    }
+
+    /// The pins a split's pages have already, each lent its page and at rest
+    /// since (Splits.swift): pinned whole, the split takes them back. Nil
+    /// when a page is there twice, or its pin is in use or every space's:
+    /// two pins of one page become one when they sync, and the split would
+    /// lose a page.
+    func lentPins(for pages: [Tab]) -> [Tab.ID: UUID]? {
+        guard pages.count > 1, let owner = pages.first?.owner, case .space(let space) = owner else { return [:] }
+        let homes = Dictionary(grouping: pins.row(in: space, showingShared: true)) { $0.homeURL.map(PinDef.page) }
+        var seen = Set<String>(), lent: [Tab.ID: UUID] = [:]
+        for tab in pages {
+            guard let page = tab.url.map(PinDef.page), seen.insert(page).inserted else { return nil }
+            guard let pins = homes[page] else { continue }
+            // Whether it is shown with others is asked of the splits: a pin
+            // whose partner was deleted elsewhere still says it has one.
+            guard pins.count == 1, let pin = pins.first, !self.pins.isShared(pin.id),
+                  let resting = untouchedTab(for: pin.id, of: owner), split(of: resting) == nil else { return nil }
+            lent[tab.id] = pin.id
+        }
+        return lent
     }
 }

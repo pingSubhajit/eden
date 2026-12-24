@@ -1,4 +1,5 @@
 import AppKit
+import EdenCore
 import SwiftUI
 
 /// The page area while Split View is on: the AppKit stage that holds the
@@ -148,7 +149,7 @@ struct SplitDropHint: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if has(.left) { edge } else { Color.clear.frame(width: TabDrag.band(for: width)) }
+            if has(.left) { edge } else { Color.clear.frame(width: SplitDrop.band(forWidth: width)) }
             if TabDrag.stacks(height: height), has(.top) || has(.bottom) {
                 VStack(spacing: 0) {
                     if has(.top) { stack }
@@ -159,7 +160,7 @@ struct SplitDropHint: View {
             } else {
                 Spacer(minLength: 0)
             }
-            if has(.right) { edge } else { Color.clear.frame(width: TabDrag.band(for: width)) }
+            if has(.right) { edge } else { Color.clear.frame(width: SplitDrop.band(forWidth: width)) }
         }
     }
 
@@ -169,7 +170,7 @@ struct SplitDropHint: View {
                 .font(.system(size: 15, weight: .medium))
         }
         .padding(6)
-        .frame(width: TabDrag.band(for: width))
+        .frame(width: SplitDrop.band(forWidth: width))
     }
 
     private var stack: some View {
@@ -178,7 +179,7 @@ struct SplitDropHint: View {
                 .font(.system(size: 15, weight: .medium))
         }
         .padding(6)
-        .frame(height: TabDrag.downBand(for: height))
+        .frame(height: SplitDrop.band(forHeight: height))
     }
 }
 

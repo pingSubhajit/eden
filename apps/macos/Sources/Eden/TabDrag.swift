@@ -144,73 +144,18 @@ final class TabDrag: ObservableObject {
     /// The drag is down the column, where tabs can be dropped onto tabs.
     private var inColumn = false
 
-    /// A page's sides split it, a band of either side two fifths of its
-    /// width, and no narrower than this: only a strip down the middle,
-    /// crossed on the way elsewhere, splits nothing. A quarter of the width
-    /// was too little: a split often showed only once the tab was right at
-    /// the page's edge.
-    nonisolated static let band: CGFloat = 120
-    nonisolated static let bandShare: CGFloat = 0.4
-
-    /// The band of either side of a page `width` wide that splits it: as
-    /// drawn (SplitDropHint) and as read (match), never more than half.
-    nonisolated static func band(for width: CGFloat) -> CGFloat {
-        min(width / 2, max(band, width * bandShare))
-    }
-
-    /// The side of a page from `minX` to `maxX` that a hand at `x` would
-    /// split, nil over the middle. The side already shown keeps `slack`
-    /// more before it lets go.
-    /// Left or right only, along a line from `minX` to `maxX`.
-    nonisolated static func side(at x: CGFloat, from minX: CGFloat, to maxX: CGFloat, shown: Side? = nil) -> Side? {
-        guard x >= minX, x <= maxX else { return nil }
-        let band = band(for: maxX - minX)
-        if x <= minX + band + (shown == .left ? slack : 0) { return .left }
-        if x >= maxX - band - (shown == .right ? slack : 0) { return .right }
-        return nil
-    }
-    /// How far out of the band the pointer goes before a shown split lets go.
-    nonisolated static let slack: CGFloat = 20
-
-    /// The band along a page's top or bottom that stacks a page there:
-    /// under a fifth of its height, no less than `downBand`, never
-    /// more than half. Much narrower than the sides', which split it side
-    /// by side, the way most pages are split: a tab carried in from the
-    /// column at a row's height, or to the middle for a window of its own,
-    /// passes over the top of the page and shouldn't stack it there.
-    nonisolated static let downBand: CGFloat = 64
-    nonisolated static let downShare: CGFloat = 0.18
-
-    nonisolated static func downBand(for height: CGFloat) -> CGFloat {
-        min(height / 2, max(downBand, height * downShare))
-    }
-
     /// Whether a page `height` tall has room for two, one above the other.
     nonisolated static func stacks(height: CGFloat) -> Bool {
         height >= 2 * 160 + 7
     }
 
     /// The side of a page `frame` (in screen points, its top the maximum y)
-    /// that a hand at `point` would put a page on, nil over the middle: the
-    /// band it is least deep into, of the sides' bands it is in.
-    /// The side already shown keeps `slack` more before it lets go.
-    /// `stacks`: the top and bottom count too.
-    nonisolated static func edge(at point: CGPoint, in frame: CGRect, shown: Side? = nil, stacks: Bool = true,
-                                 allowed: Set<Side>? = nil) -> Side? {
-        guard point.x >= frame.minX, point.x <= frame.maxX, point.y >= frame.minY, point.y <= frame.maxY else { return nil }
-        let across = band(for: frame.width)
-        let down = downBand(for: frame.height)
-        var sides: [(Side, CGFloat, CGFloat)] = [
-            (.left, point.x - frame.minX, across), (.right, frame.maxX - point.x, across),
-        ]
-        if stacks { sides += [(.top, frame.maxY - point.y, down), (.bottom, point.y - frame.minY, down)] }
-        if let allowed { sides = sides.filter { allowed.contains($0.0) } }
-        let inside = sides.compactMap { side, depth, band -> (Side, CGFloat)? in
-            let reach = band + (shown == side ? slack : 0)
-            return depth <= reach ? (side, depth / max(1, band)) : nil
-        }
-        // The side shown wins a tie, so the hand on a corner doesn't flicker.
-        return inside.min { a, b in a.1 == b.1 ? a.0 == shown : a.1 < b.1 }?.0
+    /// that a hand at `point` would put a page on (see SplitDrop).
+    nonisolated static func edge(at point: CGPoint, in frame: CGRect, shown: Side?, allowed: Set<Side>?) -> Side? {
+        var sides = allowed ?? Set(Side.allCases)
+        if !stacks(height: frame.height) { sides.subtract([.top, .bottom]) }
+        return SplitDrop.edge(at: CGPoint(x: point.x - frame.minX, y: frame.maxY - point.y), in: frame.size,
+                              shown: shown, allowed: sides)
     }
     /// The pointer at rest in a band — moved less than this in `still` — is
     /// what shows the split. No fixed wait, and no flicker from a tab
@@ -580,8 +525,7 @@ final class TabDrag: ObservableObject {
             }
             // The side shown keeps a little more room before it lets go.
             let shown = preview.flatMap { pair(of: $0.targetID, browser: browser) == pair(of: page.id, browser: browser) ? $0.side : nil }
-            if let edge = TabDrag.edge(at: point, in: frame, shown: shown,
-                                       stacks: TabDrag.stacks(height: frame.height), allowed: allowed) {
+            if let edge = TabDrag.edge(at: point, in: frame, shown: shown, allowed: allowed) {
                 // Over the same split, the page named is the one shown, so
                 // moving between its pages doesn't show it again.
                 if let shown = preview, shown.side == edge, allowed != nil,

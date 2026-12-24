@@ -125,6 +125,15 @@ extension PinTile {
     static func label(_ pin: ShownPin) -> String {
         pin.shared ? "\(pin.def.label), pinned in every space" : "\(pin.def.label), pinned"
     }
+
+    /// As one place for all the pages it is shown with.
+    static func label(_ pin: ShownPin, in browser: Browser) -> String {
+        browser.split(of: pin.tab) == nil ? label(pin) : "\(names(pin, in: browser)), pinned in Split View"
+    }
+
+    static func names(_ pin: ShownPin, in browser: Browser) -> String {
+        browser.shownPins(with: pin.tab).map(\.def.label).formatted(.list(type: .and))
+    }
 }
 
 // MARK: - a folder opened
@@ -143,21 +152,22 @@ struct PinFolderSheet: View {
         let found = browser.pinFolder(folder)
         NavigationStack {
             List {
-                ForEach(found?.rows ?? []) { pin in
+                ForEach(found?.rows.filter { browser.leads($0.tab) } ?? []) { pin in
+                    let live = browser.pages(with: pin.tab).contains { $0.id == browser.activeID }
                     Button {
                         Feel.tick.play()
-                        browser.select(pin.tab)
+                        browser.select(browser.lastPage(with: pin.tab))
                         dismiss()
                         picked()
                     } label: {
-                        PinRow(pin: pin, live: pin.tab.id == browser.activeID)
+                        PinRow(browser: browser, pin: pin, live: live)
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
                         PinActions(onClose: { dismiss() }, browser: browser, tab: pin.tab, asking: $asking)
                     }
-                    .accessibilityLabel(PinTile.label(pin))
-                    .accessibilityAddTraits(pin.tab.id == browser.activeID ? .isSelected : [])
+                    .accessibilityLabel(PinTile.label(pin, in: browser))
+                    .accessibilityAddTraits(live ? .isSelected : [])
                     .accessibilityIdentifier("folder-pin-\(pin.id.uuidString)")
                 }
             }
@@ -191,20 +201,24 @@ struct PinFolderSheet: View {
 }
 
 /// A pinned row as a list shows it, as the start page shows a place: its
-/// site's icon in a small tile, its name, its address under it.
+/// site's icon in a small tile, its name, its address under it. Shown with
+/// others, all their icons and names.
 struct PinRow: View {
+    let browser: Browser
     let pin: ShownPin
     let live: Bool
 
     var body: some View {
+        let split = browser.split(of: pin.tab)
         HStack(spacing: 12) {
-            PinMark(pin: pin, size: 18)
-                .frame(width: 34, height: 34)
+            Group {
+                if let split { SplitIcons(browser: browser, split: split) } else { PinMark(pin: pin, size: 18).frame(width: 34, height: 34) }
+            }
                 .background(live ? Palette.pinLive : Palette.wash,
                             in: RoundedRectangle(cornerRadius: Radius.icon, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
-                Text(pin.def.label).lineLimit(1)
-                if let home = pin.def.homeURL {
+                Text(PinTile.names(pin, in: browser)).lineLimit(1)
+                if split == nil, let home = pin.def.homeURL {
                     Text(Address.pretty(home)).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
@@ -402,14 +416,15 @@ struct DeckShortcuts: View {
 }
 
 extension View {
-    func deletePinQuestion(_ target: Binding<ShownPin?>, browser: Browser) -> some View {
-        self.alert("Delete Pin?",
+    func deletePinQuestion(_ target: Binding<[ShownPin]?>, browser: Browser) -> some View {
+        let names = target.wrappedValue?.map { "“\($0.def.label)”" } ?? []
+        return self.alert(names.count > 1 ? "Delete Pins?" : "Delete Pin?",
                isPresented: Binding(get: { target.wrappedValue != nil }, set: { if !$0 { target.wrappedValue = nil } }),
-               presenting: target.wrappedValue) { pin in
-            Button("Delete Pin", role: .destructive) { browser.deleteClosedPin(pin) }
+               presenting: target.wrappedValue) { pins in
+            Button(names.count > 1 ? "Delete Pins" : "Delete Pin", role: .destructive) { browser.deleteClosedPins(pins) }
             Button("Cancel", role: .cancel) {}
-        } message: { pin in
-            Text("This removes “\(pin.def.label)” from everywhere it’s pinned, including synced devices.")
+        } message: { _ in
+            Text("This removes \(names.formatted(.list(type: .and))) from everywhere \(names.count > 1 ? "they’re" : "it’s") pinned, including synced devices.")
         }
     }
 }

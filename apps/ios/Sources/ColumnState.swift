@@ -93,12 +93,24 @@ final class ColumnState {
     var swiped: CGFloat?
     var renaming: Tab?
     var asking: PinAsk?
-    var deletingPin: ShownPin?
+    var deletingPins: [ShownPin]?
     var askingGroup: GroupAsk?
+
+    /// Something of the column's is being carried, over the column or not:
+    /// the page then shows where it can be split (SplitDropLayer).
+    var dragging = false
+    /// The edge of the pages it would go on, let go now.
+    var edge: TabSplit.Edge?
+
+    /// The tab carried, for a page to be split with it.
+    func carriedTab(in browser: Browser) -> UUID? {
+        guard dragging, let lifted, lifted.space == browser.spaceID, case .tab(let id) = lifted.cargo else { return nil }
+        return id
+    }
 
     /// What a finger has lifted, which may only open its menu: carried once
     /// it comes over the column.
-    @ObservationIgnored private var lifted: (cargo: ColumnCargo, space: UUID)?
+    @ObservationIgnored private var lifted: (cargo: ColumnCargo, space: UUID, pages: [Lifted])?
     /// Folded blocks opened by holding something over them, to be folded
     /// again if it goes somewhere else.
     @ObservationIgnored private var sprung: Set<UUID> = []
@@ -109,16 +121,50 @@ final class ColumnState {
     // MARK: - carrying
 
     /// What a row gives a drag: its page's address for anywhere, and that it
-    /// is a row of this column for the column itself.
-    func lift(_ cargo: ColumnCargo, from space: UUID, page: URL?) -> NSItemProvider {
-        lifted = (cargo, space)
+    /// is a row of this column for the column itself. On iPad other apps are
+    /// given the address as words: given a link, iPadOS opens it in a new
+    /// window at the screen's edge, just where a tab is let go to split the
+    /// page.
+    func lift(_ cargo: ColumnCargo, from space: UUID, page: URL?, in browser: Browser) -> NSItemProvider {
+        lifted = (cargo, space, Self.pages(of: cargo, from: space, in: browser))
         let provider = NSItemProvider()
         provider.registerDataRepresentation(for: .columnCargo, visibility: .ownProcess) { done in
             done(Data(), nil)
             return nil
         }
-        if let page { provider.registerObject(page as NSURL, visibility: .all) }
+        if let page {
+            let splits = DeviceTabs.Kind.here == .ipad
+            provider.registerObject(page as NSURL, visibility: splits ? .ownProcess : .all)
+            if splits { provider.registerObject(page.absoluteString as NSString, visibility: .all) }
+        }
         return provider
+    }
+
+    /// Whether what is let go of is what was picked up: a sync can put a tab
+    /// with others meanwhile, or another pin in a folder, or take them away,
+    /// and they aren't to be pinned or unpinned with it unasked.
+    func isAsLifted(in browser: Browser) -> Bool {
+        lifted.map { Self.pages(of: $0.cargo, from: $0.space, in: browser) == $0.pages } ?? true
+    }
+
+    /// A page picked up, and the pin it was then.
+    private struct Lifted: Equatable {
+        let id: UUID
+        let pin: UUID?
+        let shared: Bool
+    }
+
+    private static func pages(of cargo: ColumnCargo, from space: UUID, in browser: Browser) -> [Lifted] {
+        let pages: [Tab]
+        switch cargo {
+        case .tab(let id):
+            pages = browser.tabs.first { $0.id == id }.map(browser.pages(with:)) ?? []
+        case .block(let id):
+            let holding = browser.columnHolding(in: space)
+            let rows = holding.contents.block(id)?.rows ?? []
+            pages = rows.flatMap(holding.contents.pages).compactMap { holding.tabs[$0] }
+        }
+        return pages.map { .init(id: $0.id, pin: $0.pin, shared: $0.pin.map(browser.pins.isShared) ?? false) }
     }
 
     /// Something has come over the column of `space`: a row of its own, or a
@@ -163,6 +209,8 @@ final class ColumnState {
         foldSprung(keeping: block, in: browser)
         lifted = nil
         carry = nil
+        dragging = false
+        edge = nil
     }
 
     private func foldSprung(keeping block: UUID?, in browser: Browser) {

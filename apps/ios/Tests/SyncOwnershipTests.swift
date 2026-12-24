@@ -422,7 +422,7 @@ struct SyncOwnershipTests {
         defer { withExtendedLifetime(syncing) {} }
         let before = held
         let pin = try #require(browser.shownPins.first { $0.def.id == mail.id })
-        browser.unpin(pin.tab)
+        browser.unpin([pin])
         await cloud.refresh()
         let personal = Syncing.personal + "/"
         let gone = personal + SyncItems.pinKey(Space.firstID.uuidString, mail.id)

@@ -140,7 +140,8 @@ struct ColumnPage: View {
 
     /// The tab that has come to the front brought into sight, when it isn't.
     private func reveal(_ front: UUID?, in plan: ColumnPlan, gliding: Bool) {
-        guard let front, column.carry == nil, let frame = plan.frame(of: .tab(front)) else { return }
+        guard let front, column.carry == nil,
+              let frame = plan.lines.first(where: { $0.pages.contains(front) })?.frame else { return }
         let y: CGFloat
         if frame.minY < scrolled.y {
             y = max(0, frame.minY - Self.clear)
@@ -208,13 +209,14 @@ struct ColumnPage: View {
         .environment(\.blockColour, line.block.map { blockColour($0, in: holding) } ?? headingColour(line.id, holding))
         .environment(\.lineSize, line.frame.size)
         .modifier(Lifts(column: column, browser: browser, space: space, cargo: isCarried ? carry?.cargo : cargo,
-                        page: pageAddress(line, holding: holding), width: line.frame.width, isSquare: line.isSquare) {
+                        page: pageAddress(line, holding: holding), size: line.frame.size, isSquare: line.isSquare) {
             LineFace(line: line, page: self, holding: holding, isPreview: true)
         })
     }
 
     private func selectionTab(_ line: ColumnPlan.Line, holding: ColumnHolding) -> Tab? {
-        if case .tab(let id) = line.id { return holding.tabs[id] }
+        // The rows of a split are picked one by one (SplitRow).
+        if case .tab(let id) = line.id, line.pages.count == 1 || line.isSquare { return holding.tabs[id] }
         return nil
     }
 
@@ -276,7 +278,7 @@ private struct Lifts<Preview: View>: ViewModifier {
     let space: UUID
     let cargo: ColumnCargo?
     let page: URL?
-    let width: CGFloat
+    let size: CGSize
     let isSquare: Bool
     @ViewBuilder let preview: () -> Preview
     @Environment(\.colorScheme) private var scheme
@@ -290,18 +292,23 @@ private struct Lifts<Preview: View>: ViewModifier {
                         // Another device's page: a link, wherever it goes.
                         return page.map { NSItemProvider(object: $0 as NSURL) } ?? NSItemProvider()
                     }
-                    return column.lift(cargo, from: space, page: page)
+                    return column.lift(cargo, from: space, page: page, in: browser)
                 } preview: {
                     let shape = RoundedRectangle(cornerRadius: isSquare ? Radius.pin : ColumnLook.radius, style: .continuous)
                     preview()
-                        .frame(width: width, height: isSquare ? 50 : 44)
+                        .frame(width: size.width, height: size.height)
                         .background(ChromeGround.base, in: shape)
                         .contentShape(.dragPreview, shape)
                         .environment(\.colorScheme, scheme)
                         .environment(\.greys, .plain)
                 }
                 .onDragSessionUpdated { session in
-                    if case .ended = session.phase, cargo != nil { column.end(in: browser) }
+                    guard cargo != nil else { return }
+                    switch session.phase {
+                    case .active: column.dragging = true
+                    case .ended: column.end(in: browser)
+                    default: break
+                    }
                 }
         } else {
             content
@@ -348,7 +355,7 @@ private struct ColumnDrop: DropDelegate {
 
     func performDrop(info: DropInfo) -> Bool {
         let previous = column.carry?.device
-        guard validateDrop(info: info), move(info), let carry = column.carry else {
+        guard validateDrop(info: info), move(info), let carry = column.carry, carry.isLink || column.isAsLifted(in: browser) else {
             column.end(in: browser)
             return false
         }
@@ -360,8 +367,8 @@ private struct ColumnDrop: DropDelegate {
         }
         if let device = carry.device {
             column.end(in: browser)
-            guard space == browser.spaceID else { return false }
-            browser.sendDraggedTab(carry.cargo.id, to: device)
+            guard space == browser.spaceID, let tab = browser.tabs.first(where: { $0.id == carry.cargo.id }) else { return false }
+            for page in browser.pages(with: tab) { browser.sendDraggedTab(page.id, to: device) }
             return true
         }
         guard let place = carry.place else {
@@ -455,7 +462,15 @@ private struct LineFace: View {
             if let tab = holding.tabs[id] {
                 let live = tab.id == browser.activeID && !isPreview
                 if line.isSquare, let pin = holding.pins[id] {
-                    ColumnSquare(browser: browser, column: column, pin: pin, live: live)
+                    ColumnSquare(browser: browser, column: column, pin: pin, live: !isPreview && line.pages.contains { $0 == browser.activeID },
+                                 split: line.pages.count > 1 ? browser.split(of: tab) : nil)
+                } else if line.pages.count > 1 {
+                    SplitRow(pages: line.pages.compactMap { holding.tabs[$0] }) { tab in
+                        ColumnRow(browser: browser, column: column, tab: tab, pin: holding.pins[tab.id],
+                                  live: tab.id == browser.activeID && !isPreview, isPreview: isPreview)
+                            .modifier(SelectionClick(tab: tab, browser: browser, column: column))
+                    }
+                    .modifier(PrivateRow(on: tab.isPrivate))
                 } else {
                     ColumnRow(browser: browser, column: column, tab: tab, pin: holding.pins[id], live: live,
                               isPreview: isPreview)
@@ -793,6 +808,62 @@ private struct ColumnRow: View {
     }
 }
 
+/// Tabs shown together: one piece of the column, a line for each page.
+private struct SplitRow<Row: View>: View {
+    let pages: [Tab]
+    @ViewBuilder let row: (Tab) -> Row
+    @Environment(\.greys) private var greys
+    @Environment(\.blockColour) private var block
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: ColumnLook.radius, style: .continuous)
+        let edge = greys.strong ? greys.faint : block?.edge ?? greys.faint
+        VStack(spacing: 0) {
+            ForEach(Array(pages.enumerated()), id: \.element.id) { index, tab in
+                row(tab)
+                    .overlay(alignment: .top) {
+                        if index > 0 { edge.opacity(0.5).frame(height: 0.5).padding(.horizontal, ColumnLook.edge) }
+                    }
+            }
+        }
+        .background { shape.fill(greys.tile) }
+        .overlay { shape.strokeBorder(edge, lineWidth: 0.5).allowsHitTesting(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Split View, \(pages.count) tabs")
+    }
+}
+
+/// The icons of a split pinned whole, in one square: each where its page
+/// stands, evenly, a square being too small for the shares to mean much.
+struct SplitIcons: View {
+    let browser: Browser
+    let split: TabSplit
+
+    var body: some View {
+        GeometryReader { room in
+            let frames = even.geometry(in: room.size, gutter: 3).pages
+            let side = min(split.tabs.count > 2 ? 14 : 18, frames.map { min($0.width, $0.height) }.min() ?? 0)
+            ForEach(Array(zip(pins, frames)), id: \.0.id) { pin, frame in
+                PinFace(pin: pin, size: side).position(x: frame.midX, y: frame.midY)
+            }
+        }
+        .frame(width: 44, height: 40)
+    }
+
+    private var pins: [ShownPin] {
+        split.tabs.compactMap { id in
+            guard let tab = browser.tabs.first(where: { $0.id == id }), let def = browser.pinDef(of: tab) else { return nil }
+            return ShownPin(def: def, tab: tab, shared: browser.pins.isShared(def.id))
+        }
+    }
+
+    private var even: TabSplit {
+        var even = split
+        even.makeEven()
+        return even
+    }
+}
+
 /// A pinned square: its site's icon, or a ring while its page loads, lit in
 /// the icon's own colour while its tab is in front.
 private struct ColumnSquare: View {
@@ -800,11 +871,15 @@ private struct ColumnSquare: View {
     let column: ColumnState
     let pin: ShownPin
     let live: Bool
+    /// The pages it is pinned with, shown together.
+    var split: TabSplit?
     @State private var hovering = false
     @Environment(\.greys) private var greys
 
+    private var tab: Tab { browser.lastPage(with: pin.tab) }
+
     private var accent: Color? {
-        guard live, let icon = SiteIcons.shared.icon(for: pin) else { return nil }
+        guard live, split == nil, let icon = SiteIcons.shared.icon(for: pin) else { return nil }
         return SiteIcons.shared.accent(of: icon)
     }
 
@@ -816,10 +891,12 @@ private struct ColumnSquare: View {
                 return
             }
             // Pressed again, it goes back to its page, as on the Mac.
-            if live { browser.goHome(pin.tab) } else { browser.select(pin.tab) }
+            if live { browser.goHome(tab) } else { browser.select(tab) }
             column.pick()
         } label: {
-            PinFace(pin: pin, size: 22)
+            Group {
+                if let split { SplitIcons(browser: browser, split: split) } else { PinFace(pin: pin, size: 22) }
+            }
                 .foregroundStyle(live ? Palette.ink : greys.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background {
@@ -842,9 +919,12 @@ private struct ColumnSquare: View {
         } preview: {
             TabGlance(tab: pin.tab, title: pin.def.label)
         }
-        .accessibilityLabel(PinTile.label(pin))
+        .accessibilityLabel(PinTile.label(pin, in: browser))
         .accessibilityAddTraits((column.selecting ? column.selected.contains(pin.tab.id) : live) ? .isSelected : [])
-        .accessibilityActions { Button("Close Tab") { browser.closeWithUndo(pin.tab) } }
+        .accessibilityActions {
+            let pages = browser.pages(with: pin.tab)
+            Button(pages.count > 1 ? "Close Pages" : "Close Tab") { browser.closeWithUndo(pages) }
+        }
         .accessibilityIdentifier("sidebar-pin-\(pin.id.uuidString)")
     }
 }
@@ -1228,8 +1308,11 @@ private struct PinMenu: View {
         }
         SelectItem(browser: browser, column: column, tab: tab)
         PinActions(browser: browser, tab: tab, asking: Bindable(column).asking)
-        if tab.restsAtHome, !tab.isBuilt, tab.id != browser.activeID {
-            Button("Delete Pin…", systemImage: "trash", role: .destructive) { column.deletingPin = pin }
+        if let split = browser.splitAction(for: tab) { TabActionItems(actions: [split]) }
+        // A split pinned whole is one place here, and goes whole.
+        let pins = browser.shownPins(with: tab)
+        if pins.allSatisfy({ browser.isClosed($0.tab) }) {
+            Button(pins.count > 1 ? "Delete Pins…" : "Delete Pin…", systemImage: "trash", role: .destructive) { column.deletingPins = pins }
         }
     }
 }

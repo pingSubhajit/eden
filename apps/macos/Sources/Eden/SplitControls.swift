@@ -1,3 +1,4 @@
+import EdenCore
 import SwiftUI
 
 /// The capsule itself, over the top of one page of a split.
@@ -8,13 +9,8 @@ struct SplitPaneControls: View {
     let index: Int
     let count: Int
 
-    /// Within a lane the pages run across the split's main direction.
     private func arrow(_ step: Int) -> TabSplit.Edge {
-        guard let pair = browser.split(for: tab) else { return step < 0 ? .left : .right }
-        let sameLane = pair.lane(of: index)?.lane == pair.lane(of: index + step)?.lane
-        let horizontal = (pair.axis == .horizontal) != sameLane
-        if horizontal { return step < 0 ? .left : .right }
-        return step < 0 ? .top : .bottom
+        browser.split(for: tab)?.edge(from: index, by: step) ?? (step < 0 ? .left : .right)
     }
 
     private func move(_ step: Int) -> some View {

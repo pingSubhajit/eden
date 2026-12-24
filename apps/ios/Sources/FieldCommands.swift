@@ -69,10 +69,13 @@ enum FieldCommands {
             let page = PageActions(browser: browser, tab: tab, show: { _ in })
             let keys: [PageAction: String] = [.back: "⌘[", .forward: "⌘]", .copyLink: "⇧⌘C", .reload: "⌘R",
                                                .pin: "⌘D", .find: "⌘F", .reading: "⇧⌘R", .closeTab: "⌘W"]
-            if page.pinned, matches("Unpin Tab") {
-                add("unpin:\(tab.id)", "Unpin Tab", "⌘D") { _ in
+            let unpin = "Unpin \(browser.pinKind(tab))"
+            if page.pinned, matches(unpin) {
+                let pins = browser.shownPins(with: tab)
+                // Its id says which, so one picked after they changed is none.
+                add("unpin:" + pins.map { "\($0.id) \($0.shared)" }.joined(separator: ","), unpin, "⌘D") { _ in
                     browser.select(tab)
-                    browser.unpin(tab)
+                    browser.unpin(pins)
                 }
             }
             for (step, name, key) in [(1, "Next Tab", "⇧⌘]"), (-1, "Previous Tab", "⇧⌘[")] where matches(name) {

@@ -20,7 +20,7 @@ final class PageSwipe: UISwipeGestureRecognizer, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-        guard let tab, let browser = tab.browser, browser.active === tab,
+        guard let tab, let browser = tab.browser, browser.isShown(tab),
               browser.settings.phone.swipeAnywhere, browser.picking == nil,
               let view = view as? WKWebView, view.scrollView.zoomScale <= view.scrollView.minimumZoomScale,
               view.scrollView.contentSize.width <= view.bounds.width + 1 else { return false }
@@ -32,7 +32,7 @@ final class PageSwipe: UISwipeGestureRecognizer, UIGestureRecognizerDelegate {
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     @objc private func move() {
-        guard let tab, tab.browser?.active === tab, state == .ended else { return }
+        guard let tab, tab.browser?.isShown(tab) == true, state == .ended else { return }
         if direction == .right { tab.goBack() } else { tab.goForward() }
     }
 }

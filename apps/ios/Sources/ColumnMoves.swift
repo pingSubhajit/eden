@@ -27,11 +27,19 @@ struct ColumnDevices: Equatable {
 extension Browser {
     func columnHolding(in space: UUID, devices shown: ColumnDevices = ColumnDevices()) -> ColumnHolding {
         var out = ColumnHolding()
+        // Whether a tab has a row of its own: it does alone, and as the
+        // first of a split.
+        func leads(_ tab: Tab) -> Bool {
+            guard self.leads(tab) else { return false }
+            if let split = split(of: tab) { out.contents.splits[tab.id] = split.tabs }
+            return true
+        }
         for place in pinPlaces(in: space) {
             switch place {
             case .pin(let pin):
                 out.tabs[pin.tab.id] = pin.tab
                 out.pins[pin.tab.id] = pin
+                guard leads(pin.tab) else { continue }
                 if pin.def.listed == true {
                     out.contents.kept.append(.row(pin.tab.id))
                     if pin.shared { out.contents.sharedRows += 1 }
@@ -45,18 +53,18 @@ extension Browser {
                     out.tabs[pin.tab.id] = pin.tab
                     out.pins[pin.tab.id] = pin
                 }
-                out.contents.kept.append(.block(.init(id: folder.id, rows: rows.map(\.tab.id), folded: folder.folded)))
+                out.contents.kept.append(.block(.init(id: folder.id, rows: rows.map(\.tab).filter(leads).map(\.id), folded: folder.folded)))
             }
         }
         for item in openItems(in: space) {
             switch item {
             case .member(let tab):
                 out.tabs[tab.id] = tab
-                out.contents.open.append(.row(tab.id))
+                if leads(tab) { out.contents.open.append(.row(tab.id)) }
             case .folder(let group, let tabs):
                 out.groups[group.id] = group
                 for tab in tabs { out.tabs[tab.id] = tab }
-                out.contents.open.append(.block(.init(id: group.id, rows: tabs.map(\.id),
+                out.contents.open.append(.block(.init(id: group.id, rows: tabs.filter(leads).map(\.id),
                                                       folded: foldedGroups.contains(group.id))))
             }
         }
@@ -64,9 +72,10 @@ extension Browser {
         // private tabs must never appear in the swipe preview.
         if profiles == nil || profiles?.current === self {
             for tab in privateTabs { out.tabs[tab.id] = tab }
-            out.contents.privates = privateTabs.map(\.id)
+            out.contents.privates = privateTabs.filter(leads).map(\.id)
         }
         out.contents.front = underDraft?.id ?? activeID
+        if let front = out.contents.front, let split = splits.first(where: { $0.contains(front) }) { out.contents.front = split.left }
         for device in elsewhere {
             let sections = sections(of: device, in: space)
             guard !sections.isEmpty else { continue }
@@ -155,7 +164,7 @@ extension Browser {
                 guard canPin(tab) else { return }
                 if case .square = place { pin(tab, listed: false) } else { pin(tab, in: place.block) }
             } else if !place.isKept, tab.pin != nil {
-                unpin(tab)
+                unpin(holding.contents.pages(of: id).compactMap { holding.pins[$0] })
             }
         case .block(let id):
             if place.isKept, let group = holding.groups[id] {
@@ -173,26 +182,26 @@ extension Browser {
     /// The pins and the loose tabs in the order `contents` has them.
     private func settle(_ contents: ColumnContents, in space: UUID) {
         let byID = Dictionary(spaceTabs(in: space).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        func pinned(_ id: UUID) -> UUID? { byID[id]?.pin }
+        func pinned(_ row: UUID) -> [UUID] { contents.pages(of: row).compactMap { byID[$0]?.pin } }
         var rows: [PinStore.Filed] = []
         var folders: [UUID] = []
         for item in contents.kept {
             switch item {
             case .row(let id):
-                if let pin = pinned(id) { rows.append(.init(pin: pin, folder: nil)) }
+                rows += pinned(id).map { .init(pin: $0, folder: nil) }
             case .block(let block):
                 folders.append(block.id)
-                rows += block.rows.compactMap { id in pinned(id).map { .init(pin: $0, folder: block.id) } }
+                rows += block.rows.flatMap(pinned).map { .init(pin: $0, folder: block.id) }
             }
         }
-        pins.arrange(squares: contents.squares.compactMap(pinned), rows: rows, folders: folders, in: space)
+        pins.arrange(squares: contents.squares.flatMap(pinned), rows: rows, folders: folders, in: space)
 
         let groups = Dictionary(looseTabs(in: space).compactMap(\.group).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var open: [(tab: Tab.ID, group: DeviceTabs.Group?)] = []
         for item in contents.open {
             switch item {
-            case .row(let id): open.append((id, nil))
-            case .block(let block): open += block.rows.map { ($0, groups[block.id]) }
+            case .row(let id): open += contents.pages(of: id).map { ($0, nil) }
+            case .block(let block): open += block.rows.flatMap(contents.pages).map { ($0, groups[block.id]) }
             }
         }
         arrange(open.filter { byID[$0.tab]?.pin == nil && byID[$0.tab] != nil }, in: space)
@@ -205,24 +214,21 @@ extension Browser {
         guard members.contains(where: canPin) else { return nil }
         let folder = PinFolder(name: PinFolder.name(group.name), folded: folded, colour: group.colour)
         pins.addFolder(folder, in: space)
-        for tab in members {
-            // Pinned, it is in no tab group; without a page to pin, neither.
-            tab.group = nil
-            pin(tab, in: folder.id)
-        }
+        // Pinned, it is in no tab group; without a page to pin, neither. All
+        // of them first, or a split would come apart half way.
+        for tab in members { tab.group = nil }
+        for tab in members { pin(tab, in: folder.id) }
         return folder.id
     }
 
     /// A folder let go of: a tab group of its name and colour, its pins
     /// ordinary tabs in it.
     private func openFolder(_ folder: PinFolder, in space: UUID) -> UUID? {
-        let members = shownPins(in: space).filter { $0.def.group == folder.id && $0.def.listed == true && !$0.shared }.map(\.tab)
+        let members = shownPins(in: space).filter { $0.def.group == folder.id && $0.def.listed == true && !$0.shared }
         guard !members.isEmpty else { return nil }
         let group = DeviceTabs.Group(id: UUID(), name: folder.name, colour: folder.colour)
-        for tab in members {
-            unpin(tab)
-            tab.group = group
-        }
+        unpin(members)
+        for pin in members { pin.tab.group = group }
         pins.deleteFolder(folder.id)
         if folder.folded { fold(group: group.id, true) }
         return group.id

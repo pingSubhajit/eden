@@ -42,6 +42,7 @@ struct PageView: UIViewRepresentable {
         context.coordinator.tuck = tuck
         let page = tab.webView
         if page.superview !== host {
+            guard host.canTake(page) else { return }
             host.show(page)
             context.coordinator.follow(page.scrollView)
         }
@@ -49,7 +50,7 @@ struct PageView: UIViewRepresentable {
         // The strip under the bar lower as the bar folds, told by the bar's
         // own fold rather than through this view, which isn't drawn again
         // as the page scrolls.
-        tuck?.foldMoved = { [weak host] fold, animated in host?.folded(fold, animated: animated) }
+        tuck?.tell(host)
         // A top inset here also takes that space away from CSS. Give it
         // back to pages that use viewport-fit=cover, keeping the scroll
         // indicator clear of the clock either way.
@@ -79,6 +80,7 @@ struct PageView: UIViewRepresentable {
 /// in the page's own lightness, so a white page in dark mode isn't darkened
 /// under the bar. ClockBand handles the status bar.
 final class PageHost: UIView {
+    private weak var shown: WKWebView?
     private let blur = LayeredBlur()
     private var blurHeight: NSLayoutConstraint?
     /// What the page keeps clear of at its top.
@@ -106,8 +108,18 @@ final class PageHost: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// Whether a page that is somewhere else belongs here: always when it is
+    /// new to this host, but once it has gone on to another on screen, as
+    /// when a split comes apart, never back. This host is on its way out
+    /// then, though it may be drawn again first, and would take the page
+    /// with it.
+    func canTake(_ page: WKWebView) -> Bool {
+        page !== shown || (page.superview as? PageHost)?.window == nil
+    }
+
     /// `page` in place of the one shown, under the blur.
     func show(_ page: WKWebView) {
+        shown = page
         subviews.filter { $0 is WKWebView }.forEach { $0.removeFromSuperview() }
         page.translatesAutoresizingMaskIntoConstraints = false
         insertSubview(page, at: 0)

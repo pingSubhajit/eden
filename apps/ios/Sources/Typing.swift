@@ -236,7 +236,8 @@ final class Typing {
                   tab.isPrivate == (browser.active?.isPrivate == true) else { return }
             went = true
             cancel()
-            browser.pick(tab)
+            // Asked for beside a page, it goes there, open already or not.
+            if !browser.fill(browser.draftPlace, with: tab) { browser.pick(tab) }
             if let group = tab.group { browser.fold(group: group.id, false) }
             return
         }

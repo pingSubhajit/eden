@@ -33,7 +33,8 @@ extension Browser {
     func assign(_ group: DeviceTabs.Group?, to members: [Tab]) {
         let local = Set(looseTabs.map(\.id))
         guard let first = members.first, members.allSatisfy({ local.contains($0.id) }) else { return }
-        for tab in members { tab.group = group }
+        // Tabs shown together are in one group.
+        for tab in members.flatMap(pages) { tab.group = group }
         tabChanged(first)
     }
 

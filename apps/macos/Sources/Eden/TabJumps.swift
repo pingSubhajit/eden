@@ -1,3 +1,4 @@
+import EdenCore
 import Foundation
 
 /// Previous and Next Visited Tab walk the tabs in the order you visited

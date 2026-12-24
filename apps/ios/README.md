@@ -32,6 +32,13 @@ The iOS and iPadOS browser, built on the code it shares with the Mac app
   and the button at its head then keeps it open beside the page. The bar and
   the column are one piece of glass (ColumnMorph), which slides to the side
   and grows, and comes back the same way.
+- **Split View** on iPad shows two or three pages at once (Splits, laid out
+  by EdenCore's TabSplit as on the Mac), each a card with a handle for its
+  menu. The keyboard, the address and the page's menu go by the page last
+  touched. A split is one row in the column and one place among the pins,
+  and is saved with the tabs. Without room for all its pages, 320 points
+  wide and 240 tall each, the window shows only the page in front. The
+  layout of a pinned split stays on the device, while its pins sync.
 - **Private tabs**, with a store of their own that keeps nothing, no history,
   and a dark bar so it's plain which kind is in front.
 - **The Mac's blocker** (Shield and its YouTube rules), on unless turned off.

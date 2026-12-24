@@ -495,6 +495,14 @@ private struct SelectionBar: View {
                     column.finishSelecting()
                 }
                 .disabled(!tabs.contains { Continuity.page($0.url) != nil })
+                if browser.canOpenTogether(tabs) {
+                    Button("Open \(tabs.count) Tabs in Split View", systemImage: "rectangle.split.2x1") {
+                        browser.openTogether(column.selection(in: browser))
+                        column.finishSelecting()
+                        column.pick()
+                    }
+                    .accessibilityIdentifier("open-selected-in-split")
+                }
                 if !tabs.isEmpty, tabs.allSatisfy({ !$0.isPrivate && $0.pin == nil }) {
                     Button("New Group…", systemImage: "rectangle.stack.badge.plus") {
                         column.askingGroup = .new(holding: column.selection(in: browser))

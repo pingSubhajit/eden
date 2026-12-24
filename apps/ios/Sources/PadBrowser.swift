@@ -24,6 +24,7 @@ struct PadBrowser: View {
     /// Where the glass is between the bar and the column (ColumnMorph).
     @State private var shape: ColumnShape
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.undoManager) private var undoManager
 
     init(browser: Browser, spaceEditor: Binding<SidebarEditor?>) {
         self.browser = browser
@@ -31,10 +32,6 @@ struct PadBrowser: View {
         _shape = State(initialValue: browser.settings.phone.columnHidden ? .away : .beside)
     }
 
-    /// As the Mac's: from the window's edges to the page's card, and how
-    /// round it is.
-    private static let cardGap: CGFloat = 8
-    private static let cardRadius: CGFloat = 10
     /// Under the column's foot.
     private static let columnFoot: CGFloat = 4
 
@@ -45,7 +42,7 @@ struct PadBrowser: View {
 
     /// The page in sight: the one a new address is typed over, until there
     /// is somewhere for it to go.
-    private var shown: Tab? { typing.editing ? browser.underDraft ?? browser.active : browser.active }
+    private var shown: Tab? { typing.editing && browser.draftPlace == nil ? browser.underDraft ?? browser.active : browser.active }
 
     private var composing: Bool { typing.editing && browser.active?.url == nil }
 
@@ -65,7 +62,7 @@ struct PadBrowser: View {
         .overlay { front }
         .background(StatusBarStyle(style: statusBar))
         .modifier(TabRename(tab: $column.renaming))
-        .deletePinQuestion($column.deletingPin, browser: browser)
+        .deletePinQuestion($column.deletingPins, browser: browser)
         .pinQuestions($column.asking, browser: browser)
         .groupQuestions($column.askingGroup, browser: browser)
         .modifier(BrowserKeys(browser: browser, typing: typing, sheet: $sheet, column: column,
@@ -120,6 +117,15 @@ struct PadBrowser: View {
             if browser.underDraft != nil, let draft = browser.draft { browser.close(draft) }
         }
         .onChange(of: focused) { _, now in typing.focus(now) }
+        // Asked for beside a page, from a key, a menu or the page's handle.
+        .onChange(of: browser.draftPlace) { _, place in
+            guard place != nil else { return }
+            overAddress = false
+            if standing == .over { stand(.away) }
+            typing.start(over: browser.active)
+        }
+        .onChange(of: undoManager, initial: true) { _, now in browser.splitUndo = now }
+        .onDisappear { browser.splitRoom = nil }
         .onChange(of: column.picks) { if standing == .over { stand(.away) } }
         .onChange(of: browser.activeID) { tuck.untuck() }
         .onChange(of: shown?.url) { tuck.untuck() }
@@ -137,16 +143,17 @@ struct PadBrowser: View {
     private func chrome(insets: EdgeInsets, width: CGFloat, size: CGSize) -> some View {
         let stage = ColumnStage(window: size, bottom: insets.bottom, column: width)
         let columnScheme: ColorScheme = isPrivate ? .dark : scheme
+        let room = layout(insets: insets, width: width, size: size).room
         return ZStack(alignment: .topLeading) {
             PadGround(browser: browser, column: column)
-            page(insets: insets)
-                .padding(hidden ? EdgeInsets()
-                    : EdgeInsets(top: 0, leading: width, bottom: Self.cardGap, trailing: Self.cardGap))
+            pages(insets: insets, width: width, size: size)
+                .environment(\.greys, .on(SpaceWash(browser.space), isPrivate: isPrivate))
                 .accessibilityHidden(standing == .over)
             backdrop
                 .opacity(standing == .over ? 1 : 0)
                 .allowsHitTesting(standing == .over)
                 .accessibilityHidden(standing != .over)
+            SplitDropLayer(browser: browser, column: column, room: room)
             PadBar(browser: browser, tab: shown, tuck: tuck, shape: shape, stage: stage, isBar: standing == .away,
                    columnScheme: columnScheme, sheet: $sheet) {
                 stand(.over)
@@ -219,6 +226,11 @@ struct PadBrowser: View {
                 .transition(.opacity)
             }
         }
+        .onChange(of: room.size, initial: true) { _, now in
+            // A large iPhone on its side has this layout too, and its pages
+            // are too short to share.
+            browser.splitRoom = DeviceTabs.Kind.here == .ipad ? now : nil
+        }
     }
 
     /// The page under a column that is over it: dimmed, and a tap on it, or
@@ -235,40 +247,23 @@ struct PadBrowser: View {
 
     private var isPrivate: Bool { browser.active?.isPrivate == true }
 
-    /// The page: a card beside the column, or without it the whole window,
-    /// running up under the clock and down under the bar as on the iPhone.
-    /// The card starts below the clock, but the page itself is under it all
-    /// the same, out of sight: it has the clock's room at its own top either
-    /// way, so nothing on it moves as the one becomes the other.
-    private func page(insets: EdgeInsets) -> some View {
-        let tab = shown
-        let shape = PageCard(top: hidden ? 0 : insets.top, corner: hidden ? 0 : Self.cardRadius)
-        let foot = Metrics.foot(safe: insets.bottom)
-        // The column makes room for a window's own buttons itself. Without
-        // it they are over the page.
-        let top = insets.top + (hidden ? browser.windowButtons : 0)
-        // When typing over an empty page the dialog owns the cards.
-        // Don't leave a second set visible behind it.
-        let coverStart = typing.searching || (composing && place == .page && !isPrivate)
-        return TabContent(browser: browser, tab: tab, searching: coverStart, type: hidden ? nil : {
+    /// The pages: one, a card beside the column, or without it the whole
+    /// window, running up under the clock and down under the bar as on the
+    /// iPhone; or a split's, each a card.
+    private func pages(insets: EdgeInsets, width: CGFloat, size: CGSize) -> some View {
+        PadPages(browser: browser, typing: typing, tuck: tuck, shown: shown, hidden: hidden,
+                 covered: standing == .over || sheet != nil,
+                 // When typing over an empty page the dialog owns the cards.
+                 // Don't leave a second set visible behind it.
+                 coverStart: typing.searching || (composing && place == .page && !isPrivate),
+                 column: width, size: size, insets: insets) {
             overAddress = false
             typing.start(over: browser.active)
-        })
-            .environment(\.startPageInFront, standing != .over && sheet == nil && !typing.editing)
-            .environment(\.pageTop, top)
-            .environment(\.pageCovered, hidden && browser.picking == nil ? foot : 0)
-            .environment(\.footNow, hidden ? foot : 0)
-            .environment(\.barTuck, hidden ? tuck : nil)
-            // In a card, inset the stack itself so the toolbar comes with it.
-            .padding(.top, standing == .beside && tab?.historyPage != nil ? 12 : 0)
-            .safeAreaPadding(.top, tab?.url == nil || tab?.failure != nil ? top : 0)
-            // Below the page, never over what is to be tapped.
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                if browser.picking != nil { HidingBar(browser: browser).padding(.bottom, hidden ? insets.bottom : 0) }
-            }
-            .clipShape(shape)
-            .background { shape.fill(Palette.ground).shadow(color: .black.opacity(hidden ? 0 : 0.07), radius: 6, y: 1) }
-            .overlay { shape.strokeBorder(Color.primary.opacity(hidden ? 0 : 0.08), lineWidth: 1).allowsHitTesting(false) }
+        }
+    }
+
+    private func layout(insets: EdgeInsets, width: CGFloat, size: CGSize) -> PadLayout {
+        PadLayout(browser: browser, shown: shown, split: browser.stageSplit(for: shown), hidden: hidden, column: width, size: size, insets: insets)
     }
 
     /// Over everything: what is being typed, moving clear of the keyboard as
@@ -278,13 +273,15 @@ struct PadBrowser: View {
             let width = ColumnLook.width(browser.settings.phone.columnWidth.map { CGFloat($0) }, in: room.size.width)
             let left = hidden ? 0 : width
             // The page's own height, the keyboard over it or not.
-            let card = CGRect(x: left, y: 0, width: room.size.width - left - (hidden ? 0 : Self.cardGap),
-                              height: room.size.height + room.safeAreaInsets.bottom - (hidden ? 0 : Self.cardGap))
+            let gap = hidden ? 0 : PadLayout.gap
+            let height = room.size.height + room.safeAreaInsets.bottom
+            let card = CGRect(x: left, y: 0, width: room.size.width - left - gap, height: height - gap)
             if typing.editing {
                 PadField(browser: browser, typing: typing, focus: $focused, place: place,
                          address: CGRect(x: ColumnLook.gutter + (hidden ? ColumnStage.margin : 0), y: ColumnLook.head,
                                          width: width - ColumnLook.gutter * 2, height: ColumnLook.address),
-                         card: card)
+                         card: draftCard(width: width, size: CGSize(width: room.size.width, height: height + room.safeAreaInsets.top),
+                                         insets: room.safeAreaInsets) ?? card)
                     .transition(transition)
             }
             ToastHost(browser.toasts, top: 10)
@@ -296,6 +293,14 @@ struct PadBrowser: View {
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(typing.editing ? .isModal : [])
         .animation(.easeOut(duration: 0.12), value: typing.editing)
+    }
+
+    /// The empty card a split keeps for the page being typed, below the
+    /// clock: the field stands over it.
+    private func draftCard(width: CGFloat, size: CGSize, insets: EdgeInsets) -> CGRect? {
+        guard browser.draftPlace != nil else { return nil }
+        return layout(insets: insets, width: width, size: size).panes.first { $0.tab === browser.draft }?.card
+            .offsetBy(dx: 0, dy: -insets.top)
     }
 
     /// Out of the column's address as if that itself grew; over the page
@@ -349,31 +354,10 @@ struct PadBrowser: View {
         if standing == .over { return isPrivate || scheme == .dark ? .lightContent : .darkContent }
         guard standing == .away else { return isPrivate ? .lightContent : .default }
         guard let tab = shown else { return .default }
+        // Over a split it is the window's own ground, as beside the column.
+        if browser.stageSplit(for: tab).map(browser.fits) == true { return isPrivate ? .lightContent : .default }
         guard tab.url != nil else { return tab.isPrivate ? .lightContent : .default }
         return tab.clockIsLight.map { $0 ? .darkContent : .lightContent } ?? .default
-    }
-}
-
-/// The page's card in the room it is given: from `top` down, the rest of it
-/// out of sight.
-private struct PageCard: InsettableShape {
-    var top: CGFloat
-    var corner: CGFloat
-    var inset: CGFloat = 0
-
-    nonisolated var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(top, corner) }
-        set { (top, corner) = (newValue.first, newValue.second) }
-    }
-
-    nonisolated func path(in room: CGRect) -> Path {
-        let card = CGRect(x: room.minX, y: room.minY + top, width: room.width, height: max(0, room.height - top))
-            .insetBy(dx: inset, dy: inset)
-        return Path(roundedRect: card, cornerRadius: max(0, corner - inset), style: .continuous)
-    }
-
-    nonisolated func inset(by amount: CGFloat) -> PageCard {
-        PageCard(top: top, corner: corner, inset: inset + amount)
     }
 }
 
