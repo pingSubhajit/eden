@@ -119,9 +119,7 @@ struct PadBrowser: View {
             // typed over.
             if browser.underDraft != nil, let draft = browser.draft { browser.close(draft) }
         }
-        .onChange(of: focused) { _, now in
-            if now { typing.focused() } else if typing.editing { typing.cancel() }
-        }
+        .onChange(of: focused) { _, now in typing.focus(now) }
         .onChange(of: column.picks) { if standing == .over { stand(.away) } }
         .onChange(of: browser.activeID) { tuck.untuck() }
         .onChange(of: shown?.url) { tuck.untuck() }

@@ -11,6 +11,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 ## Unreleased
 
 - The Mac’s test for closing a pin while it loads passes after other tests as it does alone. Its page no longer waits behind pages those tests left loading.
+- On iPhone and iPad, pressing ⌘L while you type an address selects all of it again, so the next word replaces it.
 - The Mac’s old test helper is gone. It stopped before running any download test, and those pass together in one run without it.
 - Hidden test runs of the Mac app quit by themselves again, saving what changed last. They hung and were killed, losing it. Quitting Eden yourself was never affected.
 - Clear History removes a visit made at the exact moment the chosen range starts, and one made before the clock was put back.
