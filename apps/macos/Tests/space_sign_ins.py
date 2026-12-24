@@ -148,21 +148,10 @@ def main():
             time.sleep(0.25)
         t.ok("a visit while signed out is in the profile's history", visit in history, history)
 
-        # History batches writes. The probe can force the app to quit, so
-        # check that this visit reached disk before testing the relaunch.
-        file = Path(sv.SUPPORT) / "history.json"
-        until = time.monotonic() + 10
-        while True:
-            try:
-                on_disk = [row["url"] for row in json.loads(file.read_text())]
-            except FileNotFoundError:
-                on_disk = []
-            if visit in on_disk or time.monotonic() >= until:
-                break
-            time.sleep(0.1)
-        t.ok("the visit reached the profile history file", visit in on_disk, on_disk)
-
-        sv.quit()
+        # History batches its writes: quitting is what gets this one to disk.
+        t.ok("the probe quits by itself", sv.quit())
+        on_disk = [row["url"] for row in json.loads((Path(sv.SUPPORT) / "history.json").read_text())]
+        t.ok("quitting wrote the visit to disk", visit in on_disk, on_disk)
         time.sleep(1)
         sv.launch()
         time.sleep(1)

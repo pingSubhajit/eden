@@ -189,7 +189,11 @@ def quit():
     for _ in range(30):
         if not pids(): break
         time.sleep(0.2)
-    for p in pids(): subprocess.run(["kill", p])
+    left = pids()
+    for p in left:
+        print("quit: the probe didn't go by itself, so it was killed; its last changes may be lost", file=sys.stderr)
+        subprocess.run(["kill", p])
+    return not left
 def cmd(req):
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
         c.settimeout(30); c.connect(f"{SUPPORT}/bench.sock"); c.sendall(json.dumps(req).encode() + b"\n")

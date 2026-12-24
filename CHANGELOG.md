@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- Hidden test runs of the Mac app quit by themselves again, saving what changed last. They hung and were killed, losing it. Quitting Eden yourself was never affected.
 - Clear History removes a visit made at the exact moment the chosen range starts, and one made before the clock was put back.
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
