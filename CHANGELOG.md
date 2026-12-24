@@ -15,6 +15,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 - Hidden test runs of the Mac app quit by themselves again, saving what changed last. They hung and were killed, losing it. Quitting Eden yourself was never affected.
 - Clear History removes a visit made at the exact moment the chosen range starts, and one made before the clock was put back.
 - On iPad and Mac, setup stays on the page you’re on when you rotate the device or the window changes size.
+- Settings fits narrow Mac windows. The list of sections is no longer cut off, and wide controls move under their words.
 
 - Drag a space’s colour anywhere in the picker without the handle jumping to the other side at white or black. Picking a colour with the opacity at zero brings the opacity back, so the sidebar shows it as you drag.
 

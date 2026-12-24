@@ -18,10 +18,10 @@ struct ShieldSettings: View {
 
     var body: some View {
         Rule()
-        Line("Sites it's off for", "Includes subdomains. Open pages change when reloaded.") {
+        Line("Sites it's off for", "Includes subdomains. Open pages change when reloaded.", stacks: true) {
             HStack(spacing: 8) {
                 TextField("Site", text: $site, prompt: Text(verbatim: "example.com"))
-                    .frame(maxWidth: 145)
+                    .frame(idealWidth: 145, maxWidth: 145)
                     .onSubmit(addSite)
                 Pill("Add", action: addSite)
                     .fixedSize(horizontal: true, vertical: false)
@@ -70,10 +70,10 @@ struct ShieldSettings: View {
                 if draft == old { draft = new }
             }
             Rule()
-            Line("Filter subscriptions", "Add an HTTPS filter list URL. Lists update daily.") {
+            Line("Filter subscriptions", "Add an HTTPS filter list URL. Lists update daily.", stacks: true) {
                 HStack(spacing: 8) {
                     TextField("Filter list URL", text: $listURL, prompt: Text(verbatim: "https://example.com/filters.txt"))
-                        .frame(maxWidth: 160)
+                        .frame(idealWidth: 160, maxWidth: 160)
                         .onSubmit(addList)
                     Pill("Add", action: addList)
                         .fixedSize(horizontal: true, vertical: false)

@@ -76,14 +76,18 @@ struct SettingsPanel: View {
     /// left, the window's whole height, and the section down the middle of
     /// the rest.
     private var tabbed: some View {
-        HStack(spacing: 0) {
-            pages
-            Rectangle().fill(Palette.hairline).frame(width: 1)
-            content
-                .padding(.top, 26)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        // Laid out from its left edge: anything too wide for a narrow page
+        // must not push the sections out of it.
+        GeometryReader { space in
+            HStack(spacing: 0) {
+                pages
+                Rectangle().fill(Palette.hairline).frame(width: 1)
+                content(width: space.size.width - SettingsPanel.rail - 1)
+                    .padding(.top, 26)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            .frame(width: space.size.width, height: space.size.height, alignment: .leading)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onAppear { follow(asked) }
         .onChange(of: asked) { _, asked in follow(asked) }
         .onChange(of: page) { _, page in
@@ -101,7 +105,7 @@ struct SettingsPanel: View {
         HStack(spacing: 0) {
             pages
             Rectangle().fill(Palette.hairline).frame(width: 1)
-            content
+            content(width: SettingsPanel.width - SettingsPanel.rail - 1)
         }
         .frame(width: SettingsPanel.width, height: SettingsPanel.height)
         .background(Palette.ground, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -248,8 +252,11 @@ struct SettingsPanel: View {
 
     // MARK: - the page
 
-    private var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    private func content(width: CGFloat) -> some View {
+        // Its own width, not its widest card's: one that can't get any
+        // narrower must not carry the others past the page's edge.
+        let column = max(0, min(width, asTab ? SettingsPanel.column : width) - (width < 360 ? 32 : 48))
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 10) {
                 Text(searching ? "Settings matching “\(query.trimmingCharacters(in: .whitespaces))”" : page.title)
                     .displayFont(30)
@@ -264,8 +271,7 @@ struct SettingsPanel: View {
                 }
             }
             .padding(.bottom, 18)
-            .padding(.horizontal, 24)
-            .frame(maxWidth: asTab ? SettingsPanel.column : .infinity)
+            .frame(width: column)
             .frame(maxWidth: .infinity)
 
             ScrollViewReader { reader in
@@ -277,8 +283,7 @@ struct SettingsPanel: View {
                     .padding(.bottom, 24)
                     // Keep the rows narrow, not the scroll view: the empty
                     // space beside them must receive scrolling too.
-                    .padding(.horizontal, 24)
-                    .frame(maxWidth: asTab ? SettingsPanel.column : .infinity)
+                    .frame(width: column, alignment: .leading)
                     .frame(maxWidth: .infinity)
                     // A Settings tab gone back to opens as far down as it
                     // was read, its own for each section (not the find
@@ -482,9 +487,7 @@ struct SettingsPanel: View {
                     if mail == .none { Divider() }
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         case "mail.default":
             if mailDefault {
                 Image(systemName: "checkmark")
@@ -521,9 +524,7 @@ struct SettingsPanel: View {
             Picker("Open Downloads", selection: $prefs.downloadsOpening) {
                 ForEach(DownloadsOpening.allCases) { Text($0.title).tag($0) }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         default: EmptyView()
         }
     }
@@ -591,9 +592,7 @@ struct SettingsPanel: View {
                 Text("Top").tag(NewTabPlace.top)
                 Text("Bottom").tag(NewTabPlace.end)
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         case "tabs.closeGoesBack": Switch(on: $prefs.closeGoesBack)
         case "tabs.switcherBehindFirst": Switch(on: $prefs.switcherBehindFirst)
         case "tabs.switcherLeavesOutPins": Switch(on: $prefs.switcherLeavesOutPins)
@@ -615,9 +614,7 @@ struct SettingsPanel: View {
                     Text(life.title).tag(life)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         case "tabs.shortcuts": Switch(on: $prefs.showsTabShortcuts)
         case "tabs.pullRequestStatus": Switch(on: $prefs.showsPullRequestStatus)
         case "note.groups", "note.awake": Always()
@@ -634,9 +631,7 @@ struct SettingsPanel: View {
                     Text(engine.title).tag(engine)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         case "search.shift":
             Picker("", selection: $prefs.shiftEngine) {
                 Text("Off").tag(Engine?.none)
@@ -645,9 +640,7 @@ struct SettingsPanel: View {
                     Text(engine.title).tag(Engine?.some(engine))
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         case "search.suggest": Switch(on: $prefs.engineSuggests)
         case "search.keywords":
             if draft == nil {
@@ -770,9 +763,7 @@ struct SettingsPanel: View {
                     Text(choice.title).tag(choice)
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .fixedSize()
+            .settingsMenu()
         case "autoscroll": Switch(on: $prefs.autoScroll)
         case "swipe.history": Switch(on: $prefs.holdsHistory)
         case "launcher.on": Switch(on: $prefs.launcher)
@@ -1132,6 +1123,18 @@ private extension View {
     }
 }
 
+extension View {
+    /// A menu of choices in a row, as wide as the longest of them where
+    /// there is room, and narrower where there isn't.
+    func settingsMenu() -> some View {
+        let menu = labelsHidden().pickerStyle(.menu)
+        return ViewThatFits(in: .horizontal) {
+            menu.fixedSize()
+            menu
+        }
+    }
+}
+
 /// A group of a section: its small heading with an icon, then its card.
 /// No line under the heading: the rows say what they do.
 struct GroupBlock<Content: View>: View {
@@ -1157,7 +1160,7 @@ struct GroupBlock<Content: View>: View {
 
 /// One setting: its icon in a soft tile, what it is, one line on what it
 /// does (the rest behind the (i)), and its control. A wide control goes
-/// under the words.
+/// under the words, and so does any other in a page too narrow for both.
 struct SettingRow<Control: View>: View {
     let icon: String
     let title: String
@@ -1170,51 +1173,22 @@ struct SettingRow<Control: View>: View {
     @State private var open = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(Palette.ink.opacity(0.78))
-                    .frame(width: 26, height: 26)
-                    .background(Palette.wash, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 5) {
-                        Text(title)
-                            .font(.system(size: 13))
-                            .foregroundStyle(Palette.ink)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if more != nil {
-                            Button { withAnimation(Motion.quick) { open.toggle() } } label: {
-                                Image(systemName: open ? "info.circle.fill" : "info.circle")
-                                    .font(.system(size: 10.5))
-                                    .foregroundStyle(Palette.muted.opacity(0.8))
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .help(more ?? "")
-                            .accessibilityLabel("More about \(title)")
-                        }
-                    }
-                    if !detail.isEmpty {
-                        Text(detail)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Palette.muted)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    if open, let more {
-                        Text(more)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(Palette.muted)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 3)
-                            .transition(.opacity)
-                    }
+        ViewThatFits(in: .horizontal) {
+            if !wide {
+                HStack(alignment: .center, spacing: 12) {
+                    tile
+                    // What the words need to stay readable beside a control.
+                    words.frame(minWidth: 110, idealWidth: 110, alignment: .leading)
+                    Spacer(minLength: 8)
+                    control().fixedSize(horizontal: true, vertical: false)
                 }
-                Spacer(minLength: 8)
-                if !wide { control() }
             }
-            if wide {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 12) {
+                    tile
+                    words
+                    Spacer(minLength: 8)
+                }
                 control()
                     .padding(.leading, 38)
             }
@@ -1223,6 +1197,51 @@ struct SettingRow<Control: View>: View {
         .padding(.trailing, 14)
         .padding(.vertical, 10)
         .background(lit ? Palette.hover : .clear)
+    }
+
+    private var tile: some View {
+        Image(systemName: icon)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(Palette.ink.opacity(0.78))
+            .frame(width: 26, height: 26)
+            .background(Palette.wash, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 5) {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true)
+                if more != nil {
+                    Button { withAnimation(Motion.quick) { open.toggle() } } label: {
+                        Image(systemName: open ? "info.circle.fill" : "info.circle")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(Palette.muted.opacity(0.8))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .help(more ?? "")
+                    .accessibilityLabel("More about \(title)")
+                }
+            }
+            if !detail.isEmpty {
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if open, let more {
+                Text(more)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 3)
+                    .transition(.opacity)
+            }
+        }
     }
 }
 
@@ -1240,39 +1259,46 @@ struct Always: View {
 }
 
 /// Choices shown as small pictures, as macOS's own Appearance pane has
-/// them: a ring around the one picked, its name under each.
+/// them: a ring around the one picked, its name under each. They wrap in a
+/// page too narrow for one row.
 struct Pictures<Option: Hashable>: View {
     let options: [(Option, String, AnyView)]
     @Binding var selection: Option
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            ForEach(options, id: \.0) { option, title, picture in
-                let on = option == selection
-                Button { withAnimation(Motion.settle) { selection = option } } label: {
-                    VStack(spacing: 6) {
-                        picture
-                            .frame(width: 76, height: 50)
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .strokeBorder(Palette.hairline, lineWidth: 1)
-                            )
-                            .padding(3)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9.5, style: .continuous)
-                                    .strokeBorder(on ? Palette.ink : .clear, lineWidth: 2)
-                            )
-                        Text(title)
-                            .font(.system(size: 11.5, weight: on ? .medium : .regular))
-                            .foregroundStyle(on ? Palette.ink : Palette.muted)
-                    }
-                    .contentShape(Rectangle())
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .top, spacing: 14) { choices }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 82, maximum: 82), spacing: 14, alignment: .top)],
+                      alignment: .leading, spacing: 14) { choices }
+        }
+    }
+
+    private var choices: some View {
+        ForEach(options, id: \.0) { option, title, picture in
+            let on = option == selection
+            Button { withAnimation(Motion.settle) { selection = option } } label: {
+                VStack(spacing: 6) {
+                    picture
+                        .frame(width: 76, height: 50)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(Palette.hairline, lineWidth: 1)
+                        )
+                        .padding(3)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 9.5, style: .continuous)
+                                .strokeBorder(on ? Palette.ink : .clear, lineWidth: 2)
+                        )
+                    Text(title)
+                        .font(.system(size: 11.5, weight: on ? .medium : .regular))
+                        .foregroundStyle(on ? Palette.ink : Palette.muted)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(title)
-                .accessibilityAddTraits(on ? .isSelected : [])
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(title)
+            .accessibilityAddTraits(on ? .isSelected : [])
         }
     }
 }
@@ -1407,13 +1433,25 @@ struct Segmented<Option: Hashable>: View {
     @Namespace private var slide
 
     var body: some View {
+        // No room for every name: the same choices in a menu, rather than
+        // some of them cut short or past the edge.
+        ViewThatFits(in: .horizontal) {
+            track
+            Picker("", selection: $selection) {
+                ForEach(options, id: \.0) { option, title in Text(title).tag(option) }
+            }
+            .settingsMenu()
+        }
+    }
+
+    private var track: some View {
         HStack(spacing: 2) {
             ForEach(options, id: \.0) { option, title in
                 Text(title)
                     .font(.system(size: 11.5, weight: option == selection ? .medium : .regular))
                     .foregroundStyle(option == selection ? Palette.ink : Palette.muted)
                     .lineLimit(1)
-                    .fixedSize(horizontal: !wide, vertical: false)
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: wide ? .infinity : nil)
                     .padding(.horizontal, wide ? 4 : 10)
                     .padding(.vertical, 5)

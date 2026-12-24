@@ -154,33 +154,58 @@ extension EnvironmentValues {
 struct Line<Control: View>: View {
     let title: String
     let detail: String?
+    /// For a wide control, a field or a long menu: it goes under the words
+    /// where there isn't room for both.
+    let stacks: Bool
     @ViewBuilder let control: () -> Control
 
-    init(_ title: String, _ detail: String? = nil, @ViewBuilder control: @escaping () -> Control) {
+    init(_ title: String, _ detail: String? = nil, stacks: Bool = false, @ViewBuilder control: @escaping () -> Control) {
         self.title = title
         self.detail = detail
+        self.stacks = stacks
         self.control = control
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.ink)
-                if let detail {
-                    Text(detail)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(3)
-                        .fixedSize(horizontal: false, vertical: true)
+        Group {
+            if stacks {
+                ViewThatFits(in: .horizontal) {
+                    beside(words.frame(minWidth: 110, idealWidth: 110, alignment: .leading))
+                    VStack(alignment: .leading, spacing: 10) {
+                        words
+                        control()
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            } else {
+                beside(words)
             }
-            Spacer(minLength: 8)
-            control()
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 11)
+    }
+
+    private func beside(_ words: some View) -> some View {
+        HStack(alignment: .center, spacing: 16) {
+            words
+            Spacer(minLength: 8)
+            control()
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.ink)
+            if let detail {
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.muted)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 }
 

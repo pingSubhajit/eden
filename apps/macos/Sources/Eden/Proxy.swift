@@ -338,13 +338,14 @@ struct ProxySettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Line("Send everything through a proxy", draft.mode == .system ? "Off: Eden follows the Mac's own network settings." : note) {
+            Line("Send everything through a proxy", draft.mode == .system ? "Off: Eden follows the Mac's own network settings." : note,
+                 stacks: true) {
                 Picker("Proxy", selection: $draft.mode) {
                     ForEach(ProxySettingsValue.Mode.allCases) { Text($0.title).tag($0) }
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(width: 180)
+                .frame(idealWidth: 180, maxWidth: 180)
             }
             if draft.mode != .system {
                 Rule()
