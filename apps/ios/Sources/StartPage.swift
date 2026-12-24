@@ -679,7 +679,8 @@ private struct ProgressivePreview: View {
     let image: UIImage
     let size: CGSize
     let caption: CGFloat
-    @State private var rendered: (Crop, UIImage)?
+    @Environment(\.displayScale) private var displayScale
+    @State private var rendered: (source: UIImage, preview: UIImage)?
 
     private struct Crop: Equatable {
         let source: UIImage
@@ -687,12 +688,20 @@ private struct ProgressivePreview: View {
         let caption: CGFloat
     }
 
+    // Scrolling can change the last few digits of the measured height.
+    // Only a change in pixels needs another pass through Core Image.
+    private func snapped(_ value: CGFloat) -> CGFloat {
+        (value * displayScale).rounded() / displayScale
+    }
+
     var body: some View {
-        let crop = Crop(source: image, size: size, caption: caption)
+        let crop = Crop(source: image, size: CGSize(width: snapped(size.width), height: snapped(size.height)),
+                        caption: snapped(caption))
         let centered = image.size.height > image.size.width * 1.5
         Group {
-            if let rendered, rendered.0 == crop {
-                Image(uiImage: rendered.1).resizable()
+            // Keep the blur during a resize, but never show another page's picture.
+            if let rendered, rendered.source == image {
+                Image(uiImage: rendered.preview).resizable()
             } else {
                 Image(uiImage: image).resizable().scaledToFill()
             }
@@ -700,10 +709,10 @@ private struct ProgressivePreview: View {
         .frame(width: size.width, height: size.height, alignment: centered ? .center : .top)
         .clipped()
         .task(id: crop) {
-            guard let input = image.cgImage, size.width > 0, size.height > 0 else { return }
-            let output = await Self.blur(input, size: size, centered: centered, caption: caption)
+            guard let input = crop.source.cgImage, crop.size.width > 0, crop.size.height > 0 else { return }
+            let output = await Self.blur(input, size: crop.size, centered: centered, caption: crop.caption)
             guard !Task.isCancelled, let output else { return }
-            rendered = (crop, UIImage(cgImage: output))
+            rendered = (crop.source, UIImage(cgImage: output))
         }
     }
 
