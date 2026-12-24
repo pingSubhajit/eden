@@ -144,4 +144,21 @@ final class TabSplitTests: XCTestCase {
         XCTAssertNil(TabSplit.combine(TabSplit(tabs: [a, b, c], lanes: [1, 2]), TabSplit(tabs: [d]), on: .top),
                      "three deep")
     }
+
+    func testADividerSharesOnlyItsOwnTwoSidesAndSettlesAtEven() {
+        let least = CGSize(width: 200, height: 160)
+        let row = TabSplit(tabs: [a, b, c])
+        func moved(_ split: TabSplit, _ seam: TabSplit.Seam, _ distance: CGFloat) -> (pages: [CGRect], isEven: Bool) {
+            let moved = split.moving(seam, by: distance, in: size, gutter: 0, least: least, snap: 15)
+            return (moved.split.geometry(in: size, gutter: 0, least: least).pages, moved.isEven)
+        }
+        let past = moved(row, .lanes(0), 500)
+        XCTAssertEqual(past.pages[1].width, 200, accuracy: 0.5, "never under its least")
+        XCTAssertEqual(past.pages[2].width, 1000 / 3, accuracy: 0.5, "the third keeps its room")
+        let stack = TabSplit(tabs: [a, b, c], lanes: [1, 2], across: [1, 0.6, 0.4])
+        let near = moved(stack, .pages(lane: 1, index: 0), -50)
+        XCTAssertTrue(near.isEven)
+        XCTAssertEqual(near.pages[1].height, 300, accuracy: 0.5)
+        XCTAssertEqual(near.pages[0].width, 500, accuracy: 0.5, "the lanes stay as they were")
+    }
 }

@@ -72,6 +72,17 @@ public struct TabSplit: Identifiable, Equatable, Sendable {
         self.init(tabs: [left, right], sizes: [fraction, 1 - fraction])
     }
 
+    /// As it is kept: with a session's tabs, or with a pinned split's pins.
+    public init(id: UUID = UUID(), tabs: [UUID], shape: PinDef.SplitShape?, focused: UUID? = nil) {
+        self.init(id: id, tabs: tabs, axis: shape?.axis ?? .horizontal, sizes: shape?.sizes, focused: focused,
+                  lanes: shape?.lanes, across: shape?.across)
+    }
+
+    /// The same pages laid the same way, as a split of its own.
+    public func renewed() -> TabSplit { TabSplit(tabs: tabs, shape: shape, focused: focused) }
+
+    public var shape: PinDef.SplitShape { .init(axis: axis, lanes: lanes, sizes: sizes, across: across) }
+
     /// The first page: the split's place in the row.
     public var left: UUID { tabs[0] }
     /// The last page.
@@ -328,6 +339,14 @@ public struct TabSplit: Identifiable, Equatable, Sendable {
         if across.count != tabs.count { settleAcross() }
     }
 
+    /// The way from the page at `index` to the one `step` places along: on
+    /// across or down the lanes, or within its own lane, the other way.
+    public func edge(from index: Int, by step: Int) -> Edge {
+        let sameLane = lane(of: index)?.lane == lane(of: index + step)?.lane
+        if (axis == .horizontal) != sameLane { return step < 0 ? .left : .right }
+        return step < 0 ? .top : .bottom
+    }
+
     /// The order turned round: each page where its opposite was, the lanes
     /// and the pages in them mirrored, as Swap Pages turns a row of pages.
     public mutating func reverse() {
@@ -473,5 +492,43 @@ extension TabSplit {
         }
         lengths = lengths.map { $0 < least ? least : $0 - ($0 - least) / spare * short }
         return lengths
+    }
+
+    /// The divider `seam` moved by `distance` in a stage `size` big, as
+    /// `geometry` lays it: the two sides it parts share their room anew,
+    /// neither under its `least`, and the rest keep theirs. Within `snap` of
+    /// even, the two are even.
+    public func moving(_ seam: Seam, by distance: CGFloat, in size: CGSize, gutter: CGFloat, least: CGSize,
+                       snap: CGFloat) -> (split: TabSplit, isEven: Bool) {
+        let wide = axis == .horizontal
+        let pages = geometry(in: size, gutter: gutter, least: least).pages
+        func shares(_ lengths: [CGFloat], after index: Int, least: CGFloat) -> (shares: [Double], isEven: Bool)? {
+            guard lengths.indices.contains(index), lengths.indices.contains(index + 1) else { return nil }
+            var lengths = lengths
+            let room = lengths[index] + lengths[index + 1], total = lengths.reduce(0, +)
+            guard total > 0 else { return nil }
+            let wanted = lengths[index] + distance
+            let isEven = abs(wanted - room / 2) <= snap
+            lengths[index] = isEven ? room / 2 : min(max(wanted, min(least, room / 2)), room - min(least, room / 2))
+            lengths[index + 1] = room - lengths[index]
+            return (lengths.map { Double($0 / total) }, isEven)
+        }
+        var moved = self
+        switch seam {
+        case .lanes(let index):
+            let lengths = lanes.indices.map { lane in
+                let page = pages[places(inLane: lane).lowerBound]
+                return wide ? page.width : page.height
+            }
+            guard let found = shares(lengths, after: index, least: wide ? least.width : least.height) else { return (self, false) }
+            moved.sizes = found.shares
+            return (moved, found.isEven)
+        case .pages(let lane, let index):
+            let range = places(inLane: lane)
+            let lengths = pages[range].map { wide ? $0.height : $0.width }
+            guard let found = shares(lengths, after: index, least: wide ? least.height : least.width) else { return (self, false) }
+            for (place, share) in zip(range, found.shares) { moved.across[place] = share }
+            return (moved, found.isEven)
+        }
     }
 }
