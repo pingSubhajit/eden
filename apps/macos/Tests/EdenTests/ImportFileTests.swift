@@ -28,7 +28,7 @@ final class ImportFileTests: XCTestCase {
         Disk.drain()
         if let probeWorld, Store.world == probeWorld {
             try? FileManager.default.removeItem(at: Store.folder)
-            UserDefaults(suiteName: "com.subhajit.eden.beta.test.\(probeWorld)")?.removePersistentDomain(forName: "com.subhajit.eden.beta.test.\(probeWorld)")
+            UserDefaults(suiteName: "com.subhajit.eden.test.\(probeWorld)")?.removePersistentDomain(forName: "com.subhajit.eden.test.\(probeWorld)")
         }
         unsetenv("EDEN_PROBE")
         super.tearDown()

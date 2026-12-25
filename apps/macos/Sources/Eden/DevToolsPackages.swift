@@ -221,7 +221,7 @@ final class DevToolsHostBridge: NSObject, EdenDevToolsHost {
     }
 
     static func suite(_ package: DevToolsPackage) -> String {
-        "\(Store.settingsSuite ?? "com.subhajit.eden.beta").devtools.\(package.id)"
+        "\(Store.settingsSuite ?? Identity.bundle).devtools.\(package.id)"
     }
 
     func ephemeralSession() -> URLSession {

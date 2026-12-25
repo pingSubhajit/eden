@@ -17,7 +17,7 @@ final class YouTubeAdsTests: XCTestCase {
     }
 
     override class func tearDown() {
-        UserDefaults.standard.removePersistentDomain(forName: "com.subhajit.eden.beta.test.\(world)")
+        UserDefaults.standard.removePersistentDomain(forName: "com.subhajit.eden.test.\(world)")
         let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.removeItem(at: support.appendingPathComponent("Eden (\(world))"))
         super.tearDown()

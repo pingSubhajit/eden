@@ -27,7 +27,7 @@ the Mac.
 3. **Eden for iOS and iPadOS** *Built.* Tabs and one field (at the bottom
    on iPhone, with a sidebar of tabs on iPad), private tabs, the blocker,
    bookmarks and history, on the shared core, with the same bundle id as the
-   Mac (`com.subhajit.eden.beta`). Since, from the Mac: reading mode, hidden
+   Mac (`com.subhajit.eden`). Since, from the Mac: reading mode, hidden
    elements, and spaces and pins.
 4. **Your tabs on every device** *Built, on unless turned off.* Open tabs
    from your other devices, bookmarks, history, spaces, pins and settings,

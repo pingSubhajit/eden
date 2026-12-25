@@ -32,10 +32,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BUILT = ROOT / "build" / "Eden.app"
 HOME = os.path.expanduser("~")
-ID = "com.subhajit.eden.beta.textcheck"
+ID = "com.subhajit.eden.textcheck"
 W = f"tr-{hashlib.sha1(str(ROOT).encode()).hexdigest()[:8]}"
 SUPPORT = f"{HOME}/Library/Application Support/Eden ({W})"
-SUITE = f"com.subhajit.eden.beta.test.{W}"
+SUITE = f"com.subhajit.eden.test.{W}"
 SOCK = f"{SUPPORT}/bench.sock"
 COPY = Path(tempfile.mkdtemp(prefix="tr-probe-")) / "Eden.app"
 EXE = str(COPY / "Contents" / "MacOS" / "Eden")

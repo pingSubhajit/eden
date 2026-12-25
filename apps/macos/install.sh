@@ -19,6 +19,7 @@ fi
 FOLDER="$(cd "${1:-/Applications}" && pwd -P)"
 cd "$(dirname "$0")"
 APP="$FOLDER/Eden.app"
+TEAM="$(../../scripts/identity team)"
 
 # By the path it runs from: a test Eden running from a build folder has the
 # same bundle id, and is left alone.
@@ -49,7 +50,7 @@ diff -rq build/Eden.app "$STAGE/new/Eden.app" >&2 \
 # Signed by the team as well as intact: an ad hoc build loses iCloud and
 # the passwords.
 codesign --verify --deep --strict \
-  -R='anchor apple generic and certificate leaf[subject.OU] = "HMJX9736KN"' "$STAGE/new/Eden.app" \
+  -R="anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\"" "$STAGE/new/Eden.app" \
   || { echo "build/Eden.app isn't a whole build signed by the team: not installed" >&2; exit 1; }
 
 # Quit as ⌘Q does, which saves the session. Never killed: if it won't go,

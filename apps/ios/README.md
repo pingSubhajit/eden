@@ -61,13 +61,13 @@ never do. Everything is kept in the app's own folder (EdenCore's Store).
 
 | | |
 |---|---|
-| Bundle id | `com.subhajit.eden.beta`, the same as the Mac app |
-| Team | `HMJX9736KN`, the same as the Mac app |
-| Signing | Automatic, as Mulberry's |
+| Bundle id | `com.subhajit.eden`, the same as the Mac app |
+| Team | `85L83GK488`, the same as the Mac app (`Identity.xcconfig`) |
+| Signing | Automatic, or unsigned for another account to sign (`SIGNING.md`) |
 | iOS | 27.0 or later, iPhone and iPad |
-| iCloud | CloudKit, container `iCloud.com.subhajit.eden.beta` |
+| iCloud | CloudKit, container `iCloud.com.subhajit.eden` |
 | Shared code | `packages/EdenCore`, linked as a local package |
-| Handoff | Takes `NSUserActivityTypeBrowsingWeb` and `com.subhajit.eden.beta.browsing`; offers the page it shows as the second |
+| Handoff | Takes `NSUserActivityTypeBrowsingWeb` and `com.subhajit.eden.browsing`; offers the page it shows as the second |
 
 ## Building
 

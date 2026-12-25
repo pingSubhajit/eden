@@ -217,10 +217,15 @@ Exceptions must protect a meaningful user-facing requirement.
 ## Debugging
 
 - In zsh, use `/usr/bin/log`, not `log`, which is a shell builtin.
-- Eden's sync logs are under the subsystem `com.subhajit.eden.beta`.
+- Eden's sync logs are under the subsystem `com.subhajit.eden`, in every build.
 - iPhone logs need a cable and `sudo log collect`.
 
 ## Signing
 
-- Eden is signed with the team `HMJX9736KN` using automatic
-  signing. iOS and macOS share the bundle ID `com.subhajit.eden.beta`.
+- Eden is `com.subhajit.eden` of the team `85L83GK488` on every platform.
+  `Identity.xcconfig` is the only place that says so; `SIGNING.md` has how
+  builds are signed.
+- The owner's Mac has no certificate for that team. Its `Identity.local.xcconfig`
+  (git-ignored) builds with the former team as `com.subhajit.eden.beta`. Copy
+  it, and `apps/macos/*.provisionprofile`, into a worktree that has to sign.
+  Never commit it, and don't delete it unless the owner asks.

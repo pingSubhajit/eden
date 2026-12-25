@@ -177,7 +177,7 @@ final class MailRoutingTests: XCTestCase {
     func testSystemMailCannotLoopToAnotherEdenBuild() {
         let copy = URL(fileURLWithPath: "/Applications/Other.app")
         XCTAssertTrue(Mail.isEden(Bundle.main.bundleURL, id: nil))
-        XCTAssertTrue(Mail.isEden(copy, id: "com.subhajit.eden.beta"))
+        XCTAssertTrue(Mail.isEden(copy, id: "com.subhajit.eden"))
         XCTAssertTrue(Mail.isEden(copy, id: "com.subhajit.eden"))
         XCTAssertFalse(Mail.isEden(copy, id: "com.apple.mail"))
     }

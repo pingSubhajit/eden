@@ -27,7 +27,7 @@ final class DownloadLifecycleTests: XCTestCase {
     override class func tearDown() {
         Disk.drain()
         if let world = Store.world {
-            let suite = "com.subhajit.eden.beta.test.\(world)"
+            let suite = "com.subhajit.eden.test.\(world)"
             UserDefaults.standard.removePersistentDomain(forName: suite)
             try? FileManager.default.removeItem(at: Store.folder)
         }

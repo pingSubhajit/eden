@@ -40,7 +40,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("external-messaging")
-BUNDLE = "com.subhajit.eden.beta.exttest"
+BUNDLE = "com.subhajit.eden.exttest"
 work = Path(tempfile.mkdtemp(prefix="eden-external-"))
 NOWHERE = "abcdefghijklmnopabcdefghijklmnop"
 

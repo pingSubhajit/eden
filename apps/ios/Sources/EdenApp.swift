@@ -176,10 +176,7 @@ final class Clearing {
 /// rule for which pages may go (Continuity, in EdenCore).
 enum Activity {
     static let web = NSUserActivityTypeBrowsingWeb
-    /// From Info.plist (EDEN_ACTIVITY_BROWSING in Base.xcconfig), so it follows
-    /// the bundle id.
-    static let browsing = Bundle.main.object(forInfoDictionaryKey: "EdenActivityBrowsing") as? String
-        ?? Continuity.browsing
+    static let browsing = Continuity.browsing
 
     /// The page, when it may be taken or offered at all: the rule the Mac
     /// app uses too (Continuity, in EdenCore).

@@ -25,6 +25,6 @@ final class ContinuityTests: XCTestCase {
     }
 
     func testEdensActivityFollowsTheBundle() {
-        XCTAssertEqual(Continuity.browsing, "com.subhajit.eden.beta.browsing")
+        XCTAssertEqual(Continuity.browsing, "com.subhajit.eden.browsing")
     }
 }

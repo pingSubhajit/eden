@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("shim-order")
-BUNDLE = "com.subhajit.eden.beta.shimorder"
+BUNDLE = "com.subhajit.eden.shimorder"
 work = Path(tempfile.mkdtemp(prefix="eden-shimorder-"))
 
 ENTRIES = 3

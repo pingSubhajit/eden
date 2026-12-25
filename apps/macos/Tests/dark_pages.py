@@ -21,7 +21,7 @@ import split_view as sv  # noqa: E402
 
 sv.W = "dark-pages"
 sv.SUPPORT = f"{sv.HOME}/Library/Application Support/Eden ({sv.W})"
-sv.SUITE = f"com.subhajit.eden.beta.test.{sv.W}"
+sv.SUITE = f"com.subhajit.eden.test.{sv.W}"
 sv.SOCK = f"{sv.SUPPORT}/bench.sock"
 SHOTS = sys.argv[1] if len(sys.argv) > 1 else None
 

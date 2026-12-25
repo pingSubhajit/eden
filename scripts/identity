@@ -1,0 +1,19 @@
+#!/bin/bash
+# Prints Eden's bundle id or team, for the scripts: Identity.xcconfig, and
+# over it Identity.local.xcconfig when this checkout has one, as Xcode does.
+#
+#   scripts/identity bundle
+#   scripts/identity team
+set -euo pipefail
+cd "$(dirname "$0")/.."
+case "${1:-}" in
+  bundle) KEY=EDEN_BUNDLE_IDENTIFIER; SHAPE='^[A-Za-z0-9.-]+$' ;;
+  team) KEY=EDEN_TEAM; SHAPE='^[A-Z0-9]{10}$' ;;
+  *) echo "usage: identity bundle|team" >&2; exit 1 ;;
+esac
+FILES=(Identity.xcconfig)
+[ -f Identity.local.xcconfig ] && FILES+=(Identity.local.xcconfig)
+VALUE="$(sed -nE "s/^[[:space:]]*$KEY[[:space:]]*=[[:space:]]*([^[:space:]]+).*/\1/p" "${FILES[@]}" | tail -1)"
+# It goes into plists and signing requirements.
+[[ "$VALUE" =~ $SHAPE ]] || { echo "Identity.xcconfig has no usable $KEY" >&2; exit 1; }
+echo "$VALUE"

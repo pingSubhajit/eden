@@ -16,7 +16,7 @@ import Security
 //
 // What the updater leaves alone, on purpose: everything in
 // ~/Library/Application Support/Eden, the defaults under
-// com.subhajit.eden.beta, and the keychain. The session, the pins, the
+// com.subhajit.eden, and the keychain. The session, the pins, the
 // history, the passwords — none of it is read, moved or rewritten here. Only
 // the bundle changes hands, and it keeps its bundle id and its signing
 // identity, so the keychain items the old build made open for the new one.
@@ -372,8 +372,8 @@ final class Updater: ObservableObject {
     }
 
     /// The team that signs Eden's releases, and with them its feed.
-    nonisolated static let team = "HMJX9736KN"
-    nonisolated static let feedIdentifier = "com.subhajit.eden.beta.appcast"
+    nonisolated static let team = Identity.team
+    nonisolated static let feedIdentifier = "com.subhajit.eden.appcast"
 
     /// The feed inside `packed`, if the team signed it: appcast.json with
     /// a code signature (codesign keeps it in the file's extended attributes,

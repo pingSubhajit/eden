@@ -43,7 +43,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("held-pins-extension")
-BUNDLE = "com.subhajit.eden.beta.heldpins"
+BUNDLE = "com.subhajit.eden.heldpins"
 work = Path(tempfile.mkdtemp(prefix="eden-heldpins-"))
 
 FILES = {

@@ -39,7 +39,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("proxy-live")
-BUNDLE = "com.subhajit.eden.beta.proxylive"
+BUNDLE = "com.subhajit.eden.proxylive"
 work = Path(tempfile.mkdtemp(prefix="eden-proxylive-"))
 
 seen = []           # (method, host, port, path) the proxy was asked for

@@ -36,7 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("shim-cost")
-BUNDLE = "com.subhajit.eden.beta.shimcost"
+BUNDLE = "com.subhajit.eden.shimcost"
 work = Path(tempfile.mkdtemp(prefix="eden-shimcost-"))
 
 KIDS = 20

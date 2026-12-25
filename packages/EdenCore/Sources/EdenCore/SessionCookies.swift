@@ -844,7 +844,7 @@ extension SessionCookies {
     enum Keychain {
         private static let service = "Eden session cookies"
         private static let found = OSAllocatedUnfairLock<SymmetricKey?>(initialState: nil)
-        private static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "SessionCookies")
+        private static let log = Logger(subsystem: "com.subhajit.eden", category: "SessionCookies")
 
         static func key() -> SymmetricKey? {
             found.withLock { known in

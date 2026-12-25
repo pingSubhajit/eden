@@ -23,7 +23,10 @@
 		<string>NSUserActivityTypeBrowsingWeb</string>
 		<string>$(EDEN_ACTIVITY_BROWSING)</string>
 	</array>
-	<key>EdenActivityBrowsing</key><string>$(EDEN_ACTIVITY_BROWSING)</string>
+	<!-- For Identity.swift, which names the iCloud container and the Handoff
+	     activity after the bundle id. -->
+	<key>EdenBundleIdentifier</key><string>$(EDEN_BUNDLE_IDENTIFIER)</string>
+	<key>EdenTeam</key><string>$(EDEN_TEAM)</string>
 	<!-- The addresses Eden opens, as the Mac app's Info.plist (build.sh) lists
 	     them. Apple asks for both before it lets a browser be the default one;
 	     until it does, links from other apps still go to Safari. -->

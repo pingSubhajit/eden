@@ -11,7 +11,7 @@ final class DevToolsPackageTests: XCTestCase {
     }
 
     private func settings() throws -> UserDefaults {
-        let suite = "com.subhajit.eden.beta.test.devtools.\(UUID().uuidString)"
+        let suite = "com.subhajit.eden.test.devtools.\(UUID().uuidString)"
         let store = try XCTUnwrap(UserDefaults(suiteName: suite))
         addTeardownBlock { store.removePersistentDomain(forName: suite) }
         return store
@@ -135,7 +135,7 @@ final class DevToolsPackageTests: XCTestCase {
     func testSignedMetadataRequiresTheExactPackageAndAPI() {
         for package in DevToolsPackage.allCases {
             let info: [String: Any] = [
-                "CFBundleIdentifier": "com.subhajit.eden.beta.devtools.\(package.id)",
+                "CFBundleIdentifier": "com.subhajit.eden.devtools.\(package.id)",
                 "CFBundleExecutable": package.product,
                 "CFBundlePackageType": "BNDL",
                 "NSPrincipalClass": package.principal,

@@ -29,7 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("extension-open-popup")
-BUNDLE = "com.subhajit.eden.beta.openpopup"
+BUNDLE = "com.subhajit.eden.openpopup"
 work = Path(tempfile.mkdtemp(prefix="eden-openpopup-"))
 
 FILES = {

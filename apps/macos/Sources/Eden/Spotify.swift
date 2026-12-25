@@ -102,7 +102,7 @@ final class SpotifyBridge: Sendable {
     static let bundleID = "com.spotify.client"
     static let shared = SpotifyBridge()
 
-    private let queue = DispatchQueue(label: "com.subhajit.eden.beta.spotify", qos: .utility)
+    private let queue = DispatchQueue(label: "com.subhajit.eden.spotify", qos: .utility)
 
     @MainActor
     static var running: NSRunningApplication? {

@@ -40,7 +40,7 @@ final class PinStuckTests: XCTestCase {
     override class func tearDown() {
         if let world = Store.world, world.hasPrefix("pin-stuck-") {
             try? FileManager.default.removeItem(at: Store.folder)
-            UserDefaults.standard.removePersistentDomain(forName: "com.subhajit.eden.beta.test.\(world)")
+            UserDefaults.standard.removePersistentDomain(forName: "com.subhajit.eden.test.\(world)")
         }
         super.tearDown()
     }
