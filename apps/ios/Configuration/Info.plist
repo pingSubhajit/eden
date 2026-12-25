@@ -24,6 +24,17 @@
 		<string>$(EDEN_ACTIVITY_BROWSING)</string>
 	</array>
 	<key>EdenActivityBrowsing</key><string>$(EDEN_ACTIVITY_BROWSING)</string>
+	<!-- The addresses Eden opens, as the Mac app's Info.plist (build.sh) lists
+	     them. Apple asks for both before it lets a browser be the default one;
+	     until it does, links from other apps still go to Safari. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>Web address</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>http</string><string>https</string></array>
+		</dict>
+	</array>
 	<!-- A browser goes wherever it is pointed, http included. -->
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsArbitraryLoads</key><true/></dict>

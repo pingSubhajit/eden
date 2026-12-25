@@ -10,6 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
+- On iPhone and iPad, Eden now declares that it opens web links, which Apple asks for before a browser can be made the default. You can’t choose it yet: that waits for Apple’s approval.
 - On the Mac, installing a new build replaces the old app whole. Files the new build had dropped used to stay behind, and the app no longer matched its signature.
 - On iPhone and iPad, closing a Field Guide page in a tab group leaves it in its place there, dimmed, as other pages are, and it opens again from there. It used to leave the group.
 - On iPad, a tab, folder or tab group you’ve just moved in the sidebar can be dragged again straight away. Now and then the second drag did nothing.
