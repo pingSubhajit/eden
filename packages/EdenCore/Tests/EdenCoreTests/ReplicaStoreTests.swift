@@ -244,4 +244,13 @@ final class ReplicaStoreTests: XCTestCase {
         replica.prune(now: old + SyncMerge.tombstoneLife + 10)
         XCTAssertEqual(Set(replica.server.keys), ["app/bm:2", "app/bm:3"])
     }
+
+    /// Taken for this container's, items the other one has would never be sent.
+    func testAnotherContainersReplicaIsStartedAfresh() throws {
+        try SQLiteReplicaStore(url: url, container: "one").commit(sample())
+        let moved = SQLiteReplicaStore(url: url, container: "two")
+        XCTAssertEqual(try moved.load(), Replica())
+        try moved.commit(Replica(account: "same"))
+        XCTAssertEqual(try SQLiteReplicaStore(url: url, container: "two").load(), Replica(account: "same"))
+    }
 }

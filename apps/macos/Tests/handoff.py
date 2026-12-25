@@ -34,7 +34,7 @@ try:
     a = sv.page("article")
     now = offered()
     t.ok("the tab in front's page is offered", now["url"] == f"{sv.BASE}/article", now)
-    t.ok("as Eden's own activity", now["type"] == "com.subhajit.eden.browsing", now)
+    t.ok("as Eden's own activity", now["type"] == f"{sv.BUNDLE}.browsing", now)
     t.ok("named for the page", now["title"] == "article", now)
 
     sv.page("second")

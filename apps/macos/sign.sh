@@ -28,15 +28,20 @@ cp "$HERE/Eden.entitlements" "$WORK/entitlements"
 rm -f "$APP/Contents/embedded.provisionprofile"
 if [ -n "$PROFILE" ]; then
   security cms -D -i "$PROFILE" > "$WORK/profile" 2>/dev/null
-  python3 -I - "$WORK" "$BUNDLE_ID" "$TEAM" <<'PY'
-import plistlib, sys
-work, bundle, team = sys.argv[1:]
+  # By hash, whether the identity was given as one or by name.
+  SIGNER="$(security find-identity -v -p codesigning | grep -F -e " $IDENTITY " -e "\"$IDENTITY\"" | awk '{ print $2 }' || true)"
+  python3 -I - "$WORK" "$BUNDLE_ID" "$TEAM" "$SIGNER" <<'PY'
+import hashlib, plistlib, sys
+work, bundle, team, signer = sys.argv[1:]
 with open(f"{work}/profile", "rb") as file: profile = plistlib.load(file)
 with open(f"{work}/entitlements", "rb") as file: wanted = plistlib.load(file)
 grants = profile["Entitlements"]
 name = "com.apple.application-identifier"
 if grants.get(name) != f"{team}.{bundle}":
     sys.exit(f"the profile is for {grants.get(name)}, and this build is {team}.{bundle} (Identity.xcconfig)")
+# Signed by any other, the app would verify and then not open.
+if not {hashlib.sha1(cert).hexdigest().upper() for cert in profile["DeveloperCertificates"]} & set(signer.split()):
+    sys.exit("the profile doesn't name the certificate this would be signed with")
 # The two that tie the app to the profile.
 wanted[name] = grants[name]
 wanted["com.apple.developer.team-identifier"] = team
@@ -45,7 +50,10 @@ if container in grants.get("com.apple.developer.icloud-container-identifiers", [
     wanted["com.apple.developer.icloud-container-identifiers"] = [container]
     wanted["com.apple.developer.icloud-services"] = ["CloudKit"]
     # The silent push that says another device changed something.
-    wanted["com.apple.developer.aps-environment"] = grants["com.apple.developer.aps-environment"]
+    push = "com.apple.developer.aps-environment"
+    if push not in grants:
+        sys.exit("the profile has iCloud but not push notifications, which sync needs")
+    wanted[push] = grants[push]
     # A Developer ID profile is for every Mac, and for what is released.
     if profile.get("ProvisionsAllDevices"):
         wanted["com.apple.developer.icloud-container-environment"] = "Production"

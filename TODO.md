@@ -7,7 +7,7 @@ build goes to anyone else. Each item names where it is in the code.
 
 - [ ] **The first signed builds** Made and signed as `SIGNING.md` says, with
   the certificates and profiles of the team `85L83GK488`: a Mac and an
-  iPhone development build, then a notarised `Eden.dmg`.
+  iPhone development build, then a notarised `Eden.dmg` (#433).
 - [ ] **Passkeys entitlement** Apple gives
   `com.apple.developer.web-browser.public-key-credential` only to an
   organisation's account. Until a profile carries it, passkeys aren't offered

@@ -7,9 +7,9 @@ import os
 // out of everything. The tabs, pins and history are in Eden's own folder,
 // which has no id in its name.
 //
-// Copied, never moved: the old app can still be opened, and finds everything
-// where it left it. On an iPhone or iPad another id is another app, with
-// nothing of this one's in reach; there it all comes through iCloud.
+// Copied, never moved, so going back loses nothing. On an iPhone or iPad
+// another id is another app, with nothing of this one's in reach; there it
+// all comes through iCloud.
 //
 // What a keychain keeps for one team can't be read by another: the key the
 // session cookies are sealed with, a proxy's password and AI keys start over.
@@ -21,26 +21,33 @@ enum Carried {
     /// WebKit has made any folder of its own.
     static func bring(into fresh: UserDefaults) {
         if !fresh.bool(forKey: "carried") {
-            // The newest one there is: an older app's are already in it.
-            if let old = Identity.former.lazy.compactMap({ UserDefaults.standard.persistentDomain(forName: $0) })
-                .first(where: { !$0.isEmpty }) {
-                settings(old, into: fresh)
+            for domain in ["", ".devtools.lite", ".devtools.full"] {
+                // The newest one there is: an older app's are already in it.
+                guard let old = Identity.former.lazy.compactMap({ UserDefaults.standard.persistentDomain(forName: $0 + domain) })
+                    .first(where: { !$0.isEmpty }),
+                    let target = domain.isEmpty ? fresh : UserDefaults(suiteName: Identity.bundle + domain) else { continue }
+                settings(old, into: target)
             }
             fresh.set(true, forKey: "carried")
         }
         #if os(macOS)
-        guard Bundle.main.bundleIdentifier == Identity.bundle, !fresh.bool(forKey: "carriedSites") else { return }
+        // Only from the app before this one. The one before that was left
+        // behind long ago, and its sites with it.
+        guard Bundle.main.bundleIdentifier == Identity.bundle, !fresh.bool(forKey: "carriedSites"),
+              let old = Identity.former.first, old != Identity.former.last else { return }
         let library = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        do {
-            // Only from the app before this one. The one before that was left
-            // behind long ago, and its sites with it.
-            if let old = Identity.former.first, old != Identity.former.last {
-                try sites(from: old, to: Identity.bundle, in: library)
-            }
+        var done = Set(fresh.stringArray(forKey: "carriedParts") ?? [])
+        var problem = sites(from: old, to: Identity.bundle, in: library, done: &done)
+        // Again at once: WebKit's processes can outlast the old app by a
+        // moment, and take a file away in the middle of its copy.
+        if problem != nil { problem = sites(from: old, to: Identity.bundle, in: library, done: &done) }
+        if let problem {
+            // The rest is tried at the next launch.
+            fresh.set(Array(done), forKey: "carriedParts")
+            log.error("Sites' data wasn't all carried over: \(problem.localizedDescription, privacy: .public)")
+        } else {
             fresh.set(true, forKey: "carriedSites")
-        } catch {
-            // Tried again at the next launch: what did arrive is kept.
-            log.error("Sites' data wasn't all carried over: \(error.localizedDescription, privacy: .public)")
+            fresh.removeObject(forKey: "carriedParts")
         }
         #endif
     }
@@ -58,35 +65,54 @@ enum Carried {
         }
     }
 
-    /// WebKit's folders and the default store's cookies, from one id to
-    /// another. What the new id already has stays as it is.
-    static func sites(from old: String, to new: String, in library: URL) throws {
-        // Down to one store, or one extension: a store is a set of databases
-        // that belong together, so it is taken whole or not at all.
-        try copy(library.appendingPathComponent("WebKit/\(old)"), to: library.appendingPathComponent("WebKit/\(new)"), into: 2)
-        for suffix in ["", ".binarycookies"] {
-            try copy(library.appendingPathComponent("HTTPStorages/\(old)\(suffix)"),
-                     to: library.appendingPathComponent("HTTPStorages/\(new)\(suffix)"), into: 0)
-        }
-    }
-
-    /// `depth`: how many levels of folders that are in both places to look
-    /// inside for what is missing.
-    private static func copy(_ source: URL, to target: URL, into depth: Int) throws {
+    /// The default store's cookies and WebKit's folders, from one id to
+    /// another, all but the parts already `done`. Each part is a store, an
+    /// extension's state or the like: databases that belong together, taken
+    /// whole or not at all, and one that fails doesn't keep the others back.
+    /// The first failure, if there was one.
+    ///
+    /// A part replaces what the new id has in its place. Until it has been
+    /// carried that is only what WebKit made anew after a failed try, or a
+    /// test run's: kept, it would leave you signed out for good.
+    static func sites(from old: String, to new: String, in library: URL, done: inout Set<String>) -> Error? {
         let files = FileManager.default
-        guard files.fileExists(atPath: source.path) else { return }
-        if files.fileExists(atPath: target.path) {
-            guard depth > 0, try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else { return }
-            for child in try files.contentsOfDirectory(at: source, includingPropertiesForKeys: [.isDirectoryKey]) {
-                try copy(child, to: target.appendingPathComponent(child.lastPathComponent), into: depth - 1)
+        var problem: Error?
+        func names(in folder: String) -> [String] {
+            let url = library.appendingPathComponent(folder)
+            guard files.fileExists(atPath: url.path) else { return [] }
+            do {
+                return try files.contentsOfDirectory(atPath: url.path)
+            } catch {
+                problem = problem ?? error
+                return []
             }
-            return
         }
-        // Beside it first: a copy cut short is never taken for a whole one.
-        let part = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).carried")
-        try files.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? files.removeItem(at: part)
-        try files.copyItem(at: source, to: part)
-        try files.moveItem(at: part, to: target)
+        var parts = ["HTTPStorages/\(old).binarycookies", "HTTPStorages/\(old)"]
+        for name in names(in: "WebKit/\(old)") {
+            let folder = "WebKit/\(old)/\(name)"
+            // These two hold one store, or one extension controller, each.
+            let several = name == "WebsiteDataStore" || name == "WebExtensions"
+            parts += several ? names(in: folder).map { "\(folder)/\($0)" } : [folder]
+        }
+        for part in parts where !done.contains(part) {
+            let source = library.appendingPathComponent(part)
+            guard files.fileExists(atPath: source.path) else { continue }
+            let target = library.appendingPathComponent(part.replacingOccurrences(of: "/\(old)", with: "/\(new)"))
+            let folder = target.deletingLastPathComponent()
+            // Beside it first: a copy cut short is never taken for a whole one.
+            let copy = folder.appendingPathComponent(".\(target.lastPathComponent).carried")
+            do {
+                try files.createDirectory(at: folder, withIntermediateDirectories: true)
+                try? files.removeItem(at: copy)
+                try files.copyItem(at: source, to: copy)
+                if files.fileExists(atPath: target.path) { try files.removeItem(at: target) }
+                try files.moveItem(at: copy, to: target)
+                done.insert(part)
+            } catch {
+                try? files.removeItem(at: copy)
+                problem = problem ?? error
+            }
+        }
+        return problem
     }
 }

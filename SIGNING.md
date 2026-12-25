@@ -49,6 +49,9 @@ runtime.
 does all of that. iCloud, push and passkeys go in only when the profile grants
 them. A Developer ID profile gets CloudKit's production environment.
 
+The disk image and notarising still belong to `build.sh release ship`, which
+builds the code itself: #433.
+
 ### iPhone and iPad
 
     xcodebuild archive -project apps/ios/Eden.xcodeproj -scheme Eden \
@@ -77,8 +80,19 @@ The profile goes in as `embedded.mobileprovision`.
 
 macOS keeps an app's settings, its cookies and sites' data under its bundle
 id. A Mac coming from `com.subhajit.eden.beta` has them copied at first launch
-(`Carried.swift`). Keychain items belong to the team that made them: a proxy's
-password and AI keys have to be entered again, and sites that keep only a
-session cookie ask you to sign in. On an iPhone or iPad the new app is
-installed beside the old one, and gets everything that syncs from iCloud once a
-Mac has sent it there.
+(`Carried.swift`). Some things belong to the id or the team, and start over:
+
+- A proxy's password and AI keys have to be entered again, and sites that keep
+  only a session cookie ask you to sign in.
+- Saved passwords stay, but macOS asks for the login password the first time
+  each is used.
+- The default browser, and the camera, microphone, location, contacts and
+  notification permissions, are asked for again.
+- Layout backups in iCloud have to be turned on again.
+
+`install.sh` won't put one id over another without `EDEN_NEW_ID=1`. Both use
+the same tabs and history, each with its own iCloud container, so going back
+and forth can bring back what was deleted in between.
+
+On an iPhone or iPad the new app is installed beside the old one, and gets
+everything that syncs from iCloud once a Mac has sent it there.

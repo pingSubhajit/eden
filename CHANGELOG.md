@@ -10,7 +10,7 @@ the paragraph in `NOTES.md`. What is planned but not done yet lives in
 
 ## Unreleased
 
-- Eden has a new bundle ID, `com.subhajit.eden`, and iCloud container on the Mac, iPhone and iPad. A Mac brings its settings and website sign-ins along the first time it opens. Sites that keep you signed in only until you quit, a proxy’s password and AI keys have to be entered again. On iPhone and iPad it installs beside the old Eden and fills from iCloud.
+- Eden has a new bundle ID, `com.subhajit.eden`, and iCloud container on the Mac, iPhone and iPad. A Mac brings its settings and website sign-ins along the first time it opens. Sites that keep you signed in only until you quit, a proxy’s password and AI keys have to be entered again, and macOS asks once more about permissions, the default browser and each saved password. Layout backups in iCloud have to be turned on again. On iPhone and iPad it installs beside the old Eden and fills from iCloud.
 - On the Mac, a build can have both iCloud and passkeys. It used to get one or the other.
 - On iPhone and iPad, Eden now declares that it opens web links, which Apple asks for before a browser can be made the default. You can’t choose it yet: that waits for Apple’s approval.
 - On the Mac, installing a new build replaces the old app whole. Files the new build had dropped used to stay behind, and the app no longer matched its signature.

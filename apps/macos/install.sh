@@ -3,6 +3,8 @@
 #
 #   ./build.sh > /tmp/eden-build.log && ./install.sh
 #   ./install.sh FOLDER      into another folder, to try this script out
+#   EDEN_NEW_ID=1 ./install.sh
+#                            over an Eden with another bundle id
 #
 # The old app is swapped out whole, never copied over: ditto merges into a
 # bundle that is already there, so a file the new build dropped would stay
@@ -52,6 +54,15 @@ diff -rq build/Eden.app "$STAGE/new/Eden.app" >&2 \
 codesign --verify --deep --strict \
   -R="anchor apple generic and certificate leaf[subject.OU] = \"$TEAM\"" "$STAGE/new/Eden.app" \
   || { echo "build/Eden.app isn't a whole build signed by the team: not installed" >&2; exit 1; }
+
+# Another bundle id is another iCloud container and other sign-ins, over the
+# same tabs and history: changed by hand, never by a routine build.
+if [ -e "$APP" ] && [ -z "${EDEN_NEW_ID:-}" ]; then
+  OLD="$(plutil -extract CFBundleIdentifier raw -o - "$APP/Contents/Info.plist")"
+  NEW="$(plutil -extract CFBundleIdentifier raw -o - "$STAGE/new/Eden.app/Contents/Info.plist")"
+  [ "$OLD" = "$NEW" ] \
+    || { echo "$APP is $OLD and this build is $NEW: not installed (EDEN_NEW_ID=1 to change over)" >&2; exit 1; }
+fi
 
 # Quit as ⌘Q does, which saves the session. Never killed: if it won't go,
 # nothing is replaced.

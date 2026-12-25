@@ -122,8 +122,8 @@ page is showing: XCTest finds something still animating there, though Eden
 itself sits at no CPU (measured). The run takes about 13 minutes instead of
 3; the results are the same.
 
-Signing settings live in `Configuration/Base.xcconfig`. A
-`Configuration/Local.xcconfig` (git-ignored) overrides them on one Mac.
+The team and bundle id are in `Identity.xcconfig` at the repository's root. An
+`Identity.local.xcconfig` beside it (git-ignored) overrides them on one Mac.
 
 ## Checking Handoff by hand
 
