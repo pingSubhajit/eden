@@ -76,7 +76,8 @@ started = set()
 def running(): return set(subprocess.run(["pgrep", "-f", APP + "/Contents/MacOS"], capture_output=True, text=True).stdout.split())
 def holding(): return set(subprocess.run(["lsof", "-t", "--", SOCK], capture_output=True, text=True).stdout.split()) if os.path.exists(SOCK) else set()
 def pids(): return sorted((started & running()) | (holding() & running()))
-WEBKIT = f"{HOME}/Library/WebKit/com.subhajit.eden"
+BUNDLE = subprocess.check_output([str(Path(__file__).resolve().parents[3] / "scripts/identity"), "bundle"], text=True).strip()
+WEBKIT = f"{HOME}/Library/WebKit/{BUNDLE}"
 def stores():
     """The WebKit stores this world's runs made, where WebKit keeps them and
     named as the app names them (Store.probeStore, Spaces.store): its
