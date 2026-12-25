@@ -21,8 +21,11 @@ INFO="$APP/Contents/Info.plist"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-[ "$(plutil -extract CFBundleIdentifier raw -o - "$INFO")" = "$BUNDLE_ID" ] \
-  || { echo "$APP isn't $BUNDLE_ID" >&2; exit 1; }
+# Both what macOS goes by and what Eden does (Identity.swift).
+for WANT in "CFBundleIdentifier $BUNDLE_ID" "EdenBundleIdentifier $BUNDLE_ID" "EdenTeam $TEAM"; do
+  [ "$(plutil -extract "${WANT% *}" raw -o - "$INFO")" = "${WANT#* }" ] \
+    || { echo "$APP wasn't built as $BUNDLE_ID of $TEAM: ${WANT% *}" >&2; exit 1; }
+done
 
 cp "$HERE/Eden.entitlements" "$WORK/entitlements"
 rm -f "$APP/Contents/embedded.provisionprofile"

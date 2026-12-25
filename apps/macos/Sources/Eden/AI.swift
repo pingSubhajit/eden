@@ -111,7 +111,7 @@ enum AIProvider: String, CaseIterable, Identifiable {
 enum AIKeys {
     enum Saved { case kept, unavailable, failed }
 
-    private static let service = "com.subhajit.eden.ai"
+    private static let service = "\(Identity.bundle).ai"
     /// A test run's, by account, gone when it quits.
     private static var rehearsal: [String: String] = [:]
 

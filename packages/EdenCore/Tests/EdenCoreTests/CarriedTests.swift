@@ -42,16 +42,17 @@ final class CarriedTests: XCTestCase {
         XCTAssertEqual(read("WebKit/old/WebsiteData/Default/db"), "site", "the old app keeps its own")
     }
 
-    func testSettingsComeAlongButNotTheOldAppsNoteOfItsOwn() throws {
+    func testSettingsComeAlongButNotTheOldAppsNotes() throws {
         let suite = "com.subhajit.eden.test.carried-\(ProcessInfo.processInfo.processIdentifier)"
         let fresh = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { fresh.removePersistentDomain(forName: suite) }
         fresh.set("mine", forKey: "engine")
 
-        Carried.settings(["engine": "theirs", "theme": "dark", "carried": true, "carriedSites": true], into: fresh)
+        Carried.settings(["engine": "theirs", "theme": "dark", "carriedSites": true, "cloud.inbox.a": Data()], into: fresh)
 
         XCTAssertEqual(fresh.string(forKey: "engine"), "mine")
         XCTAssertEqual(fresh.string(forKey: "theme"), "dark")
         XCTAssertFalse(fresh.bool(forKey: "carriedSites"), "or its sites would be left behind")
+        XCTAssertNil(fresh.object(forKey: "cloud.inbox.a"), "a place in another container's changes")
     }
 }

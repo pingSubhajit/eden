@@ -60,7 +60,9 @@ builds the code itself: #433.
       MARKETING_VERSION=1.0 CURRENT_PROJECT_VERSION=7
 
 makes `Eden.xcarchive/Products/Applications/Eden.app`. It is one executable,
-with no frameworks, extensions or other nested code. Unsigned, it carries no
+with no frameworks, extensions or other nested code. Before signing, check that
+`CFBundleIdentifier` and `EdenBundleIdentifier` in its `Info.plist` are the
+bundle id, and `EdenTeam` the team. Unsigned, it carries no
 entitlements. The signed app needs these:
 
 | Entitlement | Development | App Store |

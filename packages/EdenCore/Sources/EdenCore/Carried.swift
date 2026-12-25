@@ -52,10 +52,13 @@ enum Carried {
         #endif
     }
 
-    /// All but what the old app noted of its own carrying over, which says
-    /// nothing of this one's.
+    /// What isn't a setting but a note of what the old app did: its own
+    /// carrying over, and how far it had got with its iCloud container. None
+    /// of it is so of this one's.
+    private static let notes = ["carried", "cloud.", "closedPictures.", "layouts."]
+
     static func settings(_ old: [String: Any], into fresh: UserDefaults) {
-        for (key, value) in old where !key.hasPrefix("carried") && fresh.object(forKey: key) == nil {
+        for (key, value) in old where !notes.contains(where: key.hasPrefix) && fresh.object(forKey: key) == nil {
             fresh.set(value, forKey: key)
         }
         // The window comes back where it was, under the name it has had since.
@@ -71,9 +74,9 @@ enum Carried {
     /// whole or not at all, and one that fails doesn't keep the others back.
     /// The first failure, if there was one.
     ///
-    /// A part replaces what the new id has in its place. Until it has been
-    /// carried that is only what WebKit made anew after a failed try, or a
-    /// test run's: kept, it would leave you signed out for good.
+    /// A part replaces what the new id has in its place: what WebKit made anew
+    /// after a failed try, or a test run's. Kept, it would leave you signed
+    /// out for good. Sites signed in to there since a failed try go with it.
     static func sites(from old: String, to new: String, in library: URL, done: inout Set<String>) -> Error? {
         let files = FileManager.default
         var problem: Error?
