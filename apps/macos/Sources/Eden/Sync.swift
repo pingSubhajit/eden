@@ -132,9 +132,9 @@ final class Sync: ObservableObject {
     static func minute(_ time: Double) -> Double { (time / 60).rounded(.down) * 60 }
 
     nonisolated static let onKey = "sync.icloud"
-    /// What sync does, for Console (subsystem com.subhajit.eden.beta,
+    /// What sync does, for Console (subsystem com.subhajit.eden,
     /// category Sync): never an item's contents.
-    nonisolated static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "Sync")
+    nonisolated static let log = Logger(subsystem: "com.subhajit.eden", category: "Sync")
     /// Posted when a window's tabs were written down (Browser.writeRow):
     /// this Mac's open tabs, to capture.
     nonisolated static let tabsChanged = Notification.Name("EdenSyncTabsChanged")

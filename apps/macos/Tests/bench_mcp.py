@@ -210,7 +210,7 @@ try:
     session = None
     ok("close_session quits and wipes", not err and said.get("quit") and said.get("wiped"), said)
     ok("the world's folder is gone", not os.path.exists(support), support)
-    domain = f"com.subhajit.eden.beta.test.{world}"
+    domain = f"com.subhajit.eden.test.{world}"
     left = subprocess.run(["defaults", "read", domain], capture_output=True, text=True, check=False)
     # An emptied domain can still be listed, as {}.
     ok("the world's settings are gone", left.returncode != 0 or left.stdout.strip() in ("", "{\n}", "{}"), left.stdout)
@@ -255,7 +255,7 @@ def raw(world, request):
 
 def start(world):
     for key in ("bench", "welcomed"):
-        subprocess.run(["defaults", "write", f"com.subhajit.eden.beta.test.{world}", key, "-bool", "true"], check=True)
+        subprocess.run(["defaults", "write", f"com.subhajit.eden.test.{world}", key, "-bool", "true"], check=True)
     subprocess.run(["open", "-n", "-g", "-j", "--env", f"EDEN_PROBE={world}", str(ROOT / "build/Eden.app")], check=True)
     for _ in range(300):
         try:
@@ -281,11 +281,12 @@ def stop(world, wipe=True):
         for byte in world.encode():
             h = ((h ^ byte) * 16777619) & 0xFFFFFFFF
         store = f"5E4C{h >> 16:04X}-{h & 0xFFFF:04X}-4000-8000-"
-        webkit = os.path.expanduser("~/Library/WebKit/com.subhajit.eden.beta")
+        bundle = subprocess.check_output([str(ROOT.parents[1] / "scripts/identity"), "bundle"], text=True).strip()
+        webkit = os.path.expanduser(f"~/Library/WebKit/{bundle}")
         shutil.rmtree(f"{webkit}/WebsiteDataStore/{store.lower()}000000000001", ignore_errors=True)
         shutil.rmtree(f"{webkit}/WebExtensions/{store}000000000002", ignore_errors=True)
         shutil.rmtree(support(world), ignore_errors=True)
-        subprocess.run(["defaults", "delete", f"com.subhajit.eden.beta.test.{world}"], capture_output=True, check=False)
+        subprocess.run(["defaults", "delete", f"com.subhajit.eden.test.{world}"], capture_output=True, check=False)
 
 
 server = subprocess.Popen([str(ROOT / "bench-mcp")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)

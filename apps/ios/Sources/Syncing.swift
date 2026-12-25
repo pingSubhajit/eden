@@ -87,9 +87,9 @@ final class Syncing {
     @ObservationIgnored private var timer: Timer?
     @ObservationIgnored private var bag: Set<AnyCancellable> = []
 
-    /// What sync does, for Console (subsystem com.subhajit.eden.beta,
+    /// What sync does, for Console (subsystem com.subhajit.eden,
     /// category Sync): never an item's contents.
-    static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "Sync")
+    static let log = Logger(subsystem: "com.subhajit.eden", category: "Sync")
     static let personal = "profile-" + Space.personalProfileID.uuidString
 
     /// This device's id in iCloud: made once, kept with the settings, and

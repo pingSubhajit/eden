@@ -5,51 +5,33 @@ build goes to anyone else. Each item names where it is in the code.
 
 ## Before a public release
 
-- [ ] **Developer ID certificate** A Developer ID Application certificate
-  for the team `HMJX9736KN`, in the login keychain of the Mac that
-  ships. An Admin can make it under Certificates, Identifiers & Profiles
-  once the Account Holder has given Admins access to Developer ID
-  certificates; otherwise the Account Holder makes it. build.sh finds it on its own
-  (`EDEN_SIGN_IDENTITY` names one). Until then builds are ad-hoc signed.
-- [ ] **Notarization** `xcrun notarytool store-credentials "eden"` with an
-  Apple ID of the team, for `./build.sh release ship`.
-- [ ] **Passkeys entitlement** Ask Apple for
-  `com.apple.developer.web-browser.public-key-credential` for
-  `com.subhajit.eden.beta`, then a Developer ID provisioning profile that
-  carries it, saved as `Eden.provisionprofile` next to apps/macos/build.sh
-  (git-ignored). Without it the app is signed with `Eden.entitlements`
-  and passkeys aren't offered.
-- [x] **App ID** `com.subhajit.eden.beta` registered under the team, with
-  the iCloud container `iCloud.com.subhajit.eden.beta`, by the iOS app's
-  automatic signing (18 November 2026). Its development profile covers the
-  team's devices.
-- [ ] **The AI engine's App ID** `com.subhajit.eden.beta.ai-engine`, when
+- [ ] **The first signed builds** Made and signed as `SIGNING.md` says, with
+  the certificates and profiles of the team `85L83GK488`: a Mac and an
+  iPhone development build, then a notarised `Eden.dmg` (#433).
+- [ ] **Passkeys entitlement** Apple gives
+  `com.apple.developer.web-browser.public-key-credential` only to an
+  organisation's account. Until a profile carries it, passkeys aren't offered
+  on the Mac.
+- [ ] **The AI engine's App ID** `com.subhajit.eden.ai-engine`, when
   the AI add-on ships (apps/macos/engine.sh signs it).
 - [ ] **The iOS default-browser entitlement** Ask Apple for
-  `com.apple.developer.web-browser` for `com.subhajit.eden.beta`, so Eden
-  can be the default browser on iPhone and iPad. The app now meets what
-  Apple asks (an address field and search at launch, http and https
-  declared, no UIWebView); the request needs the Account Holder. Then add
-  the entitlement to apps/ios/Configuration/Eden.entitlements.
+  `com.apple.developer.web-browser` for `com.subhajit.eden`, so Eden can be
+  the default browser on iPhone and iPad. Apple looks only at an app on the
+  App Store or on TestFlight with a public link, so a TestFlight build comes
+  first. Then add the entitlement to apps/ios/Configuration/Eden.entitlements.
 - [x] **A physical iPhone or iPad** on the same Apple Account as the Mac,
   for Handoff (Phase 1): Simulator can't hand off.
 
 ## iCloud sync
 
 - [ ] **Deploy the CloudKit schema to production** In CloudKit Console,
-  container `iCloud.com.subhajit.eden.beta`: the record type `Item`
-  (fields `key`, `v`, `t`, `d`) and the database subscription CKSyncEngine
+  container `iCloud.com.subhajit.eden`: the record type `Item`
+  (fields `key`, `v`, `t`, `d`), `ContinuePicture` (`page`, `picture`) and
+  the database subscription CKSyncEngine
   keeps (`eden-sync`), made in the development environment by the first
   development builds that synced.
   Until then only development-signed builds sync (TestFlight, the App
   Store and Developer ID builds use production).
-- [ ] **iCloud in the Developer ID profile** The Mac's Developer ID
-  provisioning profile (`Eden.provisionprofile`) needs the iCloud container
-  and push (`aps-environment` production), and `Eden.passkeys.entitlements`
-  the same keys as `Eden.cloud.entitlements`. Until then build.sh signs
-  with the development profile (`Eden.development.provisionprofile`,
-  git-ignored, for the Macs registered in it) when there is one, and a
-  Developer ID build says in Settings that it can't sync.
 - [ ] **Make an Eden profile on another Mac** Profiles other than Personal
   sync by id, so one made separately on each Mac stays apart.
 

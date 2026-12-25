@@ -23,8 +23,4 @@ final class ContinuityTests: XCTestCase {
         XCTAssertNil(Continuity.page(URL(string: "https://someone:secret@example.com/")))
         XCTAssertNil(Continuity.page(URL(string: "https://someone@example.com/")))
     }
-
-    func testEdensActivityFollowsTheBundle() {
-        XCTAssertEqual(Continuity.browsing, "com.subhajit.eden.beta.browsing")
-    }
 }

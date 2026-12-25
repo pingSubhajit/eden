@@ -1,3 +1,4 @@
+import EdenCore
 import CryptoKit
 import EdenPluginAPI
 import Foundation
@@ -19,7 +20,7 @@ enum DevToolsPackage: String, CaseIterable, Identifiable {
     }
 
     var product: String { self == .lite ? "DevToolsLite" : "DevToolsFull" }
-    var identifier: String { "com.subhajit.eden.beta.devtools.\(id)" }
+    var identifier: String { "\(Identity.bundle).devtools.\(id)" }
     var principal: String { "Eden\(product)" }
     var hashKey: String { "\(principal)SHA256" }
     var bundled: Bool { Bundle.main.infoDictionary?[hashKey] is String }
@@ -71,7 +72,7 @@ enum DevToolsPackage: String, CaseIterable, Identifiable {
 
         let app = try Self.signingInfo(host)
         let tools = try Self.signingInfo(code)
-        guard app[kSecCodeInfoIdentifier as String] as? String == "com.subhajit.eden.beta",
+        guard app[kSecCodeInfoIdentifier as String] as? String == Identity.bundle,
               let signer = (app[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first,
               let leaf = (tools[kSecCodeInfoCertificates as String] as? [SecCertificate])?.first,
               CFEqual(signer, leaf) else { throw Refused.signature }

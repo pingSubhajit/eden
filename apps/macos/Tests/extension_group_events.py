@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("extension-group-events")
-BUNDLE = "com.subhajit.eden.beta.groupevents"
+BUNDLE = "com.subhajit.eden.groupevents"
 work = Path(tempfile.mkdtemp(prefix="eden-groupevents-"))
 
 FILES = {

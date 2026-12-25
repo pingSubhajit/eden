@@ -10,7 +10,7 @@ enum Brand {
     /// The name people see: the menu bar, the Dock, About, every sentence.
     static let name = "Eden"
     /// Who makes it, under the version in Settings. Its builds are signed
-    /// with team HMJX9736KN.
+    /// with the team in Identity.xcconfig.
     static let publisher = "Subhajit Kundu"
 
     /// Where people find out about Eden and download it. The repository for

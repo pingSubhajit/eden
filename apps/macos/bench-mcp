@@ -57,8 +57,9 @@ ROOT = Path(__file__).resolve().parent
 APP = str(ROOT / "build" / "Eden.app")
 HOME = os.path.expanduser("~")
 SUPPORT = f"{HOME}/Library/Application Support"
-WEBKIT = f"{HOME}/Library/WebKit/com.subhajit.eden.beta"
-LEASES = f"{HOME}/Library/Caches/com.subhajit.eden.beta.bench-mcp"
+BUNDLE = subprocess.check_output([str(ROOT.parent.parent / "scripts" / "identity"), "bundle"], text=True).strip()
+WEBKIT = f"{HOME}/Library/WebKit/{BUNDLE}"
+LEASES = f"{HOME}/Library/Caches/com.subhajit.eden.bench-mcp"
 REAL = f"{SUPPORT}/Eden"
 FIRST_SPACE = "00000000-0000-0000-0000-000000000001"
 PERSONAL = "00000000-0000-0000-0000-0000000000A1"
@@ -98,7 +99,7 @@ def folder(world):
 
 
 def suite(world):
-    return "com.subhajit.eden.beta.test" if world == "test" else f"com.subhajit.eden.beta.test.{world}"
+    return "com.subhajit.eden.test" if world == "test" else f"com.subhajit.eden.test.{world}"
 
 
 def socket_of(world):

@@ -1,0 +1,9 @@
+// Who Eden is to Apple, for both apps: Xcode reads this through
+// apps/ios/Configuration/Base.xcconfig, the Mac's scripts through
+// scripts/identity. The iCloud container and the Handoff activity are named
+// after the bundle id. Identity.swift has the same two, for tests.
+EDEN_BUNDLE_IDENTIFIER = com.subhajit.eden
+EDEN_TEAM = 85L83GK488
+// A Mac that signs for another team says so here, out of git. Its builds are
+// another app to Apple, with an iCloud container of their own.
+#include? "Identity.local.xcconfig"

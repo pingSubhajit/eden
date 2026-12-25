@@ -35,9 +35,10 @@ ditto -x -k "$FROM/Eden.zip" "$CHIP"
 rm -rf "$CHIP"
 # The signed feed has to hold up before it goes anywhere: builds from 1.0.4
 # read only it, and a broken one would stop every update without a word.
+TEAM="$(../../scripts/identity team)"
 CHECK="$(mktemp -d)"
 ditto -x -k "$FROM/appcast.json.zip" "$CHECK"
-codesign --verify -R='anchor apple generic and identifier "com.subhajit.eden.beta.appcast" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "HMJX9736KN"' "$CHECK/appcast.json" \
+codesign --verify -R="anchor apple generic and identifier \"com.subhajit.eden.appcast\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"$TEAM\"" "$CHECK/appcast.json" \
   || { rm -rf "$CHECK"; echo "$FROM/appcast.json.zip doesn't verify — not publishing" >&2; exit 1; }
 cmp -s "$CHECK/appcast.json" "$FROM/appcast.json" || { rm -rf "$CHECK"; echo "the signed appcast isn't $FROM/appcast.json — not publishing" >&2; exit 1; }
 rm -rf "$CHECK"

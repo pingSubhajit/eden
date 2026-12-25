@@ -21,7 +21,7 @@ final class ProfilesTests: XCTestCase {
         Disk.drain()
         if let world, Store.world == world {
             try? FileManager.default.removeItem(at: Store.folder)
-            UserDefaults(suiteName: "com.subhajit.eden.beta.test.\(world)")?.removePersistentDomain(forName: "com.subhajit.eden.beta.test.\(world)")
+            UserDefaults(suiteName: "com.subhajit.eden.test.\(world)")?.removePersistentDomain(forName: "com.subhajit.eden.test.\(world)")
         }
         unsetenv("EDEN_PROBE")
         super.tearDown()

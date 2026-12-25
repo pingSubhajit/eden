@@ -40,7 +40,7 @@ One process per world. Quit a process only after its executable path is this rep
    - Nothing running for that world: `defaults write SUITE bench -bool true`, then `./fresh.sh again`. For a named world, `EDEN_PROBE=NAME ./fresh.sh again`.
    - A test process is up but the socket is dead: write the default, terminate that pid, then `./fresh.sh again`. The switch is read at launch.
 3. Retry `./bench --test tabs` until it prints. Launch takes a moment.
-4. The suite is `com.subhajit.eden.beta.test`, or `com.subhajit.eden.beta.test.NAME` for a named world.
+4. The suite is `com.subhajit.eden.test`, or `com.subhajit.eden.test.NAME` for a named world.
 
 `./fresh.sh` with no argument deletes that world's folder, settings suite, and WebKit store, then opens it. The suite delete clears the `bench` switch, so a wipe has to be followed by the defaults write, a quit of the process it just opened, and `./fresh.sh again`. Wipe only when they asked for a clean browser.
 

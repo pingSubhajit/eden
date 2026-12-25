@@ -117,7 +117,7 @@ public enum Store {
         }
         sweepStores()
         let preferences = files.urls(for: .libraryDirectory, in: .userDomainMask)[0].appendingPathComponent("Preferences")
-        let prefix = "com.subhajit.eden.beta.test."
+        let prefix = "com.subhajit.eden.test."
         for name in (try? files.contentsOfDirectory(atPath: preferences.path)) ?? []
         where name.hasPrefix(prefix) && name.hasSuffix(".plist")
             && ended(String(name.dropFirst(prefix.count).dropLast(".plist".count))) {
@@ -325,35 +325,19 @@ public enum Store {
     public static let settings: UserDefaults = {
         _ = discardsAtExit
         guard let settingsSuite else {
-            carryOver(into: .standard)
+            Carried.bring(into: .standard)
             return .standard
         }
         return UserDefaults(suiteName: settingsSuite) ?? .standard
     }()
 
     /// The name of a test run's settings, nil for the browser somebody uses:
-    /// "com.subhajit.eden.beta.test" for the test world, with ".<name>" for
+    /// "com.subhajit.eden.test" for the test world, with ".<name>" for
     /// a world of its own. What clears a test world clears this one.
     public static let settingsSuite: String? = {
         guard testing else { return nil }
-        return world == "test" ? "com.subhajit.eden.beta.test" : "com.subhajit.eden.beta.test.\(throwawayName ?? world ?? "")"
+        return world == "test" ? "com.subhajit.eden.test" : "com.subhajit.eden.test.\(throwawayName ?? world ?? "")"
     }()
-
-    /// The old bundle's defaults, read once and written under the new one.
-    private static func carryOver(into fresh: UserDefaults) {
-        guard !fresh.bool(forKey: "carried"),
-              let old = UserDefaults(suiteName: "com.driceroland.officebrowser")
-        else { return }
-        for (key, value) in old.dictionaryRepresentation()
-        where fresh.object(forKey: key) == nil && !key.hasPrefix("NS") && !key.hasPrefix("Apple") {
-            fresh.set(value, forKey: key)
-        }
-        // The window comes back where it was, under its new name.
-        if let frame = old.string(forKey: "NSWindow Frame office-browser") {
-            fresh.set(frame, forKey: "NSWindow Frame search")
-        }
-        fresh.set(true, forKey: "carried")
-    }
 }
 
 /// Files written in the background, one at a time and the newest last.
@@ -386,9 +370,9 @@ public enum Disk {
     /// which a sweep leaves alone (Disk.sweep). By name, which each write's
     /// turn makes its own, so a folder reached by another path is no matter.
     nonisolated(unsafe) private static var inFlight: Set<String> = []
-    /// A write that failed, for Console (subsystem com.subhajit.eden.beta,
+    /// A write that failed, for Console (subsystem com.subhajit.eden,
     /// category Disk): the file's name and why, never where it is.
-    private static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "Disk")
+    private static let log = Logger(subsystem: "com.subhajit.eden", category: "Disk")
     /// The files asked written while `recording` runs, where it runs.
     @TaskLocal private static var recorder: Recorder?
 

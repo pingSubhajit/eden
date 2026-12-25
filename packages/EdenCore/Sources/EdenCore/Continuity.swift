@@ -11,7 +11,7 @@ import Foundation
 
 public enum Continuity {
     /// Eden's own activity: a page in Eden, on any of your devices.
-    public static let browsing = "com.subhajit.eden.beta.browsing"
+    public static let browsing = "\(Identity.bundle).browsing"
 
     /// The page, when it may be handed over: an http or https address with a
     /// host and no name or password in it. NSUserActivity raises on any

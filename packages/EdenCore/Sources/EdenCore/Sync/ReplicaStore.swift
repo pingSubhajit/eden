@@ -23,7 +23,9 @@ public protocol ReplicaStore: AnyObject {
 //
 //   meta(key, value)                   account, checkpoint, fetched, zoneMade;
 //                                      `kept`: a replica is here; `former`:
-//                                      earlier Edens' files still to delete
+//                                      earlier Edens' files still to delete;
+//                                      `container`: the iCloud container it is of,
+//                                      left out by Edens that had only the first
 //   server(key, v, t, d, tag)          the server's items, with their tags
 //   outgoing(key, v, t, d)             edits waiting to be sent
 //   blocked(key)                       records this build can't read
@@ -63,13 +65,19 @@ public final class SQLiteReplicaStore: ReplicaStore {
     private var kept = false
     /// A former file was carried over: deleted once the database has it.
     private var carriedOver = false
+    /// The iCloud container a replica here is of.
+    private let container: String
+    /// What the database holds is another container's: nothing in it says
+    /// what this one has, so sync joins afresh over it.
+    private var elsewhere = false
 
     /// `url`: the database. `formerReplica`, `formerBases`: what earlier Edens
     /// kept (the replica as JSON; the per-scope bases of the sync before
     /// CKSyncEngine), carried over when the database has nothing yet and
     /// deleted once it does.
-    public init(url: URL, formerReplica: URL? = nil, formerBases: URL? = nil) {
+    public init(url: URL, container: String = CloudKitTransport.container, formerReplica: URL? = nil, formerBases: URL? = nil) {
         self.url = url
+        self.container = container
         self.formerReplica = formerReplica
         self.formerBases = formerBases
     }
@@ -78,7 +86,7 @@ public final class SQLiteReplicaStore: ReplicaStore {
         let stored = try baseline()
         if kept {
             removeFormerFiles()
-            return stored
+            return elsewhere ? Replica() : stored
         }
         guard let carried = try former() else { return nil }
         carriedOver = true
@@ -87,7 +95,7 @@ public final class SQLiteReplicaStore: ReplicaStore {
 
     public func commit(_ replica: Replica) throws {
         let before = try baseline()
-        if kept, replica == before { return removeFormerFiles() }
+        if kept, !elsewhere, replica == before { return removeFormerFiles() }
         let database = try open()
         try database.transaction {
             try writeMeta(replica, over: before, in: database)
@@ -111,6 +119,7 @@ public final class SQLiteReplicaStore: ReplicaStore {
         }
         committed = replica
         kept = true
+        elsewhere = false
         removeFormerFiles()
     }
 
@@ -135,6 +144,7 @@ public final class SQLiteReplicaStore: ReplicaStore {
         committed = nil
         kept = false
         carriedOver = false
+        elsewhere = false
         for suffix in ["", "-wal", "-shm"] {
             let file = URL(fileURLWithPath: url.path + suffix)
             if FileManager.default.fileExists(atPath: file.path) { try FileManager.default.removeItem(at: file) }
@@ -229,6 +239,7 @@ public final class SQLiteReplicaStore: ReplicaStore {
         replica.checkpoint = try SQLiteReplicaStore.optional(checkpoint, \.blob, in: "meta")
         replica.fetched = try SQLiteReplicaStore.flag(fetched)
         replica.zoneMade = try SQLiteReplicaStore.flag(zoneMade)
+        elsewhere = (meta["container"]?.text ?? "iCloud.com.subhajit.eden.beta") != container
         if let former = meta["former"] {
             guard former == .integer(1) else { throw SQLiteReplicaStore.malformed("meta") }
             carriedOver = true
@@ -295,6 +306,7 @@ public final class SQLiteReplicaStore: ReplicaStore {
     private func writeMeta(_ replica: Replica, over before: Replica, in database: SQLiteDatabase) throws {
         var rows: [[SQLiteValue]] = []
         if !kept { rows.append([.text("kept"), .integer(1)]) }
+        if !kept || elsewhere { rows.append([.text("container"), .text(container)]) }
         if !kept || before.account != replica.account {
             rows.append([.text("account"), replica.account.map(SQLiteValue.text) ?? .null])
         }

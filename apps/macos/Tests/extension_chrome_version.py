@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("bug-chrome-version")
-BUNDLE = "com.subhajit.eden.beta.chromeversion"
+BUNDLE = "com.subhajit.eden.chromeversion"
 work = Path(tempfile.mkdtemp(prefix="eden-chromeversion-"))
 FILES = {
     "manifest.json": json.dumps({

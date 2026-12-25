@@ -21,16 +21,16 @@ import Security
 @MainActor
 public final class CloudKitTransport: SyncTransport, CKSyncEngineDelegate {
     /// Eden's iCloud container, the same for the Mac, iPhone and iPad.
-    public nonisolated static let container = "iCloud.com.subhajit.eden.beta"
+    public nonisolated static let container = "iCloud.\(Identity.bundle)"
     nonisolated static let zoneID = CKRecordZone.ID(zoneName: "Eden", ownerName: CKCurrentUserDefaultName)
     /// The engine's own subscription, which brings a push when another
     /// device changes something.
     nonisolated static let subscriptionID = "eden-sync"
     /// What the sync before CKSyncEngine subscribed with, deleted once.
     nonisolated static let formerSubscriptions = ["eden-changes", "eden-database"]
-    /// For Console (subsystem com.subhajit.eden.beta, category CloudKit):
+    /// For Console (subsystem com.subhajit.eden, category CloudKit):
     /// never an item's contents.
-    nonisolated static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "CloudKit")
+    nonisolated static let log = Logger(subsystem: "com.subhajit.eden", category: "CloudKit")
 
     public weak var delegate: SyncTransportDelegate?
     private let cloud: CKContainer

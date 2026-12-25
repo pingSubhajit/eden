@@ -14,6 +14,12 @@
 #                                if there is one in the keychain
 #   ./build.sh release ship    + both notarised, the DMG stapled
 #
+#   EDEN_UNSIGNED=1 ./build.sh   the app whole but unsigned, for sign.sh in
+#                              another account (SIGNING.md)
+#   EDEN_VERSION=1.0 EDEN_BUILD=7 ./build.sh
+#                              another version or build number than VERSION
+#                              and the clock's
+#
 #   EDEN_ARCH=x86_64 ./build.sh release ship
 #                              the same for Intel Macs, into build/intel/
 #
@@ -94,10 +100,15 @@ if [ "$DEV" = 1 ]; then
     *) SHOWN="$NAME-$FEATURE" ;;
   esac
 fi
-VERSION="$(tr -d '[:space:]' < ../../VERSION)"
+BUNDLE_ID="$(../../scripts/identity bundle)"
+TEAM="$(../../scripts/identity team)"
+VERSION="${EDEN_VERSION:-$(tr -d '[:space:]' < ../../VERSION)}"
 # A build number that only ever goes up, so the updater can tell newer from
 # older without parsing version strings.
-BUILD="$(date +%Y%m%d%H%M)"
+BUILD="${EDEN_BUILD:-$(date +%Y%m%d%H%M)}"
+# Both go into plists and into the appcast.
+[[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){0,2}$ && "$BUILD" =~ ^[0-9]+$ ]] \
+  || { echo "“$VERSION” build “$BUILD” isn't a version" >&2; exit 1; }
 # The oldest macOS this runs on — in the plist, and in the appcast so an
 # older Mac is not handed a build it can't open.
 MINIMUM="14.0"
@@ -207,7 +218,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundleDisplayName</key><string>$NAME</string>
   <key>CFBundleExecutable</key><string>$NAME</string>
-  <key>CFBundleIdentifier</key><string>com.subhajit.eden.beta</string>
+  <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <!-- Eden's own, for Identity.swift: a test copy of the app is given
+       another bundle id than the one above. -->
+  <key>EdenBundleIdentifier</key><string>$BUNDLE_ID</string>
+  <key>EdenTeam</key><string>$TEAM</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
@@ -226,7 +241,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
        system's for a web page, as Safari and other browsers offer it. The
        iOS app lists the same (apps/ios/Configuration/Info.plist). -->
   <key>NSUserActivityTypes</key>
-  <array><string>com.subhajit.eden.beta.browsing</string><string>NSUserActivityTypeBrowsingWeb</string></array>
+  <array><string>$BUNDLE_ID.browsing</string><string>NSUserActivityTypeBrowsingWeb</string></array>
   <!-- Owning http and https is what sends a link clicked in Mail here.
        Appearing in Desktop & Dock → Default web browser also needs the
        XHTML document type below. -->
@@ -322,54 +337,12 @@ if [ "$DEV" = 1 ]; then
   /usr/libexec/PlistBuddy -c "Add :LSHasLocalizedDisplayName bool true" "$APP/Contents/Info.plist"
 fi
 
-# Signing. A Developer ID certificate, when there is one, with the hardened
-# runtime Gatekeeper insists on for anything notarised; otherwise ad-hoc,
-# which is enough for the app to run on the machine that built it — and
-# which the updater refuses to swap anything in under.
-IDENTITY="${EDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
-  | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"' || true)}"
-# Passkeys need an entitlement Apple grants to browsers on request, and a
-# Developer ID provisioning profile that carries it. With the profile next to
-# this script, both go in; without it, the app is signed as before, because
-# a restricted entitlement with no profile behind it is an app that won't open.
-ENTITLEMENTS="Eden.entitlements"
-# A release that ships without it loses passkeys and the keychain items the
-# entitled builds saved (1.0.6, build 202610241534, went out that way from a
-# worktree the git-ignored profile hadn't been copied into): ship refuses.
-if [ "$STEP" = "ship" ] && [ ! -f "Eden.provisionprofile" ] && [ -z "${EDEN_ALLOW_NO_PASSKEYS:-}" ]; then
-  echo "ship: Eden.provisionprofile is missing here (it's git-ignored: copy it from the main checkout)" >&2
-  exit 1
-fi
-if [ -f "Eden.provisionprofile" ]; then
-  cp "Eden.provisionprofile" "$APP/Contents/embedded.provisionprofile"
-  ENTITLEMENTS="Eden.passkeys.entitlements"
-  echo "passkeys: profile embedded"
-elif [ -f "Eden.development.provisionprofile" ] && [ "$STEP" != "ship" ]; then
-  # Sync through iCloud needs Eden's CloudKit container, which only a
-  # provisioning profile grants: for now a development one, from the team's
-  # Apple Development certificate, for the Macs registered in it (the
-  # Developer ID profile doesn't carry iCloud yet; see TODO.md). Without
-  # one, Eden says in Settings that this build can't sync.
-  cp "Eden.development.provisionprofile" "$APP/Contents/embedded.provisionprofile"
-  ENTITLEMENTS="Eden.cloud.entitlements"
-  # The identity is one of the certificates the profile names (a keychain
-  # can hold another team's Apple Development certificate too), by hash.
-  PROFILE_CERTS="$(security cms -D -i Eden.development.provisionprofile | python3 -c '
-import hashlib, plistlib, sys
-for cert in plistlib.loads(sys.stdin.buffer.read())["DeveloperCertificates"]:
-    print(hashlib.sha1(cert).hexdigest().upper())')"
-  IDENTITY="${EDEN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
-    | awk '{ print $2 }' | grep -Fx -f <(echo "$PROFILE_CERTS") | head -1 || true)}"
-  [ -z "$IDENTITY" ] && { echo "icloud: no certificate of the profile's in the keychain" >&2; exit 1; }
-  echo "icloud: development profile embedded"
-fi
-# Optional tools are installed in place. Only the two bundles made here
-# can load. Sign them before the app so its signed plist can pin each
-# executable and its signature. Never pass the app's entitlements on.
+# Optional tools are installed in place: two bundles, which sign.sh signs and
+# pins in the app's plist.
 bundle_devtools() {
-  local PRODUCT="DevTools$1" IDENT="com.subhajit.eden.beta.devtools.$2"
+  local PRODUCT="DevTools$1" IDENT="$BUNDLE_ID.devtools.$2"
   local LIB="${BINARY%/*}/lib$PRODUCT.dylib" BUNDLE="$APP/Contents/PlugIns/$PRODUCT.bundle"
-  local EXECUTABLE="$BUNDLE/Contents/MacOS/$PRODUCT" HASH
+  local EXECUTABLE="$BUNDLE/Contents/MacOS/$PRODUCT"
   swift build "${SWIFTFLAGS[@]}" --product "$PRODUCT"
   [ "$(lipo -archs "$LIB")" = "$ARCH" ] || { echo "$LIB is not a $ARCH library" >&2; exit 1; }
   mkdir -p "$BUNDLE/Contents/MacOS" "$BUNDLE/Contents/Resources"
@@ -395,21 +368,55 @@ bundle_devtools() {
 </dict>
 </plist>
 PLIST
-  codesign --force --timestamp --options runtime --identifier "$IDENT" --sign "$IDENTITY" "$BUNDLE"
-  codesign --verify --strict --all-architectures \
-    -R="anchor apple generic and identifier \"$IDENT\" and certificate leaf[subject.OU] = \"HMJX9736KN\"" "$BUNDLE"
-  HASH="$(shasum -a 256 "$EXECUTABLE")"
-  plutil -insert "Eden${PRODUCT}SHA256" -string "${HASH%% *}" "$APP/Contents/Info.plist"
 }
+
+# Built here and signed in another account (SIGNING.md): no key is looked for.
+if [ -n "${EDEN_UNSIGNED:-}" ]; then
+  [ "$STEP" = "app" ] || { echo "an unsigned build stops at the app" >&2; exit 1; }
+  bundle_devtools Lite lite
+  bundle_devtools Full full
+  echo "built unsigned: $APP ($BUNDLE_ID, $VERSION, $ARCH, build $BUILD)"
+  exit 0
+fi
+
+# Signing. The profile next to this script says what the app may do, and which
+# certificates may sign it: Eden.provisionprofile is the Developer ID one, for
+# any Mac; Eden.development.provisionprofile is for the Macs registered in it.
+# Without one, a Developer ID certificate still signs, with neither iCloud nor
+# passkeys; without that the app is signed ad hoc, which is enough for it to
+# run on the machine that built it — and which the updater refuses to swap
+# anything in under.
+PROFILE=""
+for FILE in Eden.provisionprofile Eden.development.provisionprofile; do
+  if [ -f "$FILE" ]; then PROFILE="$FILE"; break; fi
+done
+# A release that ships without it loses iCloud and the keychain items the
+# entitled builds saved (1.0.6, build 202610241534, went out that way from a
+# worktree the git-ignored profile hadn't been copied into): ship refuses.
+if [ "$STEP" = "ship" ] && [ "$PROFILE" != "Eden.provisionprofile" ]; then
+  echo "ship: Eden.provisionprofile is missing here (it's git-ignored: copy it from the main checkout)" >&2
+  exit 1
+fi
+IDENTITY="${EDEN_SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ] && [ -n "$PROFILE" ]; then
+  # One of the certificates the profile names (a keychain can hold another
+  # team's too), by hash.
+  PROFILE_CERTS="$(security cms -D -i "$PROFILE" | python3 -I -c '
+import hashlib, plistlib, sys
+for cert in plistlib.loads(sys.stdin.buffer.read())["DeveloperCertificates"]:
+    print(hashlib.sha1(cert).hexdigest().upper())')"
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk '{ print $2 }' | grep -Fx -f <(echo "$PROFILE_CERTS") | head -1 || true)"
+  [ -z "$IDENTITY" ] && { echo "no certificate of $PROFILE's in the keychain" >&2; exit 1; }
+elif [ -z "$IDENTITY" ]; then
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null \
+    | grep -o "\"Developer ID Application: [^\"]*($TEAM)\"" | head -1 | tr -d '"' || true)"
+fi
 
 if [ -n "$IDENTITY" ] && [ "$IDENTITY" != "-" ]; then
   bundle_devtools Lite lite
   bundle_devtools Full full
-  codesign --force --timestamp --options runtime \
-    --entitlements "$ENTITLEMENTS" \
-    --sign "$IDENTITY" "$APP"
-  codesign --verify --deep --strict --all-architectures "$APP"
-  echo "signed as: $IDENTITY"
+  ./sign.sh "$APP" "$IDENTITY" "$PROFILE"
 else
   echo "developer tools omitted from ad-hoc build"
   # A build that cannot sign at all is not a build: `|| true` here let one
@@ -487,8 +494,8 @@ write_engine() {
   [ "$ARCH" = "arm64" ] && [ -n "${EDEN_AI_ENGINE_VERSION:-}" ] || return 0
   [[ "$EDEN_AI_ENGINE_VERSION" =~ ^[0-9]+$ ]] || { echo "EDEN_AI_ENGINE_VERSION is a whole number" >&2; exit 1; }
   [ -f "$ENGINE" ] || { echo "$ENGINE is missing — ./engine.sh arm64 makes it" >&2; exit 1; }
-  codesign --verify --strict -R='anchor apple generic and identifier "com.subhajit.eden.beta.ai-engine" and certificate leaf[subject.OU] = "HMJX9736KN"' "$ENGINE" \
-    || { echo "$ENGINE isn't signed with the Developer ID as com.subhajit.eden.beta.ai-engine" >&2; exit 1; }
+  codesign --verify --strict -R="anchor apple generic and identifier \"com.subhajit.eden.ai-engine\" and certificate leaf[subject.OU] = \"$TEAM\"" "$ENGINE" \
+    || { echo "$ENGINE isn't signed with the Developer ID as com.subhajit.eden.ai-engine" >&2; exit 1; }
   local FILE="eden-ai-engine-arm64-$EDEN_AI_ENGINE_VERSION"
   mkdir -p "$OUT/ai"
   cp "$ENGINE" "$OUT/ai/$FILE"
@@ -522,7 +529,7 @@ JSON
     local SIGNED
     SIGNED="$(mktemp -d)"
     cp "$OUT/appcast.json" "$SIGNED/appcast.json"
-    codesign --force --timestamp --sign "$IDENTITY" --identifier com.subhajit.eden.beta.appcast "$SIGNED/appcast.json"
+    codesign --force --timestamp --sign "$IDENTITY" --identifier com.subhajit.eden.appcast "$SIGNED/appcast.json"
     ditto -c -k --sequesterRsrc "$SIGNED/appcast.json" "$OUT/appcast.json.zip"
     rm -rf "$SIGNED"
     echo "signed: $OUT/appcast.json.zip"

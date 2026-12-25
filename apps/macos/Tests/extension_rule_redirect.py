@@ -48,7 +48,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("sec-dnr-rule-redirect")
-BUNDLE = "com.subhajit.eden.beta.ruleredirect"
+BUNDLE = "com.subhajit.eden.ruleredirect"
 work = Path(tempfile.mkdtemp(prefix="eden-ruleredirect-"))
 PORT = sv.srv.server_port
 

@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import split_view as sv  # noqa: E402
 
 sv.use("extension-new-window")
-BUNDLE = "com.subhajit.eden.beta.newwindow"
+BUNDLE = "com.subhajit.eden.newwindow"
 work = Path(tempfile.mkdtemp(prefix="eden-newwindow-"))
 
 FILES = {

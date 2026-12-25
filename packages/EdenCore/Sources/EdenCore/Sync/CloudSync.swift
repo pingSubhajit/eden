@@ -2,7 +2,7 @@ import CoreGraphics
 import Foundation
 
 // Sync between your devices through iCloud: Eden on your Macs, iPhone and
-// iPad, each the same app (com.subhajit.eden.beta) in your own private
+// iPad, each the same app (com.subhajit.eden) in your own private
 // CloudKit database. No server of ours.
 //
 // The parts, each with one job:

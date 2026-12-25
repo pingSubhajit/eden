@@ -68,6 +68,6 @@ extension Store {
     /// differ from stores made by identifier in how long extension workers
     /// are let live.
     static var ownContainer: Bool {
-        (Bundle.main.bundleIdentifier ?? "") != "com.subhajit.eden.beta"
+        (Bundle.main.bundleIdentifier ?? "") != Identity.bundle
     }
 }

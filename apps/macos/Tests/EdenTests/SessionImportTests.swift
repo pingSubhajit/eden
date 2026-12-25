@@ -336,8 +336,8 @@ final class SessionImportTests: XCTestCase {
         defer {
             Disk.drain()
             if Store.world == world { try? FileManager.default.removeItem(at: Store.folder) }
-            UserDefaults(suiteName: "com.subhajit.eden.beta.test.\(world)")?
-                .removePersistentDomain(forName: "com.subhajit.eden.beta.test.\(world)")
+            UserDefaults(suiteName: "com.subhajit.eden.test.\(world)")?
+                .removePersistentDomain(forName: "com.subhajit.eden.test.\(world)")
             unsetenv("EDEN_PROBE")
         }
         _ = NSApplication.shared

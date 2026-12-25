@@ -45,7 +45,7 @@ enum AIError: LocalizedError, Equatable {
 final class AIClient: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let shared = AIClient()
 
-    private static let log = Logger(subsystem: "com.subhajit.eden.beta", category: "AI")
+    private static let log = Logger(subsystem: "com.subhajit.eden", category: "AI")
 
     /// Kept between asks, and made again when the proxy changes: a session
     /// holds the configuration it was born with, so a lazy one would go on

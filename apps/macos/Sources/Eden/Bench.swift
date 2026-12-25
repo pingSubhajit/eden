@@ -99,7 +99,7 @@ final class Bench {
         private static var query: [String: Any] {
             [kSecClass as String: kSecClassGenericPassword,
              kSecUseDataProtectionKeychain as String: true,
-             kSecAttrService as String: "com.subhajit.eden.beta.bench",
+             kSecAttrService as String: "com.subhajit.eden.bench",
              kSecAttrAccount as String: Store.world.map { "consent (\($0))" } ?? "consent"]
         }
 
